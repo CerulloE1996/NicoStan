@@ -2076,8 +2076,11 @@ algebra libraries such as [Eigen](https://eigen.tuxfamily.org) use for single op
 multiplication: Eigen reads the CPU's L1, L2 and L3 cache sizes and splits each matrix product into blocks that fit
 in them.
 Chunking differs in three ways:
-(i) it applies to every function of the log density and its gradient, including the reverse pass of Stan's autodiff,
-not only to linear algebra operations such as matrix products;
+(i) it applies to the log density and its gradient as a whole, not only to linear algebra operations such as matrix
+products: in BayesMVP, to the entire hand-written log-density-and-gradient function; and, in NicoStan, to every
+function of the Stan math library (including its reverse pass) and - in progress - to Stan's autodiff engine itself
+(i.e., the creation of each node of the autodiff tape and the accumulation of its adjoints), so that element-by-element
+loops in a Stan model are chunked too;
 (ii) the chunk size is calculated for one active thread's share of the cache at the run's actual load (i.e., the
 number of chains times the number of threads per chain), whereas Eigen divides the L3 cache only between the threads
 of the one product it is computing, and otherwise assumes that the whole cache is its own; more specifically, with
