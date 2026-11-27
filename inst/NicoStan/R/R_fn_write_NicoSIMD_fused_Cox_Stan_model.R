@@ -156,7 +156,7 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
                   "                                                     log_frailty_raw_of_block[1:M])]';")))
 
       ##
-      ## ---- The partial likelihood of each slice: nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp ------------------
+      ## ---- The partial likelihood of each slice: nico_dot_prods_affine_log_cumul_sum_exp ------------------
       ##
 
       slice_eta_and_lp <-  fn_one_match(paste0("(?m)^\\h*", fn_tokens(paste0(
@@ -174,7 +174,7 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
       edits[[length(edits) + 1L]] <-  list(
             span = slice_risk,
             text = paste0(
-                  "real lp = nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(\n",
+                  "real lp = nico_dot_prods_affine_log_cumul_sum_exp(\n",
                   "            event_decreasing_time[first:last], -w_decreasing_time[first:last],\n",
                   "            X_decreasing_time[first:last], beta, sigma_frailty, log_frailty_raw_of_slice,\n",
                   "            log_offset);"))
@@ -195,7 +195,7 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
       edits[[length(edits) + 1L]] <-  list(
             span = one_block_eta_and_target,
             text = paste0(
-                  "target += nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(\n",
+                  "target += nico_dot_prods_affine_log_cumul_sum_exp(\n",
                   "                  event_decreasing_time, -w_decreasing_time, X_decreasing_time, beta,\n",
                   "                  sigma_frailty, log_frailty_raw[group_decreasing_time],\n",
                   "                  negative_infinity());"))
@@ -226,7 +226,7 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
 
       declarations <-  c(
             "",
-            "    real nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(",
+            "    real nico_dot_prods_affine_log_cumul_sum_exp(",
             "        vector linear_weights, vector prefix_weights, data matrix x, vector beta,",
             "        real scale, vector z, real log_offset);",
             "    real nico_log_sum_exp_of_affine_predictor(data matrix x, vector beta, real scale, vector z);",
@@ -240,11 +240,11 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
       ##
 
       line_ending <-  if (grepl("\r\n", rawToChar(source_bytes), fixed = TRUE)) "\r\n" else "\n"
-      order_of_edits <-  order(vapply(edits, function(edit) {
+      order_of_edits <-  order(unlist(sapply(edits, function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      }, numeric(1)), decreasing = TRUE)
+             })), decreasing = TRUE)
       output_bytes <-  source_bytes
       for (index in order_of_edits) {
             edit <-  edits[[index]]
@@ -259,22 +259,22 @@ fn_write_NicoSIMD_fused_Cox_Stan_model <-  function(
       }
       temporary_path <-  tempfile(pattern = ".NicoSIMD_fused_", tmpdir = output_directory)
       output_connection <-  file(temporary_path, open = "wb")
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes, output_connection)
+          close(output_connection)
+          if (!file.link(temporary_path, output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                NicoSIMD_fused_Stan_model_file_path = output_path,
+                fused_calls = c("nico_log_sum_exp_of_affine_predictor",
+                                "nico_dot_prods_affine_log_cumul_sum_exp",
+                                "nico_log_cumulative_sum_exp"),
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection), silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes, output_connection)
-      close(output_connection)
-      if (!file.link(temporary_path, output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            NicoSIMD_fused_Stan_model_file_path = output_path,
-            fused_calls = c("nico_log_sum_exp_of_affine_predictor",
-                            "nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp",
-                            "nico_log_cumulative_sum_exp"),
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

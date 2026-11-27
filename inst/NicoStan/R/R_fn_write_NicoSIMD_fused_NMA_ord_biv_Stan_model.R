@@ -213,7 +213,7 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
 ##
 ## ---- Conditions --------------------------------------------------------------------------------------------------------------------
 ##
-            if (sum(vapply(likelihoods, fn_inside, logical(1), block = body)) != 1L) {
+            if (sum(unlist(sapply(likelihoods, fn_inside, block = body))) != 1L) {
                   stop("Each partial sum must hold exactly one likelihood.")
             }
 ##
@@ -235,11 +235,15 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
                        "and the binomial\n",
                        strrep(" ", 18), "////  likelihood of the counts with every constant, as ONE autodiff ",
                        "node: NicoSIMD's\n",
-                       strrep(" ", 18), "////  general nico_binomial_counts_above_successive_cutpoints_of_a_",
-                       "cumulative_link_lpmf;\n",
+                       ## (16 Nov: the long name, in two pieces, made short)
+                       ## strrep(" ", 18), "////  general nico_binomial_counts_above_successive_cutpoints_of_a_",
+                       ## "cumulative_link_lpmf;\n",
+                       strrep(" ", 18), "////  general nico_binomial_counts_above_cuts_cumul_link_lpmf;\n",
                        strrep(" ", 18), "////  the chunk's first cutpoint is its first pair's first)\n",
-                       strrep(" ", 18), "log_density += nico_binomial_counts_above_successive_cutpoints_of_a_",
-                       "cumulative_link_lupmf(\n",
+                       ## (16 Nov: the long name, in two pieces, made short)
+                       ## strrep(" ", 18), "log_density += nico_binomial_counts_above_successive_cutpoints_of_a_",
+                       ## "cumulative_link_lupmf(\n",
+                       strrep(" ", 18), "log_density += nico_binomial_counts_above_cuts_cumul_link_lupmf(\n",
                        strrep(" ", 24), "count_above_each_reported_cutpoint[c, first_cutpoint:last_cutpoint] |\n",
                        strrep(" ", 24), "count_above_the_previous_reported_cutpoint_or_class_total[c,\n",
                        strrep(" ", 82), "first_cutpoint:last_cutpoint],\n",
@@ -263,7 +267,7 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
 ##
 ## ---- Conditions --------------------------------------------------------------------------------------------------------------------
 ##
-            if (sum(vapply(between_study_effects, fn_inside, logical(1), block = body)) != 1L) {
+            if (sum(unlist(sapply(between_study_effects, fn_inside, block = body))) != 1L) {
                   stop("Each partial sum must hold exactly one product of the between-study effects.")
             }
       }
@@ -277,7 +281,7 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
                        "//// (as ONE autodiff node: the zero mean plus beta_z[, 1:2] beta_L_Sigma', ",
                        "not exponentiated)\n",
                        strrep(" ", 12), "matrix[n_studies_of_chunk, 2] beta_eta =\n",
-                       strrep(" ", 18), "nico_rows_of_mean_plus_random_effects_times_transposed_loadings(",
+                       strrep(" ", 18), "nico_rows_mean_plus_effects_times_loadings_t(",
                        "beta_z[, 1:2],\n",
                        strrep(" ", 82), "rep_row_vector(0, 2),\n",
                        strrep(" ", 82), "beta_L_Sigma', 0);"))
@@ -331,7 +335,7 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
             span = jacobian,
             text = paste0(
                   "//// (the log determinant of the Jacobian of the test's cutpoints, as ONE autodiff node)\n",
-                  strrep(" ", 15), "target += nico_log_det_jacobian_of_cutpoints_from_raw_differences(\n",
+                  strrep(" ", 15), "target += nico_log_det_jac_of_cuts_from_raw_diffs(\n",
                   strrep(" ", 21), "C_raw_vec[c][start_index[t]:end_index[t]], softplus);"))
 ##
 ## ---- Declarations ------------------------------------------------------------------------------------------------------------------
@@ -340,16 +344,16 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
       ##  PK fused files, the fourth as in its header)
       declarations <-  c(
             "",
-            "        real nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lpmf(",
+            "        real nico_binomial_counts_above_cuts_cumul_link_lpmf(",
             paste0("              array[] int n, array[] int n_previous, vector latent, data vector is_first, ",
                    "data int link,"),
             "              data real bound);",
             paste0("        real nico_induced_dirichlet_prior_of_ordered_cutpoints_lpdf(vector C, ",
                    "data vector alpha, data int link);"),
-            paste0("        matrix nico_rows_of_mean_plus_random_effects_times_transposed_loadings(matrix z, ",
+            paste0("        matrix nico_rows_mean_plus_effects_times_loadings_t(matrix z, ",
                    "row_vector mean,"),
             "              matrix transposed_loadings, data int exponentiate);",
-            paste0("        real nico_log_det_jacobian_of_cutpoints_from_raw_differences(vector C_raw, ",
+            paste0("        real nico_log_det_jac_of_cuts_from_raw_diffs(vector C_raw, ",
                    "data int softplus);"))
       edits[[length(edits) + 1L]] <-  list(
             span = c(start = unname(functions_block["opening"]) + 1L, length = 0),
@@ -362,11 +366,11 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
 ##
 ## ---- Function ----------------------------------------------------------------------------------------------------------------------
 ##
-      order_of_edits <-  order(vapply(edits, function(edit) {
+      order_of_edits <-  order(unlist(sapply(edits, function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      }, numeric(1)), decreasing = TRUE)
+             })), decreasing = TRUE)
       output_bytes <-  source_bytes
 ##
 ## ---- Loop --------------------------------------------------------------------------------------------------------------------------
@@ -390,26 +394,26 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
 ##
 ## ---- Block -------------------------------------------------------------------------------------------------------------------------
 ##
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes, output_connection)
+          close(output_connection)
+    ##
+    ## ---- Conditions --------------------------------------------------------------------------------------------------------------------
+    ##
+          if (!file.link(temporary_path, output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                NicoSIMD_fused_Stan_model_file_path = output_path,
+                fused_calls = c("nico_binomial_counts_above_cuts_cumul_link_lupmf",
+                                "nico_rows_mean_plus_effects_times_loadings_t",
+                                "nico_induced_dirichlet_prior_of_ordered_cutpoints_lupdf",
+                                "nico_log_det_jac_of_cuts_from_raw_diffs"),
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection), silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes, output_connection)
-      close(output_connection)
-##
-## ---- Conditions --------------------------------------------------------------------------------------------------------------------
-##
-      if (!file.link(temporary_path, output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            NicoSIMD_fused_Stan_model_file_path = output_path,
-            fused_calls = c("nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lupmf",
-                            "nico_rows_of_mean_plus_random_effects_times_transposed_loadings",
-                            "nico_induced_dirichlet_prior_of_ordered_cutpoints_lupdf",
-                            "nico_log_det_jacobian_of_cutpoints_from_raw_differences"),
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

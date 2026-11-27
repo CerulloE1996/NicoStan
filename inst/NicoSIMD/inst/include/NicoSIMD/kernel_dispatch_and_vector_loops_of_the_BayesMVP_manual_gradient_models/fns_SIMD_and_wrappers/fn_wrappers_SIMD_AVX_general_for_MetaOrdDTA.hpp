@@ -12,7 +12,7 @@
 #if  (defined(USE_AVX2) || defined(USE_AVX_512)) // will only compile if AVX-512 (1st choice) or AVX2 (2nd choice) are available
  
  
-#include <immintrin.h>
+#include "../../nico_simd_intrinsics.hpp"
 
 
 namespace nico::math {
@@ -37,7 +37,7 @@ MAYBE_INLINE  void fn_AVX_row_or_col_vector(    Eigen::Ref<T>  x_Ref,
        Eigen::Matrix<double, -1, 1> x_tail = Eigen::Matrix<double, -1, 1>::Zero(vect_size); // last vect_size elements
        {
            int counter = 0;
-           for (int i = N - vect_size; i < N; ++i) {
+           for (int i = N - vect_size; i < N; i++) {
              x_tail(counter) = x_Ref(i);
              counter += 1;
            } 
@@ -61,7 +61,7 @@ MAYBE_INLINE  void fn_AVX_row_or_col_vector(    Eigen::Ref<T>  x_Ref,
                      
                      if (N_divisible_by_vect_size != N) {    // Handle remainder
                        int counter = 0;
-                       for (int i = N - vect_size; i < N; ++i) {
+                       for (int i = N - vect_size; i < N; i++) {
                          x_Ref(i) =  fn_double(x_tail(counter));
                          counter += 1;
                        }
@@ -69,7 +69,7 @@ MAYBE_INLINE  void fn_AVX_row_or_col_vector(    Eigen::Ref<T>  x_Ref,
          
        }  else {   // If N < vect_size, handle everything with scalar operations
          
-             for (int i = 0; i < N; ++i) {
+             for (int i = 0; i < N; i++) {
                x_Ref(i) = fn_double(x_Ref(i));
              }
          
@@ -99,7 +99,7 @@ MAYBE_INLINE  void fn_AVX_matrix(    Eigen::Ref<T> x_Ref,
      const int n_cols = x_Ref.cols();
      
      if (n_rows > n_cols) { // if data in "long" format
-       for (int j = 0; j < n_cols; ++j) {   
+       for (int j = 0; j < n_cols; j++) {   
          Eigen::Matrix<double, -1, 1> x_col = x_Ref.col(j);
          using ColType = decltype(x_col);
          Eigen::Ref<Eigen::Matrix<double, -1, 1>> x_col_Ref(x_col); 
@@ -107,7 +107,7 @@ MAYBE_INLINE  void fn_AVX_matrix(    Eigen::Ref<T> x_Ref,
          x_Ref.col(j) = x_col_Ref;
        }
      } else { 
-       for (int j = 0; j < n_rows; ++j) {
+       for (int j = 0; j < n_rows; j++) {
          Eigen::Matrix<double, 1, -1> x_row = x_Ref.row(j);
          using RowType = decltype(x_row);
          Eigen::Ref<Eigen::Matrix<double, 1, -1>> x_row_Ref(x_row); 

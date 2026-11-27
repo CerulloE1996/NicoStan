@@ -68,8 +68,9 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
                                                                 n_params_main) {
 
         Model_type <-  init_object$Model_type
-        if (!(identical(Model_type, "LC_MVP") || identical(Model_type, "LC_MVOP"))) return(NULL)
-        is_ordinal_model <-  identical(Model_type, "LC_MVOP")
+        if (!(identical(Model_type, "LC_MVP") || identical(Model_type, "LC_MVOP") ||
+              (Model_type %in% c("CLC_MVOP", "CLC-MVOP")))) return(NULL)
+        is_ordinal_model <-  identical(Model_type, "LC_MVOP") || (Model_type %in% c("CLC_MVOP", "CLC-MVOP"))
         ##
         fn_stop <-  function(...) {
 
@@ -80,6 +81,99 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
         if (!is.numeric(n_params_main) || (length(n_params_main) != 1) || !is.finite(n_params_main) ||
             (n_params_main < 1) || (n_params_main != round(n_params_main))) {
               fn_stop("n_params_main must be one positive whole number.")
+        }
+        if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+              bs_model_clc <-  init_object$bs_model
+              if (is.null(bs_model_clc)) {
+                    fn_stop("init_object has no bs_model for CLC_MVOP.")
+              }
+              names_of_main_tp_and_gq <-  init_object$stan_main_and_tp_and_gq_param_names
+              names_of_main_and_tp <-  init_object$stan_main_and_tp_param_names
+              if (is.null(names_of_main_tp_and_gq) || is.null(names_of_main_and_tp)) {
+                    fn_stop("init_object is missing stan_main_and_tp_and_gq_param_names for CLC_MVOP.")
+              }
+              all_bs_names <-  convert_bridgestan_par_names_to_stan(
+                bs_model_clc$param_names(
+                  include_tp = TRUE,
+                  include_gq = TRUE
+                )
+              )
+              n_main_and_tp <-  length(names_of_main_and_tp)
+              gq_positions <-  seq.int(
+                from = n_main_and_tp + 1L,
+                to = length(all_bs_names)
+              )
+              gq_names_all <-  all_bs_names[gq_positions]
+              gq_family_prefix <-  sub(
+                pattern = "\\[.*$",
+                replacement = "",
+                x = gq_names_all
+              )
+              reported_families_clc <-  c(
+                "prev_overall",
+                "prev_A_overall",
+                "prev_B_overall",
+                "Pr_B_given_A_overall",
+                "Pr_A_given_B_overall",
+                "log_OR_comorbid_overall",
+                "OR_comorbid_overall",
+                "Se_baseline_bin",
+                "Sp_baseline_bin",
+                "Fp_baseline_bin",
+                "Se_baseline_ord",
+                "Sp_baseline_ord",
+                "Fp_baseline_ord",
+                "Se_bin",
+                "Sp_bin",
+                "Se_ord",
+                "Sp_ord"
+              )
+              probe_values <-  bs_model_clc$param_constrain(
+                theta_unc = rep(0.0, times = n_params_main),
+                include_tp = TRUE,
+                include_gq = TRUE,
+                rng = bs_model_clc$new_rng(seed = 1L)
+              )
+              gq_probe_values <-  probe_values[gq_positions]
+              keep_gq_mask <-  (gq_family_prefix %in% reported_families_clc) &
+                               is.finite(gq_probe_values) &
+                               !((gq_family_prefix %in% c(
+                                 "Se_baseline_ord", "Sp_baseline_ord", "Fp_baseline_ord",
+                                 "Se_bin", "Sp_bin", "Se_ord", "Sp_ord"
+                               )) & (gq_probe_values == -1.0))
+              kept_constrain_positions <-  gq_positions[keep_gq_mask]
+              reported_quantity_names <-  gq_names_all[keep_gq_mask]
+              n_reported_quantities <-  length(reported_quantity_names)
+              rm(list = c("init_object", "names_of_main_tp_and_gq", "names_of_main_and_tp",
+                          "all_bs_names", "gq_positions", "gq_names_all", "gq_family_prefix",
+                          "probe_values", "gq_probe_values", "keep_gq_mask"))
+              fn_reported_quantities_clc <-  function(theta_main) {
+
+                    if (is.null(dim(theta_main))) theta_main <-  matrix(theta_main, ncol = 1)
+                    if (nrow(theta_main) != n_params_main) {
+                          stop(paste0("reported quantities (", Model_type, "): theta_main has ", nrow(theta_main),
+                                      " rows; the main block has ", n_params_main, "."), call. = FALSE)
+                    }
+                    n_chains_eval <-  ncol(theta_main)
+                    reported_mat <-  matrix(
+                      0.0,
+                      nrow = n_reported_quantities,
+                      ncol = n_chains_eval,
+                      dimnames = list(reported_quantity_names, NULL)
+                    )
+                    for (chain_index in seq_len(n_chains_eval)) {
+                          constrained_vec <-  bs_model_clc$param_constrain(
+                            theta_unc = as.numeric(theta_main[, chain_index]),
+                            include_tp = TRUE,
+                            include_gq = TRUE,
+                            rng = bs_model_clc$new_rng(seed = 1L)
+                          )
+                          reported_mat[, chain_index] <-  constrained_vec[kept_constrain_positions]
+                    }
+                    return(reported_mat)
+              }
+              attr(fn_reported_quantities_clc, "reported_quantity_names") <-  reported_quantity_names
+              return(fn_reported_quantities_clc)
         }
         Stan_data_list <-  init_object$Stan_data_list
         if (!is.list(Stan_data_list)) {
@@ -141,9 +235,8 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
         n_thresholds_of_fitted_ordinal_slot <-  if (is_ordinal_model) {
               as.numeric(fn_data_value("n_thr_per_ord_test"))
         } else numeric(0)
-        ## (beta_vec: the coefficients the model samples, for each class, each test, its n_covs_per_outcome[c, t])
         n_main_rows_of_family <-  c( Omega_unconstrained_vec = n_class * n_corrs_per_class,
-                                     beta_vec                = sum(n_covs_per_outcome),
+                                     beta                    = n_class * n_covariates_max * n_tests,
                                      p_raw                   = n_pops)
         if (is_ordinal_model) {
               n_main_rows_of_family <-  c( n_main_rows_of_family,
@@ -155,9 +248,9 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
                       ") fill ", sum(n_main_rows_of_family), " main rows, not n_params_main = ",
                       n_params_main, ".")
         }
-        n_main_rows_before_family <-  stats::setNames(cumsum(c(0, n_main_rows_of_family))[
-                                                            seq_along(n_main_rows_of_family)],
-                                                      names(n_main_rows_of_family))
+        n_main_rows_before_family <-  structure(cumsum(c(0, n_main_rows_of_family))[
+                                                      seq_along(n_main_rows_of_family)],
+                                                names = names(n_main_rows_of_family))
         ##
         ## ---- the family blocks against the names of the main parameters (the family of each name):
         ##
@@ -176,15 +269,12 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
         ##      weights baseline_case_c[s][k] (0 beyond n_covs_per_outcome[c, s]); coefficients with no weight are
         ##      left out:
         ##
-        fn_main_row_of_beta <-  function(class_index, coefficient_index, fitted_slot) {
+        fn_main_row_of_beta <-  function(class_index,
+                                         coefficient_index,
+                                         fitted_slot) {
 
-              ## (vectorised over fitted_slot: the coefficients of the earlier classes, then of the earlier fitted
-              ##  slots of this class, in beta_vec's order; the coefficient index is kept within each slot's own
-              ##  count, so a slot whose weight is 0 stays in range)
-              n_before_class <-  if (class_index > 1) sum(n_covs_per_outcome[seq_len(class_index - 1), ]) else 0
-              n_before_slot  <-  c(0, utils::head(cumsum(n_covs_per_outcome[class_index, ]), -1))[fitted_slot]
-              k_kept_within  <-  pmin(coefficient_index, n_covs_per_outcome[class_index, fitted_slot])
-              return(n_main_rows_before_family[["beta_vec"]] + n_before_class + n_before_slot + k_kept_within)
+              return(n_main_rows_before_family[["beta"]] + (class_index - 1) * n_covariates_max * n_tests +
+                           (fitted_slot - 1) * n_covariates_max + coefficient_index)
         }
 
         fn_baseline_linear_predictor_terms <-  function(class_index) {
@@ -351,7 +441,8 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
         ##
         ## ---- the reported quantities of every column of theta_main:
         ##
-        fn_baseline_linear_predictor_of_original_tests <-  function(theta_main, class_index) {
+        fn_baseline_linear_predictor_of_original_tests <-  function(theta_main,
+                                                                    class_index) {
 
               linear_predictor <-  matrix(0, nrow = n_tests, ncol = ncol(theta_main))
               for (term in baseline_linear_predictor_terms_of_class[[class_index]]) {
@@ -431,7 +522,7 @@ fn_reported_quantities_function_for_built_in_LCMs <-  function( init_object,
 fn_directional_derivative_of_reported_quantities <-  function( reported_quantities_function,
                                                                theta_main,
                                                                velocity_main,
-                                                               step_size_in_theta = 1e-6) {
+                                                               step_size_in_theta) {
 
         fn_stop <-  function(...) {
 

@@ -83,21 +83,23 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         fn_seconds_of_each_layout,
         most_threads_per_chain,
         most_num_chunks,
-        most_moves                                                                 = 30,
-        fraction_faster_needed_to_move                                             = 0.03,
-        timings_already_made                                                       = NULL,
-        fn_another_timing_fits_in_the_budget                                       = NULL,
-        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round  = NULL,
-        time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold = TRUE,
-        time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster = FALSE,
+        most_moves,
+        fraction_faster_needed_to_move,
+        timings_already_made,
+        fn_another_timing_fits_in_the_budget,
+        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round,
+        time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold,
+        time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster,
         also_time_2_threads_per_chain_at_2_chunks_when_the_equations_say_no_chunking
 ) {
+        record_of_the_search <-  list2env(list())
 
         ##
         ## ---- powers of two; the CPU limit applies to threads, with no upper limit on N_chunks:
         ##
         largest_threads_per_chain <-  2^floor(log2(max(1, most_threads_per_chain)))
-        fn_allowed_layout <-  function(threads_per_chain, num_chunks) {
+        fn_allowed_layout <-  function(threads_per_chain,
+                                       num_chunks) {
 
               threads_per_chain <-  min(largest_threads_per_chain, max(1, 2^round(log2(threads_per_chain))))
               num_chunks <-  max(threads_per_chain, 2^ceiling(log2(num_chunks)))
@@ -114,12 +116,11 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                                    fn_allowed_layout(layout[1] / 2, layout[2]),
                                    fn_allowed_layout(layout[1], 2 * layout[2]),
                                    fn_allowed_layout(layout[1], layout[2] / 2))
-              names_of_neighbours <-  vapply(X = neighbours, FUN = fn_name_of_layout, FUN.VALUE = "")
+              names_of_neighbours <-  unlist(sapply(X = neighbours, FUN = fn_name_of_layout))
               # keep <-  !duplicated(names_of_neighbours) & (names_of_neighbours != fn_name_of_layout(layout))
               ## (most_num_chunks is the N of the data: exactly N_chunks chunks run, so that more chunks than units
               ##  would leave chunks empty)
-              num_chunks_of_neighbours <-  vapply(X = neighbours, FUN = function(neighbour) neighbour[2],
-                                                  FUN.VALUE = 0)
+              num_chunks_of_neighbours <-  unlist(sapply(X = neighbours, FUN = function(neighbour) neighbour[2]))
               keep <-  !duplicated(names_of_neighbours) & (names_of_neighbours != fn_name_of_layout(layout)) &
                        (num_chunks_of_neighbours <= most_num_chunks)
               return(neighbours[keep])
@@ -128,16 +129,16 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         ##
         ## ---- every timing of every layout timed, by the name of the layout:
         ##
-        seconds_of_each_layout_timed <-  list()
-        n_timings <-  0
+        record_of_the_search$seconds_of_each_layout_timed <-  list()
+        record_of_the_search$n_timings <-  0
         if (!is.null(timings_already_made)) {
               for (index in seq_len(nrow(timings_already_made))) {
                     name <-  fn_name_of_layout(c(timings_already_made$threads_per_chain[index],
                                                  timings_already_made$num_chunks[index]))
-                    seconds_of_each_layout_timed[[name]] <-  c(seconds_of_each_layout_timed[[name]],
+                    record_of_the_search$seconds_of_each_layout_timed[[name]] <-  c(record_of_the_search$seconds_of_each_layout_timed[[name]],
                                                                timings_already_made$seconds[index])
               }
-              n_timings <-  nrow(timings_already_made)
+              record_of_the_search$n_timings <-  nrow(timings_already_made)
         }
         ## fn_time_layouts <-  function(layouts) {
         ##       layouts_to_time <-  data.frame(
@@ -153,54 +154,53 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         ## }
         ## (without a budget, the layouts are timed together, as before; with a budget, one at a time, each only
         ##  when one more timing fits in the seconds left, and the search ends at the first that does not)
-        budget_spent <-  FALSE
+        record_of_the_search$budget_spent <-  FALSE
         ## (every timing made by the search, in order, with why the layout was timed and, when
         ##  fn_seconds_of_each_layout gives them as the attribute details_of_each_timing (a data frame, one row
         ##  per layout timed), the details of each timing, e.g. the seconds of the call and the chains' own
         ##  seconds, so that a pick can be judged from its rows, never by timing it again)
-        every_timing_made <-  list()
-        why_the_layouts_are_timed <-  "start and neighbours"
-        fn_record_the_timings <-  function(layouts, seconds) {
+        record_of_the_search$every_timing_made <-  list()
+        record_of_the_search$why_the_layouts_are_timed <-  "start and neighbours"
+        fn_record_the_timings <-  function(layouts,
+                                           seconds) {
 
               details <-  attr(seconds, "details_of_each_timing")
               for (index in seq_along(layouts)) {
-                    row <-  data.frame( order_of_the_timing  = length(every_timing_made) + 1,
+                    row <-  data.frame( order_of_the_timing  = length(record_of_the_search$every_timing_made) + 1,
                                         threads_per_chain    = layouts[[index]][1],
                                         num_chunks           = layouts[[index]][2],
                                         seconds              = seconds[index],
-                                        why_it_was_timed     = why_the_layouts_are_timed)
+                                        why_it_was_timed     = record_of_the_search$why_the_layouts_are_timed)
                     if (is.data.frame(details) && (nrow(details) >= index)) {
                           row <-  cbind(row, details[index, , drop = FALSE])
                     }
-                    every_timing_made[[length(every_timing_made) + 1]] <<-  row
+                    record_of_the_search$every_timing_made[[length(record_of_the_search$every_timing_made) + 1]] <-  row
               }
-              return(invisible(NULL))
+              return(value_not_printed <- NULL)
         }
 
         fn_time_layouts <-  function(layouts) {
 
               if (is.null(fn_another_timing_fits_in_the_budget)) {
                     layouts_to_time <-  data.frame(
-                          threads_per_chain  = vapply(X = layouts, FUN = function(layout) layout[1],
-                                                      FUN.VALUE = 0),
-                          num_chunks         = vapply(X = layouts, FUN = function(layout) layout[2],
-                                                      FUN.VALUE = 0))
+                          threads_per_chain  = unlist(sapply(X = layouts, FUN = function(layout) layout[1])),
+                          num_chunks         = unlist(sapply(X = layouts, FUN = function(layout) layout[2])))
                     seconds <-  fn_seconds_of_each_layout(layouts_to_time)
                     for (index in seq_along(layouts)) {
 
                           name <-  fn_name_of_layout(layouts[[index]])
-                          seconds_of_each_layout_timed[[name]] <<-  c(seconds_of_each_layout_timed[[name]],
+                          record_of_the_search$seconds_of_each_layout_timed[[name]] <-  c(record_of_the_search$seconds_of_each_layout_timed[[name]],
                                                                       seconds[index])
                     }
 
-                    n_timings <<-  n_timings + length(layouts)
+                    record_of_the_search$n_timings <-  record_of_the_search$n_timings + length(layouts)
                     fn_record_the_timings(layouts = layouts, seconds = seconds)
-                    return(invisible(NULL))
+                    return(value_not_printed <- NULL)
               }
               for (index in seq_along(layouts)) {
                     if (!isTRUE(fn_another_timing_fits_in_the_budget())) {
-                          budget_spent <<-  TRUE
-                          return(invisible(NULL))
+                          record_of_the_search$budget_spent <-  TRUE
+                          return(value_not_printed <- NULL)
                     }
                     layout_to_time <-  data.frame( threads_per_chain  = layouts[[index]][1],
                                                    num_chunks         = layouts[[index]][2])
@@ -208,21 +208,21 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                     ## seconds_of_each_layout_timed[[name]] <<-  c(seconds_of_each_layout_timed[[name]],
                     ##                                             fn_seconds_of_each_layout(layout_to_time)[1])
                     seconds <-  fn_seconds_of_each_layout(layout_to_time)
-                    seconds_of_each_layout_timed[[name]] <<-  c(seconds_of_each_layout_timed[[name]], seconds[1])
-                    n_timings <<-  n_timings + 1
+                    record_of_the_search$seconds_of_each_layout_timed[[name]] <-  c(record_of_the_search$seconds_of_each_layout_timed[[name]], seconds[1])
+                    record_of_the_search$n_timings <-  record_of_the_search$n_timings + 1
                     fn_record_the_timings(layouts = layouts[index], seconds = seconds)
               }
-              return(invisible(NULL))
+              return(value_not_printed <- NULL)
         }
 
-        fn_mean_seconds <-  function(layout) mean(seconds_of_each_layout_timed[[fn_name_of_layout(layout)]])
-        fn_is_timed <-  function(layout) !is.null(seconds_of_each_layout_timed[[fn_name_of_layout(layout)]])
+        fn_mean_seconds <-  function(layout) mean(record_of_the_search$seconds_of_each_layout_timed[[fn_name_of_layout(layout)]])
+        fn_is_timed <-  function(layout) !is.null(record_of_the_search$seconds_of_each_layout_timed[[fn_name_of_layout(layout)]])
         ##
         ## ---- a tie at the doubling of N_chunks (within fraction_faster_needed_to_move of the current layout,
         ##      faster or slower): the doubling after it, timed once (if not yet timed), and returned when it is
         ##      faster than the current layout by more than fraction_faster_needed_to_move (otherwise NULL):
         ##
-        names_of_layouts_looked_past_a_tie <-  character(0)
+        record_of_the_search$names_of_layouts_looked_past_a_tie <-  character(0)
         fn_layout_past_a_tie_at_the_doubling_of_num_chunks <-  function(layout) {
 
               if (!isTRUE(time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold)) {
@@ -241,12 +241,12 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               if (!doubling_is_a_tie) return(NULL)
               if (!fn_is_timed(layout_doubled_twice)) {
                     ## (once per layout, so that a layout confirmed again does not time it twice)
-                    if (fn_name_of_layout(layout) %in% names_of_layouts_looked_past_a_tie) return(NULL)
-                    names_of_layouts_looked_past_a_tie <<-  c(names_of_layouts_looked_past_a_tie,
+                    if (fn_name_of_layout(layout) %in% record_of_the_search$names_of_layouts_looked_past_a_tie) return(NULL)
+                    record_of_the_search$names_of_layouts_looked_past_a_tie <-  c(record_of_the_search$names_of_layouts_looked_past_a_tie,
                                                               fn_name_of_layout(layout))
-                    why_the_layouts_are_timed <<-  "N_chunks x 4, past a tie at the doubling of N_chunks"
+                    record_of_the_search$why_the_layouts_are_timed <-  "N_chunks x 4, past a tie at the doubling of N_chunks"
                     fn_time_layouts(list(layout_doubled_twice))
-                    why_the_layouts_are_timed <<-  "start and neighbours"
+                    record_of_the_search$why_the_layouts_are_timed <-  "start and neighbours"
                     if (!fn_is_timed(layout_doubled_twice)) return(NULL)
               }
               if (fn_mean_seconds(layout_doubled_twice) < (1 - fraction_faster_needed_to_move) *
@@ -263,14 +263,14 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         ##      slowest and 4 the fastest, so a search that only doubles and halves stops before 4):
         ##
         most_timings_past_the_neighbours <-  3
-        n_timings_past_the_neighbours <-  0
+        record_of_the_search$n_timings_past_the_neighbours <-  0
         ##
         ## ---- the doubling of the threads per chain not faster than the current layout by more than
         ##      fraction_faster_needed_to_move: the threads per chain times 4, at the same N_chunks (as allowed),
         ##      timed once (if not yet timed), and returned when it is faster than the current layout by more than
         ##      fraction_faster_needed_to_move (otherwise NULL):
         ##
-        names_of_layouts_looked_past_the_doubling_of_the_threads <-  character(0)
+        record_of_the_search$names_of_layouts_looked_past_the_doubling_of_the_threads <-  character(0)
         fn_layout_past_a_doubling_of_the_threads_per_chain_that_is_not_faster <-  function(layout) {
 
               layout_threads_doubled <-  fn_allowed_layout(2 * layout[1], layout[2])
@@ -288,17 +288,17 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               }
               if (!fn_is_timed(layout_threads_times_4)) {
                     ## (once per layout, and only within the timings allowed past the neighbours)
-                    if (fn_name_of_layout(layout) %in% names_of_layouts_looked_past_the_doubling_of_the_threads) {
+                    if (fn_name_of_layout(layout) %in% record_of_the_search$names_of_layouts_looked_past_the_doubling_of_the_threads) {
                           return(NULL)
                     }
-                    if (n_timings_past_the_neighbours >= most_timings_past_the_neighbours) return(NULL)
-                    names_of_layouts_looked_past_the_doubling_of_the_threads <<-
-                          c(names_of_layouts_looked_past_the_doubling_of_the_threads, fn_name_of_layout(layout))
-                    why_the_layouts_are_timed <<-  "threads per chain x 4, past a doubling of them not faster"
+                    if (record_of_the_search$n_timings_past_the_neighbours >= most_timings_past_the_neighbours) return(NULL)
+                    record_of_the_search$names_of_layouts_looked_past_the_doubling_of_the_threads <-
+                          c(record_of_the_search$names_of_layouts_looked_past_the_doubling_of_the_threads, fn_name_of_layout(layout))
+                    record_of_the_search$why_the_layouts_are_timed <-  "threads per chain x 4, past a doubling of them not faster"
                     fn_time_layouts(list(layout_threads_times_4))
-                    why_the_layouts_are_timed <<-  "start and neighbours"
+                    record_of_the_search$why_the_layouts_are_timed <-  "start and neighbours"
                     if (!fn_is_timed(layout_threads_times_4)) return(NULL)
-                    n_timings_past_the_neighbours <<-  n_timings_past_the_neighbours + 1
+                    record_of_the_search$n_timings_past_the_neighbours <-  record_of_the_search$n_timings_past_the_neighbours + 1
               }
               if (fn_mean_seconds(layout_threads_times_4) < (1 - fraction_faster_needed_to_move) *
                                                             seconds_of_current) {
@@ -317,9 +317,8 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               diagonals <-  list( fn_allowed_layout(2 * layout[1], layout[2] / 2),
                                   fn_allowed_layout(layout[1] / 2, 2 * layout[2]))
               names_taken <-  c(fn_name_of_layout(layout),
-                                vapply(X = fn_neighbours_of_layout(layout), FUN = fn_name_of_layout,
-                                       FUN.VALUE = ""))
-              names_of_diagonals <-  vapply(X = diagonals, FUN = fn_name_of_layout, FUN.VALUE = "")
+                                unlist(sapply(X = fn_neighbours_of_layout(layout), FUN = fn_name_of_layout)))
+              names_of_diagonals <-  unlist(sapply(X = diagonals, FUN = fn_name_of_layout))
               keep <-  !duplicated(names_of_diagonals) & !(names_of_diagonals %in% names_taken)
               return(diagonals[keep])
         }
@@ -338,7 +337,7 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         ##
         equations_say_no_chunking <-  (num_chunks_start == 1)
         if (equations_say_no_chunking) {
-              why_the_layouts_are_timed <-  "the equations say no chunking: N_chunks = 1 and N_chunks = 2 only"
+              record_of_the_search$why_the_layouts_are_timed <-  "the equations say no chunking: N_chunks = 1 and N_chunks = 2 only"
               layouts_of_no_chunking_and_2_chunks <-  list( fn_allowed_layout(threads_per_chain_start, 1),
                                                             fn_allowed_layout(threads_per_chain_start, 2))
               ## (as his PS1 burn-in runner, where a thread needs at least one chunk: at 2 chunks, 2 threads per
@@ -347,8 +346,7 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                     layouts_of_no_chunking_and_2_chunks <-  c(layouts_of_no_chunking_and_2_chunks,
                                                               list(fn_allowed_layout(2, 2)))
               }
-              names_of_the_two <-  vapply(X = layouts_of_no_chunking_and_2_chunks, FUN = fn_name_of_layout,
-                                          FUN.VALUE = "")
+              names_of_the_two <-  unlist(sapply(X = layouts_of_no_chunking_and_2_chunks, FUN = fn_name_of_layout))
               layouts_of_no_chunking_and_2_chunks <-
                     layouts_of_no_chunking_and_2_chunks[!duplicated(names_of_the_two)]
               layouts_not_timed <-  Filter(f = function(layout) !fn_is_timed(layout),
@@ -358,7 +356,7 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
         # while (n_moves < most_moves) {
         while (!equations_say_no_chunking && (n_moves < most_moves)) {
 
-              why_the_layouts_are_timed <-  "start and neighbours"
+              record_of_the_search$why_the_layouts_are_timed <-  "start and neighbours"
               neighbours <-  fn_neighbours_of_layout(layout_current)
               ## (upwards first: the doubling of N_chunks timed, with the current layout when not yet timed, and
               ##  moved to when it is faster; the other neighbours only when it is not)
@@ -380,10 +378,10 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                                                                  fn_mean_seconds(layout_current))) {
                                 layout_current <-  layout_doubled
                                 n_moves <-  n_moves + 1
-                                if (budget_spent) break
+                                if (record_of_the_search$budget_spent) break
                                 next
                           }
-                          if (budget_spent) break
+                          if (record_of_the_search$budget_spent) break
                     }
               }
               layouts_not_timed <-  Filter(f = function(layout) !fn_is_timed(layout), x = neighbours)
@@ -396,17 +394,17 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               if (length(neighbours) == 0) break
               ##
               ## (a neighbour faster than the current layout: the search moves to the fastest neighbour)
-              seconds_of_neighbours <-  vapply(X = neighbours, FUN = fn_mean_seconds, FUN.VALUE = 0)
+              seconds_of_neighbours <-  unlist(sapply(X = neighbours, FUN = fn_mean_seconds))
               if (min(seconds_of_neighbours) < (1 - fraction_faster_needed_to_move) *
                                                 fn_mean_seconds(layout_current)) {
 
                     layout_current <-  neighbours[[which.min(seconds_of_neighbours)]]
                     n_moves <-  n_moves + 1
-                    if (budget_spent) break
+                    if (record_of_the_search$budget_spent) break
                     next
               }
 
-              if (budget_spent) break
+              if (record_of_the_search$budget_spent) break
               ##
               ## (no neighbour faster, but a tie at the doubling of N_chunks: the doubling after it, moved to when
               ##  it is faster)
@@ -414,10 +412,10 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               if (!is.null(layout_past_a_tie)) {
                     layout_current <-  layout_past_a_tie
                     n_moves <-  n_moves + 1
-                    if (budget_spent) break
+                    if (record_of_the_search$budget_spent) break
                     next
               }
-              if (budget_spent) break
+              if (record_of_the_search$budget_spent) break
               ##
               ## (no neighbour faster, and the doubling of the threads per chain not faster: the threads per chain
               ##  times 4, moved to when it is faster)
@@ -426,10 +424,10 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               if (!is.null(layout_past_the_threads)) {
                     layout_current <-  layout_past_the_threads
                     n_moves <-  n_moves + 1
-                    if (budget_spent) break
+                    if (record_of_the_search$budget_spent) break
                     next
               }
-              if (budget_spent) break
+              if (record_of_the_search$budget_spent) break
               ##
               ## (no neighbour faster: the current layout and its neighbours timed once more, in one round, and
               ##  the means of their timings decide; a layout is confirmed only once)
@@ -441,9 +439,9 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                     seconds_of_current <-  fn_mean_seconds(layout_current)
                     neighbours_timed_again <-  Filter(f = function(layout) {
 
-                          fn_mean_seconds(layout) <= (1 +
+                          return(fn_mean_seconds(layout) <= (1 +
                                 fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round) *
-                                seconds_of_current
+                                seconds_of_current)
                     }, x = neighbours)
 
               }
@@ -451,21 +449,20 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               ##  neighbours)
               diagonals_not_timed <-  Filter(f = function(layout) !fn_is_timed(layout),
                                              x = fn_diagonal_neighbours_of_layout(layout_current))
-              n_diagonals_allowed <-  max(0, most_timings_past_the_neighbours - n_timings_past_the_neighbours)
+              n_diagonals_allowed <-  max(0, most_timings_past_the_neighbours - record_of_the_search$n_timings_past_the_neighbours)
               diagonals_not_timed <-  utils::head(diagonals_not_timed, n_diagonals_allowed)
-              why_the_layouts_are_timed <-  "the round that confirms the current layout"
+              record_of_the_search$why_the_layouts_are_timed <-  "the round that confirms the current layout"
               fn_time_layouts(c(list(layout_current), neighbours_timed_again))
-              if (!budget_spent && (length(diagonals_not_timed) > 0)) {
+              if (!record_of_the_search$budget_spent && (length(diagonals_not_timed) > 0)) {
 
-                    why_the_layouts_are_timed <-  paste0("diagonal neighbour, in the round that confirms the ",
+                    record_of_the_search$why_the_layouts_are_timed <-  paste0("diagonal neighbour, in the round that confirms the ",
                                                          "current layout")
                     fn_time_layouts(diagonals_not_timed)
-                    n_timings_past_the_neighbours <-  n_timings_past_the_neighbours +
-                                                      sum(vapply(X = diagonals_not_timed, FUN = fn_is_timed,
-                                                                 FUN.VALUE = TRUE))
+                    record_of_the_search$n_timings_past_the_neighbours <-  record_of_the_search$n_timings_past_the_neighbours +
+                                                      sum(unlist(sapply(X = diagonals_not_timed, FUN = fn_is_timed)))
               }
 
-              why_the_layouts_are_timed <-  "start and neighbours"
+              record_of_the_search$why_the_layouts_are_timed <-  "start and neighbours"
               name_of_layout_last_confirmed <-  fn_name_of_layout(layout_current)
               ## seconds_of_neighbours <-  vapply(X = neighbours, FUN = fn_mean_seconds, FUN.VALUE = 0)
               ## if (min(seconds_of_neighbours) < (1 - fraction_faster_needed_to_move) *
@@ -475,32 +472,32 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
               neighbours_and_diagonals <-  c(neighbours,
                                              Filter(f = fn_is_timed,
                                                     x = fn_diagonal_neighbours_of_layout(layout_current)))
-              seconds_of_neighbours <-  vapply(X = neighbours_and_diagonals, FUN = fn_mean_seconds, FUN.VALUE = 0)
+              seconds_of_neighbours <-  unlist(sapply(X = neighbours_and_diagonals, FUN = fn_mean_seconds))
               if (min(seconds_of_neighbours) < (1 - fraction_faster_needed_to_move) *
                                                 fn_mean_seconds(layout_current)) {
                     layout_current <-  neighbours_and_diagonals[[which.min(seconds_of_neighbours)]]
                     n_moves <-  n_moves + 1
-                    if (budget_spent) break
+                    if (record_of_the_search$budget_spent) break
                     next
               }
               ## (a tie at the doubling of N_chunks after the confirming round: the doubling after it, as above)
-              if (!budget_spent) {
+              if (!record_of_the_search$budget_spent) {
                     layout_past_a_tie <-  fn_layout_past_a_tie_at_the_doubling_of_num_chunks(layout_current)
                     if (!is.null(layout_past_a_tie)) {
                           layout_current <-  layout_past_a_tie
                           n_moves <-  n_moves + 1
-                          if (budget_spent) break
+                          if (record_of_the_search$budget_spent) break
                           next
                     }
               }
               ## (the threads per chain times 4 after the confirming round, as above)
-              if (!budget_spent) {
+              if (!record_of_the_search$budget_spent) {
                     layout_past_the_threads <-
                           fn_layout_past_a_doubling_of_the_threads_per_chain_that_is_not_faster(layout_current)
                     if (!is.null(layout_past_the_threads)) {
                           layout_current <-  layout_past_the_threads
                           n_moves <-  n_moves + 1
-                          if (budget_spent) break
+                          if (record_of_the_search$budget_spent) break
                           next
                     }
               }
@@ -521,23 +518,22 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                                             Filter(f = fn_is_timed, x = fn_neighbours_of_layout(layout_current)),
                                             Filter(f = fn_is_timed,
                                                    x = fn_diagonal_neighbours_of_layout(layout_current)))
-        seconds_of_last_neighbourhood <-  vapply(X = layouts_of_last_neighbourhood, FUN = fn_mean_seconds,
-                                                 FUN.VALUE = 0)
+        seconds_of_last_neighbourhood <-  unlist(sapply(X = layouts_of_last_neighbourhood, FUN = fn_mean_seconds))
         layout_found <-  layouts_of_last_neighbourhood[[which.min(seconds_of_last_neighbourhood)]]
         ##
         ## ---- every layout timed, with the mean of its timings:
         ##
-        names_timed <-  names(seconds_of_each_layout_timed)
+        names_timed <-  names(record_of_the_search$seconds_of_each_layout_timed)
         timings <-  data.frame(
               threads_per_chain  = as.numeric(sub("_threads_x_.*$", "", names_timed)),
               num_chunks         = as.numeric(sub("^.*_threads_x_([0-9.e+]+)_chunks$", "\\1", names_timed)),
-              mean_seconds       = vapply(X = seconds_of_each_layout_timed, FUN = mean, FUN.VALUE = 0),
-              n_timings          = vapply(X = seconds_of_each_layout_timed, FUN = length, FUN.VALUE = 0))
+              mean_seconds       = unlist(sapply(X = record_of_the_search$seconds_of_each_layout_timed, FUN = mean)),
+              n_timings          = unlist(sapply(X = record_of_the_search$seconds_of_each_layout_timed, FUN = length)))
         timings <-  timings[order(timings$threads_per_chain, timings$num_chunks), , drop = FALSE]
         rownames(timings) <-  NULL
         every_timing_made_table <-  NULL
-        if (length(every_timing_made) > 0) {
-              every_timing_made_table <-  do.call(rbind, every_timing_made)
+        if (length(record_of_the_search$every_timing_made) > 0) {
+              every_timing_made_table <-  do.call(rbind, record_of_the_search$every_timing_made)
               rownames(every_timing_made_table) <-  NULL
         }
         return(list( threads_per_chain                       = layout_found[1],
@@ -547,10 +543,10 @@ fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving <-  function(
                      threads_per_chain_start                 = layout_start[1],
                      num_chunks_start                        = layout_start[2],
                      timings                                 = timings,
-                     n_timings                               = n_timings,
+                     n_timings                               = record_of_the_search$n_timings,
                      every_timing_made                       = every_timing_made_table,
-                     n_timings_past_the_neighbours           = n_timings_past_the_neighbours,
-                     search_ended_by_the_budget              = budget_spent))
+                     n_timings_past_the_neighbours           = record_of_the_search$n_timings_past_the_neighbours,
+                     search_ended_by_the_budget              = record_of_the_search$budget_spent))
 
 }
 

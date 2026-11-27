@@ -7,13 +7,13 @@
 #' R_fn_update_tau_simple
 #' @keywords internal
 #' @export
-R_fn_update_tau_simple <- function( debug = FALSE,
+R_fn_update_tau_simple <- function( debug,
                                     theta_vec_initial,
                                     theta_vec_prop,
                                     tau,
                                     LR,
-                                    target_jump_dist = NULL,
-                                    ii = 1
+                                    target_jump_dist,
+                                    ii
 ) {
   
           # Compute jumping distance
@@ -59,7 +59,7 @@ R_fn_update_tau_simple <- function( debug = FALSE,
 #' R_fn_compute_gradients_for_tau_using_ChEES
 #' @keywords internal
 #' @export
-R_fn_compute_gradients_for_tau_using_ChEES <- function( debug = FALSE,
+R_fn_compute_gradients_for_tau_using_ChEES <- function( debug,
                                                         theta_vec_initial,
                                                         theta_vec_prop,
                                                         ##
@@ -157,7 +157,7 @@ R_fn_compute_gradients_for_tau_using_ChEES <- function( debug = FALSE,
 #' R_fn_compute_gradients_for_tau_using_ChEES_combined
 #' @keywords internal
 #' @export
-R_fn_compute_gradients_for_tau_using_ChEES_combined <- function( debug = FALSE,
+R_fn_compute_gradients_for_tau_using_ChEES_combined <- function( debug,
                                                                 ## Main params (standard HMC):
                                                                 velocity_main_0,
                                                                 velocity_main_prop,
@@ -319,14 +319,14 @@ R_fn_compute_gradients_for_tau_using_ChEES_combined <- function( debug = FALSE,
 #'
 #' @keywords internal
 #' @export
-R_fn_compute_gradients_for_tau_using_ChEES_position <- function( debug = FALSE,
+R_fn_compute_gradients_for_tau_using_ChEES_position <- function( debug,
                                                                  ##
                                                                  theta_main_0,
                                                                  theta_main_prop,
                                                                  velocity_main_prop,
                                                                  ##
                                                                  snaper_m_vec_main,
-                                                                 snaper_m_vec_prop = NULL,
+                                                                 snaper_m_vec_prop,
                                                                  ##
                                                                  metric_shape_main,
                                                                  ##
@@ -337,7 +337,7 @@ R_fn_compute_gradients_for_tau_using_ChEES_position <- function( debug = FALSE,
                                                                  ##
                                                                  ii,
                                                                  tau_ii,
-                                                                 return_criterion = FALSE
+                                                                 return_criterion
 ) {
 
         ## Centre on the running posterior mean of the main block (SNAPER's
@@ -421,9 +421,9 @@ R_fn_compute_gradients_for_tau_using_ChEES_position <- function( debug = FALSE,
 fn_normalise_ChEES_per_tau <-  function( gradients,
                                         criteria,
                                         tau_values,
-                                        criterion_ema = NA_real_,
-                                        weights = NULL,
-                                        criterion_ema_decay = 0.9
+                                        criterion_ema,
+                                        weights,
+                                        criterion_ema_decay
 ) {
   
       if (length(x = gradients) != length(x = criteria))

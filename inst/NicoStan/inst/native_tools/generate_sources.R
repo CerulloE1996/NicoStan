@@ -25,7 +25,10 @@ fn_generate_native_sources <-  function( package_dir,
                                        "// Regenerate with inst/native_tools/generate_sources.R, invoked by configure.",
                                        if (package_name == "BayesMVP") "#define NICOSTAN_WITH_BUILTINS 1" else character(),
                                        readLines(maintained_path, warn = FALSE))
-                writeLines(generated_lines, file.path(package_dir, "src", target))
+                out_path <-  file.path(package_dir, "src", target)
+                if (!file.exists(out_path) || !identical(readLines(out_path, warn = FALSE), generated_lines)) {
+                        writeLines(generated_lines, out_path)
+                }
         }
         invisible(package_dir)
 

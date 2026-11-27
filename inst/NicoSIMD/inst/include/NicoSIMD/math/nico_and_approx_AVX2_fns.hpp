@@ -17,7 +17,7 @@
   
   
 //// #if defined(__AVX2__) && !(defined(__AVX512VL__) && defined(__AVX512F__) && defined(__AVX512DQ__)) // use AVX2 if AVX-512 not available 
-// compiled on every AVX2-capable build, including AVX-512 ones - the dispatch layer needs both kernel sets
+//// compiled on every AVX2-capable build, including AVX-512 ones - the dispatch layer needs both kernel sets
 #if defined(NICO_SIMD_AVX2_KERNELS)   //// AVX2 natively, or NEON through SIMDe
 
 namespace nico::math {
@@ -25,7 +25,7 @@ namespace nico::math {
 //// -------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
-// Simple test function that just multiplies vector by 2
+//// Simple test function that just multiplies vector by 2
 inline __m256d  test_simple_AVX2 VECTORCALL(const __m256d x) {
 
        ALIGN32  __m256d const x_aligned = x;
@@ -60,7 +60,7 @@ ALWAYS_INLINE __m256d   _mm256_abs_pd VECTORCALL(const __m256d x) {
 
 
 
-// is_finite_mask and is_not_NaN_mask for AVX2
+//// is_finite_mask and is_not_NaN_mask for AVX2
 ALWAYS_INLINE __m256d  is_finite_mask VECTORCALL(const __m256d x) {
   
        // _mm256_zeroupper();  // Reset AVX state
@@ -234,7 +234,7 @@ ALWAYS_INLINE __m256d   nico_ldexp VECTORCALL(  const __m256d AVX_a,
  
 
 
-// Helper function for AVX2 64-bit conversion 
+//// Helper function for AVX2 64-bit conversion 
 // ALWAYS_INLINE __m256i avx2_cvtpd_epi64 VECTORCALL(const __m256d x) {
 //   
 //         ALIGN32  __m256d const x_aligned = x;
@@ -260,7 +260,7 @@ ALWAYS_INLINE __m256d   nico_ldexp VECTORCALL(  const __m256d AVX_a,
 //  
 // }
 // Round-to-nearest-even double -> int64 for |x| < 2^51. Matches _mm512_cvtpd_epi64 under default
-// MXCSR, and matches std::llrint on the current path (|t| < ~1022 whenever the checked exp is used).
+//// MXCSR, and matches std::llrint on the current path (|t| < ~1022 whenever the checked exp is used).
 ALWAYS_INLINE __m256i avx2_cvtpd_epi64 VECTORCALL(const __m256d x) {
 
         ALIGN32  __m256d const x_aligned = x;
@@ -272,7 +272,7 @@ ALWAYS_INLINE __m256i avx2_cvtpd_epi64 VECTORCALL(const __m256d x) {
 }
  
  
-// Adapted from: https://stackoverflow.com/questions/48863719/fastest-implementation-of-exponential-function-using-avx
+//// Adapted from: https://stackoverflow.com/questions/48863719/fastest-implementation-of-exponential-function-using-avx
 // added   (optional) extra degree(s) for poly approx (oroginal float fn had 4 degrees) - using "minimaxApprox" R package to find coefficient terms
 // R code:    minimaxApprox::minimaxApprox(fn = exp, lower = -0.346573590279972643113, upper = 0.346573590279972643113, degree = 5, basis ="Chebyshev")
 ALWAYS_INLINE __m256d nico_exp_1_wo_checks_AVX2  VECTORCALL(const __m256d x)  { 
@@ -353,7 +353,7 @@ ALWAYS_INLINE __m256d nico_exp_1_wo_checks_AVX2  VECTORCALL(const __m256d x)  {
 
 
 
-// see https://stackoverflow.com/questions/39587752/difference-between-ldexp1-x-and-exp2x
+//// see https://stackoverflow.com/questions/39587752/difference-between-ldexp1-x-and-exp2x
 // ALWAYS_INLINE __m256d nico_exp_1_AVX2  VECTORCALL(const __m256d a) {
 //   
 //         // _mm256_zeroupper();  // Reset AVX state
@@ -382,10 +382,12 @@ ALWAYS_INLINE __m256d nico_exp_1_wo_checks_AVX2  VECTORCALL(const __m256d x)  {
 // }
 
 
-// see https://stackoverflow.com/questions/39587752/difference-between-ldexp1-x-and-exp2x
-// Keep exceptional-lane libm calls out of the inlined SIMD hot path.
+//// see https://stackoverflow.com/questions/39587752/difference-between-ldexp1-x-and-exp2x
+//// Keep exceptional-lane libm calls out of the inlined SIMD hot path.
 __attribute__((noinline, cold)) inline __m256d nico_exp_exceptional_lanes_AVX2(
-        const __m256d input, const __m256d result, const unsigned ordinary_mask) {
+        const __m256d input,
+        const __m256d result,
+        const unsigned ordinary_mask) {
 
     const __m256i mask_bits = _mm256_set_epi64x(
         ordinary_mask & 8u ? -1 : 0, ordinary_mask & 4u ? -1 : 0,
@@ -443,13 +445,13 @@ ALWAYS_INLINE __m256d nico_exp_1_AVX2 VECTORCALL(const __m256d a) {
 //   
 // }
 ////
-// Only for the exponent field `e` in nico_log_1_wo_checks_AVX2 (low 52 bits are zero).
+//// Only for the exponent field `e` in nico_log_1_wo_checks_AVX2 (low 52 bits are zero).
 // Returns (double)e exactly; keep the following fmadd by log_c1 as-is so the structure matches AVX-512.
 ALWAYS_INLINE __m256d avx2_cvtepi64_pd VECTORCALL(const __m256i e) {
 
       ALIGN32  __m256i const e_aligned = e;
   
-      // high dword of each lane
+      //// high dword of each lane
       ALIGN32 __m256i const hi = _mm256_permutevar8x32_epi32(e_aligned, _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5,
               7));
       ALIGN32 __m128i const E  = _mm_srai_epi32(_mm256_castsi256_si128(hi),
@@ -507,7 +509,7 @@ ALWAYS_INLINE __m256d avx2_cvtepi64_pd VECTORCALL(const __m256i e) {
 //   
 // }
 //// https://stackoverflow.com/a/65537754/9007125 // vectorized version of the answer by njuffa
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE __m256d nico_log_1_wo_checks_AVX2 VECTORCALL(const __m256d a) {
 //
 //       ALIGN32  __m256d const a_aligned = a;
@@ -560,7 +562,9 @@ ALWAYS_INLINE __m256d avx2_cvtepi64_pd VECTORCALL(const __m256i e) {
 ////      f^2 / 2 (ln 2 split into hi and lo parts). Below 1 ulp (measured 0.83 ulp); the only log (the single-
 ////      precision one, about 1.5e-8 relative error, is commented out). ---- reduction for a positive normal
 ////      double: a = 2^k (1 + f) with 1 + f in [sqrt(2)/2, sqrt(2)) (k exact, as a double)
-ALWAYS_INLINE void nico_log_reduce_AVX2(const __m256d a, __m256d& f, __m256d& k) {
+ALWAYS_INLINE void nico_log_reduce_AVX2(const __m256d a,
+                                        __m256d& f,
+                                        __m256d& k) {
 
       ALIGN32  __m256d const a_aligned = a;
 
@@ -576,7 +580,8 @@ ALWAYS_INLINE void nico_log_reduce_AVX2(const __m256d a, __m256d& f, __m256d& k)
 
 //// ---- the fdlibm core: k ln 2 + log1p(f) for 1 + f in [sqrt(2)/2, sqrt(2)) (shared by nico_log_1_* and
 ////      nico_log1p_1_*)
-ALWAYS_INLINE __m256d nico_log_fdlibm_core_AVX2(const __m256d f, const __m256d k) {
+ALWAYS_INLINE __m256d nico_log_fdlibm_core_AVX2(const __m256d f,
+                                                const __m256d k) {
 
       ALIGN32  __m256d const f_aligned = f;
       ALIGN32  __m256d const k_aligned = k;
@@ -618,7 +623,7 @@ ALWAYS_INLINE __m256d nico_log_1_double_precision_wo_checks_AVX2 VECTORCALL(cons
 
 
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE __m256d nico_log1p_1_wo_checks_AVX2 VECTORCALL(const __m256d x) {
 //
 //       ALIGN32  __m256d const x_aligned = x;
@@ -703,7 +708,7 @@ ALWAYS_INLINE __m256d nico_log1m_1_wo_checks_AVX2 VECTORCALL(const __m256d x) {
 //       return res;
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE __m256d nico_log1p_exp_1_wo_checks_AVX2 VECTORCALL(const __m256d x) {
 
@@ -723,7 +728,7 @@ ALWAYS_INLINE __m256d nico_log1p_exp_1_wo_checks_AVX2 VECTORCALL(const __m256d x
 
 
 // //https://stackoverflow.com/a/65537754/9007125
-// Isolate rare subnormal/domain repairs from the normal-positive SIMD path.
+//// Isolate rare subnormal/domain repairs from the normal-positive SIMD path.
 __attribute__((noinline, cold)) inline __m256d nico_log_exceptional_lanes_AVX2(const __m256d input,
               const __m256d result,
               const unsigned ordinary_mask) {
@@ -733,14 +738,14 @@ __attribute__((noinline, cold)) inline __m256d nico_log_exceptional_lanes_AVX2(c
     alignas(32) double input_values[4], output_values[4];
     _mm256_store_pd(input_values, input_aligned);
     _mm256_store_pd(output_values, result_aligned);
-    for (int lane = 0; lane < 4; ++lane) {
+    for (int lane = 0; lane < 4; lane++) {
         if (!(ordinary_mask & (1u << lane))) output_values[lane] = std::log(input_values[lane]);
     }
     return _mm256_load_pd(output_values);
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE __m256d nico_log_1_AVX2 VECTORCALL(const __m256d a) {
 //
 //       ALIGN32  __m256d const a_aligned = a;
@@ -757,7 +762,7 @@ __attribute__((noinline, cold)) inline __m256d nico_log_exceptional_lanes_AVX2(c
 //
 // }
 
-// double-precision log (fdlibm, one division per vector) with the same scalar repair of non-normal / non-positive lanes
+//// double-precision log (fdlibm, one division per vector) with the same scalar repair of non-normal / non-positive lanes
 ALWAYS_INLINE __m256d nico_log_1_double_precision_AVX2 VECTORCALL(const __m256d a) {
 
       ALIGN32  __m256d const a_aligned = a;
@@ -779,7 +784,7 @@ ALWAYS_INLINE __m256d nico_log_1_double_precision_AVX2 VECTORCALL(const __m256d 
 
 // //  compute log(1+x) without losing precision for small values of x.
 // //  see: https://www.johndcook.com/cpp_log_one_plus_x.html
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE __m256d nico_log1p_1_AVX2 VECTORCALL(const __m256d x) {
 //
 //       ALIGN32  __m256d const x_aligned = x;
@@ -807,7 +812,7 @@ ALWAYS_INLINE __m256d nico_log_1_double_precision_AVX2 VECTORCALL(const __m256d 
 
 
 
-// Isolate x <= -1, infinities and NaN (std::log1p) from the SIMD path.
+//// Isolate x <= -1, infinities and NaN (std::log1p) from the SIMD path.
 __attribute__((noinline, cold)) inline __m256d nico_log1p_exceptional_lanes_AVX2(const __m256d input,
                                                                                 const __m256d result,
                                                                                 const unsigned ordinary_mask) {
@@ -817,7 +822,7 @@ __attribute__((noinline, cold)) inline __m256d nico_log1p_exceptional_lanes_AVX2
     alignas(32) double input_values[4], output_values[4];
     _mm256_store_pd(input_values, input_aligned);
     _mm256_store_pd(output_values, result_aligned);
-    for (int lane = 0; lane < 4; ++lane) {
+    for (int lane = 0; lane < 4; lane++) {
         if (!(ordinary_mask & (1u << lane))) output_values[lane] = std::log1p(input_values[lane]);
     }
     return _mm256_load_pd(output_values);
@@ -871,7 +876,7 @@ ALWAYS_INLINE __m256d nico_log1m_1_AVX2 VECTORCALL(const __m256d x) {
 //       return res;
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE __m256d nico_log1p_exp_1_AVX2 VECTORCALL(const __m256d x) {
 
@@ -1060,7 +1065,7 @@ ALWAYS_INLINE     __m256d  nico_inv_logit_for_x_neg_AVX2 VECTORCALL(const __m256
 //           return _mm256_min_pd(_mm256_set1_pd(1.0), _mm256_max_pd(_mm256_setzero_pd(), result));
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE __m256d nico_inv_logit_AVX2 VECTORCALL(const __m256d x) {
 
@@ -1132,7 +1137,7 @@ ALWAYS_INLINE     __m256d  nico_inv_logit_for_x_neg_wo_checks_AVX2 VECTORCALL(co
 //           return _mm256_min_pd(_mm256_set1_pd(1.0), _mm256_max_pd(_mm256_setzero_pd(), result));
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE __m256d nico_inv_logit_wo_checks_AVX2 VECTORCALL(const __m256d x) {
 
@@ -1203,7 +1208,7 @@ inline     __m256d  nico_log_inv_logit_for_x_neg_AVX2 VECTORCALL(const __m256d x
 //       return res;
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 inline     __m256d  nico_log_inv_logit_AVX2 VECTORCALL(const __m256d x )  {
 
@@ -1266,7 +1271,7 @@ inline     __m256d  nico_log_inv_logit_for_x_neg_wo_checks_AVX2 VECTORCALL(const
 //       return res;
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 inline     __m256d  nico_log_inv_logit_wo_checks_AVX2 VECTORCALL(const __m256d x )  {
 
@@ -1337,7 +1342,7 @@ inline      __m256d  nico_inv_Phi_approx_wo_checks_AVX2 VECTORCALL(const __m256d
       ALIGN32  __m256d const  inv_Phi_approx_c2 = _mm256_set1_pd(2.7472242570765295);
       ALIGN32  __m256d const  one_third =  _mm256_set1_pd(0.33333333333333331483);
       
-      // logit first
+      //// logit first
       ALIGN32  __m256d const  m_logit_p = nico_log_1_double_precision_wo_checks_AVX2( _mm256_sub_pd(_mm256_div_pd( _mm256_set1_pd(
               1.0),  x_aligned),  _mm256_set1_pd(1.0) ) );
       ALIGN32  __m256d const  x_i =  _mm256_mul_pd(m_logit_p,
@@ -1357,7 +1362,7 @@ inline     __m256d  nico_inv_Phi_approx_AVX2 VECTORCALL(const __m256d x )  {
 
       ALIGN32  __m256d const x_aligned = x;
 
-      // Avoid 1 / p overflowing for valid subnormal probabilities. The usual path below is unchanged.
+      //// Avoid 1 / p overflowing for valid subnormal probabilities. The usual path below is unchanged.
       ALIGN32  __m256d const ordinary_lanes = _mm256_and_pd(
           _mm256_cmp_pd(x_aligned, _mm256_set1_pd(std::numeric_limits<double>::min()), _CMP_GE_OQ),
           _mm256_cmp_pd(x_aligned, _mm256_set1_pd(1.0), _CMP_LT_OQ));
@@ -1367,7 +1372,7 @@ inline     __m256d  nico_inv_Phi_approx_AVX2 VECTORCALL(const __m256d x )  {
           _mm256_store_pd(input_values, x_aligned);
           ALIGN32  __m256d const safe_input = _mm256_blendv_pd(_mm256_set1_pd(0.5), x_aligned, ordinary_lanes);
           _mm256_store_pd(output_values, nico_inv_Phi_approx_AVX2(safe_input));
-          for (int lane = 0; lane < 4; ++lane) {
+          for (int lane = 0; lane < 4; lane++) {
               if (!(ordinary_mask & (1u << lane))) {
                   const double logit_probability = std::log(input_values[lane]) - std::log1p(-input_values[lane]);
                   output_values[lane] = 5.494448514153059 * std::sinh(std::asinh(0.34176618822627863 * logit_probability) / 3.0);
@@ -1512,7 +1517,7 @@ ALWAYS_INLINE      __m256d    nico_tanh_wo_checks_AVX2 VECTORCALL(const   __m256
 
 
 
-// from: https://stackoverflow.com/questions/57870896/writing-a-portable-sse-avx-version-of-stdcopysign
+//// from: https://stackoverflow.com/questions/57870896/writing-a-portable-sse-avx-version-of-stdcopysign
 ALWAYS_INLINE    __m256d nico_copy_sign VECTORCALL(  const __m256d srcSign, 
                                                const __m256d srcValue) {
 
@@ -1696,13 +1701,13 @@ ALWAYS_INLINE __m256d nico_Phi_AVX2 VECTORCALL(const __m256d x) {
       ALIGN32  __m256d const Phi_upper_bound =  _mm256_set1_pd(8.25);
       ALIGN32  __m256d const Phi_lower_bound =  _mm256_set1_pd(-37.5);
       
-      // equality must not fall through to 1
+      //// equality must not fall through to 1
       ALIGN32  __m256d const is_x_gr_lower = _mm256_cmp_pd(x_aligned, Phi_lower_bound, _CMP_GE_OQ);
       // true where x < 8.25 (in range)
       ALIGN32  __m256d const is_x_lt_upper = _mm256_cmp_pd(x_aligned, Phi_upper_bound, _CMP_LT_OQ);
       ALIGN32  __m256d const is_x_in_range = _mm256_and_pd(is_x_gr_lower, is_x_lt_upper);
       
-      // Calculate the main Phi function for in-range values
+      //// Calculate the main Phi function for in-range values
       ALIGN32  __m256d const val = _mm256_blendv_pd(
                                     _mm256_blendv_pd( _mm256_set1_pd(1.0),
                                                       // if x NOT in range and x NOT < -37.5 i.e. x must be > 8.25
@@ -1712,9 +1717,9 @@ ALWAYS_INLINE __m256d nico_Phi_AVX2 VECTORCALL(const __m256d x) {
                                                       is_x_in_range
       );
       
-      // Clamp results between 0 and 1
+      //// Clamp results between 0 and 1
       ALIGN32  __m256d const res = _mm256_min_pd(_mm256_set1_pd(1.0), _mm256_max_pd(_mm256_setzero_pd(), val));
-      // Preserve NaN input rather than turning it into a valid probability through min/max.
+      //// Preserve NaN input rather than turning it into a valid probability through min/max.
       return _mm256_blendv_pd(res, x_aligned, _mm256_cmp_pd(x_aligned, x_aligned, _CMP_UNORD_Q));
   
 }
@@ -1837,7 +1842,7 @@ ALWAYS_INLINE __m256d nico_inv_Phi_wo_checks_case_2_AVX2 VECTORCALL( const __m25
 
       ALIGN32 __m256d const r_gr_5 = _mm256_cmp_pd(r, five, _CMP_GT_OQ);
       ALIGN32 __m256d val = nico_inv_Phi_wo_checks_case_2a_AVX2(p_aligned, r);                 // r <= 5
-      // No need to evaluate the extreme-tail polynomial unless a lane will actually use it.
+      //// No need to evaluate the extreme-tail polynomial unless a lane will actually use it.
       if (_mm256_movemask_pd(r_gr_5) != 0) val = _mm256_blendv_pd(val, nico_inv_Phi_wo_checks_case_2b_AVX2(
               p_aligned, r), r_gr_5);
 
@@ -1917,7 +1922,7 @@ ALWAYS_INLINE __m256d nico_inv_Phi_wo_checks_AVX2 VECTORCALL(const __m256d p) {
       ALIGN32 __m256d const q       = _mm256_sub_pd(p_aligned, _mm256_set1_pd(0.5));
       ALIGN32 __m256d const central = _mm256_cmp_pd(_mm256_abs_pd(q), _mm256_set1_pd(0.425), _CMP_LE_OQ);
       ALIGN32 __m256d const v1 = nico_inv_Phi_wo_checks_case_1_AVX2(p_aligned, q);
-      // The tail result would be discarded in every lane. Avoid its log and two rational polynomials.
+      //// The tail result would be discarded in every lane. Avoid its log and two rational polynomials.
       if (_mm256_movemask_pd(central) == 0xf) return v1;
       ALIGN32 __m256d const v2 = nico_inv_Phi_wo_checks_case_2_AVX2(p_aligned, q);
       return _mm256_blendv_pd(v2, v1, central);   // central lanes -> v1
@@ -1934,7 +1939,7 @@ ALWAYS_INLINE __m256d nico_mills_ratio_tail_AVX2 VECTORCALL(const __m256d x) {
 
       ALIGN32  __m256d const x_aligned = x;
       ALIGN32  __m256d f = x_aligned;
-      for (int k = MILLS_CF_DEPTH; k >= 1; --k) {
+      for (int k = MILLS_CF_DEPTH; k >= 1; k--) {
           f = _mm256_add_pd(x_aligned, _mm256_div_pd(_mm256_set1_pd(static_cast<double>(k)), f));
       }
       return _mm256_div_pd(_mm256_set1_pd(1.0), f);
@@ -2034,17 +2039,17 @@ ALWAYS_INLINE __m256d nico_inverse_mills_ratio_tail_AVX2(const __m256d z) {
 // }
 
 // Tail (x < -2.5): -x^2/2 - 0.5 log(2 pi) + log R(-x), R by the degree-8 rational above (body lanes evaluate R(2.5),
-// then discarded). Lane-mask tests: the tail is evaluated only when at least one lane is in the tail, and the body
-// (log of nico_Phi, unchanged) only when at least one lane is not.
+//// then discarded). Lane-mask tests: the tail is evaluated only when at least one lane is in the tail, and the body
+//// (log of nico_Phi, unchanged) only when at least one lane is not.
 ALWAYS_INLINE __m256d nico_log_Phi_AVX2 VECTORCALL(const __m256d x) {
 
       ALIGN32  __m256d const x_aligned = x;
       ALIGN32  __m256d const thresh   = _mm256_set1_pd(NORMAL_TAIL_THRESH);
-      // x < -2.5
+      //// x < -2.5
       ALIGN32  __m256d const is_tail  = _mm256_cmp_pd(x_aligned, _mm256_sub_pd(_mm256_setzero_pd(), thresh),
               _CMP_LT_OQ);
       const int     tail_lanes = _mm256_movemask_pd(is_tail);
-      // no tail lane: body only
+      //// no tail lane: body only
       if (tail_lanes == 0) return nico_log_1_double_precision_AVX2(nico_Phi_AVX2(x_aligned));
       ALIGN32  __m256d const ax       = _mm256_abs_pd(x_aligned);
       ALIGN32  __m256d const R        = _mm256_div_pd(_mm256_set1_pd(1.0),
@@ -2085,12 +2090,12 @@ ALWAYS_INLINE __m256d nico_log_1m_Phi_AVX2 VECTORCALL(const __m256d x) {
 //       return _mm256_blendv_pd(d_body, d_tail, is_tail);
 // }
 
-// Tail: 1/R(-x) = z (1 - D/P) (the rational above). Lane-mask tests as in nico_log_Phi_AVX2.
+//// Tail: 1/R(-x) = z (1 - D/P) (the rational above). Lane-mask tests as in nico_log_Phi_AVX2.
 ALWAYS_INLINE __m256d nico_dlog_Phi_dx_AVX2 VECTORCALL(const __m256d x) {
 
       ALIGN32  __m256d const x_aligned = x;
       ALIGN32  __m256d const thresh  = _mm256_set1_pd(NORMAL_TAIL_THRESH);
-      // x < -2.5
+      //// x < -2.5
       ALIGN32  __m256d const is_tail = _mm256_cmp_pd(x_aligned, _mm256_sub_pd(_mm256_setzero_pd(), thresh),
               _CMP_LT_OQ);
       const int     tail_lanes = _mm256_movemask_pd(is_tail);

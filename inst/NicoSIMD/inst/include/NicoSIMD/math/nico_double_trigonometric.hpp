@@ -7,7 +7,7 @@
 namespace nico::math {
 
 // tan for |x| <= 2^29: x reduced to [-pi/4, pi/4] in three parts (pi/4 = DP1 + DP2 + DP3, DP1 with 24 bits, so
-// k * DP1 is exact), then tan(z) = z + z^3 P(z^2) / Q(z^2) (Cephes tan.c coefficients) and, in the odd
+//// k * DP1 is exact), then tan(z) = z + z^3 P(z^2) / Q(z^2) (Cephes tan.c coefficients) and, in the odd
 // quadrants, -1 / tan(z) = -Q / (z Q + z^3 P); one division, no branches
 inline double nico_tan_1_wo_checks(const double x) {
 
@@ -25,7 +25,7 @@ inline double nico_tan_1_wo_checks(const double x) {
 
     const double magnitude = std::fabs(x);
     const std::int64_t octant = static_cast<std::int64_t>(magnitude * four_over_pi);
-    // odd octants move up one, so that z is in [-pi/4, pi/4]
+    //// odd octants move up one, so that z is in [-pi/4, pi/4]
     const std::int64_t k_integer = octant + (octant & 1);
     const double k = static_cast<double>(k_integer);
     const bool odd_quadrant = (k_integer & 2) != 0;

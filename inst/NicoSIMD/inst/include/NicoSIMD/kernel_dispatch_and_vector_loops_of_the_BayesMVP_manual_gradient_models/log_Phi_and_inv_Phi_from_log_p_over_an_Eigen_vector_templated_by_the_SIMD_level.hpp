@@ -6,10 +6,9 @@
 namespace nico::math {
 
 template <Vec vec>
-inline void fn_apply_log_Phi_exact_inplace_T(Eigen::Matrix<double, -1, 1> &values_in_log_Phi_out) {
+inline void fn_apply_log_Phi_exact_raw_T(double *data_pointer,
+                                         const int n_values) {
   
-        double *data_pointer = values_in_log_Phi_out.data();
-        const int n_values = static_cast<int>(values_in_log_Phi_out.size());
         int index_value = 0;
         if constexpr (vec == Vec::AVX512) {
           #if BMVP_HAS_AVX512
@@ -31,15 +30,24 @@ inline void fn_apply_log_Phi_exact_inplace_T(Eigen::Matrix<double, -1, 1> &value
             }
           #endif
         }
-        for (; index_value < n_values; ++index_value) {
+        for (; index_value < n_values; index_value++) {
           data_pointer[index_value] = nico_log_Phi(data_pointer[index_value]);
         }
+  
+}
+
+template <Vec vec>
+inline void fn_apply_log_Phi_exact_inplace_T(Eigen::Matrix<double, -1, 1> &values_in_log_Phi_out) {
+  
+        fn_apply_log_Phi_exact_raw_T<vec>(values_in_log_Phi_out.data(),
+                                          static_cast<int>(values_in_log_Phi_out.size()));
   
 }
 
 }  // namespace nico::math
 
 using nico::math::fn_apply_log_Phi_exact_inplace_T;
+using nico::math::fn_apply_log_Phi_exact_raw_T;
 
 
 
@@ -81,7 +89,7 @@ inline void fn_inv_Phi_from_log_p_exact_T(  const Eigen::Matrix<double, -1, 1> &
             }
           #endif
         }
-        for (; index_value < n_values; ++index_value) {
+        for (; index_value < n_values; index_value++) {
           Z_out_pointer[index_value] = nico_inv_Phi_from_log_p(log_p_pointer[index_value],
                         log_1m_p_pointer[index_value]);
         }

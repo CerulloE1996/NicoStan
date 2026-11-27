@@ -35,7 +35,8 @@ fn_init_adaptive_metric_shrinkage <-  function( n_main,
         if (!metric_estimator %in% c("pooled", "per_iteration")) {
               stop("Adaptive metric shrinkage supports pooled and per_iteration estimators.")
         }
-        .fn_metric_shrinkage_check_covariance(initial_covariance, n_main)
+        .fn_metric_shrinkage_check_covariance(initial_covariance,
+                                              n_main)
         ##
         pairs <-  which(upper.tri(matrix(FALSE, n_main, n_main)), arr.ind = TRUE)
         feature_pairs <-  which(upper.tri(matrix(FALSE, 5, 5), diag = TRUE), arr.ind = TRUE)
@@ -80,7 +81,7 @@ fn_init_adaptive_metric_shrinkage <-  function( n_main,
                              check.attributes = FALSE))) {
               stop("Adaptive shrinkage requires a symmetric covariance.")
         }
-        return(invisible(TRUE))
+        return(value_not_printed <- TRUE)
 
 }
 
@@ -145,7 +146,8 @@ fn_update_adaptive_metric_shrinkage <-  function( state,
               feature <-  cbind(feature_block_mean[pairs[, 1]], feature_block_mean[pairs[, 2]],
                                  raw_diagonal[pairs[, 1]], raw_diagonal[pairs[, 2]], raw_second_moment[pairs])
         } else {
-              .fn_metric_shrinkage_check_covariance(covariance_proposal, state$n_main)
+              .fn_metric_shrinkage_check_covariance(covariance_proposal,
+                                                    state$n_main)
               if (!is.null(main_draws) || !is.numeric(ratio_M_effective) || length(ratio_M_effective) != 1 ||
                   !is.finite(ratio_M_effective) || ratio_M_effective < 0 || ratio_M_effective > 1) {
                     stop("Per-iteration adaptive shrinkage requires NULL draws and a metric weight in [0, 1].")
@@ -236,7 +238,8 @@ fn_reset_adaptive_metric_shrinkage <-  function( state,
 fn_resolve_adaptive_metric_shrinkage <-  function( state,
                                                     covariance_matrix) {
 
-        .fn_metric_shrinkage_check_covariance(covariance_matrix, state$n_main)
+        .fn_metric_shrinkage_check_covariance(covariance_matrix,
+                                              state$n_main)
         ##
         lambda <-  1
         reason <-  "insufficient_complete_batches"

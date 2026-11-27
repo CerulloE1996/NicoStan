@@ -4,15 +4,15 @@
 //     y[i] ~ normal(a0 + a1 x[i], exp(b0 + b1 w[i]))
 // A normal linear model whose log scale is affine too: any AR / random-walk transition (y = a lagged copy of x),
 // any heteroscedastic normal regression, any normal observation with a latent log variance (a1 = 0, w latent).
-// y, x and w are vectors (data or parameters, and they may be the same parameters, e.g. overlapping segments of
+//// y, x and w are vectors (data or parameters, and they may be the same parameters, e.g. overlapping segments of
 // one array); a0, a1, b0 and b1 are scalars (data or parameters). ONE node, whatever the length: no Stan math
-// node is made per element for the location or the scale. All of its arithmetic is SIMD: Eigen array expressions
+//// node is made per element for the location or the scale. All of its arithmetic is SIMD: Eigen array expressions
 // (vectorised) and BayesMVP's exp kernel, on per-thread buffers reused across calls; the partials of vector
 // arguments are written straight into the nodes' arena storage. With r = (y - a0 - a1 x) exp(-(b0 + b1 w)):
 //     log p = sum(-0.5 r^2 - (b0 + b1 w)) - n log(sqrt(2 pi)),
 //     d/dy = -r exp(-ls), d/dx = a1 r exp(-ls), d/da0 = sum(r exp(-ls)), d/da1 = sum(r exp(-ls) x),
 //     d/dw = b1 (r^2 - 1), d/db0 = sum(r^2 - 1), d/db1 = sum((r^2 - 1) w).
-// Declared in the Stan functions block (no body), e.g.
+//// Declared in the Stan functions block (no body), e.g.
 //     real nico_normal_affine_location_and_log_scale_lpdf(vector y, real a0, real a1, vector x, real b0,
 //                                                         real b1, vector w);
 
@@ -48,11 +48,15 @@ namespace nico::math {
 template <bool propto = false, typename T_y, typename T_a0, typename T_a1, typename T_x, typename T_b0,
           typename T_b1, typename T_w>
 inline stan::return_type_t<T_y, T_a0, T_a1, T_x, T_b0, T_b1, T_w>
-nico_normal_affine_location_and_log_scale_lpdf(const T_y& y, const T_a0& a0, const T_a1& a1, const T_x& x,
-                                                const T_b0& b0, const T_b1& b1, const T_w& w,
-                                                std::ostream* /*pstream__*/ = nullptr) {
+nico_normal_affine_location_and_log_scale_lpdf(const T_y& y,
+                                               const T_a0& a0,
+                                               const T_a1& a1,
+                                               const T_x& x,
+                                               const T_b0& b0,
+                                               const T_b1& b1,
+                                               const T_w& w,
+                                               std::ostream* /*pstream__*/) {
 
-    using Array = Eigen::Map<Eigen::Array<double, -1, 1>>;
     static const char* function = "nico_normal_affine_location_and_log_scale_lpdf";
     static_assert(stan::is_eigen<T_y>::value && stan::is_eigen<T_x>::value && stan::is_eigen<T_w>::value,
                   "y, x and w are vectors");
@@ -85,12 +89,12 @@ nico_normal_affine_location_and_log_scale_lpdf(const T_y& y, const T_a0& a0, con
           nico::math::buffers_of_normal_affine_location_and_log_scale();
     buffers.ensure(n);
     //// ---- minus the log scale, its exponential (the inverse scale) and the standardised residuals
-    Array inverse_scale(buffers.inverse_scale.data(), n);
+    Eigen::Map<Eigen::Array<double, -1, 1>> inverse_scale(buffers.inverse_scale.data(), n);
     inverse_scale = -(b0_value + b1_value * w_values);
-    double value = include_log_scale ? inverse_scale.sum() : 0.0;
+    double value = include_log_scale ? nico::math::sum_in_a_fixed_order(inverse_scale.data(), n) : 0.0;
     if constexpr (!propto) value -= n * 0.91893853320467274178;
     nico::math::k_exp(inverse_scale.data(), static_cast<int>(n));
-    Array residual(buffers.standardised_residual.data(), n);
+    Eigen::Map<Eigen::Array<double, -1, 1>> residual(buffers.standardised_residual.data(), n);
     residual = (y_values - (a0_value + a1_value * x_values)) * inverse_scale;
     if constexpr (include_quadratic) value -= 0.5 * residual.square().sum();
     if constexpr (stan::is_constant_all<T_y, T_a0, T_a1, T_x, T_b0, T_b1, T_w>::value) {
@@ -117,7 +121,7 @@ nico_normal_affine_location_and_log_scale_lpdf(const T_y& y, const T_a0& a0, con
         if constexpr (!stan::is_constant_all<T_b0, T_b1, T_w>::value) {
             residual = residual.square() - (include_log_scale ? 1.0 : 0.0);
             if constexpr (!stan::is_constant_all<T_b0>::value) {
-                stan::math::partials<4>(partials) = residual.sum();
+                stan::math::partials<4>(partials) = nico::math::sum_in_a_fixed_order(residual.data(), n);
             }
             if constexpr (!stan::is_constant_all<T_b1>::value) {
                 stan::math::partials<5>(partials) = (residual * w_values).sum();

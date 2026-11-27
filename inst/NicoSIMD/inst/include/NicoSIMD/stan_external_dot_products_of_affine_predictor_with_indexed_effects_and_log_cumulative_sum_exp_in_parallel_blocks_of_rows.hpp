@@ -10,19 +10,19 @@
 //
 //     eta[i] = X[i] beta + scale z[index[i]],     L[i] = log(exp(offset) + sum_{j <= i} exp(eta[j])),
 //
-// the same value and gradient (up to floating-point rounding) as the function of the same name without its last
+//// the same value and gradient (up to floating-point rounding) as the function of the same name without its last
 // argument (stan_external_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp.hpp:
-// the partial likelihood of any proportional-hazards model with group effects, and any running total on the log
-// scale of an affine predictor with group effects), with the rows split into blocks of
-// rows_per_block_run_in_parallel consecutive rows (rounded up to a multiple of 8 rows, so that every block but
-// the last is a whole number of SIMD registers with AVX2 and AVX-512 alike), which run in parallel on the
-// threads of the calling chain, one TBB task per block, as the chunks of reduce_sum_static (its simple
+//// the partial likelihood of any proportional-hazards model with group effects, and any running total on the log
+//// scale of an affine predictor with group effects), with the rows split into blocks of
+//// rows_per_block_run_in_parallel consecutive rows (rounded up to a multiple of 8 rows, so that every block but
+//// the last is a whole number of SIMD registers with AVX2 and AVX-512 alike), which run in parallel on the
+//// threads of the calling chain, one TBB task per block, as the chunks of reduce_sum_static (its simple
 // partitioner, chunk_size 1). The chunking data of a Stan model (chunk_size = ceiling(N / N_chunks)) is the
-// argument, so N_chunks sets the number of blocks run in parallel, as for any tape-chunked model.
+//// argument, so N_chunks sets the number of blocks run in parallel, as for any tape-chunked model.
 //
 // Still ONE autodiff node, its partial derivatives made in the forward pass: nothing on the tape but the node,
 // no vector of N effects, no copy of the data and no reduce_sum; the effects are read by their index inside
-// the node, one partial per group. The running total over the blocks is a two-level scan made inside the node:
+//// the node, one partial per group. The running total over the blocks is a two-level scan made inside the node:
 //   (1) in parallel, each block's eta, its dot product with the linear weights, its largest value m_b and
 //       S_b = the sum of exp(eta - m_b) over its rows (in place of eta);
 //   (2) on the calling thread, a scan over the N_blocks block totals: each block's offset o_b, the log of
@@ -38,19 +38,19 @@
 //   (6) in parallel over ranges of the groups, the sums of the derivatives over the rows of each group (the
 //       derivatives in the order of the groups, their running sum and its differences at the last position of
 //       each group, as in the serial function).
-// Every per-element operation is a whole-vector Eigen operation, BayesMVP's exp and log kernels or BayesMVP's
+//// Every per-element operation is a whole-vector Eigen operation, BayesMVP's exp and log kernels or BayesMVP's
 // SIMD scans (stan_external_simd_affine_recurrence_scans.hpp, coefficient 1); the loops are over the blocks (and,
-// within each block, over its blocks of 1024 rows, as in the serial function, so that a block's values stay in
-// the core's own cache from one step to the next), never over the rows or the groups. The partials of beta and
-// the values of the blocks are added in the order of the blocks, so that the result does not depend on which
-// thread ran which block. The parallel work runs in an isolated region of the calling arena
+//// within each block, over its blocks of 1024 rows, as in the serial function, so that a block's values stay in
+//// the core's own cache from one step to the next), never over the rows or the groups. The partials of beta and
+//// the values of the blocks are added in the order of the blocks, so that the result does not depend on which
+//// thread ran which block. The parallel work runs in an isolated region of the calling arena
 // (tbb::this_task_arena::isolate), so that a thread waiting for its blocks never takes up another chain's work,
-// which would use the same buffers.
+//// which would use the same buffers.
 //
-// With one block (rows_per_block_run_in_parallel at least the number of rows), with a non-finite eta (the
-// serial function reports it) and in the rare case of a block whose first running sum C is under 1e-280 (eta
-// far below the largest value of its block and its offset, far outside the posterior), the serial function is
-// used: the same values and factors as the unchunked model.
+//// With one block (rows_per_block_run_in_parallel at least the number of rows), with a non-finite eta (the
+//// serial function reports it) and in the rare case of a block whose first running sum C is under 1e-280 (eta
+//// far below the largest value of its block and its offset, far outside the posterior), the serial function is
+//// used: the same values and factors as the unchunked model.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined), next to the serial function:
 //
@@ -96,7 +96,8 @@ namespace parallel_affine_prefix {
 using namespace log_sum_exp_simd;
 using namespace log_cumulative_sum_exp;
 
-inline double nico_sum_parallel_values(const double* values, const Eigen::Index count) {
+inline double nico_sum_parallel_values(const double* values,
+                                       const Eigen::Index count) {
 
     simd_t sum = scan_zero();
     for (Eigen::Index first = 0; first < count; first += BMVP_LANES) {
@@ -108,30 +109,37 @@ inline double nico_sum_parallel_values(const double* values, const Eigen::Index 
 }
 
 template <typename T_matrix>
-inline simd_t nico_load_parallel_matrix_column(const T_matrix& matrix, const Eigen::Index first,
-                                               const Eigen::Index column, const int lanes) {
+inline simd_t nico_load_parallel_matrix_column(const T_matrix& matrix,
+                                               const Eigen::Index first,
+                                               const Eigen::Index column,
+                                               const int lanes) {
 
     alignas(64) double values[BMVP_LANES] = {};
-    for (int lane = 0; lane < lanes; ++lane) values[lane] = matrix.coeff(first + lane, column);
+    for (int lane = 0; lane < lanes; lane++) values[lane] = matrix.coeff(first + lane, column);
     return simd_load(values);
 
 }
 
-inline simd_t nico_load_parallel_indexed_values(const double* values, const int* indices,
+inline simd_t nico_load_parallel_indexed_values(const double* values,
+                                                const int* indices,
                                                 const int lanes) {
 
     alignas(64) double gathered[BMVP_LANES] = {};
-    for (int lane = 0; lane < lanes; ++lane) gathered[lane] = values[indices[lane]];
+    for (int lane = 0; lane < lanes; lane++) gathered[lane] = values[indices[lane]];
     return simd_load(gathered);
 
 }
 
 //// The carried pair is (maximum, scaled sum). Keeping only its rounded logarithm loses multiplicities
 //// when predictors are very large. Each block's initial sum and rescaling factor use the retained pair.
-inline bool nico_scan_parallel_block_totals(const double* maxima, const double* sums,
-                                           const double* first_exponentials, const Eigen::Index count,
-                                           const double offset, double* shifts, double* initial_sums,
-                                           double* rescaling_factors) {
+inline bool nico_scan_parallel_block_totals(const double* maxima,
+                                            const double* sums,
+                                            const double* first_exponentials,
+                                            const Eigen::Index count,
+                                            const double offset,
+                                            double* shifts,
+                                            double* initial_sums,
+                                            double* rescaling_factors) {
 
     simd_t carry_maximum = scan_set1(offset);
     simd_t carry_sum = scan_set1(offset == -std::numeric_limits<double>::infinity() ? 0.0 : 1.0);
@@ -162,7 +170,7 @@ inline bool nico_scan_parallel_block_totals(const double* maxima, const double* 
                     nico_lse_greater(scan_set1(1e-280), first_sum), scan_zero(), scan_set1(1.0));
         alignas(64) double valid[BMVP_LANES];
         simd_store(valid, valid_first_sum);
-        for (int lane = 0; lane < lanes; ++lane) {
+        for (int lane = 0; lane < lanes; lane++) {
             every_first_sum_is_representable = every_first_sum_is_representable && valid[lane] != 0.0;
         }
         nico_store_prefix_packet(shifts + first, lanes, shift);
@@ -185,7 +193,8 @@ struct buffers_of_affine_predictor_with_indexed_effects_in_parallel_blocks_t {
     //// (a leading zero, then: prefix_weights / C, then, in place, the derivative of the result at each row)
     Eigen::Matrix<double, -1, 1> prefix_weights_over_running_sums_then_derivatives;
     Eigen::Matrix<double, -1, 1> effects_with_a_leading_zero;    // 0, then z[1], ..., z[J]
-    void ensure(const Eigen::Index n_padded, const Eigen::Index J) {
+    void ensure(const Eigen::Index n_padded,
+                const Eigen::Index J) {
 
         if (predictor_then_exponentials.size() < n_padded + 1) {
             predictor_then_exponentials.resize(n_padded + 1);
@@ -233,7 +242,8 @@ buffers_of_one_task_of_affine_predictor_with_indexed_effects() {
 inline constexpr Eigen::Index rows_of_parallel_blocks_are_a_multiple_of = 8;
 
 //// log(exp(a) + exp(b)), either of them -infinity allowed
-inline double log_sum_exp_of_two_numbers(const double a, const double b) {
+inline double log_sum_exp_of_two_numbers(const double a,
+                                         const double b) {
 
     return log_sum_exp_simd::nico_lse_first(log_sum_exp_simd::nico_lse_add(
                log_sum_exp_simd::nico_lse_maximum_packet(scan_set1(a), scan_set1(b)),
@@ -249,14 +259,15 @@ inline double log_sum_exp_of_two_numbers(const double a, const double b) {
 //// one TBB task per block (simple partitioner, chunk_size 1, as reduce_sum_static), in an isolated region of the
 //// calling arena
 template <typename Task_of_one_block>
-inline void run_one_task_per_block_in_parallel(const Eigen::Index n_blocks, const Task_of_one_block& task) {
+inline void run_one_task_per_block_in_parallel(const Eigen::Index n_blocks,
+                                               const Task_of_one_block& task) {
 
     tbb::this_task_arena::isolate([&]() {
 
         tbb::parallel_for(tbb::blocked_range<Eigen::Index>(0, n_blocks, 1),
                           [&](const tbb::blocked_range<Eigen::Index>& range) {
 
-                                for (Eigen::Index b = range.begin(); b < range.end(); ++b) task(b);
+                                for (Eigen::Index b = range.begin(); b < range.end(); b++) task(b);
 
                           },
                           tbb::simple_partitioner());
@@ -274,11 +285,18 @@ template <typename T_linear_weights, typename T_prefix_weights, typename T_x, ty
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
 nico_dot_prod_log_cumul_sum_exp(
-        const T_linear_weights& linear_weights, const T_prefix_weights& prefix_weights, const T_x& x,
-        const T_beta& beta, const T_scale& scale, const std::vector<T_z>& z, const std::vector<int>& index,
-        const std::vector<int>& rows_in_order_of_index, const std::vector<int>& last_position_of_each_index,
-        const T_offset& offset, const int& rows_per_block_run_in_parallel,
-        std::ostream* pstream__ = nullptr) {
+        const T_linear_weights& linear_weights,
+        const T_prefix_weights& prefix_weights,
+        const T_x& x,
+        const T_beta& beta,
+        const T_scale& scale,
+        const std::vector<T_z>& z,
+        const std::vector<int>& index,
+        const std::vector<int>& rows_in_order_of_index,
+        const std::vector<int>& last_position_of_each_index,
+        const T_offset& offset,
+        const int& rows_per_block_run_in_parallel,
+        std::ostream* pstream__) {
 
     static_assert(stan::is_constant_all<T_linear_weights, T_prefix_weights, T_x>::value,
                   "The weights and the predictor matrix must be data.");
@@ -375,7 +393,7 @@ nico_dot_prod_log_cumul_sum_exp(
                       const int lanes = static_cast<int>(std::min<Eigen::Index>(BMVP_LANES,
                                                                               first_row + m - row));
                       simd_t eta = scan_zero();
-                      for (Eigen::Index column = 0; column < beta_values.size(); ++column) {
+                      for (Eigen::Index column = 0; column < beta_values.size(); column++) {
                             eta = scan_fmadd(nico_load_parallel_matrix_column(x_ref, row, column, lanes),
                                              scan_set1(beta_values[column]), eta);
                       }
@@ -384,7 +402,7 @@ nico_dot_prod_log_cumul_sum_exp(
                       nico_store_prefix_packet(t + row, lanes, eta);
                       alignas(64) double finite[BMVP_LANES];
                       simd_store(finite, nico_lse_select(nico_lse_finite(eta), one, scan_zero()));
-                      for (int lane = 0; lane < lanes; ++lane) {
+                      for (int lane = 0; lane < lanes; lane++) {
                             every_eta_is_finite = every_eta_is_finite && finite[lane] != 0.0;
                       }
                       linear_part = scan_fmadd(
@@ -569,7 +587,7 @@ nico_dot_prod_log_cumul_sum_exp(
 
           }
           if constexpr (!stan::is_constant_all<T_beta>::value) {
-                for (Eigen::Index column = 0; column < K; ++column) {
+                for (Eigen::Index column = 0; column < K; column++) {
                       simd_t partial = scan_zero();
                       for (Eigen::Index row = first_row_of_the_block; row < end_row_of_the_block;
                            row += BMVP_LANES) {
@@ -620,7 +638,7 @@ nico_dot_prod_log_cumul_sum_exp(
                                                                               first_group + n_groups - group));
                       alignas(64) double end_values[BMVP_LANES] = {};
                       alignas(64) double start_values[BMVP_LANES] = {};
-                      for (int lane = 0; lane < lanes; ++lane) {
+                      for (int lane = 0; lane < lanes; lane++) {
                             const Eigen::Index g = group + lane;
                             end_values[lane] = running_sums[last_positions[g] - first_position];
                             if (g > first_group) {
@@ -648,12 +666,12 @@ nico_dot_prod_log_cumul_sum_exp(
     double* partial_values = arena.alloc_array<double>(n_partials);
     Eigen::Index position = 0;
     if constexpr (!stan::is_constant_all<T_beta>::value) {
-          for (Eigen::Index column = 0; column < K; ++column) {
+          for (Eigen::Index column = 0; column < K; column++) {
                 simd_t partial = scan_zero();
                 for (Eigen::Index b = 0; b < n_blocks; b += BMVP_LANES) {
                       const int lanes = static_cast<int>(std::min<Eigen::Index>(BMVP_LANES, n_blocks - b));
                       alignas(64) double values[BMVP_LANES] = {};
-                      for (int lane = 0; lane < lanes; ++lane) {
+                      for (int lane = 0; lane < lanes; lane++) {
                             values[lane] = partials_of_beta_of_block(column, b + lane);
                       }
                       partial = nico_lse_add(partial, simd_load(values));
@@ -687,7 +705,7 @@ nico_dot_prod_log_cumul_sum_exp(
                             scan_mul(scan_set1(scale_value),
                                 nico_load_prefix_packet(sums_of_each_group.data() + group, lanes, 0.0)));
           }
-          for (Eigen::Index group = 0; group < J; ++group) adjoint_addresses[position + group] = &z[group].adj();
+          for (Eigen::Index group = 0; group < J; group++) adjoint_addresses[position + group] = &z[group].adj();
           position += J;
     }
     if constexpr (!stan::is_constant_all<T_offset>::value) {

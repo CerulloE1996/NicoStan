@@ -1,6 +1,6 @@
 #pragma once
 
-// SIMD scans of the affine recurrence x[i] = a x[i - 1] + u[i] (forward) and of its adjoint recurrence
+//// SIMD scans of the affine recurrence x[i] = a x[i - 1] + u[i] (forward) and of its adjoint recurrence
 // lambda[i] = a lambda[i + 1] + w[i] (backward), on BMVP_LANES consecutive elements per register:
 //   - within one register, the scan is done in log2(BMVP_LANES) shift-and-multiply-add steps (shifts by 1, 2
 //     and 4 lanes with the coefficients a, a^2 and a^4), so the lanes do not wait for one another;
@@ -8,9 +8,9 @@
 //     scan) is then added with the weights a^1, ..., a^W (a^W, ..., a^1 backwards), one multiply-add per
 //     register.
 // So the only serial dependence is one multiply-add per register of W elements (W = 4 with AVX2, 8 with AVX-512),
-// where an element-by-element loop has one per element. General: any AR(1) / state-space / exponential-smoothing
-// recurrence, and the reverse pass of any of them. Uses the SIMD type and the load / store helpers of
-// stan_external_functions.hpp.
+//// where an element-by-element loop has one per element. General: any AR(1) / state-space / exponential-smoothing
+//// recurrence, and the reverse pass of any of them. Uses the SIMD type and the load / store helpers of
+//// stan_external_functions.hpp.
 
 #include "stan_external_functions.hpp"
 #include <cmath>
@@ -72,8 +72,11 @@ inline simd_t broadcast_first_lane(const simd_t v) {
 #elif BMVP_LANES == 8
 inline simd_t scan_set1(const double x)                                  { return _mm512_set1_pd(x); }
 inline simd_t scan_zero()                                                { return _mm512_setzero_pd(); }
-inline simd_t scan_fmadd(const simd_t a, const simd_t b, const simd_t c) { return _mm512_fmadd_pd(a, b, c); }
-inline simd_t scan_mul(const simd_t a, const simd_t b)                   { return _mm512_mul_pd(a, b); }
+inline simd_t scan_fmadd(const simd_t a,
+                         const simd_t b,
+                         const simd_t c) { return _mm512_fmadd_pd(a, b, c); }
+inline simd_t scan_mul(const simd_t a,
+                       const simd_t b)                   { return _mm512_mul_pd(a, b); }
 template <int k> inline simd_t shift_up(const simd_t v) {         // lane i takes lane i - k, 0 below lane k
 
     return _mm512_castsi512_pd(_mm512_alignr_epi64(_mm512_castpd_si512(v), _mm512_setzero_si512(), 8 - k));
@@ -84,7 +87,8 @@ template <int k> inline simd_t shift_down(const simd_t v) {       // lane i take
     return _mm512_castsi512_pd(_mm512_alignr_epi64(_mm512_setzero_si512(), _mm512_castpd_si512(v), k));
 
 }
-inline simd_t shift_up_one_with(const simd_t v, const simd_t first) {   // lane 0 takes lane 7 of first
+inline simd_t shift_up_one_with(const simd_t v,
+                                const simd_t first) {   // lane 0 takes lane 7 of first
 
     return _mm512_castsi512_pd(_mm512_alignr_epi64(_mm512_castpd_si512(v), _mm512_castpd_si512(first), 7));
 
@@ -94,8 +98,11 @@ inline simd_t broadcast_first_lane(const simd_t v) { return _mm512_permutexvar_p
 #else
 inline simd_t scan_set1(const double x)                                  { return _mm256_set1_pd(x); }
 inline simd_t scan_zero()                                                { return _mm256_setzero_pd(); }
-inline simd_t scan_fmadd(const simd_t a, const simd_t b, const simd_t c) { return _mm256_fmadd_pd(a, b, c); }
-inline simd_t scan_mul(const simd_t a, const simd_t b)                   { return _mm256_mul_pd(a, b); }
+inline simd_t scan_fmadd(const simd_t a,
+                         const simd_t b,
+                         const simd_t c) { return _mm256_fmadd_pd(a, b, c); }
+inline simd_t scan_mul(const simd_t a,
+                       const simd_t b)                   { return _mm256_mul_pd(a, b); }
 template <int k> inline simd_t shift_up(const simd_t v) {
 
     if constexpr (k == 1) {
@@ -114,7 +121,8 @@ template <int k> inline simd_t shift_down(const simd_t v) {
     }
 
 }
-inline simd_t shift_up_one_with(const simd_t v, const simd_t first) {
+inline simd_t shift_up_one_with(const simd_t v,
+                                const simd_t first) {
 
     return _mm256_blend_pd(_mm256_permute4x64_pd(v, _MM_SHUFFLE(2, 1, 0, 0)), first, 0x1);
 
@@ -134,7 +142,7 @@ inline affine_scan_coefficients_t affine_scan_coefficients(const double a) {
     alignas(64) double left[BMVP_LANES];
     alignas(64) double right[BMVP_LANES];
     double power = 1.0;
-    for (int k = 0; k < BMVP_LANES; ++k) {
+    for (int k = 0; k < BMVP_LANES; k++) {
         power *= a;
         left[k] = power;
         right[BMVP_LANES - 1 - k] = power;
@@ -150,7 +158,8 @@ inline affine_scan_coefficients_t affine_scan_coefficients(const double a) {
 }
 
 //// one register of the forward scan, from zero: x[k] = a x[k - 1] + u[k] within the register
-inline simd_t forward_scan_in_register(simd_t u, const affine_scan_coefficients_t& c) {
+inline simd_t forward_scan_in_register(simd_t u,
+                                       const affine_scan_coefficients_t& c) {
 
     u = scan_fmadd(c.a_1, shift_up<1>(u), u);
     u = scan_fmadd(c.a_2, shift_up<2>(u), u);
@@ -161,7 +170,8 @@ inline simd_t forward_scan_in_register(simd_t u, const affine_scan_coefficients_
 
 }
 //// one register of the backward scan, from zero: lambda[k] = a lambda[k + 1] + w[k] within the register
-inline simd_t backward_scan_in_register(simd_t w, const affine_scan_coefficients_t& c) {
+inline simd_t backward_scan_in_register(simd_t w,
+                                        const affine_scan_coefficients_t& c) {
 
     w = scan_fmadd(c.a_1, shift_down<1>(w), w);
     w = scan_fmadd(c.a_2, shift_down<2>(w), w);
@@ -173,7 +183,10 @@ inline simd_t backward_scan_in_register(simd_t w, const affine_scan_coefficients
 }
 
 //// ---- x[i] = a x[i - 1] + u[i], x[-1] = start, for i < n_padded (a multiple of BMVP_LANES; u zero-padded)
-inline void forward_affine_scan(const double* u, const Eigen::Index n_padded, const double start, double* x,
+inline void forward_affine_scan(const double* u,
+                                const Eigen::Index n_padded,
+                                const double start,
+                                double* x,
                                 const affine_scan_coefficients_t& c) {
 
     simd_t carry = scan_set1(start);
@@ -186,7 +199,10 @@ inline void forward_affine_scan(const double* u, const Eigen::Index n_padded, co
 
 }
 //// ---- lambda[i] = a lambda[i + 1] + w[i], lambda[n_padded] = end, for i < n_padded (w zero-padded)
-inline void backward_affine_scan(const double* w, const Eigen::Index n_padded, const double end, double* lambda,
+inline void backward_affine_scan(const double* w,
+                                 const Eigen::Index n_padded,
+                                 const double end,
+                                 double* lambda,
                                  const affine_scan_coefficients_t& c) {
 
     simd_t carry = scan_set1(end);
@@ -216,9 +232,16 @@ inline Eigen::Index padded_to_lanes(const Eigen::Index n) {
 ////      here unchanged, because every SIMD function lives in NicoSIMD; it knows nothing
 ////      of NicoStan: any AR(1) / state-space model whose innovations are in memory can call it.
 inline void nico_forward_affine_recurrence_at_positions_from_innovations_in_memory(
-        const double* innovations, const int length, const std::vector<int>& positions, const double coefficient,
-        const double scale, const double first_scale, const double initial_value, const bool with_derivatives,
-        Eigen::Matrix<double, -1, 1>& values, Eigen::Matrix<double, -1, -1>& derivatives) {
+        const double* innovations,
+        const int length,
+        const std::vector<int>& positions,
+        const double coefficient,
+        const double scale,
+        const double first_scale,
+        const double initial_value,
+        const bool with_derivatives,
+        Eigen::Matrix<double, -1, 1>& values,
+        Eigen::Matrix<double, -1, -1>& derivatives) {
 
     const double* z = innovations;
     const double a = coefficient;
@@ -229,7 +252,7 @@ inline void nico_forward_affine_recurrence_at_positions_from_innovations_in_memo
     const Eigen::Index n_padded = padded_to_lanes(length);
     alignas(64) double last_partial_register[BMVP_LANES];
     const Eigen::Index start_of_the_last_partial_register = (length / BMVP_LANES) * BMVP_LANES;
-    for (int lane = 0; lane < BMVP_LANES; ++lane) {
+    for (int lane = 0; lane < BMVP_LANES; lane++) {
         const Eigen::Index t_of_lane = start_of_the_last_partial_register + lane;
         last_partial_register[lane] = (t_of_lane < length) ? z[t_of_lane] : 0.0;
     }
@@ -296,8 +319,13 @@ inline void nico_forward_affine_recurrence_at_positions_from_innovations_in_memo
 ////      by lane). The reverse part of NicoStan's nico_affine_recurrence_at_positions_of_the_nuisance_block,
 //// moved here unchanged; it knows nothing of NicoStan.
 inline void nico_add_the_adjoints_of_the_innovations_of_an_affine_recurrence_at_positions(
-        const int* positions, const double* adjoints_of_the_values, const Eigen::Index count,
-        const double coefficient, const double scale, const double first_scale, const int length,
+        const int* positions,
+        const double* adjoints_of_the_values,
+        const Eigen::Index count,
+        const double coefficient,
+        const double scale,
+        const double first_scale,
+        const int length,
         double* gradient_of_the_innovations) {
 
     const double a = coefficient;
@@ -333,7 +361,7 @@ inline void nico_add_the_adjoints_of_the_innovations_of_an_affine_recurrence_at_
             simd_storeu(target, sum);
         } else {
             simd_store(lanes, adjoints_of_innovations);
-            for (Eigen::Index lane = 0; t + lane < length; ++lane) {
+            for (Eigen::Index lane = 0; t + lane < length; lane++) {
                 gradient_of_the_innovations[t + lane] += lanes[lane];
             }
         }

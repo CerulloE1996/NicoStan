@@ -97,9 +97,11 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
       use_disk(use_disk_),
       trace_dir(trace_dir_)
     {
-          // Load model ONCE
+          //// Load model ONCE
           if (model_so_file != "none") {
-            shared_Stan_model = fn_load_Stan_model_and_data(model_so_file, json_file_path, 123);
+            shared_Stan_model = fn_load_Stan_model_and_data( model_so_file,
+                                                             json_file_path,
+                                                             123);
           }
     }
     
@@ -110,22 +112,22 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
     //   }
     // }
     
-    // NO destructor - model cleanup happens in calling function!
-    // Default destructor is fine
+    //// NO destructor - model cleanup happens in calling function!
+    //// Default destructor is fine
     
-    // Thread-local processing
+    //// Thread-local processing
     void operator()(std::size_t begin, std::size_t end) {
       
       // std::cout << "A: entered operator" << std::flush;
       
-      // Process assigned chains
-      for (std::size_t kk = begin; kk < end; ++kk) {
+      //// Process assigned chains
+      for (std::size_t kk = begin; kk < end; kk++) {
         
               // std::cout << "Chain " <<  kk + 1  << " / " << n_threads << std::endl;
               
               char* error_msg = nullptr;
         
-              // Thread-local model instance
+              //// Thread-local model instance
               static std::mutex bs_construct_mutex;
               bs_model* local_model = nullptr;
               {
@@ -168,7 +170,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                                          + std::to_string(model_unc_num) + ").");
               }
               
-              // OPEN FILE HERE - inside operator(), per chain
+              //// OPEN FILE HERE - inside operator(), per chain
               std::ofstream output_file;
               if (use_disk) {
                 std::string filepath = trace_dir + "/chain_" + std::to_string(kk) + "_constrained.bin";
@@ -178,7 +180,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                 }
               } 
               
-              // Create thread-local RNG using the SHARED model
+              //// Create thread-local RNG using the SHARED model
               bs_rng* bs_rng_object = nullptr;
               if (local_model != nullptr) {
                 bs_rng_object = shared_Stan_model.bs_rng_construct(123 + kk, &error_msg);
@@ -190,18 +192,18 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                 
                         // std::cout << "C: iter=" << ii << std::flush;
                 
-                        // bs_param_constrain overwrites all requested outputs
+                        //// bs_param_constrain overwrites all requested outputs
                 
                         // // Get the column for this iteration from this chain's matrix
                         // theta_unc_input = unc_params_trace_input_main[kk].col(ii);
                         
-                        // Force a copy with .eval() or explicit loop - COMPLETE vector:
-                        // nuisance block first, main block second. An EMPTY nuisance trace
+                        //// Force a copy with .eval() or explicit loop - COMPLETE vector:
+                        //// nuisance block first, main block second. An EMPTY nuisance trace
                         // (n_nuisance_to_track = 0) means the block was not stored: zero-fill it
-                        // (main.cpp validated the shape and printed the caveat).
+                        //// (main.cpp validated the shape and printed the caveat).
                         if (unc_params_trace_input_nuisance.size() > 0 &&
                             unc_params_trace_input_nuisance[kk].rows() == n_nuisance) {
-                          for (int p = 0; p < n_nuisance; ++p) {
+                          for (int p = 0; p < n_nuisance; p++) {
                             theta_unc_input(p) = unc_params_trace_input_nuisance[kk](p, ii);
                           }
                         } else if (unc_params_trace_input_nuisance.size() > 0) {
@@ -209,13 +211,13 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                           const std::vector<int> &positions =
                                 nicostan_positions_of_the_nuisance_values_kept_in_the_trace();
                           theta_unc_input.head(n_nuisance).setZero();
-                          for (int j = 0; j < static_cast<int>(positions.size()); ++j) {
+                          for (int j = 0; j < static_cast<int>(positions.size()); j++) {
                             theta_unc_input(positions[j]) = unc_params_trace_input_nuisance[kk](j, ii);
                           }
                         } else {
                           theta_unc_input.head(n_nuisance).setZero();
                         }
-                        for (int p = 0; p < n_params_main; ++p) {
+                        for (int p = 0; p < n_params_main; p++) {
                           theta_unc_input(n_nuisance + p) = unc_params_trace_input_main[kk](p, ii);
                         }
                         
@@ -233,7 +235,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                         }
 
                         if (use_disk) {
-                            for (int p = 0; p < n_params_full; ++p) {
+                            for (int p = 0; p < n_params_full; p++) {
                               tracked_params(p) = theta_constrain_full_output(p);
                             }
                             output_file.write(
@@ -241,7 +243,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                               n_params_full * sizeof(double));
                         } else {
                             double* col_ptr = (*all_param_outs_trace_ptr)[kk].col(ii).data();
-                            for (int t = 0; t < n_tracked; ++t) {
+                            for (int t = 0; t < n_tracked; t++) {
                               col_ptr[t] = theta_constrain_full_output(pars_indicies_to_track[t]);
                             }
                         }
@@ -252,17 +254,17 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
               
               // std::cout << "F: ii loop done" << std::flush;
               
-              // Close file for this chain
+              //// Close file for this chain
               if (use_disk && output_file.is_open()) {
                 output_file.close();
               }
               
-              // Clean up RNG
+              //// Clean up RNG
               if (bs_rng_object != nullptr) {
                 shared_Stan_model.bs_rng_destruct(bs_rng_object);
               } 
               
-              // Clean up thread-local model
+              //// Clean up thread-local model
               if (local_model != nullptr) {
                 std::lock_guard<std::mutex> guard(bs_construct_mutex);
                 shared_Stan_model.bs_model_destruct(local_model);
@@ -303,9 +305,9 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
           if (use_disk) return;
           
           const int n_iter = (*all_param_outs_trace_ptr)[0].cols();
-          for (int i = 0; i < n_threads; ++i) {
-            for (int ii = 0; ii < n_iter; ++ii) {
-              for (int p = 0; p < n_params_full; ++p) {
+          for (int i = 0; i < n_threads; i++) {
+            for (int ii = 0; ii < n_iter; ii++) {
+              for (int p = 0; p < n_params_full; p++) {
                 output[i](p, ii) = (*all_param_outs_trace_ptr)[i](p, ii);
               }
             }
@@ -315,7 +317,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
       
     }
     
-    // Method to clean up model - call AFTER parallelFor!
+    //// Method to clean up model - call AFTER parallelFor!
     void cleanup_model() {
       
           if (shared_Stan_model.bs_model_ptr != nullptr) {

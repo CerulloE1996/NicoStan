@@ -111,7 +111,8 @@ fn_spectral_ESS_expected_cosine_under_jitter <-  function( omega,
         if (a <= 1) return(cos(omega * eps))
         n <-  ceiling(a)
         x <-  omega * eps
-        return((fn_spectral_ESS_sum_of_cosines(x, rep(n - 1, length(x))) + (a - n + 1) * cos(n * x)) / a)
+        return((fn_spectral_ESS_sum_of_cosines(x,
+                                               rep(n - 1, length(x))) + (a - n + 1) * cos(n * x)) / a)
 
 }
 fn_spectral_ESS_expected_leapfrog_steps_under_jitter <-  function( tau,
@@ -135,14 +136,14 @@ fn_spectral_ESS_nnls_function <-  function() {
         this_source_file <-  tryCatch(utils::getSrcFilename(fn_spectral_ESS_nnls_function, full.names = TRUE),
                                       error = function(e) character(0))
         cpp_file_candidates <-  c(getOption("NicoStan_spectral_ESS_nnls_cpp", default = NA_character_),
-                                  if (length(this_source_file) == 1 && nzchar(this_source_file)) {
+                                  if (length(this_source_file) == 1 && this_source_file != "") {
 
                                           file.path(dirname(dirname(this_source_file)), "inst", "src_extra",
                                                     cpp_file_name)
                                   } else NA_character_,
 
                                   system.file("src_extra", cpp_file_name, package = "NicoStan"))
-        cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & nzchar(cpp_file_candidates)]
+        cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & cpp_file_candidates != ""]
         cpp_file <-  cpp_file_candidates[file.exists(cpp_file_candidates)][1]
         if (is.na(cpp_file)) {
                 stop(paste0("burnin_algorithm = \"LQ_ESSR_spectral\": ", cpp_file_name, " not found (looked in: ",
@@ -158,12 +159,12 @@ fn_spectral_ESS_nnls_function <-  function() {
         fn_source_cpp_into <-  function(cache_dir) {
 
                 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-                nnls_env <-  new.env()
+                nnls_env <-  list2env(list())
                 load_result <-  try(Rcpp::sourceCpp(file = cpp_file, cacheDir = cache_dir, env = nnls_env),
                                     silent = TRUE)
                 if (inherits(load_result, "try-error") ||
                     !exists(cpp_function_name, envir = nnls_env, mode = "function", inherits = FALSE)) {
-                        return(list(nnls_function = NULL, error = trimws(as.character(load_result))))
+                        return(list(nnls_function = NULL, error = gsub("^\\s+|\\s+$", "", as.character(load_result))))
                 }
                 return(list(nnls_function = get(cpp_function_name, envir = nnls_env, inherits = FALSE),
                             error = NA_character_))
@@ -177,7 +178,8 @@ fn_spectral_ESS_nnls_function <-  function() {
                 process_cache_dir <-  file.path(cache_dir, paste0("process_", Sys.getpid()))
                 message(colourise(paste0("LQ_ESSR_spectral: ", cpp_file, " did not load from the shared cache ",
                                          cache_dir, " (", loaded$error, "); compiling it again into ",
-                                         process_cache_dir, "."), "cyan"))
+                                         process_cache_dir, "."), "cyan",
+                                  bg = NULL))
                 loaded <-  fn_source_cpp_into(process_cache_dir)
         }
         if (is.null(loaded$nnls_function)) {
@@ -200,10 +202,10 @@ fn_spectral_ESS_nnls_function <-  function() {
 fn_spectral_ESS_initialise_flow_state <-  function( n_linear_statistics,
                                                     reference_length,
                                                     eps_at_start,
-                                                    bin_width_in_doublings        = 0.25,
-                                                    lowest_bin_in_doublings       = -10,
-                                                    highest_bin_in_doublings      = 6,
-                                                    frequency_grid_step_in_doublings = 0.25) {
+                                                    bin_width_in_doublings,
+                                                    lowest_bin_in_doublings,
+                                                    highest_bin_in_doublings,
+                                                    frequency_grid_step_in_doublings) {
 
         bin_edges_in_doublings <-  seq( from = lowest_bin_in_doublings,
                                         to   = highest_bin_in_doublings,
@@ -229,7 +231,7 @@ fn_spectral_ESS_add_flow_update <-  function( flow_state,
                                               normalised_squared_jumps,
                                               executed_lengths,
                                               flow_chains,
-                                              forgetting_factor = 0.95) {
+                                              forgetting_factor) {
 
         if (!any(flow_chains)) return(flow_state)
         ##
@@ -266,7 +268,7 @@ fn_spectral_ESS_add_flow_update <-  function( flow_state,
 ##
 fn_spectral_ESS_fit_flow_weights <-  function( flow_state,
                                                eps_now,
-                                               minimum_bin_count = 2) {
+                                               minimum_bin_count) {
 
         usable_bins <-  which(flow_state$sum_of_chain_counts >= minimum_bin_count)
         if (length(usable_bins) < 3) return(NULL)
@@ -394,39 +396,39 @@ fn_spectral_ESS_bootstrap_objective_draws <-  function( state,
         global_environment <-  globalenv()
         had_seed <-  exists(".Random.seed", envir = global_environment, inherits = FALSE)
         if (had_seed) saved_seed <-  get(".Random.seed", envir = global_environment, inherits = FALSE)
-        on.exit({
+        tryCatch({
+            set.seed(104729 + quadratic_state$n_updates)
+            draws <-  sapply(seq_len(n_bootstrap_draws), function(draw_index) {
+
+                    perturbed_quadratic <-  pmax(bin_means + quadratic_standard_errors *
+                                                             stats::rnorm(length(bin_means)), 0)
+                    perturbed_flow <-  flow
+                    perturbed_flow$sum_of_normalised_squared_jumps[, flow_usable] <-
+                          pmax(flow_means + flow_standard_errors * stats::rnorm(length(flow_means)), 0) *
+                          rep(flow_counts, each = n_rows)
+                    ## draw <-  fn_objective(perturbed_quadratic, perturbed_flow)
+                    if (is.null(squares_flow)) {
+                            draw <-  fn_objective(perturbed_quadratic, perturbed_flow)
+                    } else {
+                            perturbed_squares_flow <-  squares_flow
+                            perturbed_squares_flow$sum_of_normalised_squared_jumps[, squares_usable] <-
+                                  pmax(squares_means + squares_standard_errors *
+                                                       stats::rnorm(length(squares_means)), 0) *
+                                  rep(squares_counts, each = n_rows)
+                            draw <-  fn_objective(perturbed_quadratic, perturbed_flow, perturbed_squares_flow)
+                    }
+                    if (is.null(draw)) return(rep(NA_real_, n_candidates))
+                    return(draw$objective)
+            })
+
+            return(matrix(draws, nrow = n_candidates))
+        }, finally = {
                 if (had_seed) {
                         assign(".Random.seed", saved_seed, envir = global_environment)
                 } else if (exists(".Random.seed", envir = global_environment, inherits = FALSE)) {
                         rm(".Random.seed", envir = global_environment)
                 }
         })
-        set.seed(104729 + quadratic_state$n_updates)
-        draws <-  vapply(seq_len(n_bootstrap_draws), function(draw_index) {
-
-                perturbed_quadratic <-  pmax(bin_means + quadratic_standard_errors *
-                                                         stats::rnorm(length(bin_means)), 0)
-                perturbed_flow <-  flow
-                perturbed_flow$sum_of_normalised_squared_jumps[, flow_usable] <-
-                      pmax(flow_means + flow_standard_errors * stats::rnorm(length(flow_means)), 0) *
-                      rep(flow_counts, each = n_rows)
-                ## draw <-  fn_objective(perturbed_quadratic, perturbed_flow)
-                if (is.null(squares_flow)) {
-                        draw <-  fn_objective(perturbed_quadratic, perturbed_flow)
-                } else {
-                        perturbed_squares_flow <-  squares_flow
-                        perturbed_squares_flow$sum_of_normalised_squared_jumps[, squares_usable] <-
-                              pmax(squares_means + squares_standard_errors *
-                                                   stats::rnorm(length(squares_means)), 0) *
-                              rep(squares_counts, each = n_rows)
-                        draw <-  fn_objective(perturbed_quadratic, perturbed_flow, perturbed_squares_flow)
-                }
-                if (is.null(draw)) return(rep(NA_real_, n_candidates))
-                return(draw$objective)
-        }, numeric(n_candidates))
-
-        return(matrix(draws, nrow = n_candidates))
-
 }
 
 ##
@@ -443,7 +445,7 @@ fn_spectral_ESS_jump_weighted_acceptance_linear_scores <-  function( state,
                                                                      fit,
                                                                      candidate_tau,
                                                                      eps_now,
-                                                                     finite_run_draws = NULL) {
+                                                                     finite_run_draws) {
 
         flow <-  state$flow_state
         jumps <-  flow$sum_of_normalised_squared_jumps
@@ -470,7 +472,8 @@ fn_spectral_ESS_jump_weighted_acceptance_linear_scores <-  function( state,
                 variance_inflation <-  if (is.null(finite_run_draws)) {
                         (1 + lag_one) / (1 - lag_one)
                 } else {
-                        matrix(fn_spectral_ESS_finite_run_variance_inflation(lag_one, finite_run_draws),
+                        matrix(fn_spectral_ESS_finite_run_variance_inflation(lag_one,
+                                                                             finite_run_draws),
                                nrow = nrow(lag_one))
                 }
                 scores[, candidate_index] <-  1 / colSums(fit$weights * variance_inflation)
@@ -502,14 +505,14 @@ fn_spectral_LQ_ESSR_update_cpp_function <-  function() {
                                                             full.names = TRUE),
                                       error = function(e) character(0))
         cpp_file_candidates <-  c(getOption("NicoStan_spectral_LQ_ESSR_update_cpp", default = NA_character_),
-                                  if (length(this_source_file) == 1 && nzchar(this_source_file)) {
+                                  if (length(this_source_file) == 1 && this_source_file != "") {
 
                                           file.path(dirname(dirname(this_source_file)), "inst", "src_extra",
                                                     cpp_file_name)
                                   } else NA_character_,
 
                                   system.file("src_extra", cpp_file_name, package = "NicoStan"))
-        cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & nzchar(cpp_file_candidates)]
+        cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & cpp_file_candidates != ""]
         cpp_file <-  cpp_file_candidates[file.exists(cpp_file_candidates)][1]
         if (is.na(cpp_file)) {
                 stop(paste0("the spectral LQ_ESSR criterion: ", cpp_file_name, " not found (looked in: ",
@@ -525,12 +528,12 @@ fn_spectral_LQ_ESSR_update_cpp_function <-  function() {
         fn_source_cpp_into <-  function(cache_dir) {
 
                 dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-                update_env <-  new.env()
+                update_env <-  list2env(list())
                 load_result <-  try(Rcpp::sourceCpp(file = cpp_file, cacheDir = cache_dir, env = update_env),
                                     silent = TRUE)
                 if (inherits(load_result, "try-error") ||
                     !exists(cpp_function_name, envir = update_env, mode = "function", inherits = FALSE)) {
-                        return(list(update_function = NULL, error = trimws(as.character(load_result))))
+                        return(list(update_function = NULL, error = gsub("^\\s+|\\s+$", "", as.character(load_result))))
                 }
                 ## return(list(update_function = get(cpp_function_name, envir = update_env, inherits = FALSE),
                 ##             error = NA_character_))
@@ -552,7 +555,8 @@ fn_spectral_LQ_ESSR_update_cpp_function <-  function() {
                 process_cache_dir <-  file.path(cache_dir, paste0("process_", Sys.getpid()))
                 message(colourise(paste0("spectral LQ_ESSR: ", cpp_file, " did not load from the shared cache ",
                                          cache_dir, " (", loaded$error, "); compiling it again into ",
-                                         process_cache_dir, "."), "cyan"))
+                                         process_cache_dir, "."), "cyan",
+                                  bg = NULL))
                 loaded <-  fn_source_cpp_into(process_cache_dir)
         }
         if (is.null(loaded$update_function)) {
@@ -687,32 +691,32 @@ fn_spectral_LQ_ESSR_update_in_cpp <-  function( criterion,
                                                ## the threads over which the C++ update spreads its loops over the
                                                ## parameters (and candidates); its results are the same with any
                                                ## number of threads (1 = the serial loops):
-                                               n_threads_for_update_loops = 1,
+                                               n_threads_for_update_loops,
                                                ## at most this many rows fitted and scored per update (the
                                                ## slowest-moving ones; 0 = every row), and whether the bins decay
                                                ## lazily (spectral_LQ_ESSR_update.cpp):
-                                               largest_number_of_rows_fitted_per_update = 0,
+                                               largest_number_of_rows_fitted_per_update,
                                                ## bins_decay_lazily = FALSE) {
-                                               bins_decay_lazily = FALSE,
+                                               bins_decay_lazily,
                                                ## the tau move (see fn_spectral_ESS_soft_minimum_tau_update()):
                                                ## the first performed update moves tau all the way to the
                                                ## maximiser (TRUE), and the number of performed updates in a row
                                                ## with the doubling evidence that a doubling needs (1 = each):
-                                               SpESS_R_first_update_jumps_to_the_maximiser = FALSE,
+                                               SpESS_R_first_update_jumps_to_the_maximiser,
                                                ## SpESS_R_doubling_needs_evidence_on_updates_in_a_row = 1) {
-                                               SpESS_R_doubling_needs_evidence_on_updates_in_a_row = 1,
+                                               SpESS_R_doubling_needs_evidence_on_updates_in_a_row,
                                                ## the variances that the squared jumps are divided by: 0 = the
                                                ## moving averages (decay 0.9) of every update's start moments (as
                                                ## built); n > 0 = the plain means of the start moments of the last
                                                ## n updates' valid chains only
                                                ## (fn_SpESS_R_variances_from_last_n_updates()):
                                                ## SpESS_R_normalising_variances_from_last_n_updates = 0) {
-                                               SpESS_R_normalising_variances_from_last_n_updates = 0,
+                                               SpESS_R_normalising_variances_from_last_n_updates,
                                                ## the factors on the linear and on the quadratic ESS fractions
                                                ## before the soft minimum (1 = as built; above 1 weighs that part
                                                ## lower; Inf leaves it out):
-                                               SpESS_R_linear_ESS_fraction_multiplier = 1,
-                                               SpESS_R_quadratic_ESS_fraction_multiplier = 1) {
+                                               SpESS_R_linear_ESS_fraction_multiplier,
+                                               SpESS_R_quadratic_ESS_fraction_multiplier) {
 
         rows <-  if (is.null(interest_rows)) seq_len(nrow(criterion$linear_jump_squared)) else interest_rows
         ## global_environment <-  globalenv()
@@ -915,24 +919,24 @@ fn_SpESS_R_measured_integrated_autocorrelation_times <-  function(window_of_valu
         ## (quantities x chains x iterations)
         values <-  simplify2array(lapply(window_of_values, as.matrix))
         if (length(dim(values)) != 3) return(NULL)
-        integrated_autocorrelation_times <-  vapply(seq_len(dim(values)[1]), function(quantity) {
+        integrated_autocorrelation_times <-  unlist(sapply(seq_len(dim(values)[1]), function(quantity) {
 
-                draws <-  matrix(values[quantity, , ], nrow = dim(values)[2])
-                if (any(!is.finite(draws))) return(NA_real_)
-                centred <-  draws - mean(draws)
-                variance <-  mean(centred^2)
-                if (!(variance > 0)) return(NA_real_)
-                autocorrelations <-  c(1, vapply(seq_len(n_iterations - 1), function(lag) {
+                       draws <-  matrix(values[quantity, , ], nrow = dim(values)[2])
+                       if (any(!is.finite(draws))) return(NA_real_)
+                       centred <-  draws - mean(draws)
+                       variance <-  mean(centred^2)
+                       if (!(variance > 0)) return(NA_real_)
+                       autocorrelations <-  c(1, unlist(sapply(seq_len(n_iterations - 1), function(lag) {
 
-                        mean(centred[, seq_len(n_iterations - lag), drop = FALSE] *
-                             centred[, lag + seq_len(n_iterations - lag), drop = FALSE]) / variance
-                }, numeric(1)))
+                                      return(mean(centred[, seq_len(n_iterations - lag), drop = FALSE] *
+                                           centred[, lag + seq_len(n_iterations - lag), drop = FALSE]) / variance)
+                              })))
 
-                n_pairs <-  floor(length(autocorrelations) / 2)
-                pair_sums <-  autocorrelations[2 * seq_len(n_pairs) - 1] + autocorrelations[2 * seq_len(n_pairs)]
-                positive <-  cumprod(pair_sums > 0) == 1
-                return(-1 + 2 * sum(pair_sums[positive]))
-        }, numeric(1))
+                       n_pairs <-  floor(length(autocorrelations) / 2)
+                       pair_sums <-  autocorrelations[2 * seq_len(n_pairs) - 1] + autocorrelations[2 * seq_len(n_pairs)]
+                       positive <-  cumprod(pair_sums > 0) == 1
+                       return(-1 + 2 * sum(pair_sums[positive]))
+               }))
 
         names(integrated_autocorrelation_times) <-  quantity_names
         ##
@@ -981,61 +985,61 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                                                       learning_rate,
                                                       iteration,
                                                       adaptation_iterations,
-                                                      learning_rate_schedule_iteration = NULL,
-                                                      learning_rate_schedule_length    = NULL,
+                                                      learning_rate_schedule_iteration,
+                                                      learning_rate_schedule_length,
                                                       adam_mean,
                                                       adam_variance,
-                                                      interest_rows                    = NULL,
-                                                      soft_minimum_power               = 8,
-                                                      minimum_bin_count                = 2,
-                                                      grid_step_in_doublings           = 1 / 16,
-                                                      upper_end_zone_in_doublings      = 1 / 8,
-                                                      bin_forgetting_factor            = 0.95,
-                                                      finite_run_draws                 = NULL,
-                                                      expansion_rule                   = "as_built",
-                                                      objective_mix                    = "none",
+                                                      interest_rows,
+                                                      soft_minimum_power,
+                                                      minimum_bin_count,
+                                                      grid_step_in_doublings,
+                                                      upper_end_zone_in_doublings,
+                                                      bin_forgetting_factor,
+                                                      finite_run_draws,
+                                                      expansion_rule,
+                                                      objective_mix,
                                                       ## n_bootstrap_draws                = 32) {
-                                                      n_bootstrap_draws                = 32,
+                                                      n_bootstrap_draws,
                                                       ## jump_weighted_acceptance         = FALSE) {
-                                                      jump_weighted_acceptance         = FALSE,
+                                                      jump_weighted_acceptance,
                                                       ## objective_mix_ESJD_weight        = 0.5) {
-                                                      objective_mix_ESJD_weight        = 0.5,
+                                                      objective_mix_ESJD_weight,
                                                       ## threads for the C++ update's loops:
-                                                      n_threads_for_update_loops       = 1,
+                                                      n_threads_for_update_loops,
                                                       ## the C++ update's limit on the rows fitted per update (0 =
                                                       ## every row) and its lazily decaying bins:
-                                                      largest_number_of_rows_fitted_per_update = 0,
+                                                      largest_number_of_rows_fitted_per_update,
                                                       ## bins_decay_lazily                = FALSE) {
-                                                      bins_decay_lazily                = FALSE,
+                                                      bins_decay_lazily,
                                                       ## the tau move of the C++ update (both at their defaults:
                                                       ## unchanged): see fn_spectral_LQ_ESSR_update_in_cpp():
-                                                      SpESS_R_first_update_jumps_to_the_maximiser = FALSE,
+                                                      SpESS_R_first_update_jumps_to_the_maximiser,
                                                    ## SpESS_R_doubling_needs_evidence_on_updates_in_a_row = 1) {
-                                                      SpESS_R_doubling_needs_evidence_on_updates_in_a_row = 1,
+                                                      SpESS_R_doubling_needs_evidence_on_updates_in_a_row,
                                                       ## the variances that the squared jumps are divided by (0 =
                                                       ## the moving averages, as built; n > 0 = the last n
                                                       ## updates' valid chains only): see
                                                       ## fn_SpESS_R_variances_from_last_n_updates():
                                                       ## SpESS_R_normalising_variances_from_last_n_updates = 0) {
-                                                      SpESS_R_normalising_variances_from_last_n_updates = 0,
+                                                      SpESS_R_normalising_variances_from_last_n_updates,
                                                       ## the factors on the linear and on the quadratic ESS
                                                       ## fractions before the soft minimum (1 = as built; above 1
                                                       ## weighs that part lower; Inf leaves it out):
-                                                      SpESS_R_linear_ESS_fraction_multiplier = 1,
+                                                      SpESS_R_linear_ESS_fraction_multiplier,
                                                       ## SpESS_R_quadratic_ESS_fraction_multiplier = 1) {
-                                                      SpESS_R_quadratic_ESS_fraction_multiplier = 1,
+                                                      SpESS_R_quadratic_ESS_fraction_multiplier,
                                                       ## the quadratic part from the normal-mode spectral fit of
                                                       ## the squares instead of the lag-one bound (FALSE = as
                                                       ## built; TRUE runs the R code of the update): see below:
                                                    ## SpESS_R_quadratic_part_normal_mode_spectral_fit = FALSE) {
-                                                      SpESS_R_quadratic_part_normal_mode_spectral_fit = FALSE,
+                                                      SpESS_R_quadratic_part_normal_mode_spectral_fit,
                                                       ## the quadratic part from the linear part's spectral
                                                       ## mixture with its pair modes, in place of the normal-mode
                                                       ## fit of the squares (the R code only; needs the option
                                                       ## above TRUE; FALSE = off, as built): see below and the
                                                       ## function just above this one:
                                           ## (indented less: the argument name is long)
-                                          SpESS_R_quadratic_part_from_linear_spectrum_with_pair_modes = FALSE,
+                                          SpESS_R_quadratic_part_from_linear_spectrum_with_pair_modes,
                                                       ## the target tau of the update (the R code only): NULL =
                                                       ## off, the candidate that maximises the objective (as
                                                       ## built); a number f above 0 and below 0.5 = the shortest
@@ -1044,8 +1048,7 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                                           ## (indented less: the argument name is long)
                                           ## SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective =
                                           ##       NULL) {
-                                          SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective =
-                                                NULL,
+                                          SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective,
                                                       ## each monitored row's integrated autocorrelation time
                                                       ## measured over the last burn-in iterations (computed by
                                                       ## the burn-in with
@@ -1054,7 +1057,7 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                                                       ## the linear part's own at the current tau is added to the
                                                       ## linear part as motion slower than the explored lengths
                                                       ## resolve; see below:
-                                          SpESS_R_measured_integrated_autocorrelation_times = NULL) {
+                                          SpESS_R_measured_integrated_autocorrelation_times) {
 
         required_fields <-  c("linear_jump_squared", "quadratic_jump_squared", "initial_second_moment",
                               "initial_fourth_moment")
@@ -1208,11 +1211,18 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                 if (is.null(second_moment_now)) return(unchanged(NULL))
                 state <-  list(quadratic_state             = fn_length_response_initialise_state(
                                        n_statistics     = n_rows,
-                                       reference_length = mean(tau_values[binned_chains])),
+                                       reference_length = mean(tau_values[binned_chains]),
+                                                                                                 bin_width_in_doublings = 0.25,
+                                                                                                 lowest_bin_in_doublings = -10,
+                                                                                                 highest_bin_in_doublings = 6),
                                flow_state                  = fn_spectral_ESS_initialise_flow_state(
                                        n_linear_statistics = n_rows,
                                        reference_length    = mean(executed_lengths[binned_chains]),
-                                       eps_at_start        = eps_used_for_trajectories),
+                                       eps_at_start        = eps_used_for_trajectories,
+                                                                                                   bin_width_in_doublings = 0.25,
+                                                                                                   lowest_bin_in_doublings = -10,
+                                                                                                   highest_bin_in_doublings = 6,
+                                                                                                   frequency_grid_step_in_doublings = 0.25),
                                second_moment_moving_average = NULL,
                                fourth_moment_moving_average = NULL,
                                acceptance_moving_average    = NULL)
@@ -1394,7 +1404,8 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
         if (utils::tail(candidate_tau, 1) < largest_candidate) {
                 candidate_tau <-  c(candidate_tau, largest_candidate)
         }
-        integral_weights <-  fn_length_response_piecewise_linear_integral_weights(bin_centres, 2 * candidate_tau)
+        integral_weights <-  fn_length_response_piecewise_linear_integral_weights(bin_centres,
+                                                                                  2 * candidate_tau)
      ## quadratic_lag_one <-  1 - sweep(bin_means %*% integral_weights, 2, 2 * candidate_tau, "/")
      ## quadratic_lag_one <-  pmin(pmax(quadratic_lag_one, -1 + 1e-6), 1 - 1e-6)
      ## quadratic_scores <-  (1 - quadratic_lag_one) / (1 + quadratic_lag_one)
@@ -1426,10 +1437,10 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
         ## ---- the same computation as a function of the quadratic bin means and the flow state
         ##      (the estimates, or a bootstrap draw of them), with the round-5 options finite_run_draws and
         ##      objective_mix (the header); with their defaults it returns exactly the objective as before:
-        expected_leapfrog_steps <-  vapply(candidate_tau, fn_spectral_ESS_expected_leapfrog_steps_under_jitter,
-                                           numeric(1), eps = eps_now)
+        expected_leapfrog_steps <-  unlist(sapply(candidate_tau, fn_spectral_ESS_expected_leapfrog_steps_under_jitter, eps = eps_now))
         ## fn_objective <-  function(quadratic_bin_means, flow_state_used) {
-        fn_objective <-  function(quadratic_bin_means, flow_state_used,
+        fn_objective <-  function(quadratic_bin_means,
+                                  flow_state_used,
                                   squares_flow_state_used = state$squares_flow_state) {
 
 ##
@@ -1440,7 +1451,8 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                 quadratic_lag_one <-  pmin(pmax(quadratic_lag_one, -1 + 1e-6), 1 - 1e-6)
                 quadratic_scores <-  if (is.null(finite_run_draws)) {
                         (1 - quadratic_lag_one) / (1 + quadratic_lag_one)
-                } else 1 / fn_spectral_ESS_finite_run_variance_inflation(quadratic_lag_one, finite_run_draws)
+                } else 1 / fn_spectral_ESS_finite_run_variance_inflation(quadratic_lag_one,
+                                                                         finite_run_draws)
                 ## (SpESS_R_quadratic_part_normal_mode_spectral_fit) the normal-mode model of the squares in
                 ## place of the lag-one bound: for one normal mode of a normal target the squares' lag-one
                 ## autocorrelation under the jitter is E[cos^2(w T)] = (1 + E[cos(2 w T)]) / 2 >= 0, so the
@@ -1458,11 +1470,11 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                               eps_now           = eps_now,
                               minimum_bin_count = minimum_bin_count)
                         if (is.null(squares_fit)) return(NULL)
-                        squares_cosines <-  matrix(vapply(candidate_tau, function(candidate) {
+                        squares_cosines <-  matrix(sapply(candidate_tau, function(candidate) {
 
                                 fn_spectral_ESS_expected_cosine_under_jitter(squares_fit$frequencies, candidate,
                                                                              eps_now)
-                        }, numeric(length(squares_fit$frequencies))), nrow = length(squares_fit$frequencies))
+                        }), nrow = length(squares_fit$frequencies))
 
                         squares_lag_one <-  pmin(1 - state$acceptance_moving_average * (1 - squares_cosines) / 2,
                                                  1 - 1e-9)
@@ -1476,10 +1488,12 @@ fn_spectral_ESS_soft_minimum_tau_update <-  function( criterion,
                                                           eps_now           = eps_now,
                                                           minimum_bin_count = minimum_bin_count)
                 if (is.null(fit)) return(NULL)
-                expected_cosines <-  vapply(candidate_tau, function(candidate) {
+                expected_cosines <-  sapply(candidate_tau, function(candidate) {
 
-                        fn_spectral_ESS_expected_cosine_under_jitter(fit$frequencies, candidate, eps_now)
-                }, numeric(length(fit$frequencies)))
+                        fn_spectral_ESS_expected_cosine_under_jitter(fit$frequencies,
+                                                                     candidate,
+                                                                     eps_now)
+                })
 
                 expected_cosines <-  matrix(expected_cosines, nrow = length(fit$frequencies))
                 lag_one_per_frequency <-  1 - state$acceptance_moving_average * (1 - expected_cosines)

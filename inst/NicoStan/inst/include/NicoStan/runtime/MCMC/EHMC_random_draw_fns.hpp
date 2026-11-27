@@ -33,10 +33,10 @@
  
 
  
-// HMC sampler functions   ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+//// HMC sampler functions   ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// Burn-in calls the single-thread loop with one iteration at a time. Its incoming seed
-// already includes iteration + chain, so adding them again cannot distinguish pairs such
+//// Burn-in calls the single-thread loop with one iteration at a time. Its incoming seed
+//// already includes iteration + chain, so adding them again cannot distinguish pairs such
 // as (iteration 2, chain 1) and (iteration 1, chain 2). Seed from separate tuple fields.
 template<typename T>
 inline void fn_seed_burnin_rng(T &rng,
@@ -61,8 +61,8 @@ inline void fn_seed_burnin_rng(T &rng,
 }
 
 
-// Chain seeds: one hashed seed per (run seed, chain, parameter block). The earlier formula
-// seed + n_iter*(1 + chain) gave the same integer to chains of different runs (e.g. run seed 1000
+//// Chain seeds: one hashed seed per (run seed, chain, parameter block). The earlier formula
+//// seed + n_iter*(1 + chain) gave the same integer to chains of different runs (e.g. run seed 1000
 // chain 4 and run seed 2000 chain 0 at n_iter = 250), so different runs shared random streams.
 inline int fn_chain_seed_int(const std::uint64_t global_seed,
                              const int chain_id,
@@ -78,8 +78,8 @@ inline int fn_chain_seed_int(const std::uint64_t global_seed,
 
 }
 
-// Sampling iterations: seed from separate tuple fields (chain seed, chain, iteration, block), as the
-// burn-in does, with a different tag so that sampling and burn-in streams never coincide.
+//// Sampling iterations: seed from separate tuple fields (chain seed, chain, iteration, block), as the
+//// burn-in does, with a different tag so that sampling and burn-in streams never coincide.
 template<typename T>
 inline void fn_seed_sampling_rng(T &rng,
                                  const int incoming_chain_seed,
@@ -174,40 +174,40 @@ ALWAYS_INLINE  double generate_random_tau_ii(  double tau,
 }
 
 
-//// The override belongs to one burn-in worker call; it never changes the shared sampler argument layout.
-struct BurninTauJitterOverride {
-    bool active = false;
-    double tau_main_ii = 0.0;
-    double tau_us_ii = 0.0;
-};
+inline BurninTauJitterOverride &fn_burnin_tau_jitter_override(
+    std::vector<LC_MVP_workspace_struct>& ws_structs) {
 
-inline BurninTauJitterOverride &fn_burnin_tau_jitter_override() {
-
-    static thread_local BurninTauJitterOverride state;
-    return state;
+    return fn_chain_runtime_workspace(ws_structs).burnin_tau_jitter_override;
 
 }
 
-inline void fn_clear_burnin_tau_jitter_override() {
+inline void fn_clear_burnin_tau_jitter_override(
+    std::vector<LC_MVP_workspace_struct>& ws_structs) {
 
-    fn_burnin_tau_jitter_override() = BurninTauJitterOverride{};
+    fn_burnin_tau_jitter_override(ws_structs) = BurninTauJitterOverride{};
 
 }
 
 class BurninTauJitterScope {
+    std::vector<LC_MVP_workspace_struct>& ws_structs_ref;
     const BurninTauJitterOverride previous_state;
 
 public:
-    BurninTauJitterScope(const bool active, const double tau_main_ii, const double tau_us_ii)
-      : previous_state(fn_burnin_tau_jitter_override()) {
+    BurninTauJitterScope(
+        std::vector<LC_MVP_workspace_struct>& ws_structs,
+        const bool active,
+        const double tau_main_ii,
+        const double tau_us_ii)
+      : ws_structs_ref(ws_structs),
+        previous_state(fn_burnin_tau_jitter_override(ws_structs)) {
 
-        fn_burnin_tau_jitter_override() = BurninTauJitterOverride{active, tau_main_ii, tau_us_ii};
+        fn_burnin_tau_jitter_override(ws_structs_ref) = BurninTauJitterOverride{active, tau_main_ii, tau_us_ii};
 
     }
 
     ~BurninTauJitterScope() {
 
-        fn_burnin_tau_jitter_override() = previous_state;
+        fn_burnin_tau_jitter_override(ws_structs_ref) = previous_state;
 
     }
 
@@ -235,21 +235,17 @@ inline std::atomic<bool> &fn_sampling_tau_jitter_halton_flag() {
 
 }
 
-struct SamplingTauJitterSequence {
-    unsigned long long index_main = 0;
-    unsigned long long index_us = 0;
-};
+inline SamplingTauJitterSequence &fn_sampling_tau_jitter_sequence(
+    std::vector<LC_MVP_workspace_struct>& ws_structs) {
 
-inline SamplingTauJitterSequence &fn_sampling_tau_jitter_sequence() {
-
-    static thread_local SamplingTauJitterSequence state;
-    return state;
+    return fn_chain_runtime_workspace(ws_structs).sampling_tau_jitter_sequence;
 
 }
 
-inline void fn_reset_sampling_tau_jitter_sequence() {
+inline void fn_reset_sampling_tau_jitter_sequence(
+    std::vector<LC_MVP_workspace_struct>& ws_structs) {
 
-    fn_sampling_tau_jitter_sequence() = SamplingTauJitterSequence{};
+    fn_sampling_tau_jitter_sequence(ws_structs) = SamplingTauJitterSequence{};
 
 }
 
@@ -269,12 +265,15 @@ ALWAYS_INLINE double fn_radical_inverse_base_2(unsigned long long n) {
 }
 
 template<typename T>
-ALWAYS_INLINE double fn_generate_burnin_tau_ii(const double tau, T &rng, const bool main_block) {
+ALWAYS_INLINE double fn_generate_burnin_tau_ii(std::vector<LC_MVP_workspace_struct>& ws_structs,
+                                               const double tau,
+                                               T &rng,
+                                               const bool main_block) {
 
-    const BurninTauJitterOverride &state = fn_burnin_tau_jitter_override();
+    const BurninTauJitterOverride &state = fn_burnin_tau_jitter_override(ws_structs);
     if (state.active) return main_block ? state.tau_main_ii : state.tau_us_ii;
     if (fn_sampling_tau_jitter_halton_flag().load(std::memory_order_relaxed)) {
-        SamplingTauJitterSequence &sequence = fn_sampling_tau_jitter_sequence();
+        SamplingTauJitterSequence &sequence = fn_sampling_tau_jitter_sequence(ws_structs);
         unsigned long long &index = main_block ? sequence.index_main : sequence.index_us;
         ++index;
         return 2.0 * tau * fn_radical_inverse_base_2(index);

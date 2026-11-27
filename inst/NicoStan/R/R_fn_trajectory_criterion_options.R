@@ -137,7 +137,7 @@ fn_trajectory_criterion_rate_result <-  function(numerator,
                                                   tau_cost_exponent,
                                                   ## the trajectory cost offset (tau units;
                                                   ## fn_metric_position_criterion):
-                                                  tau_cost_offset = 0) {
+                                                  tau_cost_offset) {
 
         ## cost (t + offset)^p: d/dlog(tau) of N / (t + o)^p = (N' t - p N t / (t + o)) / (t + o)^p
         denominator <-  (tau_values + tau_cost_offset)^tau_cost_exponent
@@ -158,7 +158,7 @@ fn_trajectory_criterion_time_result <-  function(numerator,
                                                   lag_one_autocorrelation_rho,
                                                   ## the trajectory cost offset, added to the sampling-overhead
                                                   ## offset:
-                                                  tau_cost_offset = 0) {
+                                                  tau_cost_offset) {
 
         time_to_target_ESS_tau_penalty <-  fn_time_to_target_ESS_tau_penalty(
             tau_values = tau_values,
@@ -218,13 +218,17 @@ fn_trajectory_criterion_esjd_statistic <-  function( theta_initial,
                                                      ## esjd_jump_power) {
                                                      esjd_jump_power,
                                                      ## interest_only: the rows of the jump (NULL = every row):
-                                                     interest_rows = NULL) {
+                                                     interest_rows) {
 
-        jump <-  fn_apply_trajectory_metric(metric_factor, theta_proposed - theta_initial)
-        velocity_initial_metric <-  fn_apply_trajectory_metric(metric_factor, velocity_initial)
-        velocity_proposed_metric <-  fn_apply_trajectory_metric(metric_factor, velocity_proposed)
+        jump <-  fn_apply_trajectory_metric(metric_factor,
+                                            theta_proposed - theta_initial)
+        velocity_initial_metric <-  fn_apply_trajectory_metric(metric_factor,
+                                                               velocity_initial)
+        velocity_proposed_metric <-  fn_apply_trajectory_metric(metric_factor,
+                                                                velocity_proposed)
         if (!is.null(interest_rows)) {
-                jump <-  fn_rows_of_the_tau_criterion_statistic(jump, interest_rows)
+                jump <-  fn_rows_of_the_tau_criterion_statistic(jump,
+                                                                interest_rows)
                 velocity_initial_metric <-  fn_rows_of_the_tau_criterion_statistic(velocity_initial_metric,
                                                                                    interest_rows)
                 velocity_proposed_metric <-  fn_rows_of_the_tau_criterion_statistic(velocity_proposed_metric,
@@ -265,11 +269,11 @@ fn_metric_position_criterion_advanced <-  function( algorithm,
                                                     lag_one_autocorrelation_rho,
                                                     ## the trajectory cost offset (fn_metric_position_criterion):
                                                     ## tau_cost_offset = 0) {
-                                                    tau_cost_offset = 0,
+                                                    tau_cost_offset,
                                                     ## interest_only: the rows of every non-LQ statistic (NULL =
                                                     ## every row; LQ selects its rows in
                                                     ## fn_metric_tau_block_update()):
-                                                    interest_rows = NULL) {
+                                                    interest_rows) {
 
         options <-  fn_validate_trajectory_criterion_options(
             tau_gradient_estimator = tau_gradient_estimator,
@@ -338,7 +342,13 @@ fn_metric_position_criterion_advanced <-  function( algorithm,
                     mean_proposed = mean_proposed,
                     metric_factor = metric_factor,
                     tau_values = tau_values,
-                    direction = direction)
+                    direction = direction,
+                    tau_offset_from_sampling_overhead = 0,
+                    burnin_to_sampling_leapfrog_time_ratio = 0,
+                    lag_one_autocorrelation_rho = 1,
+                    tau_cost_offset = 0,
+                    interest_rows = NULL,
+                    n_threads_for_spectral_LQ_ESSR_statistics = 1)
                 LQ_ESSR_statistics$tau_cost_exponent <-  options$tau_cost_exponent
                 return(LQ_ESSR_statistics)
         }
@@ -358,7 +368,8 @@ fn_metric_position_criterion_advanced <-  function( algorithm,
                     lag_one_autocorrelation_rho = lag_one_autocorrelation_rho,
                     ## tau_cost_offset = tau_cost_offset))
                     tau_cost_offset = tau_cost_offset,
-                    interest_rows = interest_rows))
+                    interest_rows = interest_rows,
+                    n_threads_for_spectral_LQ_ESSR_statistics = 1))
         }
 
         theta_initial <-  as.matrix(theta_initial)
@@ -373,19 +384,26 @@ fn_metric_position_criterion_advanced <-  function( algorithm,
             length(tau_values) != ncol(theta_initial) || any(!is.finite(tau_values)) || any(tau_values <= 0)) {
                 stop("Trajectory endpoint dimensions do not agree.")
         }
-        initial <-  fn_apply_trajectory_metric(metric_factor, theta_initial - mean_initial)
-        proposed <-  fn_apply_trajectory_metric(metric_factor, theta_proposed - mean_proposed)
-        velocity_initial_metric <-  fn_apply_trajectory_metric(metric_factor, velocity_initial)
-        velocity_proposed_metric <-  fn_apply_trajectory_metric(metric_factor, velocity_proposed)
+        initial <-  fn_apply_trajectory_metric(metric_factor,
+                                               theta_initial - mean_initial)
+        proposed <-  fn_apply_trajectory_metric(metric_factor,
+                                                theta_proposed - mean_proposed)
+        velocity_initial_metric <-  fn_apply_trajectory_metric(metric_factor,
+                                                               velocity_initial)
+        velocity_proposed_metric <-  fn_apply_trajectory_metric(metric_factor,
+                                                                velocity_proposed)
         ## interest_only: every statistic below over the interest rows only (NULL = every row):
         if (!is.null(interest_rows)) {
-                initial <-  fn_rows_of_the_tau_criterion_statistic(initial, interest_rows)
-                proposed <-  fn_rows_of_the_tau_criterion_statistic(proposed, interest_rows)
+                initial <-  fn_rows_of_the_tau_criterion_statistic(initial,
+                                                                   interest_rows)
+                proposed <-  fn_rows_of_the_tau_criterion_statistic(proposed,
+                                                                    interest_rows)
                 velocity_initial_metric <-  fn_rows_of_the_tau_criterion_statistic(velocity_initial_metric,
                                                                                    interest_rows)
                 velocity_proposed_metric <-  fn_rows_of_the_tau_criterion_statistic(velocity_proposed_metric,
                                                                                     interest_rows)
-                direction <-  fn_snaper_direction_on_the_interest_rows(direction, interest_rows)
+                direction <-  fn_snaper_direction_on_the_interest_rows(direction,
+                                                                       interest_rows)
         }
 
         is_esjd <-  algorithm %in% c("ESJD", "ESJD_CHESSR", "ESJD_SNAPER")
@@ -505,7 +523,8 @@ fn_trajectory_criterion_reduction_component_combination <-  function(reductions,
                                                                      label,
                                                                      tau_values) {
 
-        direct <-  fn_trajectory_criterion_reduction_optional(reductions, candidate_names)
+        direct <-  fn_trajectory_criterion_reduction_optional(reductions,
+                                                              candidate_names)
         if (!is.null(direct)) {
                 if (length(direct) != length(tau_values)) stop(paste0(label, " must match tau_values."))
                 return(direct)
@@ -578,7 +597,7 @@ fn_metric_position_criterion_from_reductions_advanced <-  function( algorithm,
                                                                     lag_one_autocorrelation_rho,
                                                                     ## the trajectory cost offset
                                                                     ## (fn_metric_position_criterion):
-                                                                    tau_cost_offset = 0) {
+                                                                    tau_cost_offset) {
 
         options <-  fn_validate_trajectory_criterion_options(
             tau_gradient_estimator = tau_gradient_estimator,

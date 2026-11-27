@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include <NicoStan/runtime/general_functions/chain_runtime_workspace.hpp>
+
 #include "number_of_leapfrog_steps_from_tau_eps_and_max_L.hpp"
 
  
@@ -63,43 +65,37 @@
 /// using namespace Eigen;
   
 
-using std_vec_of_EigenVecs_dbl = std::vector<Eigen::Matrix<double, -1, 1>>;
-using std_vec_of_EigenVecs_int = std::vector<Eigen::Matrix<int, -1, 1>>;
-using std_vec_of_EigenMats_dbl = std::vector<Eigen::Matrix<double, -1, -1>>;
-using std_vec_of_EigenMats_int = std::vector<Eigen::Matrix<int, -1, -1>>;
-
-using two_layer_std_vec_of_EigenVecs_dbl = std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>;
-using two_layer_std_vec_of_EigenVecs_int = std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>;
-using two_layer_std_vec_of_EigenMats_dbl = std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>;
-using two_layer_std_vec_of_EigenMats_int = std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>;
 
 
-using three_layer_std_vec_of_EigenVecs_dbl =  std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>>;
-using three_layer_std_vec_of_EigenVecs_int =  std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>>;
-using three_layer_std_vec_of_EigenMats_dbl = std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>>;
-using three_layer_std_vec_of_EigenMats_int = std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>>;
+
 
 
  
  
  
  
-// struct for other function arguments to make function signitures more general  easier to manage
-// the struct name becomes a return type. So can use as a return argument to functions.
+//// struct for other function arguments to make function signitures more general  easier to manage
+//// the struct name becomes a return type. So can use as a return argument to functions.
 struct   Model_fn_args_struct {
     //// Optional, chain-local diagnostic counter; never used by likelihood calculations.
     //// Counts entered integrator steps (both blocks if partitioned), including a partially completed divergent step.
     int *burnin_leapfrog_steps = nullptr;
-    //// Snapshot on the R thread; likelihood workers never read R options.
-    bool autodiff_fallback = false;
-    bool autodiff_fallback_option_is_set = false;
     //// The number-of-chunks multiplier of every PartialLog (log-scale) evaluation of the built-in LC_MVP / MVP
     //// and LC_MVOP / MVOP models: the sample() argument n_chunks_multiplier_for_PartialLog_log_scale_evaluation
     //// (default 3), read from the list entry of the same name; 1 (no extra chunks) for a list without that entry
     //// (e.g. a direct Rcpp_wrapper_fn_lp_grad() call on a list built outside sample()):
     int PartialLog_n_chunks_multiplier = 1;
     bool PartialLog_n_chunks_multiplier_option_is_set = false;
-   
+    //// auto-chunking of the model's own Stan file (NicoStan's auto_chunking option): with it on and nuisance
+    //// blocks named, the sampler's gradient call hands the nuisance blocks to NicoStan's array through the
+    //// whole-theta gradient call
+    bool auto_chunking = false;
+    bool auto_chunking_option_is_set = false;
+    //// the values of the main parameter blocks of more than 48 values that auto-chunking holds in chunks in the
+    //// gradient, as a nuisance block is held, declared right after the nuisance blocks; the sampler still treats them
+    //// as main parameters (never a user option; 0 for a list without the entry)
+    int n_held_in_chunks_main = 0;
+
                int N;
                int n_nuisance;
                int n_params_main;
@@ -116,22 +112,22 @@ struct   Model_fn_args_struct {
                Eigen::Matrix<double, -1, 1>      Model_args_doubles;    
                Eigen::Matrix<std::string, -1, 1> Model_args_strings;     
                
-               std_vec_of_EigenVecs_dbl  Model_args_col_vecs_double;
-               std_vec_of_EigenVecs_int  Model_args_col_vecs_int;
-               std_vec_of_EigenMats_dbl  Model_args_mats_double;
-               std_vec_of_EigenMats_int  Model_args_mats_int;
+               std::vector<Eigen::Matrix<double, -1, 1>>  Model_args_col_vecs_double;
+               std::vector<Eigen::Matrix<int, -1, 1>>  Model_args_col_vecs_int;
+               std::vector<Eigen::Matrix<double, -1, -1>>  Model_args_mats_double;
+               std::vector<Eigen::Matrix<int, -1, -1>>  Model_args_mats_int;
                
-               two_layer_std_vec_of_EigenVecs_dbl      Model_args_vecs_of_col_vecs_double;
-               two_layer_std_vec_of_EigenVecs_int      Model_args_vecs_of_col_vecs_int;
-               two_layer_std_vec_of_EigenMats_dbl      Model_args_vecs_of_mats_double; // X goes here for non-LC MVP
-               two_layer_std_vec_of_EigenMats_int      Model_args_vecs_of_mats_int;
+               std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>      Model_args_vecs_of_col_vecs_double;
+               std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>      Model_args_vecs_of_col_vecs_int;
+               std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>      Model_args_vecs_of_mats_double; // X goes here for non-LC MVP
+               std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>      Model_args_vecs_of_mats_int;
                
-               three_layer_std_vec_of_EigenVecs_dbl   Model_args_2_layer_vecs_of_col_vecs_double ;
-               three_layer_std_vec_of_EigenVecs_int   Model_args_2_layer_vecs_of_col_vecs_int ;
-               three_layer_std_vec_of_EigenMats_dbl   Model_args_2_layer_vecs_of_mats_double ;/// X goees here  for LC-MVP (4D array)
-               three_layer_std_vec_of_EigenMats_int   Model_args_2_layer_vecs_of_mats_int ;
+               std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>>   Model_args_2_layer_vecs_of_col_vecs_double ;
+               std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>>   Model_args_2_layer_vecs_of_col_vecs_int ;
+               std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>>   Model_args_2_layer_vecs_of_mats_double ;/// X goees here  for LC-MVP (4D array)
+               std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>>   Model_args_2_layer_vecs_of_mats_int ;
           
-         // default constructor
+         //// default constructor
          Model_fn_args_struct(int N, int n_nuisance, int n_params_main, 
                               int n_binary_tests, int n_ordinal_tests, //// ordinal-only
                               int n_bools, int n_ints, int n_doubles, int n_strings,
@@ -148,7 +144,7 @@ struct   Model_fn_args_struct {
            json_file_path("none") 
          {
              
-               // initialize vectors with default sizes
+               //// initialize vectors with default sizes
                Model_args_bools.resize(n_bools);     
                Model_args_ints.resize(n_ints);      
                Model_args_doubles.resize(n_doubles);   
@@ -171,7 +167,7 @@ struct   Model_fn_args_struct {
           
          }
          
-         // constructor w/ default values to handle optional/empty args
+         //// constructor w/ default values to handle optional/empty args
          Model_fn_args_struct(
                const int &N_,
                const int &n_nuisance_,
@@ -184,18 +180,18 @@ struct   Model_fn_args_struct {
                const Eigen::Matrix<int, -1, 1>          &Model_args_ints_ = Eigen::Matrix<int, -1, 1>(),
                const Eigen::Matrix<double, -1, 1>       &Model_args_doubles_ = Eigen::Matrix<double, -1, 1>(),
                const Eigen::Matrix<std::string, -1, 1>  &Model_args_strings_ = Eigen::Matrix<std::string, -1, 1>(),
-               const std_vec_of_EigenVecs_dbl &Model_args_col_vecs_double_ = std_vec_of_EigenVecs_dbl(),
-               const std_vec_of_EigenVecs_int &Model_args_col_vecs_int_ = std_vec_of_EigenVecs_int(),
-               const std_vec_of_EigenMats_dbl &Model_args_mats_double_ = std_vec_of_EigenMats_dbl(),
-               const std_vec_of_EigenMats_int &Model_args_mats_int_ = std_vec_of_EigenMats_int(),
-               const two_layer_std_vec_of_EigenVecs_dbl &Model_args_vecs_of_col_vecs_double_ = two_layer_std_vec_of_EigenVecs_dbl(),
-               const two_layer_std_vec_of_EigenVecs_int &Model_args_vecs_of_col_vecs_int_ = two_layer_std_vec_of_EigenVecs_int(),
-               const two_layer_std_vec_of_EigenMats_dbl &Model_args_vecs_of_mats_double_ = two_layer_std_vec_of_EigenMats_dbl(),
-               const two_layer_std_vec_of_EigenMats_int &Model_args_vecs_of_mats_int_ = two_layer_std_vec_of_EigenMats_int(),
-               const three_layer_std_vec_of_EigenVecs_dbl &Model_args_2_layer_vecs_of_col_vecs_double_ = three_layer_std_vec_of_EigenVecs_dbl(),
-               const three_layer_std_vec_of_EigenVecs_int &Model_args_2_layer_vecs_of_col_vecs_int_ = three_layer_std_vec_of_EigenVecs_int(),
-               const three_layer_std_vec_of_EigenMats_dbl &Model_args_2_layer_vecs_of_mats_double_ = three_layer_std_vec_of_EigenMats_dbl(),
-               const three_layer_std_vec_of_EigenMats_int &Model_args_2_layer_vecs_of_mats_int_ = three_layer_std_vec_of_EigenMats_int()
+               const std::vector<Eigen::Matrix<double, -1, 1>> &Model_args_col_vecs_double_ = std::vector<Eigen::Matrix<double, -1, 1>>(),
+               const std::vector<Eigen::Matrix<int, -1, 1>> &Model_args_col_vecs_int_ = std::vector<Eigen::Matrix<int, -1, 1>>(),
+               const std::vector<Eigen::Matrix<double, -1, -1>> &Model_args_mats_double_ = std::vector<Eigen::Matrix<double, -1, -1>>(),
+               const std::vector<Eigen::Matrix<int, -1, -1>> &Model_args_mats_int_ = std::vector<Eigen::Matrix<int, -1, -1>>(),
+               const std::vector<std::vector<Eigen::Matrix<double, -1, 1>>> &Model_args_vecs_of_col_vecs_double_ = std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>(),
+               const std::vector<std::vector<Eigen::Matrix<int, -1, 1>>> &Model_args_vecs_of_col_vecs_int_ = std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>(),
+               const std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> &Model_args_vecs_of_mats_double_ = std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>(),
+               const std::vector<std::vector<Eigen::Matrix<int, -1, -1>>> &Model_args_vecs_of_mats_int_ = std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>(),
+               const std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>> &Model_args_2_layer_vecs_of_col_vecs_double_ = std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, 1>>>>(),
+               const std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>> &Model_args_2_layer_vecs_of_col_vecs_int_ = std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, 1>>>>(),
+               const std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>> &Model_args_2_layer_vecs_of_mats_double_ = std::vector<std::vector<std::vector<Eigen::Matrix<double, -1, -1>>>>(),
+               const std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>> &Model_args_2_layer_vecs_of_mats_int_ = std::vector<std::vector<std::vector<Eigen::Matrix<int, -1, -1>>>>()
          ) : 
            N(N_),
            n_nuisance(n_nuisance_),
@@ -236,8 +232,8 @@ struct   Model_fn_args_struct {
  
  
  
- // struct for other function arguments to make function signitures more general  easier to manage
- // the struct name becomes a return type. So can use as a return argument to functions.
+ //// struct for other function arguments to make function signitures more general  easier to manage
+ //// the struct name becomes a return type. So can use as a return argument to functions.
  struct EHMC_fn_args_struct {
     
     //// for main params
@@ -271,6 +267,11 @@ struct   Model_fn_args_struct {
     //// TRUE if absent). FALSE when nothing will read it (create_summary_and_traces(save_log_lik_trace = FALSE)):
     //// at N = 10,000, 180 chains, 50 iterations it is 720 MB zero-filled up front and copied into R for nothing.
     bool store_log_lik_trace = true;
+    //// SAMPLING: return the n_params_main x n_iter main trace of every chain to R (the R list element
+    //// "return_main_trace_to_R"; TRUE if absent). FALSE when nothing in R reads it (the layout timings read only
+    //// the divergences and sampling_call_timing): the trace is then sized in each chain's own thread, filled
+    //// exactly as before, and freed in C++ after every chain has finished instead of being copied into R.
+    bool return_main_trace_to_R = true;
  //// debug = TRUE (R_fn_sample_model; the R list element "debug", FALSE if absent; ): the sampling
     //// phase records each iteration's own trajectory length and main-parameter proposal (sampling_diagnostics):
     bool debug = false;
@@ -327,8 +328,8 @@ struct   Model_fn_args_struct {
  
  
  
- // struct for other function arguments to make function signitures more general  easier to manage
- // the struct name becomes a return type. So can use as a return argument to functions.
+ //// struct for other function arguments to make function signitures more general  easier to manage
+ //// the struct name becomes a return type. So can use as a return argument to functions.
  struct   EHMC_burnin_struct {  // all params in this struct are shared between all chains
    
    // for main params
@@ -431,8 +432,8 @@ struct   Model_fn_args_struct {
  
  
  
- // struct for other function arguments to make function signitures more general  easier to manage
- // the struct name becomes a return type. So can use as a return argument to functions.
+ //// struct for other function arguments to make function signitures more general  easier to manage
+ //// the struct name becomes a return type. So can use as a return argument to functions.
  
 //// we dont want to modify any of these so can use const & throughout the struct. 
 struct  EHMC_Metric_struct { // all params in this struct are shared between all chains
@@ -574,9 +575,9 @@ struct ChunkSizeInfo {
 // 
 // }
 
-ChunkSizeInfo calculate_chunk_sizes(const int N, 
-                                    const int vec_size, 
-                                    const int desired_n_chunks) {
+inline ChunkSizeInfo calculate_chunk_sizes(const int N, 
+                                           const int vec_size, 
+                                           const int desired_n_chunks) {
   
         ChunkSizeInfo info;
         
@@ -585,10 +586,10 @@ ChunkSizeInfo calculate_chunk_sizes(const int N,
         info.normal_chunk_size = vec_size * ((N / vec_size) / effective_chunks);
         
         if (info.normal_chunk_size == 0) {
-          // Keep the existing SIMD packet size, without clipping the requested number of chunks.
-          // A sub-packet request must never collapse to a whole-data chunk.
+          //// Keep the existing SIMD packet size, without clipping the requested number of chunks.
+          //// A sub-packet request must never collapse to a whole-data chunk.
           if (N < vec_size) {
-            // N < vec_size, everything goes through scalar
+            //// N < vec_size, everything goes through scalar
             info.n_full_chunks = 0;
             info.last_chunk_size = N;
             info.n_total_chunks = 1;
@@ -924,14 +925,25 @@ ChunkSizeInfo calculate_chunk_sizes(const int N,
 #ifdef NICOSTAN_WITH_BUILTINS
 #include <BayesMVP/model_workspace.hpp>
 #else
-// External Stan models never allocate a built-in likelihood workspace.
-// Preserve the established evaluator signature and worker ownership contract.
+//// External Stan models never allocate a built-in likelihood workspace.
+//// Preserve the established evaluator signature and worker ownership contract.
 struct LC_MVP_workspace_struct {
+    chain_runtime_workspace_holder_t chain_runtime_ws;
     LC_MVP_workspace_struct() = default;
     LC_MVP_workspace_struct(int, int, int, int, int, int) {}
     void allocate(int, int, int, int, int, int) {}
 };
 #endif
+
+inline chain_runtime_workspace_t& fn_chain_runtime_workspace(
+    std::vector<LC_MVP_workspace_struct>& ws_structs) {
+
+      if (__builtin_expect(ws_structs.empty(), 0)) {
+            ws_structs.resize(1);
+      }
+      return ws_structs[0].chain_runtime_ws.get();
+
+}
 
 
 

@@ -34,21 +34,20 @@ inline bool fn_each_chain_runs_its_WCP_work_in_its_own_TBB_arena() {
 
 }
 
-inline tbb::task_arena &fn_TBB_arena_of_this_chain(const int n_threads_WCP) {
+inline tbb::task_arena &fn_TBB_arena_of_this_chain(
+      std::vector<LC_MVP_workspace_struct>& ws_structs,
+      const int n_threads_WCP) {
 
-    static thread_local std::unique_ptr<tbb::task_arena> arena_of_this_chain;
-    static thread_local int n_threads_of_arena_of_this_chain = -1;
-    static thread_local std::unique_ptr<full_clock_of_the_threads_entering_an_arena>
-          full_clock_of_the_arena_of_this_chain;
-    if (n_threads_of_arena_of_this_chain != n_threads_WCP) {
-        full_clock_of_the_arena_of_this_chain.reset();
-        arena_of_this_chain.reset(new tbb::task_arena(std::max(1, n_threads_WCP), 1));
-        arena_of_this_chain->initialize();
-        full_clock_of_the_arena_of_this_chain.reset(
-              new full_clock_of_the_threads_entering_an_arena(*arena_of_this_chain));
-        n_threads_of_arena_of_this_chain = n_threads_WCP;
+    tbb_arena_state_of_a_chain_t& state = fn_chain_runtime_workspace(ws_structs).tbb_arena_state;
+    if (state.n_threads != n_threads_WCP) {
+        state.full_clock_of_the_arena.reset();
+        state.arena.reset(new tbb::task_arena(std::max(1, n_threads_WCP), 1));
+        state.arena->initialize();
+        state.full_clock_of_the_arena.reset(
+              new full_clock_of_the_threads_entering_an_arena(*state.arena));
+        state.n_threads = n_threads_WCP;
     }
-    return *arena_of_this_chain;
+    return *state.arena;
 
 }
 
@@ -67,6 +66,7 @@ const int values_per_block_of_the_nuisance_pass_on_the_WCP_threads = 64;
 
 template <typename Pass_over_a_range>
 inline void fn_pass_over_the_nuisance_values_on_the_WCP_threads_of_this_chain(
+                  std::vector<LC_MVP_workspace_struct>& ws_structs,
                   const int n_nuisance,
                   const int n_threads_WCP,
                   Pass_over_a_range &&pass_over_a_range) {
@@ -85,7 +85,7 @@ inline void fn_pass_over_the_nuisance_values_on_the_WCP_threads_of_this_chain(
     const int block = values_per_block_of_the_nuisance_pass_on_the_WCP_threads;
     const int n_blocks = (n_nuisance + block - 1) / block;
     const int blocks_per_range = std::max(1, values_per_range / block);
-    fn_TBB_arena_of_this_chain(n_threads_WCP).execute([&]() {
+    fn_TBB_arena_of_this_chain(ws_structs, n_threads_WCP).execute([&]() {
 
         tbb::parallel_for(tbb::blocked_range<int>(0, n_blocks, blocks_per_range),
                           [&](const tbb::blocked_range<int> &range_of_blocks) {

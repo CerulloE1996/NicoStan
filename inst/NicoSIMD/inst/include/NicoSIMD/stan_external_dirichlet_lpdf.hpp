@@ -5,11 +5,11 @@
 
 namespace nico::math {
 
-// (the data-alpha overload, commented out: its log of theta made one node per element and it was slower
+//// (the data-alpha overload, commented out: its log of theta made one node per element and it was slower
 //  than Stan's; the overload below takes a data alpha with one node for theta)
-// template <bool propto__, typename T_theta>
-// inline stan::return_type_t<T_theta>
-// nico_dirichlet_lpdf(const Eigen::Matrix<T_theta, Eigen::Dynamic, 1>& theta,
+//// template <bool propto__, typename T_theta>
+//// inline stan::return_type_t<T_theta>
+// nico_dirichlet_lpdf(const Eigen::Matrix<T_theta, -1, 1>& theta,
 //                     const Eigen::Matrix<double, -1, 1>& alpha,
 //                     std::ostream* pstream__) {
 //
@@ -73,24 +73,22 @@ inline stan::return_type_t<T_theta, T_alpha>
 nico_dirichlet_lpdf_short(const T_theta_ref& theta_ref,
                           const T_alpha_ref& alpha_ref) {
 
-    using stan::math::include_summand;
-    using stan::math::value_of;
     static constexpr const char* function = "dirichlet_lpdf";
     const int K = static_cast<int>(alpha_ref.size());
     double theta_values[NICO_DIRICHLET_SHORT_PATH_UP_TO_K];
     double alpha_and_sum[NICO_DIRICHLET_SHORT_PATH_UP_TO_K + 1];
-    for (int i = 0; i < K; ++i) {
-        theta_values[i] = value_of(theta_ref.coeff(i));
-        alpha_and_sum[i] = value_of(alpha_ref.coeff(i));
+    for (int i = 0; i < K; i++) {
+        theta_values[i] = stan::math::value_of(theta_ref.coeff(i));
+        alpha_and_sum[i] = stan::math::value_of(alpha_ref.coeff(i));
     }
     // stan::math::check_positive(function, "prior sample sizes",
-    //                            Eigen::Map<const Eigen::VectorXd>(alpha_and_sum, K));
-    // stan::math::check_simplex(function, "probabilities", Eigen::Map<const Eigen::VectorXd>(theta_values, K));
+    //                            Eigen::Map<const Eigen::Matrix<double, -1, 1>>(alpha_and_sum, K));
+    // stan::math::check_simplex(function, "probabilities", Eigen::Map<const Eigen::Matrix<double, -1, 1>>(theta_values, K));
     //// (one pass over the values; Stan's checks only when one fails)
     double sum_of_theta = 0.0;
     double sum_of_alpha = 0.0;
     bool all_valid = K > 0;
-    for (int i = 0; i < K; ++i) {
+    for (int i = 0; i < K; i++) {
         all_valid = all_valid && (alpha_and_sum[i] > 0.0) && (theta_values[i] >= 0.0);
         sum_of_theta += theta_values[i];
         sum_of_alpha += alpha_and_sum[i];
@@ -98,19 +96,19 @@ nico_dirichlet_lpdf_short(const T_theta_ref& theta_ref,
     all_valid = all_valid && (std::fabs(1.0 - sum_of_theta) <= stan::math::CONSTRAINT_TOLERANCE);
     if (!all_valid) {
         stan::math::check_positive(function, "prior sample sizes",
-                                   Eigen::Map<const Eigen::VectorXd>(alpha_and_sum, K));
+                                   Eigen::Map<const Eigen::Matrix<double, -1, 1>>(alpha_and_sum, K));
         stan::math::check_simplex(function, "probabilities",
-                                  Eigen::Map<const Eigen::VectorXd>(theta_values, K));
+                                  Eigen::Map<const Eigen::Matrix<double, -1, 1>>(theta_values, K));
     }
-    if constexpr (!include_summand<propto__, T_theta, T_alpha>::value) {
+    if constexpr (!stan::math::include_summand<propto__, T_theta, T_alpha>::value) {
         return 0.0;
     }
 
     double log_theta[NICO_DIRICHLET_SHORT_PATH_UP_TO_K];
     k_log_and_log1m_short(theta_values, K, nullptr, 0, log_theta, nullptr);
     double log_prob = 0.0;
-    for (int i = 0; i < K; ++i) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
-    constexpr bool lgamma_needed = include_summand<propto__, T_alpha>::value;
+    for (int i = 0; i < K; i++) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
+    constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value;
     constexpr bool digamma_needed = !stan::is_constant_all<T_alpha>::value;
     double lgamma_of_alpha_and_sum[NICO_DIRICHLET_SHORT_PATH_UP_TO_K + 1];
     double digamma_of_alpha_and_sum[NICO_DIRICHLET_SHORT_PATH_UP_TO_K + 1];
@@ -124,11 +122,11 @@ nico_dirichlet_lpdf_short(const T_theta_ref& theta_ref,
     }
     if constexpr (lgamma_needed) {
         log_prob += lgamma_of_alpha_and_sum[K];
-        for (int i = 0; i < K; ++i) log_prob -= lgamma_of_alpha_and_sum[i];
+        for (int i = 0; i < K; i++) log_prob -= lgamma_of_alpha_and_sum[i];
     }
 
     auto ops_partials = stan::math::make_partials_propagator(theta_ref, alpha_ref);
-    for (int i = 0; i < K; ++i) {
+    for (int i = 0; i < K; i++) {
         if constexpr (!stan::is_constant_all<T_theta>::value) {
             stan::math::partials<0>(ops_partials)[i] = (alpha_and_sum[i] - 1.0) / theta_values[i];
         }
@@ -148,7 +146,6 @@ nico_dirichlet_lpdf(const T_theta& theta,
                     const T_alpha& alpha,
                     std::ostream* pstream__) {
 
-    using stan::math::include_summand;
     static constexpr const char* function = "dirichlet_lpdf";
     const auto& theta_ref = stan::math::to_ref(theta);
     const auto& alpha_ref = stan::math::to_ref(alpha);
@@ -159,23 +156,23 @@ nico_dirichlet_lpdf(const T_theta& theta,
     }
     // (scratch: theta K, alpha and sum(alpha) K + 1, log(theta) K, lgamma K + 1, digamma K + 1)
     double* scratch = nico_scratch_of_doubles(5 * static_cast<std::size_t>(K) + 3);
-    Eigen::Map<Eigen::VectorXd> theta_values(scratch, K);
-    Eigen::Map<Eigen::VectorXd> alpha_and_sum(scratch + K, K + 1);
-    Eigen::Map<Eigen::VectorXd> log_theta(scratch + 2 * K + 1, K);
-    Eigen::Map<Eigen::VectorXd> lgamma_of_alpha_and_sum(scratch + 3 * K + 1, K + 1);
-    Eigen::Map<Eigen::VectorXd> digamma_of_alpha_and_sum(scratch + 4 * K + 2, K + 1);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> theta_values(scratch, K);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> alpha_and_sum(scratch + K, K + 1);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> log_theta(scratch + 2 * K + 1, K);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> lgamma_of_alpha_and_sum(scratch + 3 * K + 1, K + 1);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> digamma_of_alpha_and_sum(scratch + 4 * K + 2, K + 1);
     theta_values = stan::math::value_of(theta_ref);
     alpha_and_sum.head(K) = stan::math::value_of(alpha_ref);
     stan::math::check_positive(function, "prior sample sizes", alpha_and_sum.head(K));
     stan::math::check_simplex(function, "probabilities", theta_values);
-    if constexpr (!include_summand<propto__, T_theta, T_alpha>::value) {
+    if constexpr (!stan::math::include_summand<propto__, T_theta, T_alpha>::value) {
         return 0.0;
     }
 
     k_log_into(theta_values.data(), K, log_theta.data());
     double log_prob = 0.0;
-    for (int i = 0; i < K; ++i) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
-    constexpr bool lgamma_needed = include_summand<propto__, T_alpha>::value;
+    for (int i = 0; i < K; i++) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
+    constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value;
     constexpr bool digamma_needed = !stan::is_constant_all<T_alpha>::value;
     if constexpr (lgamma_needed || digamma_needed) {
         alpha_and_sum[K] = alpha_and_sum.head(K).sum();

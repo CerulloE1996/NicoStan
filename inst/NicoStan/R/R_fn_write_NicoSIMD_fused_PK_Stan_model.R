@@ -133,8 +133,8 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
       } else 1L
 
       ##
-      ## ---- the concentrations from the rates: nico_two_compartment_first_order_input_exponents_and_coefficients
-      ## ---- and nico_sum_of_exponentials_by_group:
+      ## ---- the concentrations from the rates: nico_two_cmpt_first_order_exps_and_coeffs
+      ## ---- and nico_sum_of_exp_by_grp:
       ##
 
       concentrations <-  fn_block(paste0("(?<![A-Za-z0-9_])vector\\s+",
@@ -166,7 +166,7 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
             "                                                          data real minimum_rate_separation) {",
             "        int N = rows(rates_by_patient);",
             "        matrix[N, 7] exponents_and_coefficients =",
-            "              nico_two_compartment_first_order_input_exponents_and_coefficients(rates_by_patient,",
+            "              nico_two_cmpt_first_order_exps_and_coeffs(rates_by_patient,",
             paste0("                                                                                ",
                    " minimum_rate_separation);"),
             "        vector[N] ka = rates_by_patient[ : , 4];",
@@ -179,7 +179,7 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
             "        }",
             "        array[n_stable_form] int stable_form = by_smallest_rate_separation[1:n_stable_form];",
             "        vector[num_elements(minus_time)] concentration =",
-            paste0("              nico_sum_of_exponentials_by_group(minus_time, patient,",
+            paste0("              nico_sum_of_exp_by_grp(minus_time, patient,",
                    " exponents_and_coefficients[ : , 1:3],"),
             paste0("                                                append_col(exponents_and_coefficients[ : ,",
                    " 4:5], ka));"),
@@ -223,7 +223,7 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
             text = sub("^    ", "", paste(concentrations_from_rates, collapse = "\n"))))
 
       ##
-      ## ---- each partial sum's rates: nico_rows_of_mean_plus_random_effects_times_transposed_loadings:
+      ## ---- each partial sum's rates: nico_rows_mean_plus_effects_times_loadings_t:
       ##
 
       rates_spans <-  fn_all_matches(fn_tokens(paste0(
@@ -232,7 +232,7 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
       calls <-  fn_all_matches(fn_tokens(
             "two_compartment_oral_concentrations_from_log_rates(log_rates_by_patient,"))
       if (length(rates_spans) != n_partial_sums || length(calls) != n_partial_sums ||
-          !all(vapply(c(rates_spans, calls), fn_inside, logical(1), block = functions_block))) {
+          !all(unlist(sapply(c(rates_spans, calls), fn_inside, block = functions_block)))) {
             stop("The rates of the partial sums are not those of the reference.")
       }
       for (span in rates_spans) {
@@ -240,7 +240,7 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
                   span = span,
                   text = paste0(
                         "matrix[n_patients, 5] rates_by_patient =\n",
-                        "              nico_rows_of_mean_plus_random_effects_times_transposed_loadings(",
+                        "              nico_rows_mean_plus_effects_times_loadings_t(",
                         "z_by_patient, mean_of_log_rates,\n",
                         "                                                                              ",
                         "transposed_loadings_of_log_rates,\n",
@@ -258,12 +258,12 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
 
       declarations <-  c(
             "",
-            paste0("    vector nico_sum_of_exponentials_by_group(data vector t, data array[] int group, ",
+            paste0("    vector nico_sum_of_exp_by_grp(data vector t, data array[] int group, ",
                    "matrix A, matrix B);"),
-            "    matrix nico_two_compartment_first_order_input_exponents_and_coefficients(matrix rates,",
+            "    matrix nico_two_cmpt_first_order_exps_and_coeffs(matrix rates,",
             paste0("                                                                              ",
                    "data real minimum_rate_separation);"),
-            paste0("    matrix nico_rows_of_mean_plus_random_effects_times_transposed_loadings(",
+            paste0("    matrix nico_rows_mean_plus_effects_times_loadings_t(",
                    "matrix z, row_vector mean,"),
             paste0("                                                                           ",
                    "matrix transposed_loadings,"),
@@ -278,11 +278,11 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
       ##
 
       line_ending <-  if (grepl("\r\n", rawToChar(source_bytes), fixed = TRUE)) "\r\n" else "\n"
-      order_of_edits <-  order(vapply(edits, function(edit) {
+      order_of_edits <-  order(unlist(sapply(edits, function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      }, numeric(1)), decreasing = TRUE)
+             })), decreasing = TRUE)
       output_bytes <-  source_bytes
       for (index in order_of_edits) {
             edit <-  edits[[index]]
@@ -297,22 +297,22 @@ fn_write_NicoSIMD_fused_PK_Stan_model <-  function(
       }
       temporary_path <-  tempfile(pattern = ".NicoSIMD_fused_", tmpdir = output_directory)
       output_connection <-  file(temporary_path, open = "wb")
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes, output_connection)
+          close(output_connection)
+          if (!file.link(temporary_path, output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                NicoSIMD_fused_Stan_model_file_path = output_path,
+                fused_calls = c("nico_two_cmpt_first_order_exps_and_coeffs",
+                                "nico_sum_of_exp_by_grp",
+                                "nico_rows_mean_plus_effects_times_loadings_t"),
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection), silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes, output_connection)
-      close(output_connection)
-      if (!file.link(temporary_path, output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            NicoSIMD_fused_Stan_model_file_path = output_path,
-            fused_calls = c("nico_two_compartment_first_order_input_exponents_and_coefficients",
-                            "nico_sum_of_exponentials_by_group",
-                            "nico_rows_of_mean_plus_random_effects_times_transposed_loadings"),
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

@@ -253,14 +253,13 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
             "lp += normal_lupdf(Y_long[n1:n2] | X_long[n1:n2] * beta_long + random_effects_chunk, ",
             "sigma_long);")))
       if (length(operation_spans) != n_partial_sums ||
-          !all(vapply(operation_spans,
-                       fn_inside,
-                       logical(1),
-                       ##
-                       ## ---- applies the source checks ------------------------------------------------------------------------------
-                       ##
+          !all(unlist(sapply(operation_spans,
+                              fn_inside,
+                              ##
+                              ## ---- applies the source checks ------------------------------------------------------------------------------
+                              ##
 
-                       block = functions_block))) {
+                              block = functions_block)))) {
             stop("The supported operation is missing or outside the functions block.")
       }
       ##
@@ -284,14 +283,13 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
             "to_matrix(X_long_quad_stacked[r1:r2] * (alpha_assoc * beta_long), Q, n_subjects) + ",
             "quad_time_fraction * (T_surv[start:end] .* subject_slope)';")))
       if (length(operation_spans) != n_partial_sums ||
-          !all(vapply(operation_spans,
-                       fn_inside,
-                       logical(1),
-                       ##
-                       ## ---- applies the source checks ------------------------------------------------------------------------------
-                       ##
+          !all(unlist(sapply(operation_spans,
+                              fn_inside,
+                              ##
+                              ## ---- applies the source checks ------------------------------------------------------------------------------
+                              ##
 
-                       block = functions_block))) {
+                              block = functions_block)))) {
             stop("The supported operation is missing or outside the functions block.")
       }
       ##
@@ -312,14 +310,13 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
             "lp += -lambda * dot_product(to_vector(quad_weights * half_T_surv[start:end]'), ",
             "exp(to_vector(log_hazard_quad_minus_log_lambda)));")))
       if (length(operation_spans) != n_partial_sums ||
-          !all(vapply(operation_spans,
-                       fn_inside,
-                       logical(1),
-                       ##
-                       ## ---- applies the source checks ------------------------------------------------------------------------------
-                       ##
+          !all(unlist(sapply(operation_spans,
+                              fn_inside,
+                              ##
+                              ## ---- applies the source checks ------------------------------------------------------------------------------
+                              ##
 
-                       block = functions_block))) {
+                              block = functions_block)))) {
             stop("The supported operation is missing or outside the functions block.")
       }
       ##
@@ -331,7 +328,7 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
                   span = span,
                   text = paste0(
                         "lp += -lambda * ",
-                        "nico_dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column(\n",
+                        "nico_dot_prod_exp_at_quad_nodes_by_col(\n",
                         "              quad_weights, quad_time_fraction, half_T_surv[start:end], ",
                         "T_surv[start:end],\n",
                         "              X_long_quad_stacked[r1:r2], subject_part, subject_slope, ",
@@ -341,7 +338,7 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
       declarations <-  c(
             "",
             "    real nico_normal_id_glm_lpdf(vector y, matrix x, vector alpha, vector beta, real sigma);",
-            "    real nico_dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column(",
+            "    real nico_dot_prod_exp_at_quad_nodes_by_col(",
             "          data vector node_weights, data vector node_positions, data vector weight_scale,",
             "          data vector position_scale, data matrix X, vector a, vector b, vector beta);")
       edits[[length(edits) + 1L]] <-  list(
@@ -357,13 +354,12 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
       ## ---- applies the source checks -----------------------------------------------------------------------------------------------
       ##
 
-      order_of_edits <-  order(vapply(edits,
-                                      function(edit) {
+      order_of_edits <-  order(unlist(sapply(edits,
+                                             function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      },
-                                      numeric(1)),
+             })),
                                decreasing = TRUE)
       output_bytes <-  source_bytes
       ##
@@ -399,30 +395,29 @@ fn_write_NicoSIMD_fused_JLS_Stan_model <-  function(
       ## ---- applies the source checks -----------------------------------------------------------------------------------------------
       ##
 
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes,
+                   output_connection)
+          close(output_connection)
+          ##
+          ## ---- applies the source checks -----------------------------------------------------------------------------------------------
+          ##
+
+          if (!file.link(temporary_path,
+                         output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                source_Stan_model_file_path = source_path,
+                source_Stan_model_md5 = unname(tools::md5sum(source_path)),
+                NicoSIMD_fused_Stan_model_file_path = output_path,
+                fused_calls = c("nico_normal_id_glm_lpdf",
+                                "nico_dot_prod_exp_at_quad_nodes_by_col"),
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection),
                 silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      },
-              add = TRUE)
-      writeBin(output_bytes,
-               output_connection)
-      close(output_connection)
-      ##
-      ## ---- applies the source checks -----------------------------------------------------------------------------------------------
-      ##
-
-      if (!file.link(temporary_path,
-                     output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            source_Stan_model_file_path = source_path,
-            source_Stan_model_md5 = unname(tools::md5sum(source_path)),
-            NicoSIMD_fused_Stan_model_file_path = output_path,
-            fused_calls = c("nico_normal_id_glm_lpdf",
-                            "nico_dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column"),
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 

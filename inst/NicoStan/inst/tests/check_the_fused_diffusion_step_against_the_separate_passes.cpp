@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <random>
 
-static void gradient(const Eigen::VectorXd& theta, Eigen::VectorXd& g) {
+static void gradient(const Eigen::Matrix<double, -1, 1>& theta, Eigen::Matrix<double, -1, 1>& g) {
     g = -theta + 0.3 * theta.array().sin().matrix();
 }
 
@@ -17,7 +17,7 @@ int main() {
         for (int L : {1, 2, 10}) {
             std::mt19937 generator(123 + n + L);
             std::normal_distribution<double> normal(0.0, 1.0);
-            Eigen::VectorXd theta_start(n), velocity_start(n);
+            Eigen::Matrix<double, -1, 1> theta_start(n), velocity_start(n);
             for (int i = 0; i < n; ++i) {
                 theta_start[i] = normal(generator);
                 velocity_start[i] = normal(generator);
@@ -25,8 +25,8 @@ int main() {
             const double eps = 0.37;
             const double cos_eps = std::cos(eps), sin_eps = std::sin(eps), half_eps = 0.5 * eps;
             //// ---- the separate passes (as in the source before the fusion)
-            Eigen::VectorXd theta_a = theta_start, velocity_a = velocity_start, g_a(n);
-            Eigen::VectorXd seg_theta(n), seg_velocity(n);
+            Eigen::Matrix<double, -1, 1> theta_a = theta_start, velocity_a = velocity_start, g_a(n);
+            Eigen::Matrix<double, -1, 1> seg_theta(n), seg_velocity(n);
             gradient(theta_a, g_a);
             for (int l = 0; l < L; ++l) {
                 velocity_a.array() += 0.5 * eps * (g_a.array() + theta_a.array());
@@ -38,7 +38,7 @@ int main() {
                 velocity_a.array() += 0.5 * eps * (g_a.array() + theta_a.array());
             }
             //// ---- the one-pass loop (as in the source after the fusion)
-            Eigen::VectorXd theta_b = theta_start, velocity_b = velocity_start, g_b(n);
+            Eigen::Matrix<double, -1, 1> theta_b = theta_start, velocity_b = velocity_start, g_b(n);
             gradient(theta_b, g_b);
             double* __restrict v = velocity_b.data();
             double* __restrict t = theta_b.data();
@@ -77,23 +77,23 @@ int main() {
         for (int L : {1, 2, 10}) {
             std::mt19937 generator(321 + n + L);
             std::normal_distribution<double> normal(0.0, 1.0);
-            Eigen::VectorXd theta_start(n), velocity_start(n), M(n), theta_hat(n);
+            Eigen::Matrix<double, -1, 1> theta_start(n), velocity_start(n), M(n), theta_hat(n);
             for (int i = 0; i < n; ++i) {
                 theta_start[i] = normal(generator);
                 velocity_start[i] = normal(generator);
                 M[i] = std::exp(0.5 * normal(generator));
                 theta_hat[i] = 0.3 * normal(generator);
             }
-            const Eigen::VectorXd M_inv = M.cwiseInverse();
+            const Eigen::Matrix<double, -1, 1> M_inv = M.cwiseInverse();
             const double eps = 0.37;
-            const Eigen::VectorXd sqrt_M = M.array().sqrt();
-            const Eigen::VectorXd inv_sqrt_M = M_inv.array().sqrt();
-            const Eigen::VectorXd angle = eps * inv_sqrt_M;
-            const Eigen::VectorXd cos_t = angle.array().cos();
-            const Eigen::VectorXd sin_t = angle.array().sin();
+            const Eigen::Matrix<double, -1, 1> sqrt_M = M.array().sqrt();
+            const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv.array().sqrt();
+            const Eigen::Matrix<double, -1, 1> angle = eps * inv_sqrt_M;
+            const Eigen::Matrix<double, -1, 1> cos_t = angle.array().cos();
+            const Eigen::Matrix<double, -1, 1> sin_t = angle.array().sin();
             //// ---- the separate passes (as in the source before the fusion)
-            Eigen::VectorXd theta_a = theta_start, velocity_a = velocity_start, g_a(n);
-            Eigen::VectorXd seg_theta(n), seg_velocity(n);
+            Eigen::Matrix<double, -1, 1> theta_a = theta_start, velocity_a = velocity_start, g_a(n);
+            Eigen::Matrix<double, -1, 1> seg_theta(n), seg_velocity(n);
             gradient(theta_a, g_a);
             for (int l = 0; l < L; ++l) {
                 velocity_a.array() += 0.5 * eps * M_inv.array() * (g_a.array() + theta_a.array()
@@ -109,10 +109,10 @@ int main() {
                                                                     - theta_hat.array());
             }
             //// ---- the one-pass loop (as in the source after the fusion)
-            const Eigen::VectorXd sqrt_M_sin_t = (sqrt_M.array() * sin_t.array()).matrix();
-            const Eigen::VectorXd inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
+            const Eigen::Matrix<double, -1, 1> sqrt_M_sin_t = (sqrt_M.array() * sin_t.array()).matrix();
+            const Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
             const double half_eps = 0.5 * eps;
-            Eigen::VectorXd theta_b = theta_start, velocity_b = velocity_start, g_b(n);
+            Eigen::Matrix<double, -1, 1> theta_b = theta_start, velocity_b = velocity_start, g_b(n);
             gradient(theta_b, g_b);
             double* __restrict v = velocity_b.data();
             double* __restrict t = theta_b.data();

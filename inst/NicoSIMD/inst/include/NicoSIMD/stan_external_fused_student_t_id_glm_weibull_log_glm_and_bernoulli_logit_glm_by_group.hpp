@@ -12,21 +12,21 @@
 //     nico_weibull_log_glm_lpdf(y | x, alpha, beta, shape, log_y)  and  _lccdf(y | x, alpha, beta, shape, log_y)
 //                       = the same, with log_y = log(y) given as data (made once, e.g. in transformed data), so
 //                         the pass reads L_i in place of taking the log of y_i at every call
-//     nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(y | x, group, alpha, B)
+//     nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(y | x, group, alpha, B)
 //                       = bernoulli_logit_lpmf(y | f),   f_i = alpha(group_i) + sum_k x(i, k) B(group_i, k)
-//     nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(y | x, group, B)     (the same without alpha)
+//     nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(y | x, group, B)     (the same without alpha)
 //
 // with x an N x K matrix of data; alpha a real or a vector of length N; beta a vector of length K; nu, sigma and
 // shape reals; group an array of N ints in 1, ..., G; B a G x K matrix (row g: the coefficients of group g, e.g.
 // x = [1, z] gives each group its own intercept and slope). The same arguments, in the same order, as Stan's
 // GLMs (normal_id_glm_lpdf, poisson_log_glm_lpmf, ...), with the distribution's own parameters last.
 //
-// ONE pass over the rows, as in nico_bernoulli_logit_glm_lpmf (stan_external_fused_bernoulli_logit_and_probit_
+//// ONE pass over the rows, as in nico_bernoulli_logit_glm_lpmf (stan_external_fused_bernoulli_logit_and_probit_
 // glm_lpmf.hpp, whose code for the linear predictor and for x^T d is used here): in chunks of rows_per_chunk rows,
 // f = alpha + x * beta of the chunk, column by column (each column's rows of the chunk read as one contiguous
 // run), then, for each block of BMVP_LANES rows, the log density and d_i = d log p_i / d f_i with the BayesMVP
-// SIMD kernels, then the chunk's x^T d, added to the partials of beta (x is read from memory once, then from the
-// cache). ONE autodiff node, whose operands are the parameters among beta, alpha and the distribution's own
+//// SIMD kernels, then the chunk's x^T d, added to the partials of beta (x is read from memory once, then from the
+//// cache). ONE autodiff node, whose operands are the parameters among beta, alpha and the distribution's own
 // parameters (Stan's version: one node per element of x * beta and of alpha + x * beta, then the density's node).
 //
 // ---- Student-t, with z_i = (y_i - f_i) / sigma, r_i = z_i^2 / nu and w_i = 1 / (1 + r_i) (the partials of
@@ -54,7 +54,7 @@
 // propto: the terms of Stan's student_t_lpdf, weibull_lpdf and bernoulli_logit_lpmf, i.e. propto = true drops
 // log(sqrt(pi)), the terms in nu alone when nu is data, log(sigma) when sigma is data, log(shape) when shape is
 // data, and (shape - 1) L_i when shape is data (y is data); with no parameter argument and propto = true the
-// result is 0, as in Stan. The lccdf has no propto.
+//// result is 0, as in Stan. The lccdf has no propto.
 //
 // Checks as in Stan, with Stan's own check functions (and so the same exceptions): consistent sizes; nu, sigma and
 // shape positive and finite; for the Bernoulli-logit, y in {0, 1} and every group in 1, ..., G (checked before
@@ -71,17 +71,17 @@
 //     real nico_weibull_log_glm_lccdf(vector y, matrix x, real alpha, vector beta, real shape);
 //     real nico_weibull_log_glm_lpdf(array[] real y, matrix x, real alpha, vector beta, real shape, vector log_y);
 //     real nico_weibull_log_glm_lccdf(vector y, matrix x, real alpha, vector beta, real shape, vector log_y);
-//     real nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(array[] int y, matrix x, array[] int group,
+//     real nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(array[] int y, matrix x, array[] int group,
 //                                                                   vector alpha, matrix B);
-//     real nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(array[] int y, matrix x, array[] int group,
+//     real nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(array[] int y, matrix x, array[] int group,
 //                                                                   matrix B);
 //
-// AUTO_ROW_SUM nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf
-// AUTO_ROW_SUM_ARGUMENTS y:rows x:data_matrix_rows group:group_index alpha:group_vector B:group_matrix
-// AUTO_ROW_SUM nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf
-// AUTO_ROW_SUM_ARGUMENTS y:rows x:data_matrix_rows group:group_index B:group_matrix
+//// AUTO_ROW_SUM nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf
+//// AUTO_ROW_SUM_ARGUMENTS y:rows x:data_matrix_rows group:group_index alpha:group_vector B:group_matrix
+//// AUTO_ROW_SUM nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf
+//// AUTO_ROW_SUM_ARGUMENTS y:rows x:data_matrix_rows group:group_index B:group_matrix
 //
-// Included at the end of stan_external_functions.hpp, after stan_external_fused_bernoulli_logit_and_probit_glm_
+//// Included at the end of stan_external_functions.hpp, after stan_external_fused_bernoulli_logit_and_probit_glm_
 // lpmf.hpp; its helpers are in their own namespace, nico::math::fused_glms_by_family.
 //
 // -----------------------------------------------------------------------------------------------------------
@@ -130,14 +130,16 @@ ALWAYS_INLINE simd_t gather_of_block(const double* base,
 
 }
 #elif BMVP_LANES == 8
-ALWAYS_INLINE simd_t gather_of_block(const double* base, const int* indices) {
+ALWAYS_INLINE simd_t gather_of_block(const double* base,
+                                     const int* indices) {
 
     ALIGN32  __m256i const index_block = _mm256_load_si256(reinterpret_cast<const __m256i*>(indices));
     return _mm512_i32gather_pd(index_block, base, 8);
 
 }
 #else
-ALWAYS_INLINE simd_t gather_of_block(const double* base, const int* indices) {
+ALWAYS_INLINE simd_t gather_of_block(const double* base,
+                                     const int* indices) {
 
     const __m128i index_block = _mm_load_si128(reinterpret_cast<const __m128i*>(indices));
     return _mm256_i32gather_pd(base, index_block, 8);
@@ -147,22 +149,24 @@ ALWAYS_INLINE simd_t gather_of_block(const double* base, const int* indices) {
 
 // ---- y of one block of rows: BMVP_LANES values, or (count < BMVP_LANES: a final partial block) the first count
 //      values and 1.0 in the spare lanes (a value with a finite log density, left out of every sum)
-ALWAYS_INLINE simd_t y_of_block(const double* y_of_block_start, const int count) {
+ALWAYS_INLINE simd_t y_of_block(const double* y_of_block_start,
+                                const int count) {
 
     if (count == BMVP_LANES) return simd_loadu(y_of_block_start);
     alignas(64) double y_buffer[BMVP_LANES];
-    for (int lane = 0; lane < BMVP_LANES; ++lane) y_buffer[lane] = (lane < count) ? y_of_block_start[lane] : 1.0;
+    for (int lane = 0; lane < BMVP_LANES; lane++) y_buffer[lane] = (lane < count) ? y_of_block_start[lane] : 1.0;
     return simd_load(y_buffer);
 
 }
 
 // ---- log(y) of one block of rows, given as data: BMVP_LANES values, or the first count values and 0.0 = log(1.0)
 //      in the spare lanes (as y_of_block's 1.0)
-ALWAYS_INLINE simd_t log_y_of_block(const double* log_y_of_block_start, const int count) {
+ALWAYS_INLINE simd_t log_y_of_block(const double* log_y_of_block_start,
+                                    const int count) {
 
     if (count == BMVP_LANES) return simd_loadu(log_y_of_block_start);
     alignas(64) double log_y_buffer[BMVP_LANES];
-    for (int lane = 0; lane < BMVP_LANES; ++lane) {
+    for (int lane = 0; lane < BMVP_LANES; lane++) {
         log_y_buffer[lane] = (lane < count) ? log_y_of_block_start[lane] : 0.0;
     }
     return simd_load(log_y_buffer);
@@ -171,7 +175,8 @@ ALWAYS_INLINE simd_t log_y_of_block(const double* log_y_of_block_start, const in
 
 // ---- the address of y's values (array[] real, or a vector of double with contiguous elements), else a copy
 template <typename T_y>
-inline const double* data_of_y(const T_y& y, std::vector<double>& copy_of_y) {
+inline const double* data_of_y(const T_y& y,
+                               std::vector<double>& copy_of_y) {
 
     if constexpr (stan::is_std_vector<T_y>::value) {
         return y.data();
@@ -185,7 +190,7 @@ inline const double* data_of_y(const T_y& y, std::vector<double>& copy_of_y) {
         const Eigen::Index size_of_y = y.size();
         for (Eigen::Index chunk_first = 0; chunk_first < size_of_y; chunk_first += glm::rows_per_chunk) {
             const Eigen::Index chunk_rows = std::min<Eigen::Index>(glm::rows_per_chunk, size_of_y - chunk_first);
-            Eigen::Map<Eigen::VectorXd>(copy_of_y.data() + chunk_first, chunk_rows) = y.segment(chunk_first,
+            Eigen::Map<Eigen::Matrix<double, -1, 1>>(copy_of_y.data() + chunk_first, chunk_rows) = y.segment(chunk_first,
                                                                                                 chunk_rows);
         }
         return copy_of_y.data();
@@ -206,7 +211,9 @@ struct values_of_linear_predictor {
     glm::glm_pass pass;
 
     template <typename T_x, typename T_alpha, typename T_beta>
-    values_of_linear_predictor(const T_x& x, const T_alpha& alpha, const T_beta& beta) {
+    values_of_linear_predictor(const T_x& x,
+                               const T_alpha& alpha,
+                               const T_beta& beta) {
 
         const int N = static_cast<int>(x.rows());
         const int K = static_cast<int>(x.cols());
@@ -238,8 +245,11 @@ struct values_of_linear_predictor {
 
 // ---- the partials of f of one block (zero in the spare lanes of a final partial block): kept in the chunk's
 //      buffer for x^T d, and where a parameter vector alpha takes them; added up for a parameter real alpha
-ALWAYS_INLINE void keep_partials_of_f_of_block(glm::glm_pass& pass, const int first, const int count,
-                                               const simd_t d, double* partials_of_f_of_chunk,
+ALWAYS_INLINE void keep_partials_of_f_of_block(glm::glm_pass& pass,
+                                               const int first,
+                                               const int count,
+                                               const simd_t d,
+                                               double* partials_of_f_of_chunk,
                                                simd_t& alpha_accumulator) {
 
     simd_store(partials_of_f_of_chunk, d);
@@ -247,7 +257,7 @@ ALWAYS_INLINE void keep_partials_of_f_of_block(glm::glm_pass& pass, const int fi
         if (count == BMVP_LANES) {
             simd_storeu(pass.partials_of_f + first, d);
         } else {
-            for (int lane = 0; lane < count; ++lane) pass.partials_of_f[first + lane] = partials_of_f_of_chunk[lane];
+            for (int lane = 0; lane < count; lane++) pass.partials_of_f[first + lane] = partials_of_f_of_chunk[lane];
         }
     }
     if (pass.partial_of_alpha_scalar != nullptr) alpha_accumulator = glm::add_blocks(alpha_accumulator, d);
@@ -265,7 +275,9 @@ struct sums_of_student_t_glm {
 };
 
 template <bool compute_partials>
-inline sums_of_student_t_glm student_t_glm_pass(glm::glm_pass& pass, const double* y, const double nu,
+inline sums_of_student_t_glm student_t_glm_pass(glm::glm_pass& pass,
+                                                const double* y,
+                                                const double nu,
                                                 const double sigma) {
 
     const simd_t one = fused_t::simd_set1(1.0);
@@ -279,7 +291,7 @@ inline sums_of_student_t_glm student_t_glm_pass(glm::glm_pass& pass, const doubl
     alignas(64) double partials_of_f_of_chunk[glm::rows_per_chunk];
     if constexpr (compute_partials) {
         if (pass.partials_of_beta != nullptr) {
-            for (int k = 0; k < pass.K; ++k) pass.partials_of_beta[k] = 0.0;
+            for (int k = 0; k < pass.K; k++) pass.partials_of_beta[k] = 0.0;
         }
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += glm::rows_per_chunk) {
@@ -353,7 +365,7 @@ inline sums_of_weibull_glm weibull_glm_pass(glm::glm_pass& pass,
     alignas(64) double partials_of_f_of_chunk[glm::rows_per_chunk];
     if constexpr (compute_partials) {
         if (pass.partials_of_beta != nullptr) {
-            for (int k = 0; k < pass.K; ++k) pass.partials_of_beta[k] = 0.0;
+            for (int k = 0; k < pass.K; k++) pass.partials_of_beta[k] = 0.0;
         }
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += glm::rows_per_chunk) {
@@ -418,12 +430,14 @@ inline sums_of_weibull_glm weibull_glm_pass(glm::glm_pass& pass,
 //      beta and alpha are filled by the pass, those of the real parameters after it
 template <typename T_alpha, typename T_beta>
 struct operands_of_glm_node {
-    vari** operands = nullptr;
+    stan::math::vari** operands = nullptr;
     double* partials = nullptr;
     int n_operands = 0;
     int n_beta_and_alpha_operands = 0;
 
-    operands_of_glm_node(glm::glm_pass& pass, const T_alpha& alpha, const T_beta& beta,
+    operands_of_glm_node(glm::glm_pass& pass,
+                         const T_alpha& alpha,
+                         const T_beta& beta,
                          const int n_real_parameters) {
 
         constexpr bool alpha_is_var    = stan::is_var<stan::scalar_type_t<T_alpha>>::value;
@@ -435,10 +449,10 @@ struct operands_of_glm_node {
         n_beta_and_alpha_operands = n_beta_operands + n_alpha_operands;
         n_operands = n_beta_and_alpha_operands + n_real_parameters;
         partials = arena.alloc_array<double>(n_operands);
-        operands = arena.alloc_array<vari*>(n_operands);
+        operands = arena.alloc_array<stan::math::vari*>(n_operands);
         if constexpr (beta_is_var) {
             pass.partials_of_beta = partials;
-            for (int k = 0; k < pass.K; ++k) operands[k] = beta.coeff(k).vi_;
+            for (int k = 0; k < pass.K; k++) operands[k] = beta.coeff(k).vi_;
         }
         if constexpr (alpha_is_var) {
             if constexpr (alpha_is_vector) {
@@ -446,7 +460,7 @@ struct operands_of_glm_node {
                 // for (int i = 0; i < pass.N; ++i) operands[n_beta_operands + i] = alpha.coeff(i).vi_;
                 for (int chunk_first = 0; chunk_first < pass.N; chunk_first += glm::rows_per_chunk) {
                     const int chunk_rows = std::min(glm::rows_per_chunk, pass.N - chunk_first);
-                    Eigen::Map<Eigen::Matrix<vari*, -1, 1>>(operands + n_beta_operands + chunk_first, chunk_rows)
+                    Eigen::Map<Eigen::Matrix<stan::math::vari*, -1, 1>>(operands + n_beta_operands + chunk_first, chunk_rows)
                         = alpha.segment(chunk_first, chunk_rows).vi();
                 }
             } else {
@@ -465,7 +479,11 @@ struct operands_of_glm_node {
 template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_beta, typename T_nu,
           typename T_sigma>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> fused_student_t_id_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_nu& nu,
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_nu& nu,
         const T_sigma& sigma) {
 
     static_assert(std::is_arithmetic<stan::value_type_t<T_y>>::value, "y must be data");
@@ -514,9 +532,9 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> fused_student_t_
             // }
             for (int chunk_first = 0; chunk_first < N; chunk_first += glm::rows_per_chunk) {
                 const int chunk_rows = std::min(glm::rows_per_chunk, N - chunk_first);
-                const Eigen::Map<const Eigen::ArrayXd> y_of_chunk(y_data + chunk_first, chunk_rows);
+                const Eigen::Map<const Eigen::Array<double, -1, 1>> y_of_chunk(y_data + chunk_first, chunk_rows);
                 if (!y_of_chunk.isNaN().any()) continue;
-                for (int row = 0; row < chunk_rows; ++row) {
+                for (int row = 0; row < chunk_rows; row++) {
                     stan::math::check_not_nan(function_name, "Random variable", y_of_chunk[row]);
                 }
             }
@@ -529,9 +547,9 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> fused_student_t_
             for (int chunk_first = 0; chunk_first < N; chunk_first += glm::rows_per_chunk) {
                 const int chunk_rows = std::min(glm::rows_per_chunk, N - chunk_first);
                 glm::compute_f_of_chunk_into_buffer(values.pass, chunk_first, chunk_rows, f_of_chunk);
-                const Eigen::Map<const Eigen::ArrayXd> f_of_this_chunk(f_of_chunk, chunk_rows);
+                const Eigen::Map<const Eigen::Array<double, -1, 1>> f_of_this_chunk(f_of_chunk, chunk_rows);
                 if (f_of_this_chunk.allFinite()) continue;
-                for (int row = 0; row < chunk_rows; ++row) {
+                for (int row = 0; row < chunk_rows; row++) {
                     stan::math::check_finite(function_name, "Location parameter", f_of_this_chunk[row]);
                 }
             }
@@ -559,7 +577,7 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> fused_student_t_
             node.operands[operand] = sigma.vi_;
             node.partials[operand++] = (N * nu_value - (nu_value + 1.0) * sums.sum_of_w) / sigma_value;
         }
-        return var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
+        return stan::math::var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
                                                           nullptr, nullptr, nullptr, N, K));
     }
 
@@ -577,7 +595,9 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> fused_student_t_
 //      the one pass (the SIMD blocks of the Student-t pass, without its log1p), which returns sum_i z_i^2 and fills
 //      the partials of beta and alpha (through d_i) asked for
 template <bool compute_partials>
-inline double normal_glm_pass(glm::glm_pass& pass, const double* y, const double sigma) {
+inline double normal_glm_pass(glm::glm_pass& pass,
+                              const double* y,
+                              const double sigma) {
 
     const simd_t inverse_of_sigma = fused_t::simd_set1(1.0 / sigma);
     simd_t sum_of_z_squared = fused_t::simd_zero();
@@ -586,7 +606,7 @@ inline double normal_glm_pass(glm::glm_pass& pass, const double* y, const double
     alignas(64) double partials_of_f_of_chunk[glm::rows_per_chunk];
     if constexpr (compute_partials) {
         if (pass.partials_of_beta != nullptr) {
-            for (int k = 0; k < pass.K; ++k) pass.partials_of_beta[k] = 0.0;
+            for (int k = 0; k < pass.K; k++) pass.partials_of_beta[k] = 0.0;
         }
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += glm::rows_per_chunk) {
@@ -623,7 +643,11 @@ inline double normal_glm_pass(glm::glm_pass& pass, const double* y, const double
 // ---- Normal identity GLM: the checks, the values, the pass and the node
 template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_beta, typename T_sigma>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_sigma> fused_normal_id_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_sigma& sigma) {
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_sigma& sigma) {
 
     static_assert(std::is_arithmetic<stan::value_type_t<T_y>>::value, "y must be data");
     static_assert(std::is_arithmetic<stan::value_type_t<T_x>>::value, "x must be data");
@@ -661,9 +685,9 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_sigma> fused_normal_id_glm_lp
             // }
             for (int chunk_first = 0; chunk_first < N; chunk_first += glm::rows_per_chunk) {
                 const int chunk_rows = std::min(glm::rows_per_chunk, N - chunk_first);
-                const Eigen::Map<const Eigen::ArrayXd> y_of_chunk(y_data + chunk_first, chunk_rows);
+                const Eigen::Map<const Eigen::Array<double, -1, 1>> y_of_chunk(y_data + chunk_first, chunk_rows);
                 if (y_of_chunk.allFinite()) continue;
-                for (int row = 0; row < chunk_rows; ++row) {
+                for (int row = 0; row < chunk_rows; row++) {
                     stan::math::check_finite(function_name, "Vector of dependent variables", y_of_chunk[row]);
                 }
             }
@@ -687,7 +711,7 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_sigma> fused_normal_id_glm_lp
             node.operands[operand] = sigma.vi_;
             node.partials[operand] = (sum_of_z_squared - N) / sigma_value;
         }
-        return var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
+        return stan::math::var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
                                                           nullptr, nullptr, nullptr, N, K));
     }
 
@@ -700,7 +724,8 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_sigma> fused_normal_id_glm_lp
 //      (log_y_data: log(y) given as data, N values, or nullptr for the log of y in the pass)
 template <bool propto, bool is_lccdf, typename T_y, typename T_x, typename T_alpha, typename T_beta,
           typename T_shape>
-inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(const T_y& y,
+                                                                                const T_x& x,
                                                                                 const T_alpha& alpha,
                                                                                 const T_beta& beta,
                                                                                 const T_shape& shape,
@@ -746,10 +771,10 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(
         if (!std::isfinite(value)) {
             for (int chunk_first = 0; chunk_first < N; chunk_first += glm::rows_per_chunk) {
                 const int chunk_rows = std::min(glm::rows_per_chunk, N - chunk_first);
-                const Eigen::Map<const Eigen::ArrayXd> y_of_chunk(y_data + chunk_first, chunk_rows);
+                const Eigen::Map<const Eigen::Array<double, -1, 1>> y_of_chunk(y_data + chunk_first, chunk_rows);
                 const bool chunk_passes = is_lccdf ? (y_of_chunk >= 0.0).all() : y_of_chunk.allFinite();
                 if (!chunk_passes) {
-                    for (int row = 0; row < chunk_rows; ++row) {
+                    for (int row = 0; row < chunk_rows; row++) {
                         if constexpr (is_lccdf) {
                             stan::math::check_nonnegative(function_name, "Random variable", y_of_chunk[row]);
                         } else {
@@ -765,14 +790,14 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(
             for (int chunk_first = 0; chunk_first < N; chunk_first += glm::rows_per_chunk) {
                 const int chunk_rows = std::min(glm::rows_per_chunk, N - chunk_first);
                 glm::compute_f_of_chunk_into_buffer(values.pass, chunk_first, chunk_rows, f_of_chunk);
-                Eigen::Map<Eigen::ArrayXd> scale_of_chunk(f_of_chunk, chunk_rows);
+                Eigen::Map<Eigen::Array<double, -1, 1>> scale_of_chunk(f_of_chunk, chunk_rows);
                 scale_of_chunk = scale_of_chunk.unaryExpr([](const double f) {
 
                     return nico::math::nico_exp_1(f);
 
                 });
                 if ((scale_of_chunk > 0.0).all() && scale_of_chunk.allFinite()) continue;
-                for (int row = 0; row < chunk_rows; ++row) {
+                for (int row = 0; row < chunk_rows; row++) {
                     stan::math::check_positive_finite(function_name, "Scale parameter", scale_of_chunk[row]);
                 }
             }
@@ -803,7 +828,7 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(
         const sums_of_weibull_glm sums = fn_pass(std::true_type{});
         const double value = fn_value(sums);
         fn_checks_after_the_pass(value);
-        if (some_y_negative) return var(stan::math::NEGATIVE_INFTY);
+        if (some_y_negative) return stan::math::var(stan::math::NEGATIVE_INFTY);
         if constexpr (shape_is_var) {
             const int operand = node.n_beta_and_alpha_operands;
             node.operands[operand] = shape.vi_;
@@ -815,7 +840,7 @@ inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> fused_weibull_log_glm(
                                          - sums.sum_of_u_times_w;
             }
         }
-        return var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
+        return stan::math::var(new glm::vari_fused_bernoulli_glm_lpmf(value, node.operands, node.partials, node.n_operands,
                                                           nullptr, nullptr, nullptr, N, K));
     }
 
@@ -851,13 +876,13 @@ inline double sum_of_glm_by_group_log_probabilities(pass_of_glm_by_group& pass) 
     alignas(64) int group_index_of_chunk[glm::rows_per_chunk];
     alignas(64) double partials_of_f_of_chunk[glm::rows_per_chunk];
     if constexpr (compute_partials) {
-        for (int j = 0; j < pass.G * pass.K; ++j) pass.partials_of_B[j] = 0.0;
+        for (int j = 0; j < pass.G * pass.K; j++) pass.partials_of_B[j] = 0.0;
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += glm::rows_per_chunk) {
         const int chunk_rows = std::min(glm::rows_per_chunk, pass.N - chunk_first);
         // ---- each row's group, from 0 (a group out of range is flagged, and replaced by 0 so that the gathers
         //      stay inside B; the spare lanes of a final partial block take group 0)
-        for (int i = 0; i < chunk_rows; ++i) {
+        for (int i = 0; i < chunk_rows; i++) {
             int index = pass.group[chunk_first + i] - 1;
             if (index < 0 || index >= pass.G) {
                 pass.some_group_out_of_range = true;
@@ -866,11 +891,11 @@ inline double sum_of_glm_by_group_log_probabilities(pass_of_glm_by_group& pass) 
             group_index_of_chunk[i] = index;
         }
         const int chunk_rows_rounded_up = ((chunk_rows + BMVP_LANES - 1) / BMVP_LANES) * BMVP_LANES;
-        for (int i = chunk_rows; i < chunk_rows_rounded_up; ++i) group_index_of_chunk[i] = 0;
+        for (int i = chunk_rows; i < chunk_rows_rounded_up; i++) group_index_of_chunk[i] = 0;
         for (int row = 0; row < chunk_rows; row += BMVP_LANES) {
             const int count = std::min(BMVP_LANES, chunk_rows - row);
             simd_t f = fused_logit::zero_block();
-            for (int k = 0; k < pass.K; ++k) {
+            for (int k = 0; k < pass.K; k++) {
                 const double* x_of_block_start = pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride
                                                  + chunk_first + row;
                 const simd_t x_block = (count == BMVP_LANES) ? simd_loadu(x_of_block_start)
@@ -885,7 +910,7 @@ inline double sum_of_glm_by_group_log_probabilities(pass_of_glm_by_group& pass) 
                 s = fused_logit::sign_from_y(pass.y + chunk_first + row, bad_y);
             } else {
                 alignas(64) int y_buffer[BMVP_LANES] = {0};
-                for (int lane = 0; lane < count; ++lane) y_buffer[lane] = pass.y[chunk_first + row + lane];
+                for (int lane = 0; lane < count; lane++) y_buffer[lane] = pass.y[chunk_first + row + lane];
                 s = fused_logit::sign_from_y(y_buffer, bad_y);
             }
             fused_logit::collect_nan_lanes(nan_lanes, f);
@@ -902,13 +927,13 @@ inline double sum_of_glm_by_group_log_probabilities(pass_of_glm_by_group& pass) 
         if constexpr (compute_partials) {
             // ---- d / d B(g, k) += x(i, k) d_i, one column of B at a time; a run of rows of the same group is
             //      summed before it is added
-            for (int k = 0; k < pass.K; ++k) {
+            for (int k = 0; k < pass.K; k++) {
                 const double* x_of_column = pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride
                                             + chunk_first;
                 double* partials_of_B_of_column = pass.partials_of_B + static_cast<std::ptrdiff_t>(k) * pass.G;
                 int group_of_run = group_index_of_chunk[0];
                 double sum_of_run = 0.0;
-                for (int i = 0; i < chunk_rows; ++i) {
+                for (int i = 0; i < chunk_rows; i++) {
                     const int index = group_index_of_chunk[i];
                     if (index != group_of_run) {
                         partials_of_B_of_column[group_of_run] += sum_of_run;
@@ -940,7 +965,7 @@ inline stan::return_type_t<T_x, T_B> fused_bernoulli_logit_glm_by_group_with_gat
     static_assert(std::is_same<stan::value_type_t<T_group>, int>::value, "group must be an array of int");
     static_assert(std::is_arithmetic<stan::value_type_t<T_x>>::value, "x must be data");
     constexpr bool B_is_var = stan::is_var<stan::value_type_t<T_B>>::value;
-    static const char* function_name = "nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf";
+    static const char* function_name = "nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf";
     const int N = static_cast<int>(x.rows());
     const int K = static_cast<int>(x.cols());
     const int G = static_cast<int>(B.rows());
@@ -999,11 +1024,11 @@ inline stan::return_type_t<T_x, T_B> fused_bernoulli_logit_glm_by_group_with_gat
         pass.partials_of_B = partials;
         const double sum = sum_of_glm_by_group_log_probabilities<true>(pass);
         fn_checks_after_the_pass(sum);
-        vari** operands = arena.alloc_array<vari*>(n_operands);
-        for (int k = 0; k < K; ++k) {
-            for (int g = 0; g < G; ++g) operands[static_cast<std::ptrdiff_t>(k) * G + g] = B.coeff(g, k).vi_;
+        stan::math::vari** operands = arena.alloc_array<stan::math::vari*>(n_operands);
+        for (int k = 0; k < K; k++) {
+            for (int g = 0; g < G; g++) operands[static_cast<std::ptrdiff_t>(k) * G + g] = B.coeff(g, k).vi_;
         }
-        return var(new glm::vari_fused_bernoulli_glm_lpmf(sum, operands, partials, n_operands, nullptr, nullptr,
+        return stan::math::var(new glm::vari_fused_bernoulli_glm_lpmf(sum, operands, partials, n_operands, nullptr, nullptr,
                                                           nullptr, N, K));
     }
 
@@ -1033,24 +1058,25 @@ struct pass_of_glm_by_group_with_intercepts {
 //      (K_known: the number of columns when it is 0, 1 or 2, so that the sum over k is unrolled; else -1)
 //      Called only by sum_of_glm_by_group_with_intercepts_log_probabilities, with at most rows_per_chunk rows.
 template <int K_known>
-inline void minus_signed_f_and_signs_of_rows(pass_of_glm_by_group_with_intercepts& pass, double* minus_signed_f,
+inline void minus_signed_f_and_signs_of_rows(pass_of_glm_by_group_with_intercepts& pass,
+                                             double* minus_signed_f,
                                              double* signs) {
 
     const int K = (K_known >= 0) ? K_known : pass.K;
     fused_logit::bad_y_bits_t bad_y = fused_logit::no_bad_y_bits();
     alignas(64) int group_index_of_chunk[glm::rows_per_chunk];
-    for (int i = 0; i < pass.N; ++i) {
+    for (int i = 0; i < pass.N; i++) {
         const int group = pass.group[i];
         const bool valid = group >= 1 && group <= pass.G;
         pass.some_group_out_of_range |= !valid;
         group_index_of_chunk[i] = valid ? group - 1 : 0;
     }
     const int rounded_rows = ((pass.N + BMVP_LANES - 1) / BMVP_LANES) * BMVP_LANES;
-    for (int i = pass.N; i < rounded_rows; ++i) group_index_of_chunk[i] = 0;
+    for (int i = pass.N; i < rounded_rows; i++) group_index_of_chunk[i] = 0;
     for (int row = 0; row < pass.N; row += BMVP_LANES) {
         const int count = std::min(BMVP_LANES, pass.N - row);
         simd_t f = gather_of_block(pass.alpha, group_index_of_chunk + row);
-        for (int k = 0; k < K; ++k) {
+        for (int k = 0; k < K; k++) {
             const double* x_start = pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride + row;
             const simd_t x_block = count == BMVP_LANES
                 ? simd_loadu(x_start) : glm::load_first_lanes(x_start, count);
@@ -1065,7 +1091,7 @@ inline void minus_signed_f_and_signs_of_rows(pass_of_glm_by_group_with_intercept
             s = fused_logit::sign_from_y(pass.y + row, bad_y);
         } else {
             alignas(64) int y_buffer[BMVP_LANES] = {0};
-            for (int lane = 0; lane < count; ++lane) y_buffer[lane] = pass.y[row + lane];
+            for (int lane = 0; lane < count; lane++) y_buffer[lane] = pass.y[row + lane];
             s = fused_logit::sign_from_y(y_buffer, bad_y);
         }
         const simd_t minus_s = glm::multiply_and_add_blocks(
@@ -1081,8 +1107,11 @@ inline void minus_signed_f_and_signs_of_rows(pass_of_glm_by_group_with_intercept
 
 // ---- out[g - 1] += the sum over each run of rows of the same group g of partials_of_f[i] (times x_column[i]
 //      when x_column is given): one addition to out per run
-inline void add_sums_of_runs_of_the_same_group(const int* group, const int N, const double* partials_of_f,
-                                               const double* x_column, double* out) {
+inline void add_sums_of_runs_of_the_same_group(const int* group,
+                                               const int N,
+                                               const double* partials_of_f,
+                                               const double* x_column,
+                                               double* out) {
 
     int i = 0;
     while (i < N) {
@@ -1090,9 +1119,9 @@ inline void add_sums_of_runs_of_the_same_group(const int* group, const int N, co
         double sum_of_run = 0.0;
         int row = i;
         if (x_column == nullptr) {
-            for (; row < N && group[row] == g; ++row) sum_of_run += partials_of_f[row];
+            for (; row < N && group[row] == g; row++) sum_of_run += partials_of_f[row];
         } else {
-            for (; row < N && group[row] == g; ++row) sum_of_run += x_column[row] * partials_of_f[row];
+            for (; row < N && group[row] == g; row++) sum_of_run += x_column[row] * partials_of_f[row];
         }
         out[g - 1] += sum_of_run;
         i = row;
@@ -1104,7 +1133,8 @@ inline void add_sums_of_runs_of_the_same_group(const int* group, const int N, co
 //      else one pass for alpha and one for each column of B
 template <int K_known>
 inline void add_partials_of_alpha_and_B(const pass_of_glm_by_group_with_intercepts& pass,
-                                        const double* partials_of_f, double* partials_of_alpha,
+                                        const double* partials_of_f,
+                                        double* partials_of_alpha,
                                         double* partials_of_B) {
 
     const int N = pass.N;
@@ -1117,23 +1147,23 @@ inline void add_partials_of_alpha_and_B(const pass_of_glm_by_group_with_intercep
             double sum_of_run = 0.0;
             double sums_of_run_times_x[(K_known > 0) ? K_known : 1] = {};
             int row = i;
-            for (; row < N && pass.group[row] == g; ++row) {
+            for (; row < N && pass.group[row] == g; row++) {
                 const double partial = partials_of_f[row];
                 sum_of_run += partial;
-                for (int k = 0; k < K_known; ++k) {
+                for (int k = 0; k < K_known; k++) {
                     sums_of_run_times_x[k] += pass.x[static_cast<std::ptrdiff_t>(k) * pass.x_column_stride + row]
                                               * partial;
                 }
             }
             partials_of_alpha[g - 1] += sum_of_run;
-            for (int k = 0; k < K_known; ++k) {
+            for (int k = 0; k < K_known; k++) {
                 partials_of_B[static_cast<std::ptrdiff_t>(k) * G + g - 1] += sums_of_run_times_x[k];
             }
             i = row;
         }
     } else {
         add_sums_of_runs_of_the_same_group(pass.group, N, partials_of_f, nullptr, partials_of_alpha);
-        for (int k = 0; k < K; ++k) {
+        for (int k = 0; k < K; k++) {
             add_sums_of_runs_of_the_same_group(pass.group, N, partials_of_f,
                                                pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride,
                                                partials_of_B + static_cast<std::ptrdiff_t>(k) * G);
@@ -1157,7 +1187,7 @@ inline double sum_of_glm_by_group_with_intercepts_log_probabilities(pass_of_glm_
             const int count = std::min(glm::rows_per_chunk, pass.G - first);
             std::fill_n(partials_of_alpha + first, count, 0.0);
         }
-        for (int k = 0; k < K; ++k) {
+        for (int k = 0; k < K; k++) {
             double* column = partials_of_B + static_cast<std::ptrdiff_t>(k) * pass.G;
             for (int first = 0; first < pass.G; first += glm::rows_per_chunk) {
                 const int count = std::min(glm::rows_per_chunk, pass.G - first);
@@ -1201,7 +1231,8 @@ inline double sum_of_glm_by_group_with_intercepts_log_probabilities(pass_of_glm_
 
 template <bool compute_partials>
 inline double sum_of_glm_by_group_with_intercepts_for_any_K(pass_of_glm_by_group_with_intercepts& pass,
-                                                           double* partials_of_alpha, double* partials_of_B) {
+                                                            double* partials_of_alpha,
+                                                            double* partials_of_B) {
 
     switch (pass.K) {
         case 0:
@@ -1233,7 +1264,7 @@ inline stan::return_type_t<T_x, T_alpha, T_B> fused_bernoulli_logit_glm_by_group
     static_assert(std::is_arithmetic<stan::value_type_t<T_x>>::value, "x must be data");
     constexpr bool alpha_is_var = stan::is_var<stan::value_type_t<T_alpha>>::value;
     constexpr bool B_is_var = stan::is_var<stan::value_type_t<T_B>>::value;
-    static const char* function_name = "nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf";
+    static const char* function_name = "nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf";
     const auto& alpha_ref = stan::math::to_ref(alpha);
     const auto& B_ref = stan::math::to_ref(B);
     const int N = static_cast<int>(x.rows());
@@ -1303,28 +1334,28 @@ inline stan::return_type_t<T_x, T_alpha, T_B> fused_bernoulli_logit_glm_by_group
         fn_checks_after_the_pass(sum);
         // ---- the operands: alpha's (when a parameter), then B's (when a parameter), in the order of the partials
         const int n_operands = (alpha_is_var ? G : 0) + (B_is_var ? static_cast<int>(n_of_B) : 0);
-        vari** operands = arena.alloc_array<vari*>(n_operands);
+        stan::math::vari** operands = arena.alloc_array<stan::math::vari*>(n_operands);
         int operand = 0;
         if constexpr (alpha_is_var) {
             for (int first = 0; first < G; first += glm::rows_per_chunk) {
                 const int count = std::min(glm::rows_per_chunk, G - first);
-                for (int i = 0; i < count; ++i) {
+                for (int i = 0; i < count; i++) {
                     operands[operand++] = alpha_ref.coeff(first + i).vi_;
                 }
             }
         }
         if constexpr (B_is_var) {
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < K; k++) {
                 for (int first = 0; first < G; first += glm::rows_per_chunk) {
                     const int count = std::min(glm::rows_per_chunk, G - first);
-                    for (int i = 0; i < count; ++i) {
+                    for (int i = 0; i < count; i++) {
                         operands[operand++] = B_ref.coeff(first + i, k).vi_;
                     }
                 }
             }
         }
         double* partials_of_operands = alpha_is_var ? partials : partials + G;
-        return var(new glm::vari_fused_bernoulli_glm_lpmf(sum, operands, partials_of_operands, n_operands, nullptr,
+        return stan::math::var(new glm::vari_fused_bernoulli_glm_lpmf(sum, operands, partials_of_operands, n_operands, nullptr,
                                                           nullptr, nullptr, N, K));
     }
 
@@ -1333,7 +1364,8 @@ inline stan::return_type_t<T_x, T_alpha, T_B> fused_bernoulli_logit_glm_by_group
 // ---- Bernoulli-logit by group without intercepts (B alone; e.g. x with a column of ones): the same pass, with
 //      intercepts of 0 (data)
 template <bool propto, typename T_y, typename T_x, typename T_group, typename T_B>
-inline stan::return_type_t<T_x, T_B> fused_bernoulli_logit_glm_by_group_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_B> fused_bernoulli_logit_glm_by_group_lpmf(const T_y& y,
+                                                                             const T_x& x,
                                                                              const T_group& group,
                                                                              const T_B& B) {
 
@@ -1360,8 +1392,13 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_col_vector_t<T_beta>* = nullptr,
           stan::require_all_stan_scalar_t<T_nu, T_sigma>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_nu, T_sigma> nico_student_t_id_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_nu& nu,
-        const T_sigma& sigma, std::ostream* /*pstream__*/) {
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_nu& nu,
+        const T_sigma& sigma,
+        std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
     return fused::fused_student_t_id_glm_lpdf<propto>(y, x, alpha, beta, nu, sigma);
@@ -1382,7 +1419,11 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_col_vector_t<T_beta>* = nullptr,
           stan::require_stan_scalar_t<T_sigma>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_sigma> nico_normal_id_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_sigma& sigma,
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_sigma& sigma,
         std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
@@ -1405,7 +1446,11 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_col_vector_t<T_beta>* = nullptr,
           stan::require_stan_scalar_t<T_shape>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> nico_weibull_log_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_shape& shape,
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_shape& shape,
         std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
@@ -1423,8 +1468,13 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_stan_scalar_t<T_shape>* = nullptr,
           stan::require_any_t<stan::is_std_vector<T_log_y>, stan::is_eigen_col_vector<T_log_y>>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> nico_weibull_log_glm_lpdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_shape& shape,
-        const T_log_y& log_y, std::ostream* /*pstream__*/) {
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_shape& shape,
+        const T_log_y& log_y,
+        std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
     static_assert(std::is_arithmetic<stan::value_type_t<T_log_y>>::value, "log_y must be data");
@@ -1449,7 +1499,11 @@ template <typename T_y, typename T_x, typename T_alpha, typename T_beta, typenam
           stan::require_eigen_col_vector_t<T_beta>* = nullptr,
           stan::require_stan_scalar_t<T_shape>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> nico_weibull_log_glm_lccdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_shape& shape,
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_shape& shape,
         std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
@@ -1466,8 +1520,13 @@ template <typename T_y, typename T_x, typename T_alpha, typename T_beta, typenam
           stan::require_stan_scalar_t<T_shape>* = nullptr,
           stan::require_any_t<stan::is_std_vector<T_log_y>, stan::is_eigen_col_vector<T_log_y>>* = nullptr>
 inline stan::return_type_t<T_x, T_alpha, T_beta, T_shape> nico_weibull_log_glm_lccdf(
-        const T_y& y, const T_x& x, const T_alpha& alpha, const T_beta& beta, const T_shape& shape,
-        const T_log_y& log_y, std::ostream* /*pstream__*/) {
+        const T_y& y,
+        const T_x& x,
+        const T_alpha& alpha,
+        const T_beta& beta,
+        const T_shape& shape,
+        const T_log_y& log_y,
+        std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
     static_assert(std::is_arithmetic<stan::value_type_t<T_log_y>>::value, "log_y must be data");
@@ -1490,8 +1549,12 @@ template <bool propto, typename T_y, typename T_x, typename T_group, typename T_
           stan::require_eigen_matrix_dynamic_t<T_x>* = nullptr,
           stan::require_std_vector_vt<std::is_integral, T_group>* = nullptr,
           stan::require_eigen_matrix_dynamic_t<T_B>* = nullptr>
-inline stan::return_type_t<T_x, T_B> nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(
-        const T_y& y, const T_x& x, const T_group& group, const T_B& B, std::ostream* /*pstream__*/) {
+inline stan::return_type_t<T_x, T_B> nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(
+        const T_y& y,
+        const T_x& x,
+        const T_group& group,
+        const T_B& B,
+        std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
     return fused::fused_bernoulli_logit_glm_by_group_lpmf<propto>(y, x, group, B);
@@ -1500,7 +1563,7 @@ inline stan::return_type_t<T_x, T_B> nico_bernoulli_logit_glm_with_coeffs_by_gro
 
 }  // namespace nico::math
 
-using nico::math::nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf;
+using nico::math::nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf;
 
 namespace nico::math {
 
@@ -1510,8 +1573,12 @@ template <bool propto, typename T_y, typename T_x, typename T_group, typename T_
           stan::require_std_vector_vt<std::is_integral, T_group>* = nullptr,
           stan::require_eigen_col_vector_t<T_alpha>* = nullptr,
           stan::require_eigen_matrix_dynamic_t<T_B>* = nullptr>
-inline stan::return_type_t<T_x, T_alpha, T_B> nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(
-        const T_y& y, const T_x& x, const T_group& group, const T_alpha& alpha, const T_B& B,
+inline stan::return_type_t<T_x, T_alpha, T_B> nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(
+        const T_y& y,
+        const T_x& x,
+        const T_group& group,
+        const T_alpha& alpha,
+        const T_B& B,
         std::ostream* /*pstream__*/) {
 
     namespace fused = nico::math::fused_glms_by_family;
@@ -1521,7 +1588,7 @@ inline stan::return_type_t<T_x, T_alpha, T_B> nico_bernoulli_logit_glm_with_coef
 
 }  // namespace nico::math
 
-using nico::math::nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf;
+using nico::math::nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf;
 
 
 

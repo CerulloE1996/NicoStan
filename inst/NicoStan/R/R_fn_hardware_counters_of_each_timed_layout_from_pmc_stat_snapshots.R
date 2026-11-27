@@ -25,11 +25,11 @@ fn_counter_snapshots_of_pmc_stat_file <-  function(pmc_stat_file) {
 
         lines <-  readLines(pmc_stat_file, warn = FALSE)
         lines <-  lines[grepl(":snapshot_", lines, fixed = TRUE)]
-        fields <-  strsplit(trimws(lines), "[ ,]+")
-        snapshots <-  data.frame( key = vapply(fields, function(x) x[1], character(1)),
-                                  cycles = vapply(fields, function(x) as.numeric(x[5]), numeric(1)),
-                                  instructions = vapply(fields, function(x) as.numeric(x[6]), numeric(1)),
-                                  fills_DRAM = vapply(fields, function(x) as.numeric(x[10]), numeric(1)),
+        fields <-  strsplit(gsub("^\\s+|\\s+$", "", lines), "[ ,]+")
+        snapshots <-  data.frame( key = unlist(sapply(fields, function(x) x[1])),
+                                  cycles = unlist(sapply(fields, function(x) as.numeric(x[5]))),
+                                  instructions = unlist(sapply(fields, function(x) as.numeric(x[6]))),
+                                  fills_DRAM = unlist(sapply(fields, function(x) as.numeric(x[10]))),
                                   stringsAsFactors = FALSE)
         return(snapshots[!duplicated(snapshots$key, fromLast = TRUE), ])
 }
@@ -43,8 +43,8 @@ fn_hardware_counters_of_timed_layout <-  function(row,
                                                   label_of_counter_lines,
                                                   L,
 ##                                                  n_iterations_of_untimed_warm_up_call  = 1,
-                                                  n_iterations_of_untimed_warm_up_call  = 0,
-                                                  n_iterations_of_short_call            = 1) {
+                                                  n_iterations_of_untimed_warm_up_call = 0,
+                                                  n_iterations_of_short_call = 1) {
 
         fn_counters_at <-  function(k) {
 

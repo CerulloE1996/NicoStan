@@ -31,7 +31,7 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
                                                                test_perm,
                                                                num_chunks_of_burnin_nuisance_layout,
                                                                vect_type_of_burnin_nuisance_layout,
-                                                               fn_nuisance_chunk_layout_positions = NULL) {
+                                                               fn_nuisance_chunk_layout_positions) {
 
         n_params_main <-  init_object$n_params_main
         n_nuisance    <-  init_object$n_nuisance
@@ -77,7 +77,7 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
         ##
         # if ((names_method_main != "positional") && identical(Model_type, "LC_MVP") &&
         #     !is.null(test_perm)) {
-        if ((names_method_main != "positional") && (Model_type %in% c("MVP", "MVOP", "LC_MVP", "LC_MVOP")) &&
+        if ((names_method_main != "positional") && (Model_type %in% c("MVP", "MVOP", "LC_MVP", "LC_MVOP", "CLC_MVOP", "CLC-MVOP")) &&
             !is.null(test_perm)) {
               fn_indices <-  function(name) {
 
@@ -86,35 +86,10 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
 
               pair_first_test  <-  unlist(lapply(2:n_tests, function(i) rep(i, i - 1)))
               pair_second_test <-  unlist(lapply(2:n_tests, function(i) seq_len(i - 1)))
-              ## (beta_vec[i] of the built-in skeletons: coefficient k of class c at fitted slot s, in the order class,
-              ##  slot, coefficient of n_covariates_per_outcome_mat, the fitted layout)
-              n_covs_mat_for_names <-  init_object$model_args_list$n_covariates_per_outcome_mat
-              beta_vec_map <-  if (!is.null(n_covs_mat_for_names)) {
-                    n_covs_mat_for_names <-  if (is.matrix(n_covs_mat_for_names)) n_covs_mat_for_names else
-                                             matrix(n_covs_mat_for_names, nrow = 1L)
-                    do.call(rbind, unlist(lapply(seq_len(nrow(n_covs_mat_for_names)), function(c_i) {
-                          lapply(seq_len(ncol(n_covs_mat_for_names)), function(t_i) {
-                                cbind(c = c_i, k = seq_len(n_covs_mat_for_names[c_i, t_i]), s = t_i)
-                          })
-                    }), recursive = FALSE))
-              } else NULL
               for (position in seq_len(n_params_main)) {
 
                     name <-  main_names[position]
-                    if (grepl("^beta_vec\\[[0-9]+\\]$", name) && !is.null(beta_vec_map)) {
-                          idx_v <-  fn_indices(name)[1]
-                          if (!is.na(idx_v) && idx_v >= 1L && idx_v <= nrow(beta_vec_map)) {
-                                c_i <-  beta_vec_map[idx_v, "c"]
-                                k_i <-  beta_vec_map[idx_v, "k"]
-                                s_i <-  beta_vec_map[idx_v, "s"]
-                                main_names[position] <-  paste0("beta[", c_i, ",", k_i, ",", test_perm[s_i], "]")
-                                main_descriptions[position] <-  paste0("sampler main position ", position, ": ",
-                                                                       name, " = ", main_names[position],
-                                                                       " = coefficient ", k_i, " of class ", c_i,
-                                                                       ", fitted test ", s_i, " = original test ",
-                                                                       test_perm[s_i])
-                          }
-                    } else if (grepl("^beta\\[[0-9]+,[0-9]+,[0-9]+\\]$", name)) {
+                    if (grepl("^beta\\[[0-9]+,[0-9]+,[0-9]+\\]$", name)) {
                           index <-  fn_indices(name)
                           main_names[position] <-  paste0("beta[", index[1], ",", index[2], ",",
                                                           test_perm[index[3]], "]")
@@ -122,6 +97,29 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
                                                                  main_names[position], " = coefficient ",
                                                                  index[2], " of class ", index[1],
                                                                  ", fitted test ", index[3],
+                                                                 " = original test ", test_perm[index[3]])
+                    } else if (grepl("^beta_own_(absent|present)_free\\[[0-9]+\\]$", name)) {
+                          index <-  fn_indices(name)
+                          family_prefix <-  sub("\\[.*$", "", name)
+                          main_names[position] <-  paste0(family_prefix, "[", test_perm[index[1]], "]")
+                          main_descriptions[position] <-  paste0("sampler main position ", position, ": ",
+                                                                 main_names[position], " = fitted test ", index[1],
+                                                                 " = original test ", test_perm[index[1]])
+                    } else if (grepl("^delta_cross_free\\[[0-9]+,[0-9]+\\]$", name)) {
+                          index <-  fn_indices(name)
+                          main_names[position] <-  paste0("delta_cross_free[", index[1], ",",
+                                                          test_perm[index[2]], "]")
+                          main_descriptions[position] <-  paste0("sampler main position ", position, ": ",
+                                                                 main_names[position], " = own status ", index[1],
+                                                                 ", fitted test ", index[2],
+                                                                 " = original test ", test_perm[index[2]])
+                    } else if (grepl("^beta_cov_raw\\[[0-9]+,[0-9]+,[0-9]+\\]$", name)) {
+                          index <-  fn_indices(name)
+                          main_names[position] <-  paste0("beta_cov_raw[", index[1], ",", index[2], ",",
+                                                          test_perm[index[3]], "]")
+                          main_descriptions[position] <-  paste0("sampler main position ", position, ": ",
+                                                                 main_names[position], " = status slice ", index[1],
+                                                                 ", covariate ", index[2], ", fitted test ", index[3],
                                                                  " = original test ", test_perm[index[3]])
                     } else if (grepl("^Omega_unconstrained_vec\\[[0-9]+,[0-9]+\\]$", name)) {
                           index <-  fn_indices(name)
@@ -137,14 +135,14 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
 
         }
         ##
-        ## ---- cutpoints of LC_MVOP: C_unc_vec[c, position] of the sampler is the concatenation of the ordinal
+        ## ---- cutpoints of LC_MVOP / CLC_MVOP: C_unc_vec of the sampler is the concatenation of the ordinal
         ##      tests' threshold blocks in the FITTED order of the ordinal tests; each name is the summary row
         ##      holding the same draws, i.e. the position in the concatenation in the ORIGINAL order of the
         ##      ordinal tests (as create_summary_and_traces re-indexes C_unc_vec, C_raw_vec and C_vec):
         ##
         n_cat_per_test_in_fitted_order     <-  init_object$model_args_list$n_cat_per_test
         n_thr_per_ord_test_in_fitted_order <-  init_object$model_args_list$n_thr_per_ord_test
-        if ((names_method_main != "positional") && (Model_type %in% c("LC_MVOP", "MVOP")) && !is.null(test_perm) &&
+        if ((names_method_main != "positional") && (Model_type %in% c("LC_MVOP", "MVOP", "CLC_MVOP", "CLC-MVOP")) && !is.null(test_perm) &&
             !is.null(n_cat_per_test_in_fitted_order) && !is.null(n_thr_per_ord_test_in_fitted_order) &&
             (length(n_thr_per_ord_test_in_fitted_order) > 0)) {
               original_test_of_fitted_ordinal_slot <-  test_perm[n_cat_per_test_in_fitted_order > 2]
@@ -173,6 +171,18 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
                                                                  index[1], ", fitted ordinal slot ", k,
                                                                  " = original test ",
                                                                  original_test_of_fitted_ordinal_slot[k])
+                    } else if (grepl("^(C_unc_vec|d_raw_present)\\[[0-9]+\\]$", name)) {
+                          index <-  as.integer(sub("^[^\\[]*\\[(.*)\\]$", "\\1", name))
+                          family_prefix <-  sub("\\[.*$", "", name)
+                          slot_idx <-  fitted_ordinal_slot_of_fitted_position[index]
+                          main_names[position] <-  paste0(family_prefix, "[",
+                                                          original_position_of_fitted_position[index], "]")
+                          main_descriptions[position] <-  paste0("sampler main position ", position, ": ",
+                                                                 main_names[position], " = threshold ",
+                                                                 index - start_fitted[slot_idx] + 1,
+                                                                 ", fitted ordinal slot ", slot_idx,
+                                                                 " = original test ",
+                                                                 original_test_of_fitted_ordinal_slot[slot_idx])
                     }
               }
 

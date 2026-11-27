@@ -5,7 +5,7 @@ R_fn_read_Stan_source_with_includes <-  function( model_file,
                                                   stanc_args) {
 
       arguments <-  as.character(unlist(stanc_args, use.names = FALSE))
-      include_paths <-  arguments[startsWith(arguments, "--include-paths=")]
+      include_paths <-  arguments[substr(arguments, 1, 16) == "--include-paths="]
       include_paths <-  sub("^--include-paths=", "", include_paths)
       separate <-  which(arguments == "--include-paths")
       if (any(separate == length(arguments))) stop("Missing Stan include paths.")
@@ -35,10 +35,10 @@ R_fn_read_Stan_source_with_includes <-  function( model_file,
                   first <-  matches[index]
                   last <-  first + lengths[index] - 1
                   directive <-  substr(code, first, last)
-                  name <-  trimws(sub("^[ \t]*#include[ \t]+", "", directive))
+                  name <-  gsub("^\\s+|\\s+$", "", sub("^[ \t]*#include[ \t]+", "", directive))
                   name <-  sub("[ \t]*//.*$", "", name)
-                  name <-  trimws(name)
-                  if (startsWith(name, '"') && endsWith(name, '"')) {
+                  name <-  gsub("^\\s+|\\s+$", "", name)
+                  if (substr(name, 1, 1) == '"' && endsWith(name, '"')) {
                         name <-  substr(name, 2, nchar(name) - 1)
                   }
                   name <-  sub("^<([^>]+)>$", "\\1", name)

@@ -4,11 +4,11 @@
 //
 //     nico_log_cumulative_sum_exp(x, log_offset)[i] = log(exp(log_offset) + sum_{j <= i} exp(x_j))
 //
-// with x a vector and log_offset a real (negative infinity: no offset). A general function, the running version of
+//// with x a vector and log_offset a real (negative infinity: no offset). A general function, the running version of
 // log_sum_exp (nico_log_cumulative_sum_exp(x, negative_infinity())[n] = log_sum_exp(x)), as Stan's
 // log(cumulative_sum(exp(x))) but without its overflow and with one autodiff step for the whole vector (Stan's
-// version: one node per element of x - shift, of exp, of cumulative_sum and of log), e.g. for the risk sets of
-// any survival model (rows in order of decreasing time) and for any running total on the log scale.
+//// version: one node per element of x - shift, of exp, of cumulative_sum and of log), e.g. for the risk sets of
+//// any survival model (rows in order of decreasing time) and for any running total on the log scale.
 //
 // With S_i = exp(log_offset) + sum_{j <= i} exp(x_j) and L_i = log(S_i), the adjoints of the result, g_i, give
 //
@@ -18,14 +18,14 @@
 // (every recurrence factor is at most 1). The values: shift = max(max(x),
 // log_offset), t_j = exp(x_j - shift) (BayesMVP's exp kernel), C_i = exp(log_offset - shift) + sum_{j <= i} t_j,
 // L_i = shift + log(C_i) (BayesMVP's log kernel), S_j / S_{j+1} = C_j / C_{j+1}, exp(x_j) / S_j = t_j / C_j; when
-// C_1 is under 1e-280 (x_1 far below max(x)), a SIMD scan retains each prefix maximum and scaled sum.
+//// C_1 is under 1e-280 (x_1 far below max(x)), a SIMD scan retains each prefix maximum and scaled sum.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
 //     vector nico_log_cumulative_sum_exp(vector x, real log_offset);
 //
 // Included at the end of stan_external_functions.hpp; its helpers are in their own namespace,
-// nico::math::log_cumulative_sum_exp.
+//// nico::math::log_cumulative_sum_exp.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -48,7 +48,10 @@ namespace log_cumulative_sum_exp {
 //      share_j = exp(x_j) / S_j; returns exp(log_offset) / S_1
 // ---- the values L_i only (every input data: no factors of the backward recursion are needed): the same shift
 //      and running sum as values_and_factors, nothing else (the doubles only: it computes no derivatives)
-inline void values_only(const double* x, const int M, const double log_offset, double* L) {
+inline void values_only(const double* x,
+                        const int M,
+                        const double log_offset,
+                        double* L) {
 
     if (M == 0) return;
     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> input(x, M);
@@ -74,8 +77,13 @@ inline void values_only(const double* x, const int M, const double log_offset, d
 //// (the same values and factors, with the logs of the shifted-prefix path, C_1 at least 1e-280, left to
 //// logs_of_the_sums(shift): L holds the scaled sums C_i when it is called, every ratio and share formed)
 template <typename F>
-inline double values_and_factors_then(const double* x, const int M, const double log_offset, double* L,
-                                      double* ratio, double* share, F&& logs_of_the_sums) {
+inline double values_and_factors_then(const double* x,
+                                      const int M,
+                                      const double log_offset,
+                                      double* L,
+                                      double* ratio,
+                                      double* share,
+                                      F&& logs_of_the_sums) {
 
     if (M == 0) return 0.0;
     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> input(x, M);
@@ -142,8 +150,12 @@ inline double values_and_factors_then(const double* x, const int M, const double
 
 }
 
-inline double values_and_factors(const double* x, const int M, const double log_offset, double* L,
-                                 double* ratio, double* share) {
+inline double values_and_factors(const double* x,
+                                 const int M,
+                                 const double log_offset,
+                                 double* L,
+                                 double* ratio,
+                                 double* share) {
 
     return values_and_factors_then(x, M, log_offset, L, ratio, share, [L, M](const double shift) {
         nico_log_of_positive_prefix_sums(L, M);
@@ -164,7 +176,10 @@ inline scratch_of_the_dot_products_t& scratch_of_the_dot_products() {
 
 //// the scaled sums C_i of rows 1 to M - 1 whose weight is not 0, then row M, gathered in order to the front
 //// of C (in place) with their weights in kept_weights; returns their number and the sum of every weight
-inline int gather_the_sums_of_nonzero_weights(double* C, const double* w, const int M, double* kept_weights,
+inline int gather_the_sums_of_nonzero_weights(double* C,
+                                              const double* w,
+                                              const int M,
+                                              double* kept_weights,
                                               double* sum_of_weights) {
 
     int kept = 0;
@@ -187,7 +202,7 @@ inline int gather_the_sums_of_nonzero_weights(double* C, const double* w, const 
     }
     sum = _mm512_reduce_add_pd(sums);
 #else
-    for (int i = 0; i < M - 1; ++i) {
+    for (int i = 0; i < M - 1; i++) {
         C[kept] = C[i];
         kept_weights[kept] = w[i];
         sum += w[i];
@@ -204,9 +219,15 @@ inline int gather_the_sums_of_nonzero_weights(double* C, const double* w, const 
 //// values_and_factors with data weights w, giving value = sum_i w_i L_i and last = L_M: on the shifted-prefix
 //// path L_i = shift + log(C_i) and C_i is positive and finite, so w_i L_i is shift w_i wherever w_i is 0, and
 //// the log is taken only of the C_i with w_i not 0 (and of C_M); on the other paths L holds every L_i
-inline double values_and_factors_of_data_weights(const double* x, const double* w, const int M,
-                                                 const double log_offset, double* L, double* ratio,
-                                                 double* share, double* kept_weights, double* value,
+inline double values_and_factors_of_data_weights(const double* x,
+                                                 const double* w,
+                                                 const int M,
+                                                 const double log_offset,
+                                                 double* L,
+                                                 double* ratio,
+                                                 double* share,
+                                                 double* kept_weights,
+                                                 double* value,
                                                  double* last) {
 
     if (M == 0) {
@@ -247,12 +268,12 @@ namespace nico::math {
 template <typename T_x, typename T_offset,
           stan::require_eigen_col_vector_t<T_x>* = nullptr,
           stan::require_stan_scalar_t<T_offset>* = nullptr>
-inline Eigen::Matrix<stan::return_type_t<T_x, T_offset>, Eigen::Dynamic, 1> nico_log_cumulative_sum_exp(
-        const T_x& x, const T_offset& log_offset, std::ostream* /*pstream__*/ = nullptr) {
+inline Eigen::Matrix<stan::return_type_t<T_x, T_offset>, -1, 1> nico_log_cumulative_sum_exp(
+        const T_x& x,
+        const T_offset& log_offset,
+        std::ostream* /*pstream__*/) {
 
     namespace lcse = nico::math::log_cumulative_sum_exp;
-    using stan::arena_t;
-    using stan::math::var;
     const auto& x_ref = stan::math::to_ref(x);
     const int M = static_cast<int>(x_ref.size());
     const Eigen::Matrix<double, -1, 1> x_values = stan::math::value_of(x_ref);
@@ -263,15 +284,15 @@ inline Eigen::Matrix<stan::return_type_t<T_x, T_offset>, Eigen::Dynamic, 1> nico
         if (M > 0) lcse::values_only(x_values.data(), M, log_offset_value, L.data());
         return L;
     } else {
-        arena_t<Eigen::Matrix<double, -1, 1>> L(M);
-        arena_t<Eigen::Matrix<double, -1, 1>> ratio(std::max(M - 1, 1));
-        arena_t<Eigen::Matrix<double, -1, 1>> share(M);
+        stan::arena_t<Eigen::Matrix<double, -1, 1>> L(M);
+        stan::arena_t<Eigen::Matrix<double, -1, 1>> ratio(std::max(M - 1, 1));
+        stan::arena_t<Eigen::Matrix<double, -1, 1>> share(M);
         double share_of_offset = 0.0;
         if (M > 0) share_of_offset = lcse::values_and_factors(x_values.data(), M, log_offset_value, L.data(),
                                                               ratio.data(), share.data());
-        arena_t<Eigen::Matrix<var, Eigen::Dynamic, 1>> x_arena = x_ref;
-        var log_offset_var = log_offset;
-        arena_t<Eigen::Matrix<var, Eigen::Dynamic, 1>> result = L;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> x_arena = x_ref;
+        stan::math::var log_offset_var = log_offset;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> result = L;
         stan::math::reverse_pass_callback([x_arena, log_offset_var, result, ratio, share, share_of_offset,
                                            M]() mutable {
             Eigen::Matrix<double, -1, 1> running(M);
@@ -281,7 +302,7 @@ inline Eigen::Matrix<stan::return_type_t<T_x, T_offset>, Eigen::Dynamic, 1> nico
             for (int first = 0; first < M; first += BMVP_LANES) {
                 const int lanes = std::min(BMVP_LANES, M - first);
                 double* adjoints[BMVP_LANES] = {};
-                for (int lane = 0; lane < lanes; ++lane) {
+                for (int lane = 0; lane < lanes; lane++) {
                     adjoints[lane] = &x_arena.coeffRef(first + lane).adj();
                 }
                 lcse::nico_add_prefix_adjoint_packet(adjoints, lanes,
@@ -290,7 +311,7 @@ inline Eigen::Matrix<stan::return_type_t<T_x, T_offset>, Eigen::Dynamic, 1> nico
             }
             log_offset_var.adj() += share_of_offset * first_running;
         });
-        return Eigen::Matrix<var, Eigen::Dynamic, 1>(result);
+        return Eigen::Matrix<stan::math::var, -1, 1>(result);
     }
 
 }
@@ -312,7 +333,10 @@ template <typename T_w, typename T_x, typename T_offset,
           stan::require_eigen_col_vector_t<T_x>* = nullptr,
           stan::require_stan_scalar_t<T_offset>* = nullptr>
 inline stan::return_type_t<T_w, T_x, T_offset> nico_dot_prod_log_cumul_sum_exp(
-        const T_w& w, const T_x& x, const T_offset& log_offset, std::ostream* /*pstream__*/ = nullptr) {
+        const T_w& w,
+        const T_x& x,
+        const T_offset& log_offset,
+        std::ostream* /*pstream__*/) {
 
     namespace lcse = nico::math::log_cumulative_sum_exp;
     static const char* function_name = "nico_dot_prod_log_cumul_sum_exp";
@@ -331,13 +355,13 @@ inline stan::return_type_t<T_w, T_x, T_offset> nico_dot_prod_log_cumul_sum_exp(
     if constexpr (stan::is_constant_all<T_w>::value) {
         w_values = w_ref.data();
     } else {
-        for (int i = 0; i < M; ++i) own.w[i] = stan::math::value_of(w_ref.coeff(i));
+        for (int i = 0; i < M; i++) own.w[i] = stan::math::value_of(w_ref.coeff(i));
         w_values = own.w.data();
     }
     if constexpr (stan::is_constant_all<T_x>::value) {
         x_values = x_ref.data();
     } else {
-        for (int i = 0; i < M; ++i) own.x[i] = stan::math::value_of(x_ref.coeff(i));
+        for (int i = 0; i < M; i++) own.x[i] = stan::math::value_of(x_ref.coeff(i));
         x_values = own.x.data();
     }
     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> x_map(x_values, M);

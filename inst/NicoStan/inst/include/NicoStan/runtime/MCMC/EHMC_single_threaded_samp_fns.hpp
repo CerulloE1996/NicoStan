@@ -32,7 +32,6 @@
 #define CYAN    "\033[36m"
 
  
-using namespace Rcpp;
  
  
 
@@ -72,13 +71,13 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                                                                     const Stan_model_struct    &Stan_model_as_cpp_struct,
                                                                                     std::vector<LC_MVP_workspace_struct> &LC_MVP_ws_structs,
                                                                                     const int n_threads_wcp,
-                                                                                    bool *persistent_lp_grad_valid = nullptr
+                                                                                    bool *persistent_lp_grad_valid
 )  {
   
          //// Burn-in tau overrides are never carried into production sampling.
-         if (!burnin_indicator) fn_clear_burnin_tau_jitter_override();
+         if (!burnin_indicator) fn_clear_burnin_tau_jitter_override(LC_MVP_ws_structs);
          //// the Halton sampling jitter (if set from R) restarts its sequence for every chain's sampling call:
-         if (!burnin_indicator) fn_reset_sampling_tau_jitter_sequence();
+         if (!burnin_indicator) fn_reset_sampling_tau_jitter_sequence(LC_MVP_ws_structs);
 
          const int N =  Model_args_as_cpp_struct.N;
          const int n_nuisance =  Model_args_as_cpp_struct.n_nuisance;
@@ -88,8 +87,8 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
           Eigen::Matrix<double, -1, 1> theta_prev = result_input.main_theta_vec();
           int n_frozen = 0;
           bool did_healthy_probe = false;
-          // Scoped to this call: new inputs / model / gradient settings must
-          // first be evaluated. Consecutive joint FKF iterations can reuse lp.
+          //// Scoped to this call: new inputs / model / gradient settings must
+          //// first be evaluated. Consecutive joint FKF iterations can reuse lp.
           bool local_lp_grad_valid = false;
           bool &current_lp_grad_valid = persistent_lp_grad_valid == nullptr
                                       ? local_lp_grad_valid : *persistent_lp_grad_valid;
@@ -107,13 +106,21 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
          }
          
          ///////////////////////////////////////// perform iterations for adaptation interval
+         //// (the main-only step reuses the gradient at the current state only within this call, as
+         ////  current_lp_grad_valid does for the joint diffusion step: new inputs must first be evaluated)
+         result_input.main_lp_and_grad_are_at_the_current_state = false;
          ////// main iteration loop:
-         for (int ii = 0; ii < n_iter; ++ii) {
-                     fn_set_the_chain_and_the_iteration_of_this_thread_for_the_message_of_a_failed_gradient(
-                           chain_id, current_iter + ii);
+         for (int ii = 0; ii < n_iter; ii++) {
+                     fn_set_the_chain_and_the_iteration_of_this_thread_for_the_message_of_a_failed_gradient( LC_MVP_ws_structs,
+                                                                                                             chain_id,
+                                                                                                             current_iter + ii);
                      
                      if (burnin_indicator) {
-                         fn_seed_burnin_rng(rng_main_i, seed_main_chain_i, chain_id, current_iter + ii, 0);
+                         fn_seed_burnin_rng( rng_main_i,
+                                             seed_main_chain_i,
+                                             chain_id,
+                                             current_iter + ii,
+                                             0);
                          fn_seed_burnin_rng(rng_nuisance_i,
                                             seed_nuisance_chain_i,
                                             chain_id,
@@ -128,8 +135,12 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                      //     rng_main_i.seed(seed_main_chain_i + (ii + 1));
                      //     rng_nuisance_i.seed(1e6 + seed_nuisance_chain_i + (ii + 1));
                      // #endif 
-                     // Sampling streams from separate tuple fields (seed + iteration collided across chains and runs):
-                         fn_seed_sampling_rng(rng_main_i, seed_main_chain_i, chain_id, current_iter + ii, 0);
+                     //// Sampling streams from separate tuple fields (seed + iteration collided across chains and runs):
+                         fn_seed_sampling_rng( rng_main_i,
+                                               seed_main_chain_i,
+                                               chain_id,
+                                               current_iter + ii,
+                                               0);
                          fn_seed_sampling_rng(rng_nuisance_i,
                                               seed_nuisance_chain_i,
                                               chain_id,
@@ -147,17 +158,19 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                if ((sample_nuisance == true) && (n_nuisance > 0))   {
                                              
                                             //stan::math::start_nested();
-                                            fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process(    result_input,    
-                                                                                                            rng_nuisance_i,
-                                                                                                            Model_type, 
-                                                                                                            force_autodiff, force_PartialLog,  multi_attempts, 
-                                                                                                            y_Eigen_i,
-                                                                                                            Model_args_as_cpp_struct,  
-                                                                                                            EHMC_args_as_cpp_struct,
-                                                                                                            EHMC_Metric_as_cpp_struct, 
-                                                                                                            Stan_model_as_cpp_struct, 
-                                                                                                   LC_MVP_ws_structs,
-                                                                                                             n_threads_wcp);
+                                            fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process( result_input,
+                                                                                                        rng_nuisance_i,
+                                                                                                        Model_type,
+                                                                                                        force_autodiff,
+                                                                                                        force_PartialLog,
+                                                                                                        multi_attempts,
+                                                                                                        y_Eigen_i,
+                                                                                                        Model_args_as_cpp_struct,
+                                                                                                        EHMC_args_as_cpp_struct,
+                                                                                                        EHMC_Metric_as_cpp_struct,
+                                                                                                        Stan_model_as_cpp_struct,
+                                                                                                        LC_MVP_ws_structs,
+                                                                                                        n_threads_wcp);
                                              //stan::math::recover_memory_nested(); 
                                             
                                              HMC_output_single_chain_i.diagnostics_p_jump_us()(ii) =  result_input.us_p_jump();
@@ -168,17 +181,19 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                  { /// sample main GIVEN u's
                                    
                                              //stan::math::start_nested();
-                                             fn_standard_HMC_main_only_single_iter_InPlace_process(      result_input,   
-                                                                                                         rng_main_i,
-                                                                                                         Model_type,  
-                                                                                                         force_autodiff, force_PartialLog,  multi_attempts,
-                                                                                                         y_Eigen_i,
-                                                                                                         Model_args_as_cpp_struct, 
-                                                                                                         EHMC_args_as_cpp_struct,
-                                                                                                         EHMC_Metric_as_cpp_struct, 
-                                                                                                         Stan_model_as_cpp_struct,
-                                                                                                         LC_MVP_ws_structs,
-                                                                                                         n_threads_wcp);
+                                             fn_standard_HMC_main_only_single_iter_InPlace_process( result_input,
+                                                                                                    rng_main_i,
+                                                                                                    Model_type,
+                                                                                                    force_autodiff,
+                                                                                                    force_PartialLog,
+                                                                                                    multi_attempts,
+                                                                                                    y_Eigen_i,
+                                                                                                    Model_args_as_cpp_struct,
+                                                                                                    EHMC_args_as_cpp_struct,
+                                                                                                    EHMC_Metric_as_cpp_struct,
+                                                                                                    Stan_model_as_cpp_struct,
+                                                                                                    LC_MVP_ws_structs,
+                                                                                                    n_threads_wcp);
                                              //stan::math::recover_memory_nested(); 
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_main()(ii) =  result_input.main_p_jump();
@@ -191,19 +206,21 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                  if ((diffusion_HMC == true) && (n_nuisance > 0)) {
                                    
                                              //stan::math::start_nested();
-                                              fn_diffusion_HMC_dual_single_iter_InPlace_process(   result_input,
-                                                                                                  rng_main_i,
-                                                                                                  rng_nuisance_i,
-                                                                                                  Model_type, 
-                                                                                                  force_autodiff, force_PartialLog,  multi_attempts, 
-                                                                                                  y_Eigen_i,
-                                                                                                  Model_args_as_cpp_struct,   
-                                                                                                  EHMC_args_as_cpp_struct, 
-                                                                                                  EHMC_Metric_as_cpp_struct, 
-                                                                                                  Stan_model_as_cpp_struct, 
-                                                                                                  LC_MVP_ws_structs,
-                                                                                                   n_threads_wcp,
-                                                                                                   &current_lp_grad_valid);
+                                              fn_diffusion_HMC_dual_single_iter_InPlace_process( result_input,
+                                                                                                 rng_main_i,
+                                                                                                 rng_nuisance_i,
+                                                                                                 Model_type,
+                                                                                                 force_autodiff,
+                                                                                                 force_PartialLog,
+                                                                                                 multi_attempts,
+                                                                                                 y_Eigen_i,
+                                                                                                 Model_args_as_cpp_struct,
+                                                                                                 EHMC_args_as_cpp_struct,
+                                                                                                 EHMC_Metric_as_cpp_struct,
+                                                                                                 Stan_model_as_cpp_struct,
+                                                                                                 LC_MVP_ws_structs,
+                                                                                                 n_threads_wcp,
+                                                                                                 &current_lp_grad_valid);
                                              //stan::math::recover_memory_nested(); 
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_us()(ii) =  result_input.us_p_jump();
@@ -217,17 +234,19 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                              //// nuisance coordinates to pair with the main block, so sample the
                                              //// COMPLETE main vector with the standard main-only process (the
                                              //// main-block metric / tau / eps settings are unchanged).
-                                             fn_standard_HMC_main_only_single_iter_InPlace_process(    result_input,    
-                                                                                                      rng_main_i,
-                                                                                                      Model_type, 
-                                                                                                      force_autodiff, force_PartialLog,  multi_attempts, 
-                                                                                                      y_Eigen_i,
-                                                                                                      Model_args_as_cpp_struct,   
-                                                                                                      EHMC_args_as_cpp_struct,
-                                                                                                      EHMC_Metric_as_cpp_struct, 
-                                                                                                      Stan_model_as_cpp_struct,
-                                                                                                      LC_MVP_ws_structs,
-                                                                                                      n_threads_wcp);
+                                             fn_standard_HMC_main_only_single_iter_InPlace_process( result_input,
+                                                                                                    rng_main_i,
+                                                                                                    Model_type,
+                                                                                                    force_autodiff,
+                                                                                                    force_PartialLog,
+                                                                                                    multi_attempts,
+                                                                                                    y_Eigen_i,
+                                                                                                    Model_args_as_cpp_struct,
+                                                                                                    EHMC_args_as_cpp_struct,
+                                                                                                    EHMC_Metric_as_cpp_struct,
+                                                                                                    Stan_model_as_cpp_struct,
+                                                                                                    LC_MVP_ws_structs,
+                                                                                                    n_threads_wcp);
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_main()(ii) =  result_input.main_p_jump();
                                              HMC_output_single_chain_i.diagnostics_div_main()(ii) =  result_input.main_div();
@@ -235,19 +254,20 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                  } else {
                            
                                              //stan::math::start_nested();
-                                             fn_standard_HMC_dual_single_iter_InPlace_process(    result_input,
-                                                                                              
-                                                                                                  rng_main_i,
-                                                                                                  rng_nuisance_i,
-                                                                                                  Model_type, 
-                                                                                                  force_autodiff, force_PartialLog,  multi_attempts, 
-                                                                                                  y_Eigen_i,
-                                                                                                  Model_args_as_cpp_struct,   
-                                                                                                  EHMC_args_as_cpp_struct,
-                                                                                                  EHMC_Metric_as_cpp_struct, 
-                                                                                                  Stan_model_as_cpp_struct,
-                                                                                                  LC_MVP_ws_structs,
-                                                                                                  n_threads_wcp);
+                                             fn_standard_HMC_dual_single_iter_InPlace_process( result_input,
+                                                                                               rng_main_i,
+                                                                                               rng_nuisance_i,
+                                                                                               Model_type,
+                                                                                               force_autodiff,
+                                                                                               force_PartialLog,
+                                                                                               multi_attempts,
+                                                                                               y_Eigen_i,
+                                                                                               Model_args_as_cpp_struct,
+                                                                                               EHMC_args_as_cpp_struct,
+                                                                                               EHMC_Metric_as_cpp_struct,
+                                                                                               Stan_model_as_cpp_struct,
+                                                                                               LC_MVP_ws_structs,
+                                                                                               n_threads_wcp);
                                              //stan::math::recover_memory_nested(); 
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_us()(ii) =  result_input.us_p_jump();
@@ -274,7 +294,7 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                      //// store iteration ii 
                      {
                        
-                              // end of each iteration:
+                              //// end of each iteration:
                               if ((result_input.main_theta_vec() - theta_prev).cwiseAbs().maxCoeff() == 0.0) ++n_frozen; else n_frozen = 0;
                               theta_prev = result_input.main_theta_vec();
                               

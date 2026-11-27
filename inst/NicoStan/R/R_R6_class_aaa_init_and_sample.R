@@ -132,7 +132,7 @@ MVP_model <- R6Class("MVP_model",
                           stanc_args = NULL,
                           #'@field make_args C++/make arguments used to compile the generated C++ of the Stan model (e.g. list("STAN_THREADS=true")); distinct from stanc_args.
                           make_args = NULL,
-                          #'@field auto_chunking TRUE (the default): AUTO-CHUNKING of the model's own Stan file; FALSE: off
+                          #'@field auto_chunking FALSE (default): off; TRUE: auto-chunking of the model's own Stan file.
                           auto_chunking = NULL,
                           #'@field Stan_cpp_user_header User C++ header file path
                           Stan_cpp_user_header = NULL,
@@ -280,7 +280,7 @@ MVP_model <- R6Class("MVP_model",
                           Stan_data_list = NULL,
                           #'@field sample_nuisance Whether or not to sample the high-dimensional nuisance/latent variable vector. 
                           sample_nuisance = NULL,
-                          #'@field n_chains_burnin The total number of burn-in chains. The default is Min(8, n_cores), where n_cores is the number of cores on the CPU. 
+                          #'@field n_chains_burnin The total number of burn-in chains. The default is 4. 
                           n_chains_burnin = NULL,
                           #'@field use_disk Whether the sampling traces were stored in RAM (FALSE) or on disk (TRUE). Set by $sample() and re-used by $summary() so the summary reads the same storage mode.
                           use_disk = NULL,
@@ -373,7 +373,7 @@ MVP_model <- R6Class("MVP_model",
                                                 Stan_cpp_flags = NULL,
                                                 stanc_args = NULL,
                                                 make_args = NULL,
-                                                auto_chunking = TRUE,
+                                                auto_chunking = FALSE,
                                                 ##
                                                 Stan_model_math_functions = "Stan_math",
                                                 BayesMVP_AVX_headers_folder = NULL,
@@ -464,7 +464,10 @@ MVP_model <- R6Class("MVP_model",
                                                                                     Stan_model_math_functions =
                                                                                       Stan_model_math_functions,
                                                                                     BayesMVP_AVX_headers_folder =
-                                                                                      BayesMVP_AVX_headers_folder)
+                                                                                      BayesMVP_AVX_headers_folder,
+                                                                                    stream = NULL,
+                                                                                    names_of_the_nuisance_blocks_of_a_regular_library = NULL,
+                                                                                    N = NULL)
                                           self$is_compiled <- TRUE
                                          
                                     } else {
@@ -600,7 +603,7 @@ MVP_model <- R6Class("MVP_model",
                           #'@param sample_nuisance Whether to sample nuisance parameters. See class documentation for details.
                           #'@param partitioned_HMC Whether to sample all parameters at once (note: wont use diffusion HMC) or whether to alternate between sampling the nuisance 
                           #'parameters and the main model parameters. 
-                          #'@param diffusion_HMC Whether to use diffusion-pathspace HMC (Beskos et al) to sample nuisance parameters. Default is TRUE. 
+                          #'@param diffusion_HMC Whether to use diffusion-pathspace HMC (Beskos et al) to sample nuisance parameters. When not given: TRUE if the model has nuisance parameters (named by the user), FALSE if it has none.
                           #'@param diffusion_HMC_integrator Joint diffusion integrator: "kick_flow_kick" (default)
                           #'or "flow_kick_flow".
                           #'@param debug_burnin_timing Collect burn-in timing and per-chain integrator step
@@ -637,7 +640,10 @@ MVP_model <- R6Class("MVP_model",
                           #'1000] is exactly \eqn{LR = 12.5 / n\_burnin}; the short [125, 250] segment is
                           #'deliberately shallower than that. Outside [125, 1000] the nearest segment's slope is
                           #'continued, capped at LR = 0.125 so that a very short burnin cannot produce an unstable
-                          #'rate.
+                          #'rate. The default now is twice that pairing, with a flat stretch: LR = 0.125 for
+                          #'\code{n_burnin} of 125 or fewer, 0.10 at 250, 0.05 for every \code{n_burnin} from 400
+                          #'to 600, 0.025 at 1000 and \eqn{25 / n\_burnin} above 1000, interpolated linearly in
+                          #'\eqn{\log(n\_burnin)} vs \eqn{\log(LR)} between those points.
                           #'@param n_refresh How often to report burnin progress, as an INTERVAL in iterations:
                           #'progress is printed every \code{n_refresh} iterations (the same convention as Stan's
                           #'\code{refresh}). \code{NULL} (the default) uses \code{n_burnin / 20}, i.e. about
@@ -680,8 +686,9 @@ MVP_model <- R6Class("MVP_model",
                           #'respectively (banded, so e.g. any \code{n_burnin} in [250, 500) takes 50; outside
                           #'[125, 1000] the nearest band's ratio is extrapolated). Update: at exactly
                           #'\code{n_burnin = 125}, the default is now \code{clip_iter = 20}; the historical values
-                          #'above are retained for reference. Other burnin lengths and explicit overrides are
-                          #'unchanged.
+                          #'above are retained for reference. For any \code{n_burnin} in [400, 600] the default is
+                          #'\code{clip_iter = 70}, with \code{clip_iter_tau = 200}. Other burnin lengths and
+                          #'explicit overrides are unchanged.
                           #'@param clip_iter_tau The iteration at which the path-length (tau) adaptation stops
                           #'being clipped during the burnin period. The default likewise follows pilot study 7,
                           #'where it is \code{clip_iter + int}: \code{clip_iter_tau} = 350, 175, 125 and 80 for
@@ -876,14 +883,14 @@ MVP_model <- R6Class("MVP_model",
                           #'@param eps_adam_reset_at_metric_end,eps_learning_rate_restart_at_metric_end TRUE
                           #'(default) resets the step-size ADAM moments, and restarts its learning-rate decay, at
                           #'the final metric update.
-                          #'@param calibrate_eps_on_sampling_chains_before_sampling TRUE (default): between
+                          #'@param calibrate_eps_on_sampling_chains_before_sampling TRUE: between
                           #'the burn-in and the sampling, discarded iterations of every sampling chain (from the
                           #'initial states of the sampling) set the sampling eps so that the mean acceptance
                           #'probability over the sampling chains is adapt_delta, from the curve 2 Phi(-c eps^2)
                           #'fitted to the blocks' mean acceptance probabilities
                           #'(R_fn_calibrate_eps_on_sampling_chains_to_adapt_delta.R); their gradient evaluations
-                          #'and time are counted with the burn-in's. FALSE samples with the eps handed over by the
-                          #'burn-in.
+                          #'and time are counted with the burn-in's. FALSE (default) samples with the eps handed
+                          #'over by the burn-in.
                           #'@param n_transitions_per_eps_calibration_block Transitions (iterations x sampling
                           #'chains) of each calibration block, at least (default 300; e.g. 2 iterations of 180
                           #'chains, 19 of 16 chains).
@@ -921,8 +928,16 @@ MVP_model <- R6Class("MVP_model",
                           #'fn_compute_sampling_num_chunks_for_Stan_model() (Stan models), or BayesMVP's
                           #'fn_compute_burnin_n_threads_WCP_and_num_chunks_for_BayesMVP_model() and
                           #'fn_compute_sampling_num_chunks_for_BayesMVP_model() (BayesMVP's models): Paper 1's
-                          #'equations, then Paper 1's timed check (1 thread per sampling chain when not given).
+                          #'equations only, with no timed runs unless time_the_layout_choice is TRUE (1 thread
+                          #'per sampling chain when not given).
                           #'FALSE: nothing is chosen automatically, and all four must be given.
+                          #'@param time_the_layout_choice FALSE (default): every thread count and chunk count not
+                          #'given is taken from Paper 1's equations, and nothing is timed. TRUE: Paper 1's timed
+                          #'check (and, for a Stan model given none of the four, the choice within the budget of
+                          #'budget_of_the_layout_choice_in_lp_grad_calls) is run around the equations' layout.
+                          #'@param max_threads NULL (default): the layout chosen may use every CPU of this
+                          #'process. A number: the layout chosen (chains x within-chain threads of the burn-in and
+                          #'of the sampling) uses at most this many threads, so that several fits can run at once.
                           #'@param budget_of_the_layout_choice_in_lp_grad_calls For a Stan model given none of the
                           #'four (nor n_chains_sampling): both layouts are chosen within one budget of this many of
                           #'the model's own lp_grad calls (default 2000, about 2% of a typical fit without
@@ -993,9 +1008,6 @@ MVP_model <- R6Class("MVP_model",
                           #'empirical dense metric. "adaptive" (default) = Schafer-Strimmer: the noise of the
                           #'correlations of the averaged Hessians' inverses across the metric updates over their
                           #'signal; a number in [0, 1] = the off-diagonals x (1 - that number), 0 = none.
-                          #'@param autodiff_fallback Built-in models with multi_attempts: TRUE falls back to
-                          #'autodiff at the same position when the standard and partial-log gradients fail. NULL
-                          #'(default) = TRUE for the latent_trait model, FALSE for the others.
                           #'@param run_in_fresh_R_process TRUE (default) runs burn-in/sampling in a fresh R
                           #'process and returns the usual draws/diagnostics; native worker memory is released when
                           #'it exits. FALSE uses this session.
@@ -1080,8 +1092,8 @@ MVP_model <- R6Class("MVP_model",
                                               M_decay_power = NULL,
                                               M_decay_scale = NULL,
                                               ##
-                                              max_tau_main = 25.0,
-                                              max_tau_nuisance = 25.0,
+                                              max_tau_main = 50.0,
+                                              max_tau_nuisance = 50.0,
                                               ##
                                               max_eps_main = NULL,
                                               max_eps_nuisance = NULL,
@@ -1097,7 +1109,7 @@ MVP_model <- R6Class("MVP_model",
                                               ##
                                               max_L = NULL,
                                               ##
-                                              nuisance_to_track = NULL,
+                                              nuisance_to_track = "none",
                                               ##
                                               use_disk = NULL,
                                               ##
@@ -1178,7 +1190,7 @@ MVP_model <- R6Class("MVP_model",
                                               ## NULL = not set: "main", or the built-in interest_only set for
                                               ## LC_MVP / LC_MVOP (R_fn_sample_model):
                                               ## tau_adaptation_block = "main",
-                                              tau_adaptation_block = NULL,
+                                              tau_adaptation_block = "main",
                                               ## SpESS-R ("LQ_ESSR_spectral" criteria) only: 0 (default) =
                                               ## every monitored row is fitted and scored at every tau
                                               ## update; a positive number = at most this many rows, the
@@ -1316,7 +1328,7 @@ MVP_model <- R6Class("MVP_model",
                                               tau_learning_rate_restart_at_metric_end = FALSE,
                                               eps_adam_reset_at_metric_end = TRUE,
                                               eps_learning_rate_restart_at_metric_end = TRUE,
-                                              calibrate_eps_on_sampling_chains_before_sampling = TRUE,
+                                              calibrate_eps_on_sampling_chains_before_sampling = FALSE,
                                               n_transitions_per_eps_calibration_block = 300,
                                               n_eps_calibration_blocks = 4,
                                               max_n_iter_of_eps_calibration_call = 10,
@@ -1330,6 +1342,8 @@ MVP_model <- R6Class("MVP_model",
                                               ## time_rule_num_chunks_candidates_for_sampling = TRUE,
                                               choose_num_chunks_and_n_threads_WCP_with_Paper_1_algorithm =
                                                     TRUE,
+                                              time_the_layout_choice = NULL,
+                                              max_threads = NULL,
                                               budget_of_the_layout_choice_in_lp_grad_calls = 2000,
                                               fewest_seconds_of_the_budget_of_the_layout_choice = 0.5,
                                               rate_criterion_cost_offset_steps = 0,
@@ -1360,7 +1374,6 @@ MVP_model <- R6Class("MVP_model",
                                               burnin_tau_set_to_eps_so_every_trajectory_is_one_leapfrog_step =
                                                     FALSE,
                                               Hessian_metric_offdiagonal_shrinkage = "adaptive",
-                                              autodiff_fallback = NULL,
                                               ##
                                               run_in_fresh_R_process = TRUE
                                               ##
@@ -1433,7 +1446,10 @@ MVP_model <- R6Class("MVP_model",
                                                                         Stan_model_math_functions =
                                                                           Stan_model_math_functions,
                                                                         BayesMVP_AVX_headers_folder =
-                                                                          self$BayesMVP_AVX_headers_folder)
+                                                                          self$BayesMVP_AVX_headers_folder,
+                                                                        stream = NULL,
+                                                                        names_of_the_nuisance_blocks_of_a_regular_library = NULL,
+                                                                        N = NULL)
                               ##
                               self$is_compiled <- TRUE
                               ##
@@ -1476,6 +1492,13 @@ MVP_model <- R6Class("MVP_model",
                               self$model_args_list <- model_args_list
                             }
                             ##
+                            if (is.null(n_chains_burnin)) {
+                              if (!is.null(init_lists_per_chain)) {
+                                n_chains_burnin <- length(x = init_lists_per_chain)
+                              } else {
+                                n_chains_burnin <- 4L
+                              }
+                            }
                             if (!(is.null(n_chains_burnin))) { 
                               self$n_chains_burnin <- n_chains_burnin
                             }
@@ -1558,6 +1581,10 @@ MVP_model <- R6Class("MVP_model",
                         ##       time_rule_num_chunks_candidates_for_sampling,
                         choose_num_chunks_and_n_threads_WCP_with_Paper_1_algorithm =
                               choose_num_chunks_and_n_threads_WCP_with_Paper_1_algorithm,
+                        time_the_layout_choice =
+                              time_the_layout_choice,
+                        max_threads =
+                              max_threads,
                         budget_of_the_layout_choice_in_lp_grad_calls =
                               budget_of_the_layout_choice_in_lp_grad_calls,
                         fewest_seconds_of_the_budget_of_the_layout_choice =
@@ -1592,7 +1619,6 @@ MVP_model <- R6Class("MVP_model",
                         burnin_tau_set_to_eps_so_every_trajectory_is_one_leapfrog_step =
                               burnin_tau_set_to_eps_so_every_trajectory_is_one_leapfrog_step,
                         Hessian_metric_offdiagonal_shrinkage = Hessian_metric_offdiagonal_shrinkage,
-                        autodiff_fallback = autodiff_fallback,
                                                             ##
                                                             # Model_type = self$Model_type, ## cannot be changed in "$sample()"
                                                             ##

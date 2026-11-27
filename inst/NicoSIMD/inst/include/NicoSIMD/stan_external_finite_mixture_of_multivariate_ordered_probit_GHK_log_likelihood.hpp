@@ -12,41 +12,41 @@
 // The model: C latent classes (C = 1: the multivariate probit / ordered probit model without latent classes;
 // C = 2 and C = 4: the LC-MVP and the LC-MVOP), T tests, each binary (y = 1 when the latent value is above 0) or
 // ordinal (category k when the latent value is between the cutpoints k - 1 and k; an interval-censored result,
-// categories k, ..., k_upper, when it is between the cutpoints k - 1 and k_upper). In class c the latent values
-// of a subject are normal, with mean eta_c (one per test) and correlation matrix L_Omega[c] L_Omega[c]', and
+//// categories k, ..., k_upper, when it is between the cutpoints k - 1 and k_upper). In class c the latent values
+//// of a subject are normal, with mean eta_c (one per test) and correlation matrix L_Omega[c] L_Omega[c]', and
 //     eta_c[t] = intercept[c, t] + covariates[., t][m, 1:P] * coefficients[set of (c, t)][1:P, t].
-// The log likelihood of the M subjects of the slice, by the GHK method with the nuisance values u (one per
+//// The log likelihood of the M subjects of the slice, by the GHK method with the nuisance values u (one per
 // subject and GHK position, u = Phi(u_raw) or u = (1 + tanh(u_raw)) / 2): at GHK position j, test t =
 // test_at_GHK_position[j], with inc = sum_{k < j} L_Omega[c][j, k] Z[k] and s = 1 / L_Omega[c][j, j],
 //     a = (lower bound - eta_c[t] - inc) s,   b = (upper bound - eta_c[t] - inc) s,
 //     Z[j] = F^{-1}((1 - u) F(a) + u F(b)),    log mass[j] = log(F(b) - F(a)),
 // with F the exact Phi (Phi_type 1) or Phi_approx (Phi_type 2); a missing result (category < 0) is by the GHK
 // method too, the untruncated draw Z[j] = F^{-1}(u) in its place in the conditioning chain and no likelihood
-// term.
-// The value is
+//// term.
+//// The value is
 //     sum_m log sum_c exp(log_class_probability[m, c] + sum_j log mass_c[m, j])  +  sum log |du / du_raw|.
 //
 // Each step is computed as in BayesMVP's C++ (MVP_log_scale_grad_calc_fns.hpp and
-// MVOP_PartialLog_helper_fns.hpp) and the LC-MVP / LC-MVOP Stan models, each Phi_type with its own functions:
+//// MVOP_PartialLog_helper_fns.hpp) and the LC-MVP / LC-MVOP Stan models, each Phi_type with its own functions:
 // the rows with b < underflow_threshold (both bounds in the lower tail; for a binary test, y = 0 and an
 // underflow) and with a > overflow_threshold (both in the upper tail; y = 1 and an overflow) on the log scale,
-// with log F(x) (log_Phi or log_Phi_approx) and the inverse from the log scale (inv_Phi_from_log_p or
+//// with log F(x) (log_Phi or log_Phi_approx) and the inverse from the log scale (inv_Phi_from_log_p or
 // inv_Phi_approx_from_logit_prob); the other rows directly, for Phi_type 1 reflected (Phi(x) = 1 - Phi(-x))
 // where a > 0 or b = +inf, so that the smaller tail mass is the one formed, and for Phi_type 2 by the stable
 // log-scale form of the four-class LC-MVOP; and the rows whose interval is narrower than 1e-5 / (1 + |mid|)
-// (both bounds finite) by the four-class LC-MVOP's Gauss-Legendre mass and second-order quantile. An infinite
+//// (both bounds finite) by the four-class LC-MVOP's Gauss-Legendre mass and second-order quantile. An infinite
 // bound is exactly infinite here (the Stan models' C_sentinel = 1000 gives the same values).
 //
 // ONE autodiff node; its partial derivatives are made in the forward pass (the result is one number). Every
 // branch computes the same function, so the partial derivatives of each step are those of the function itself,
-// with f the density of F, each formed on the log scale (0 for an infinite bound):
+//// with f the density of F, each formed on the log scale (0 for an infinite bound):
 //     dZ/da = (1 - u) f(a) / f(Z),   dZ/db = u f(b) / f(Z),   dZ/du_raw = (F(b) - F(a)) |du/du_raw| / f(Z),
 //     dlog mass/da = -f(a) / (F(b) - F(a)),   dlog mass/db = f(b) / (F(b) - F(a)),
-// and the reverse sweep of the GHK recursion (from the last GHK position to the first, for each class) is done in
-// the same call, seeded by the class weights softmax_c of each subject. Every transcendental function is one of
+//// and the reverse sweep of the GHK recursion (from the last GHK position to the first, for each class) is done in
+//// the same call, seeded by the class weights softmax_c of each subject. Every transcendental function is one of
 // BayesMVP's SIMD kernels on a whole buffer (AVX-512: 8 lanes; AVX2: 4); every other per-element operation is a
 // loop over contiguous buffers without branches, which -O3 -march=native vectorises; the only other loops over
-// the subjects are the gathers and scatters of the rows of each branch and the sums of the cutpoints' partials by
+//// the subjects are the gathers and scatters of the rows of each branch and the sums of the cutpoints' partials by
 // category. Thread-local buffers (one set per thread of reduce_sum); about 8 C T + 9 T + 40 doubles per subject.
 //
 // Arguments (M = the subjects of the slice; S_B, S_C = the numbers of coefficient and cutpoint sets):
@@ -93,7 +93,7 @@
 //           data array[] int n_categories_of_test, data array[] int test_at_GHK_position, data int Phi_type,
 //           data real overflow_threshold, data real underflow_threshold);
 //
-// Included at the end of stan_external_functions.hpp.
+//// Included at the end of stan_external_functions.hpp.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -133,7 +133,8 @@ buffers_of_mixture_of_multivariate_ordered_probit_GHK() {
 }
 
 template <typename T_value>
-inline T_value* buffer_of_at_least(std::vector<T_value>& buffer, const std::size_t size) {
+inline T_value* buffer_of_at_least(std::vector<T_value>& buffer,
+                                   const std::size_t size) {
 
     if (buffer.size() < size) buffer.resize(size);
     return buffer.data();
@@ -215,18 +216,23 @@ inline bool simd_every_lane(const simd_mask_t mask) {
 using simd_mask_t = __mmask8;
 inline simd_t simd_of(const double x) { return _mm512_set1_pd(x); }
 inline simd_t simd_absolute_value_of(const simd_t x) { return _mm512_abs_pd(x); }
-inline simd_mask_t simd_less_than(const simd_t x, const simd_t y) { return _mm512_cmp_pd_mask(x, y, _CMP_LT_OQ); }
-inline simd_mask_t simd_greater_than(const simd_t x, const simd_t y) {
+inline simd_mask_t simd_less_than(const simd_t x,
+                                  const simd_t y) { return _mm512_cmp_pd_mask(x, y, _CMP_LT_OQ); }
+inline simd_mask_t simd_greater_than(const simd_t x,
+                                     const simd_t y) {
 
     return _mm512_cmp_pd_mask(x, y, _CMP_GT_OQ);
 
 }
-inline simd_mask_t simd_less_than_or_equal(const simd_t x, const simd_t y) {
+inline simd_mask_t simd_less_than_or_equal(const simd_t x,
+                                           const simd_t y) {
 
     return _mm512_cmp_pd_mask(x, y, _CMP_LE_OQ);
 
 }
-inline simd_t simd_where(const simd_mask_t mask, const simd_t if_true, const simd_t if_false) {
+inline simd_t simd_where(const simd_mask_t mask,
+                         const simd_t if_true,
+                         const simd_t if_false) {
 
     return _mm512_mask_blend_pd(mask, if_false, if_true);
 
@@ -237,14 +243,19 @@ inline bool simd_every_lane(const simd_mask_t mask) { return mask == 0xff; }
 using simd_mask_t = __m256d;
 inline simd_t simd_of(const double x) { return _mm256_set1_pd(x); }
 inline simd_t simd_absolute_value_of(const simd_t x) { return _mm256_andnot_pd(_mm256_set1_pd(-0.0), x); }
-inline simd_mask_t simd_less_than(const simd_t x, const simd_t y) { return _mm256_cmp_pd(x, y, _CMP_LT_OQ); }
-inline simd_mask_t simd_greater_than(const simd_t x, const simd_t y) { return _mm256_cmp_pd(x, y, _CMP_GT_OQ); }
-inline simd_mask_t simd_less_than_or_equal(const simd_t x, const simd_t y) {
+inline simd_mask_t simd_less_than(const simd_t x,
+                                  const simd_t y) { return _mm256_cmp_pd(x, y, _CMP_LT_OQ); }
+inline simd_mask_t simd_greater_than(const simd_t x,
+                                     const simd_t y) { return _mm256_cmp_pd(x, y, _CMP_GT_OQ); }
+inline simd_mask_t simd_less_than_or_equal(const simd_t x,
+                                           const simd_t y) {
 
     return _mm256_cmp_pd(x, y, _CMP_LE_OQ);
 
 }
-inline simd_t simd_where(const simd_mask_t mask, const simd_t if_true, const simd_t if_false) {
+inline simd_t simd_where(const simd_mask_t mask,
+                         const simd_t if_true,
+                         const simd_t if_false) {
 
     return _mm256_blendv_pd(if_false, if_true, mask);
 
@@ -252,7 +263,8 @@ inline simd_t simd_where(const simd_mask_t mask, const simd_t if_true, const sim
 inline bool simd_no_lane(const simd_mask_t mask) { return _mm256_movemask_pd(mask) == 0; }
 inline bool simd_every_lane(const simd_mask_t mask) { return _mm256_movemask_pd(mask) == 0xf; }
 #endif
-inline simd_t simd_sum(const simd_t x, const simd_t y) {
+inline simd_t simd_sum(const simd_t x,
+                       const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return x + y;
@@ -263,7 +275,8 @@ inline simd_t simd_sum(const simd_t x, const simd_t y) {
 #endif
 
 }
-inline simd_t simd_difference(const simd_t x, const simd_t y) {
+inline simd_t simd_difference(const simd_t x,
+                              const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return x - y;
@@ -274,7 +287,8 @@ inline simd_t simd_difference(const simd_t x, const simd_t y) {
 #endif
 
 }
-inline simd_t simd_product(const simd_t x, const simd_t y) {
+inline simd_t simd_product(const simd_t x,
+                           const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return x * y;
@@ -285,7 +299,8 @@ inline simd_t simd_product(const simd_t x, const simd_t y) {
 #endif
 
 }
-inline simd_t simd_quotient(const simd_t x, const simd_t y) {
+inline simd_t simd_quotient(const simd_t x,
+                            const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return x / y;
@@ -296,7 +311,8 @@ inline simd_t simd_quotient(const simd_t x, const simd_t y) {
 #endif
 
 }
-inline simd_t simd_minimum(const simd_t x, const simd_t y) {
+inline simd_t simd_minimum(const simd_t x,
+                           const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return (x < y) ? x : y;
@@ -307,7 +323,8 @@ inline simd_t simd_minimum(const simd_t x, const simd_t y) {
 #endif
 
 }
-inline simd_t simd_maximum(const simd_t x, const simd_t y) {
+inline simd_t simd_maximum(const simd_t x,
+                           const simd_t y) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return (x > y) ? x : y;
@@ -389,7 +406,7 @@ inline simd_t simd_log_Phi_in_double_precision(const simd_t x) {
     if (x < -2.5) {
         const double t = -x;
         double f = t;
-        for (int k_reversed = 1; k_reversed <= 40; ++k_reversed) f = t + (41 - k_reversed) / f;
+        for (int k_reversed = 1; k_reversed <= 40; k_reversed++) f = t + (41 - k_reversed) / f;
         return -0.5 * x * x + (-0.91893853320467274178) + std::log(1.0 / f);
     }
     return std::log(0.5 * std::erfc(-x * 0.70710678118654752440));
@@ -455,7 +472,7 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_in_double_precision(const simd
                                                             simd_where(large, two_s_minus_one, log1p_argument)));
     const simd_t y_squared = simd_product(y, y);
     simd_t series = simd_of(odd_inverse_factorials[0]);
-    for (int k = 1; k < 8; ++k) {
+    for (int k = 1; k < 8; k++) {
         series = simd_sum(simd_product(series, y_squared), simd_of(odd_inverse_factorials[k]));
     }
     series = simd_product(series, y);
@@ -467,32 +484,38 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_in_double_precision(const simd
 #endif
 
 }
-inline void k_log1p_in_double_precision(double* p, const int n) {
+inline void k_log1p_in_double_precision(double* p,
+                                        const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log1p_in_double_precision(v); });
 
 }
-inline void k_log_inv_logit_in_double_precision(double* p, const int n) {
+inline void k_log_inv_logit_in_double_precision(double* p,
+                                                const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log_inv_logit_in_double_precision(v); });
 
 }
-inline void k_log1m_exp_in_double_precision(double* p, const int n) {
+inline void k_log1m_exp_in_double_precision(double* p,
+                                            const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log1m_exp_in_double_precision(v); });
 
 }
-inline void k_log_Phi_in_double_precision(double* p, const int n) {
+inline void k_log_Phi_in_double_precision(double* p,
+                                          const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log_Phi_in_double_precision(v); });
 
 }
-inline void k_inv_Phi_in_double_precision(double* p, const int n) {
+inline void k_inv_Phi_in_double_precision(double* p,
+                                          const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_inv_Phi_in_double_precision(v); });
 
 }
-inline void k_inv_Phi_approx_from_logit_prob_in_double_precision(double* p, const int n) {
+inline void k_inv_Phi_approx_from_logit_prob_in_double_precision(double* p,
+                                                                 const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_inv_Phi_approx_from_logit_prob_in_double_precision(v); });
 
@@ -506,7 +529,7 @@ inline double log_Phi_stable(const double x) {
     if (x < -10.0) {
         const double t = -x;
         double r = 0.0;
-        for (int k = 1; k <= 20; ++k) r = (21.0 - k) / (t + r);
+        for (int k = 1; k <= 20; k++) r = (21.0 - k) / (t + r);
         return -0.5 * stan::math::square(x) - 0.5 * std::log(2.0 * stan::math::pi()) - std::log(t + r);
     }
     if (x <= 0.0) return std::log(stan::math::erfc(-x / std::sqrt(2.0))) - std::log(2.0);
@@ -516,7 +539,7 @@ inline double log_Phi_stable(const double x) {
 inline double inv_Phi_from_log_lower(const double log_p) {
 
     double z = -std::sqrt(-2.0 * log_p);
-    for (int i = 1; i <= 5; ++i) {
+    for (int i = 1; i <= 5; i++) {
         const double lp = log_Phi_stable(z);
         z -= (lp - log_p) * std::exp(lp - stan::math::std_normal_lpdf(z));
     }
@@ -531,11 +554,13 @@ inline double normal_from_log_uniform(const double log_u,
 
 }
 #endif
-inline void k_inv_Phi_from_log_p_of_two_buffers(const double* log_p, const double* log_1m_p, const int n,
+inline void k_inv_Phi_from_log_p_of_two_buffers(const double* log_p,
+                                                const double* log_1m_p,
+                                                const int n,
                                                 double* z) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
-    for (int i = 0; i < n; ++i) z[i] = normal_from_log_uniform(log_p[i], log_1m_p[i]);
+    for (int i = 0; i < n; i++) z[i] = normal_from_log_uniform(log_p[i], log_1m_p[i]);
 #else
     int i = 0;
     for (; i + BMVP_LANES <= n; i += BMVP_LANES) {
@@ -546,37 +571,42 @@ inline void k_inv_Phi_from_log_p_of_two_buffers(const double* log_p, const doubl
         alignas(64) double padded_log_p[BMVP_LANES];
         alignas(64) double padded_log_1m_p[BMVP_LANES];
         const int remaining = n - i;
-        for (int lane = 0; lane < BMVP_LANES; ++lane) {
+        for (int lane = 0; lane < BMVP_LANES; lane++) {
             padded_log_p[lane]    = log_p[i + (lane < remaining ? lane : remaining - 1)];
             padded_log_1m_p[lane] = log_1m_p[i + (lane < remaining ? lane : remaining - 1)];
         }
         simd_store(padded_log_p, BMVP_KERNEL_NAME(nico_inv_Phi_from_log_p_wo_checks)(simd_load(padded_log_p),
                                                                                      simd_load(padded_log_1m_p)));
-        for (int lane = 0; lane < remaining; ++lane) z[i + lane] = padded_log_p[lane];
+        for (int lane = 0; lane < remaining; lane++) z[i + lane] = padded_log_p[lane];
     }
 #endif
 
 }
 
 //// ---- log(exp(x) + exp(y)) on n doubles (both finite): max + log1p(exp(min - max)); work: n doubles
-inline void log_sum_exp_of_two_buffers(const double* x, const double* y, const int n, double* out,
+inline void log_sum_exp_of_two_buffers(const double* x,
+                                       const double* y,
+                                       const int n,
+                                       double* out,
                                        double* work) {
 
-    for (int i = 0; i < n; ++i) work[i] = -std::fabs(x[i] - y[i]);
+    for (int i = 0; i < n; i++) work[i] = -std::fabs(x[i] - y[i]);
     k_exp(work, n);
     k_log1p_in_double_precision(work, n);
-    for (int i = 0; i < n; ++i) out[i] = std::max(x[i], y[i]) + work[i];
+    for (int i = 0; i < n; i++) out[i] = std::max(x[i], y[i]) + work[i];
 
 }
 
 //// ---- log F(x) on n doubles in place: log Phi(x) (Phi_type 1) or log Phi_approx(x) =
 ////      log_inv_logit(0.07056 x^3 + 1.5976 x) (Phi_type 2)
-inline void k_log_F(double* x, const int n, const int Phi_type) {
+inline void k_log_F(double* x,
+                    const int n,
+                    const int Phi_type) {
 
     if (Phi_type == 1) {
         k_log_Phi_in_double_precision(x, n);
     } else {
-        for (int i = 0; i < n; ++i) x[i] = (PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B) * x[i];
+        for (int i = 0; i < n; i++) x[i] = (PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B) * x[i];
         k_log_inv_logit_in_double_precision(x, n);
     }
 
@@ -585,15 +615,18 @@ inline void k_log_F(double* x, const int n, const int Phi_type) {
 //// ---- the log density log f(x) on n doubles in place: -x^2 / 2 - log(2 pi) / 2 (Phi_type 1), or, with p =
 ////      0.07056 x^3 + 1.5976 x, log(0.21168 x^2 + 1.5976) + log_inv_logit(p) + log_inv_logit(-p) (Phi_type 2);
 ////      work: 2 n doubles
-inline void k_log_density_of_F(double* x, const int n, const int Phi_type, double* work) {
+inline void k_log_density_of_F(double* x,
+                               const int n,
+                               const int Phi_type,
+                               double* work) {
 
     if (Phi_type == 1) {
-        for (int i = 0; i < n; ++i) x[i] = -0.5 * x[i] * x[i] + NEG_HALF_LOG_2PI;
+        for (int i = 0; i < n; i++) x[i] = -0.5 * x[i] * x[i] + NEG_HALF_LOG_2PI;
         return;
     }
     double* derivative_of_p = work;
     double* minus_p = work + n;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         derivative_of_p[i] = 3.0 * PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B;
         x[i] = (PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B) * x[i];
         minus_p[i] = -x[i];
@@ -601,18 +634,21 @@ inline void k_log_density_of_F(double* x, const int n, const int Phi_type, doubl
     k_log(derivative_of_p, n);
     k_log_inv_logit_in_double_precision(x, n);
     k_log_inv_logit_in_double_precision(minus_p, n);
-    for (int i = 0; i < n; ++i) x[i] += derivative_of_p[i] + minus_p[i];
+    for (int i = 0; i < n; i++) x[i] += derivative_of_p[i] + minus_p[i];
 
 }
 
 //// ---- Z = F^{-1} from log F(Z) and log(1 - F(Z)), on n doubles
-inline void inverse_of_F_from_the_log_scale(const double* log_F, const double* log_1m_F, const int n,
-                                            const int Phi_type, double* Z) {
+inline void inverse_of_F_from_the_log_scale(const double* log_F,
+                                            const double* log_1m_F,
+                                            const int n,
+                                            const int Phi_type,
+                                            double* Z) {
 
     if (Phi_type == 1) {
         k_inv_Phi_from_log_p_of_two_buffers(log_F, log_1m_F, n, Z);
     } else {
-        for (int i = 0; i < n; ++i) Z[i] = log_F[i] - log_1m_F[i];
+        for (int i = 0; i < n; i++) Z[i] = log_F[i] - log_1m_F[i];
         k_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
     }
 
@@ -622,14 +658,20 @@ inline void inverse_of_F_from_the_log_scale(const double* log_F, const double* l
 ////      (a, b, u) -> (-b, -a, 1 - u) and Z -> -Z; prob = Phi(b) - Phi(a), Z = Phi^{-1}(Phi(a) + u prob),
 ////      log mass = log(prob) (the bounds given to Phi are capped at +-40, where Phi is exactly 0 or 1);
 ////      work: 3 n
-inline void GHK_rows_directly_with_Phi(const int n, const double* a, const double* b, const double* u,
-                                       const double* one_minus_u, double* Z, double* log_mass, double* work) {
+inline void GHK_rows_directly_with_Phi(const int n,
+                                       const double* a,
+                                       const double* b,
+                                       const double* u,
+                                       const double* one_minus_u,
+                                       double* Z,
+                                       double* log_mass,
+                                       double* work) {
 
     const double infinity = std::numeric_limits<double>::infinity();
     double* Phi_of_a = work;
     double* Phi_of_b = work + n;
     double* reflect = work + 2 * n;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         reflect[i] = ((a[i] > 0.0) || (b[i] == infinity)) ? 1.0 : 0.0;
         const double lower = (reflect[i] == 1.0) ? -b[i] : a[i];
         const double upper = (reflect[i] == 1.0) ? -a[i] : b[i];
@@ -638,7 +680,7 @@ inline void GHK_rows_directly_with_Phi(const int n, const double* a, const doubl
     }
     k_Phi(Phi_of_a, n);
     k_Phi(Phi_of_b, n);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double prob = Phi_of_b[i] - Phi_of_a[i];
         const double u_or_1m_u = (reflect[i] == 1.0) ? one_minus_u[i] : u[i];
         Z[i] = Phi_of_a[i] + u_or_1m_u * prob;
@@ -646,7 +688,7 @@ inline void GHK_rows_directly_with_Phi(const int n, const double* a, const doubl
     }
     k_inv_Phi_in_double_precision(Z, n);
     k_log(log_mass, n);
-    for (int i = 0; i < n; ++i) Z[i] = (reflect[i] == 1.0) ? -Z[i] : Z[i];
+    for (int i = 0; i < n; i++) Z[i] = (reflect[i] == 1.0) ? -Z[i] : Z[i];
 
 }
 
@@ -655,8 +697,14 @@ inline void GHK_rows_directly_with_Phi(const int n, const double* a, const doubl
 ////      p(b) - p(a) = (b - a) (0.07056 (a^2 + a b + b^2) + 1.5976), and logit F(Z) =
 ////      log((1 - u) F(a) + u F(b)) - log((1 - u) (1 - F(a)) + u (1 - F(b))), both sums of positive terms (an
 ////      infinite bound is taken as +-1000, as the models' C_sentinel: F is exactly 0 or 1 there); work: 9 n
-inline void GHK_rows_directly_with_Phi_approx(const int n, const double* a, const double* b, const double* log_u,
-                                              const double* log_1m_u, double* Z, double* log_mass, double* work) {
+inline void GHK_rows_directly_with_Phi_approx(const int n,
+                                              const double* a,
+                                              const double* b,
+                                              const double* log_u,
+                                              const double* log_1m_u,
+                                              double* Z,
+                                              double* log_mass,
+                                              double* work) {
 
     const double infinity = std::numeric_limits<double>::infinity();
     double* log_F_of_a = work;
@@ -668,7 +716,7 @@ inline void GHK_rows_directly_with_Phi_approx(const int n, const double* a, cons
     double* first_term = work + 6 * n;
     double* second_term = work + 7 * n;
     double* work_of_sums = work + 8 * n;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double lower = (a[i] == -infinity) ? -1000.0 : a[i];
         const double upper = (b[i] == infinity) ? 1000.0 : b[i];
         const double p_of_a = (PHI_APPROX_A * lower * lower + PHI_APPROX_B) * lower;
@@ -685,18 +733,18 @@ inline void GHK_rows_directly_with_Phi_approx(const int n, const double* a, cons
     k_log_inv_logit_in_double_precision(log_F_of_b, n);
     k_log_inv_logit_in_double_precision(log_1m_F_of_b, n);
     k_log1m_exp_in_double_precision(log_mass, n);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] += log_F_of_b[i] + log_1m_F_of_a[i];
         first_term[i] = log_F_of_a[i] + log_1m_u[i];
         second_term[i] = log_F_of_b[i] + log_u[i];
     }
     log_sum_exp_of_two_buffers(first_term, second_term, n, log_of_lower_sum, work_of_sums);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         first_term[i] = log_1m_F_of_a[i] + log_1m_u[i];
         second_term[i] = log_1m_F_of_b[i] + log_u[i];
     }
     log_sum_exp_of_two_buffers(first_term, second_term, n, log_of_upper_sum, work_of_sums);
-    for (int i = 0; i < n; ++i) Z[i] = log_of_lower_sum[i] - log_of_upper_sum[i];
+    for (int i = 0; i < n; i++) Z[i] = log_of_lower_sum[i] - log_of_upper_sum[i];
     k_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
 
 }
@@ -706,8 +754,14 @@ inline void GHK_rows_directly_with_Phi_approx(const int n, const double* a, cons
 ////      log mass = log F(b) + log1m_exp(log F(a) - log F(b)), log F(Z) = log_sum_exp(log(1 - u) + log F(a),
 ////      log(u) + log F(b)), log(1 - F(Z)) = log1m_exp(log F(Z)) (a = -inf: log mass = log F(b),
 ////      log F(Z) = log(u) + log F(b)); work: 6 n
-inline void GHK_rows_in_the_lower_tail(const int n, const int Phi_type, const double* a, const double* b,
-                                       const double* log_u, const double* log_1m_u, double* Z, double* log_mass,
+inline void GHK_rows_in_the_lower_tail(const int n,
+                                       const int Phi_type,
+                                       const double* a,
+                                       const double* b,
+                                       const double* log_u,
+                                       const double* log_1m_u,
+                                       double* Z,
+                                       double* log_mass,
                                        double* work) {
 
     const double infinity = std::numeric_limits<double>::infinity();
@@ -718,20 +772,20 @@ inline void GHK_rows_in_the_lower_tail(const int n, const int Phi_type, const do
     double* first_term = work + 4 * n;
     double* work_of_sums = work + 5 * n;
     //// (a = -inf: its log F is not used; b in its place keeps the kernels' arguments finite)
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_F_of_a[i] = (a[i] == -infinity) ? b[i] : a[i];
         log_F_of_b[i] = b[i];
     }
     k_log_F(log_F_of_a, n, Phi_type);
     k_log_F(log_F_of_b, n, Phi_type);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] = (a[i] == -infinity) ? -1.0 : log_F_of_a[i] - log_F_of_b[i];
         first_term[i] = log_1m_u[i] + log_F_of_a[i];
         log_1m_F_of_Z[i] = log_u[i] + log_F_of_b[i];
     }
     k_log1m_exp_in_double_precision(log_mass, n);
     log_sum_exp_of_two_buffers(first_term, log_1m_F_of_Z, n, log_F_of_Z, work_of_sums);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] = log_F_of_b[i] + ((a[i] == -infinity) ? 0.0 : log_mass[i]);
         log_F_of_Z[i] = (a[i] == -infinity) ? log_u[i] + log_F_of_b[i] : log_F_of_Z[i];
         log_1m_F_of_Z[i] = log_F_of_Z[i];
@@ -747,8 +801,14 @@ inline void GHK_rows_in_the_lower_tail(const int n, const int Phi_type, const do
 ////      log mass = log F(-a) + log1m_exp(log F(-b) - log F(-a)), log(1 - F(Z)) = log_sum_exp(log(1 - u) +
 ////      log F(-a), log(u) + log F(-b)), log F(Z) = log1m_exp(log(1 - F(Z))) (b = +inf: log mass = log F(-a),
 ////      log(1 - F(Z)) = log(1 - u) + log F(-a)); work: 6 n
-inline void GHK_rows_in_the_upper_tail(const int n, const int Phi_type, const double* a, const double* b,
-                                       const double* log_u, const double* log_1m_u, double* Z, double* log_mass,
+inline void GHK_rows_in_the_upper_tail(const int n,
+                                       const int Phi_type,
+                                       const double* a,
+                                       const double* b,
+                                       const double* log_u,
+                                       const double* log_1m_u,
+                                       double* Z,
+                                       double* log_mass,
                                        double* work) {
 
     const double infinity = std::numeric_limits<double>::infinity();
@@ -759,20 +819,20 @@ inline void GHK_rows_in_the_upper_tail(const int n, const int Phi_type, const do
     double* second_term = work + 4 * n;
     double* work_of_sums = work + 5 * n;
     //// (b = +inf: its log(1 - F) is not used; a in its place keeps the kernels' arguments finite)
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_1m_F_of_a[i] = -a[i];
         log_1m_F_of_b[i] = (b[i] == infinity) ? -a[i] : -b[i];
     }
     k_log_F(log_1m_F_of_a, n, Phi_type);
     k_log_F(log_1m_F_of_b, n, Phi_type);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] = (b[i] == infinity) ? -1.0 : log_1m_F_of_b[i] - log_1m_F_of_a[i];
         log_F_of_Z[i] = log_1m_u[i] + log_1m_F_of_a[i];
         second_term[i] = log_u[i] + log_1m_F_of_b[i];
     }
     k_log1m_exp_in_double_precision(log_mass, n);
     log_sum_exp_of_two_buffers(log_F_of_Z, second_term, n, log_1m_F_of_Z, work_of_sums);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] = log_1m_F_of_a[i] + ((b[i] == infinity) ? 0.0 : log_mass[i]);
         log_1m_F_of_Z[i] = (b[i] == infinity) ? log_1m_u[i] + log_1m_F_of_a[i] : log_1m_F_of_Z[i];
         log_F_of_Z[i] = log_1m_F_of_Z[i];
@@ -787,58 +847,64 @@ inline void GHK_rows_in_the_upper_tail(const int n, const int Phi_type, const do
 ////      log mass = log(w) + log sum_q weight_q f(mid + w node_q / 2) (Gauss-Legendre, 4 nodes),
 ////      Z = mid + w (u - 1/2) + score w^2 u (1 - u) / 2, score = -mid (Phi_type 1) or, with
 ////      d = 0.21168 mid^2 + 1.5976, 0.42336 mid / d + d (1 - 2 Phi_approx(mid)) (Phi_type 2); work: 9 n
-inline void GHK_rows_of_a_narrow_interval(const int n, const int Phi_type, const double* a, const double* b,
-                                          const double* u, const double* one_minus_u, double* Z,
-                                          double* log_mass, double* work) {
+inline void GHK_rows_of_a_narrow_interval(const int n,
+                                          const int Phi_type,
+                                          const double* a,
+                                          const double* b,
+                                          const double* u,
+                                          const double* one_minus_u,
+                                          double* Z,
+                                          double* log_mass,
+                                          double* work) {
 
     double* width = work;
     double* mid = work + n;
     double* terms = work + 2 * n;                 // 4 n: one column per node
     double* largest_term = work + 6 * n;
     double* work_of_log_density = work + 7 * n;   // 2 n
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         width[i] = b[i] - a[i];
         mid[i] = 0.5 * (a[i] + b[i]);
     }
-    for (int node = 0; node < 4; ++node) {
+    for (int node = 0; node < 4; node++) {
         double* terms_of_node = terms + node * n;
-        for (int i = 0; i < n; ++i) terms_of_node[i] = mid[i] + 0.5 * width[i] * NARROW_INTERVAL_NODES[node];
+        for (int i = 0; i < n; i++) terms_of_node[i] = mid[i] + 0.5 * width[i] * NARROW_INTERVAL_NODES[node];
         k_log_density_of_F(terms_of_node, n, Phi_type, work_of_log_density);
         const double log_weight = std::log(NARROW_INTERVAL_WEIGHTS[node]);
-        for (int i = 0; i < n; ++i) terms_of_node[i] += log_weight;
+        for (int i = 0; i < n; i++) terms_of_node[i] += log_weight;
     }
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         largest_term[i] = std::max(std::max(terms[i], terms[n + i]),
                                    std::max(terms[2 * n + i], terms[3 * n + i]));
     }
-    for (int node = 0; node < 4; ++node) {
+    for (int node = 0; node < 4; node++) {
         double* terms_of_node = terms + node * n;
-        for (int i = 0; i < n; ++i) terms_of_node[i] -= largest_term[i];
+        for (int i = 0; i < n; i++) terms_of_node[i] -= largest_term[i];
         k_exp(terms_of_node, n);
     }
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         log_mass[i] = terms[i] + terms[n + i] + terms[2 * n + i] + terms[3 * n + i];
         Z[i] = width[i];
     }
     k_log(log_mass, n);
     k_log(Z, n);
-    for (int i = 0; i < n; ++i) log_mass[i] += Z[i] + largest_term[i];
+    for (int i = 0; i < n; i++) log_mass[i] += Z[i] + largest_term[i];
     //// (the score: -mid, or for Phi_type 2 0.42336 mid / d + d (1 - 2 inv_logit(p(mid))))
     double* score = terms;
     if (Phi_type == 1) {
-        for (int i = 0; i < n; ++i) score[i] = -mid[i];
+        for (int i = 0; i < n; i++) score[i] = -mid[i];
     } else {
         double* derivative = terms + n;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             derivative[i] = 3.0 * PHI_APPROX_A * mid[i] * mid[i] + PHI_APPROX_B;
             score[i] = (PHI_APPROX_A * mid[i] * mid[i] + PHI_APPROX_B) * mid[i];
         }
         k_inv_logit(score, n);
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             score[i] = 6.0 * PHI_APPROX_A * mid[i] / derivative[i] + derivative[i] * (1.0 - 2.0 * score[i]);
         }
     }
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         Z[i] = mid[i] + width[i] * (u[i] - 0.5) + 0.5 * score[i] * width[i] * width[i] * u[i] * one_minus_u[i];
     }
 
@@ -879,10 +945,8 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         const int Phi_type,
         const double overflow_threshold,
         const double underflow_threshold,
-        std::ostream* /*pstream__*/ = nullptr) {
+        std::ostream* /*pstream__*/) {
 
-    using namespace nico::math;
-    using stan::math::value_of;
     const double infinity = std::numeric_limits<double>::infinity();
     constexpr bool gradient_is_needed = !stan::is_constant_all<T_u_raw, T_intercept, T_coefficients, T_cutpoints,
                                                                T_L_Omega, T_log_class_probability>::value;
@@ -925,7 +989,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         stop_with_a_message_about_the_arguments("the sets of each class and test must be C x T");
 
     }
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         if (L_Omega[c].rows() != T || L_Omega[c].cols() != T) {
             stop_with_a_message_about_the_arguments("every L_Omega must be T x T");
         }
@@ -936,7 +1000,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
 
         }
     }
-    for (int m = 0; m < M; ++m) {
+    for (int m = 0; m < M; m++) {
         if (u_raw[m].size() != T) {
             stop_with_a_message_about_the_arguments("every row of u_raw must have T values");
         }
@@ -954,11 +1018,11 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         if (static_cast<int>(n_covariates.size()) != n_covariate_sets) {
             stop_with_a_message_about_the_arguments("n_covariates must have the sets of covariates");
         }
-        for (int s = 0; s < n_covariate_sets; ++s) {
+        for (int s = 0; s < n_covariate_sets; s++) {
             if (static_cast<int>(covariates[s].size()) != T || static_cast<int>(n_covariates[s].size()) != T) {
                 stop_with_a_message_about_the_arguments("every set of covariates must have T matrices");
             }
-            for (int t = 0; t < T; ++t) {
+            for (int t = 0; t < T; t++) {
                 const int P = n_covariates[s][t];
                 if (P < 0 || P > covariates[s][t].cols() || (P > 0 && covariates[s][t].rows() != M)) {
                     stop_with_a_message_about_the_arguments("covariates must be M x P with n_covariates <= P");
@@ -969,14 +1033,14 @@ nico_LC_MVP_MVOP_GHK_log_lik(
     }
     const bool there_are_covariates = (largest_number_of_covariates > 0);
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             if (coefficients[s].cols() != T || coefficients[s].rows() < largest_number_of_covariates) {
                 stop_with_a_message_about_the_arguments("every coefficient set must be P_max x T");
             }
         }
     }
-    for (int c = 0; c < C; ++c) {
-        for (int t = 0; t < T; ++t) {
+    for (int c = 0; c < C; c++) {
+        for (int t = 0; t < T; t++) {
             if (there_are_covariates && (coefficient_set_of_class_and_test[c][t] < 1
                                          || coefficient_set_of_class_and_test[c][t] > n_coefficient_sets)) {
 
@@ -992,17 +1056,17 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         }
     }
     std::vector<int> position_of_test_in_GHK_order(T, -1);
-    for (int j = 0; j < T; ++j) {
+    for (int j = 0; j < T; j++) {
         const int t = test_at_GHK_position[j] - 1;
         if (t < 0 || t >= T || position_of_test_in_GHK_order[t] != -1) {
             stop_with_a_message_about_the_arguments("test_at_GHK_position must be a permutation of 1:T");
         }
         position_of_test_in_GHK_order[t] = j;
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         if (test_is_binary[t] == 1) continue;
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int s = 0; s < n_cutpoint_sets; ++s) {
+        for (int s = 0; s < n_cutpoint_sets; s++) {
             if (first < 0 || first + n_categories_of_test[t] - 1 > cutpoints[s].size()) {
                 stop_with_a_message_about_the_arguments("the cutpoints of an ordinal test are out of range");
             }
@@ -1010,11 +1074,11 @@ nico_LC_MVP_MVOP_GHK_log_lik(
     }
 
     //// ---- the values of the parameters:
-    const Eigen::Matrix<double, -1, -1> intercept_values = value_of(intercept_ref);
+    const Eigen::Matrix<double, -1, -1> intercept_values = stan::math::value_of(intercept_ref);
     std::vector<Eigen::Matrix<double, -1, -1>> L_values(C);
-    for (int c = 0; c < C; ++c) L_values[c] = value_of(L_Omega[c]);
+    for (int c = 0; c < C; c++) L_values[c] = stan::math::value_of(L_Omega[c]);
     std::vector<Eigen::Matrix<double, -1, 1>> cutpoint_values(n_cutpoint_sets);
-    for (int s = 0; s < n_cutpoint_sets; ++s) cutpoint_values[s] = value_of(cutpoints[s]);
+    for (int s = 0; s < n_cutpoint_sets; s++) cutpoint_values[s] = stan::math::value_of(cutpoints[s]);
 
     //// ---- the buffers:
     buffers_of_mixture_of_multivariate_ordered_probit_GHK_t& buffers =
@@ -1059,13 +1123,13 @@ nico_LC_MVP_MVOP_GHK_log_lik(
 
     //// ---- the nuisance values, once for every class: u, 1 - u, log(u), log(1 - u), log |du/du_raw| and the
     ////      derivative of the log Jacobian (Phi: -u_raw; tanh, u = inv_logit(2 u_raw): 2 (1 - 2 u))
-    for (int m = 0; m < M; ++m) {
-        for (int j = 0; j < T; ++j) {
-            u_raw_values[static_cast<std::size_t>(j) * M + m] = value_of(u_raw[m].coeff(j));
+    for (int m = 0; m < M; m++) {
+        for (int j = 0; j < T; j++) {
+            u_raw_values[static_cast<std::size_t>(j) * M + m] = stan::math::value_of(u_raw[m].coeff(j));
         }
     }
     if (nuisance_transformation == 1) {
-        for (std::size_t i = 0; i < MT; ++i) {
+        for (std::size_t i = 0; i < MT; i++) {
             u_values[i] = u_raw_values[i];
             one_minus_u_values[i] = -u_raw_values[i];
             log_u_values[i] = u_raw_values[i];
@@ -1078,7 +1142,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         k_log_Phi_in_double_precision(log_u_values, static_cast<int>(MT));
         k_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(MT));
     } else {
-        for (std::size_t i = 0; i < MT; ++i) {
+        for (std::size_t i = 0; i < MT; i++) {
             u_values[i] = 2.0 * u_raw_values[i];
             one_minus_u_values[i] = -2.0 * u_raw_values[i];
             log_u_values[i] = 2.0 * u_raw_values[i];
@@ -1088,29 +1152,29 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         k_inv_logit(one_minus_u_values, static_cast<int>(MT));
         k_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(MT));
         k_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(MT));
-        for (std::size_t i = 0; i < MT; ++i) {
+        for (std::size_t i = 0; i < MT; i++) {
             log_derivative_of_u[i] = LN2 + log_u_values[i] + log_1m_u_values[i];
             derivative_of_log_Jacobian[i] = 2.0 * (one_minus_u_values[i] - u_values[i]);
         }
     }
     double log_Jacobian = 0.0;
-    for (std::size_t i = 0; i < MT; ++i) log_Jacobian += log_derivative_of_u[i];
+    for (std::size_t i = 0; i < MT; i++) log_Jacobian += log_derivative_of_u[i];
     //// (the untruncated draws of the missing results, Z = F^{-1}(u), once for every class: with u = Phi(u_raw)
     ////  and Phi_type 1, Z = u_raw itself)
     if (nuisance_transformation == 1 && Phi_type == 1) {
-        for (std::size_t i = 0; i < MT; ++i) Z_of_missing_results[i] = u_raw_values[i];
+        for (std::size_t i = 0; i < MT; i++) Z_of_missing_results[i] = u_raw_values[i];
     } else {
         inverse_of_F_from_the_log_scale(log_u_values, log_1m_u_values, static_cast<int>(MT), Phi_type,
                                         Z_of_missing_results);
     }
-    for (std::size_t i = 0; i < MT; ++i) gradient_of_u_raw[i] = 0.0;
+    for (std::size_t i = 0; i < MT; i++) gradient_of_u_raw[i] = 0.0;
 
     //// ---- the codes of the bounds of each subject and test, from the data, once for every class (and the
     ////      checks of the categories); a missing result (category < 0) has both bounds infinite
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         const int K = n_categories_of_test[t];
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int m = 0; m < M; ++m) {
+        for (int m = 0; m < M; m++) {
             const int k = category[m][t];
             int lower_code = CODE_OF_AN_INFINITE_BOUND;
             int upper_code = CODE_OF_AN_INFINITE_BOUND;
@@ -1137,10 +1201,10 @@ nico_LC_MVP_MVOP_GHK_log_lik(
 
     //// ---- the linear predictors of the covariates of each coefficient set and test, once for every class
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             const int s_X = (n_covariate_sets == 1) ? 0 : s;
-            const Eigen::Matrix<double, -1, -1> coefficient_values = value_of(coefficients[s]);
-            for (int t = 0; t < T; ++t) {
+            const Eigen::Matrix<double, -1, -1> coefficient_values = stan::math::value_of(coefficients[s]);
+            for (int t = 0; t < T; t++) {
                 Eigen::Map<Eigen::Matrix<double, -1, 1>> linear_predictor(linear_predictor_of_each_set
                                                              + (static_cast<std::size_t>(s) * T + t) * M, M);
                 const int P = n_covariates[s_X][t];
@@ -1152,12 +1216,12 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 }
             }
         }
-        for (std::size_t i = 0; i < n_linear_predictors; ++i) gradient_of_linear_predictor[i] = 0.0;
+        for (std::size_t i = 0; i < n_linear_predictors; i++) gradient_of_linear_predictor[i] = 0.0;
     }
 
     //// ---- the forward pass of the GHK recursion of each class: Z, the log masses and the partial derivatives
     ////      of each step, in the buffers of the class
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * MT;   // [j * M + m]
         double* dZ_da_of_class = Z_of_class + MT;
         double* dZ_db_of_class = dZ_da_of_class + MT;
@@ -1167,13 +1231,13 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         double* finite_a_of_class = dlog_mass_db_of_class + MT;     // a where finite, 0 where infinite
         double* finite_b_of_class = finite_a_of_class + MT;
         double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * M;
-        for (int m = 0; m < M; ++m) {
-            log_mass_sum[m] = value_of(log_class_probability_ref.coeff(m, c));
+        for (int m = 0; m < M; m++) {
+            log_mass_sum[m] = stan::math::value_of(log_class_probability_ref.coeff(m, c));
             increment[m] = 0.0;
         }
         const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Z_matrix(Z_of_class, M, T);
 
-        for (int j = 0; j < T; ++j) {
+        for (int j = 0; j < T; j++) {
             const int t = test_at_GHK_position[j] - 1;
             const double s = 1.0 / L_values[c](j, j);
             const std::size_t offset = static_cast<std::size_t>(j) * M;
@@ -1194,11 +1258,11 @@ nico_LC_MVP_MVOP_GHK_log_lik(
 
             //// (the linear predictor and the bounds of every subject)
             const double intercept_of_class_and_test = intercept_values(c, t);
-            for (int m = 0; m < M; ++m) {
+            for (int m = 0; m < M; m++) {
                 eta[m] = intercept_of_class_and_test + increment[m]
                          + (there_are_covariates ? linear_predictor[m] : 0.0);
             }
-            for (int m = 0; m < M; ++m) {
+            for (int m = 0; m < M; m++) {
                 const int lower_code = lower_codes[m];
                 const int upper_code = upper_codes[m];
                 const double lower_cutpoint = (lower_code >= 0) ? cutpoints_of_test[lower_code] : 0.0;
@@ -1212,7 +1276,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             int n_rows_of_branch[4] = { 0, 0, 0, 0 };
             int* rows_of_branch[4] = { rows_of_each_branch, rows_of_each_branch + M, rows_of_each_branch + 2 * M,
                                        rows_of_each_branch + 3 * M };
-            for (int m = 0; m < M; ++m) {
+            for (int m = 0; m < M; m++) {
                 if (category[m][t] < 0) {
                     Z_of_position[m] = Z_of_missing_results[offset + m];
                     log_mass[m] = 0.0;
@@ -1233,7 +1297,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 rows_of_branch[branch][n_rows_of_branch[branch]] = m;
                 n_rows_of_branch[branch] += 1;
             }
-            for (int branch = 0; branch < 4; ++branch) {
+            for (int branch = 0; branch < 4; branch++) {
                 const int n = n_rows_of_branch[branch];
                 if (n == 0) continue;
                 const int* rows = rows_of_branch[branch];
@@ -1245,7 +1309,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 double* gathered_log_1m_u = gathered + 5 * n;
                 double* gathered_Z = gathered + 6 * n;
                 double* gathered_log_mass = gathered + 7 * n;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     const int m = rows[i];
                     gathered_a[i] = a[m];
                     gathered_b[i] = b[m];
@@ -1272,12 +1336,12 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                     GHK_rows_of_a_narrow_interval(n, Phi_type, gathered_a, gathered_b, gathered_u,
                                                   gathered_one_minus_u, gathered_Z, gathered_log_mass, work);
                 }
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     Z_of_position[rows[i]] = gathered_Z[i];
                     log_mass[rows[i]] = gathered_log_mass[i];
                 }
             }
-            for (int m = 0; m < M; ++m) log_mass_sum[m] += log_mass[m];
+            for (int m = 0; m < M; m++) log_mass_sum[m] += log_mass[m];
 
             //// (the partial derivatives of the step, every subject at once; an infinite bound takes exponent 0
             ////  and partial 0)
@@ -1285,7 +1349,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 double* log_density_of_a = log_density;
                 double* log_density_of_b = log_density + M;
                 double* log_density_of_Z = log_density + 2 * M;
-                for (int m = 0; m < M; ++m) {
+                for (int m = 0; m < M; m++) {
                     log_density_of_a[m] = (a[m] == -infinity) ? 0.0 : a[m];
                     log_density_of_b[m] = (b[m] == infinity) ? 0.0 : b[m];
                     log_density_of_Z[m] = Z_of_position[m];
@@ -1298,7 +1362,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 double* exponent_dZ_du_raw = exponent + 2 * M;
                 double* exponent_dlog_mass_da = exponent + 3 * M;
                 double* exponent_dlog_mass_db = exponent + 4 * M;
-                for (int m = 0; m < M; ++m) {
+                for (int m = 0; m < M; m++) {
                     const bool a_is_finite = (a[m] != -infinity);
                     const bool b_is_finite = (b[m] != infinity);
                     exponent_dZ_da[m] = a_is_finite ? log_1m_u_of_position[m] + log_density_of_a[m]
@@ -1311,7 +1375,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                     exponent_dlog_mass_db[m] = b_is_finite ? log_density_of_b[m] - log_mass[m] : 0.0;
                 }
                 k_exp(exponent, 5 * M);
-                for (int m = 0; m < M; ++m) {
+                for (int m = 0; m < M; m++) {
                     const bool a_is_finite = (a[m] != -infinity);
                     const bool b_is_finite = (b[m] != infinity);
                     dZ_da_of_class[offset + m] = a_is_finite ? exponent_dZ_da[m] : 0.0;
@@ -1339,28 +1403,28 @@ nico_LC_MVP_MVOP_GHK_log_lik(
     {
         double* largest_term = derivative_wrt_a;
         double* sum_of_exponentials = derivative_wrt_b;
-        for (int m = 0; m < M; ++m) largest_term[m] = log_mass_sum_of_each_class[m];
-        for (int c = 1; c < C; ++c) {
+        for (int m = 0; m < M; m++) largest_term[m] = log_mass_sum_of_each_class[m];
+        for (int c = 1; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * M;
-            for (int m = 0; m < M; ++m) largest_term[m] = std::max(largest_term[m], log_mass_sum[m]);
+            for (int m = 0; m < M; m++) largest_term[m] = std::max(largest_term[m], log_mass_sum[m]);
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * M;
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
-            for (int m = 0; m < M; ++m) weight[m] = log_mass_sum[m] - largest_term[m];
+            for (int m = 0; m < M; m++) weight[m] = log_mass_sum[m] - largest_term[m];
         }
         k_exp(weight_of_each_class, static_cast<int>(MC));
-        for (int m = 0; m < M; ++m) sum_of_exponentials[m] = 0.0;
-        for (int c = 0; c < C; ++c) {
+        for (int m = 0; m < M; m++) sum_of_exponentials[m] = 0.0;
+        for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
-            for (int m = 0; m < M; ++m) sum_of_exponentials[m] += weight[m];
+            for (int m = 0; m < M; m++) sum_of_exponentials[m] += weight[m];
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
-            for (int m = 0; m < M; ++m) weight[m] /= sum_of_exponentials[m];
+            for (int m = 0; m < M; m++) weight[m] /= sum_of_exponentials[m];
         }
         k_log(sum_of_exponentials, M);
-        for (int m = 0; m < M; ++m) value += largest_term[m] + sum_of_exponentials[m];
+        for (int m = 0; m < M; m++) value += largest_term[m] + sum_of_exponentials[m];
     }
 
     if constexpr (!gradient_is_needed) {
@@ -1373,10 +1437,10 @@ nico_LC_MVP_MVOP_GHK_log_lik(
         Eigen::Matrix<double, -1, -1> gradient_of_intercept = Eigen::Matrix<double, -1, -1>::Zero(C, T);
         std::vector<Eigen::Matrix<double, -1, -1>> gradient_of_L(C, Eigen::Matrix<double, -1, -1>::Zero(T, T));
         std::vector<Eigen::Matrix<double, -1, 1>> gradient_of_cutpoints(n_cutpoint_sets);
-        for (int s = 0; s < n_cutpoint_sets; ++s) {
+        for (int s = 0; s < n_cutpoint_sets; s++) {
             gradient_of_cutpoints[s] = Eigen::Matrix<double, -1, 1>::Zero(cutpoints[s].size());
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * MT;
             const double* dZ_da_of_class = Z_of_class + MT;
             const double* dZ_db_of_class = dZ_da_of_class + MT;
@@ -1389,14 +1453,14 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Z_matrix(Z_of_class, M, T);
             Eigen::Map<Eigen::Matrix<double, -1, -1>> adjoint_of_Z_matrix(adjoint_of_Z, M, T);
             adjoint_of_Z_matrix.setZero();
-            for (int j = T - 1; j >= 0; --j) {
+            for (int j = T - 1; j >= 0; j--) {
                 const int t = test_at_GHK_position[j] - 1;
                 const double s = 1.0 / L_values[c](j, j);
                 const std::size_t offset = static_cast<std::size_t>(j) * M;
                 const double* adjoint_of_Z_of_position = adjoint_of_Z + offset;
                 double sum_of_bounds_times_their_derivatives = 0.0;
                 double sum_of_derivatives_wrt_eta = 0.0;
-                for (int m = 0; m < M; ++m) {
+                for (int m = 0; m < M; m++) {
                     derivative_wrt_a[m] = adjoint_of_Z_of_position[m] * dZ_da_of_class[offset + m]
                                           + weight[m] * dlog_mass_da_of_class[offset + m];
                     derivative_wrt_b[m] = adjoint_of_Z_of_position[m] * dZ_db_of_class[offset + m]
@@ -1414,7 +1478,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                           gradient_of_cutpoints[cutpoint_set_of_class_and_test[c][t] - 1].data();
                     const int* lower_codes = code_of_lower_bound + static_cast<std::size_t>(t) * M;
                     const int* upper_codes = code_of_upper_bound + static_cast<std::size_t>(t) * M;
-                    for (int m = 0; m < M; ++m) {
+                    for (int m = 0; m < M; m++) {
                         if (lower_codes[m] >= 0) gradient_of_set[lower_codes[m]] += s * derivative_wrt_a[m];
                         if (upper_codes[m] >= 0) gradient_of_set[upper_codes[m]] += s * derivative_wrt_b[m];
                     }
@@ -1424,7 +1488,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 if (there_are_covariates) {
                     double* gradient_of_linear_predictor_of_set = gradient_of_linear_predictor
                           + (static_cast<std::size_t>(coefficient_set_of_class_and_test[c][t] - 1) * T + t) * M;
-                    for (int m = 0; m < M; ++m) gradient_of_linear_predictor_of_set[m] += derivative_wrt_eta[m];
+                    for (int m = 0; m < M; m++) gradient_of_linear_predictor_of_set[m] += derivative_wrt_eta[m];
                 }
                 //// (inc = sum_{k < j} L[j, k] Z[k])
                 if (j > 0) {
@@ -1437,14 +1501,14 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                 }
             }
         }
-        for (std::size_t i = 0; i < MT; ++i) gradient_of_u_raw[i] += derivative_of_log_Jacobian[i];
+        for (std::size_t i = 0; i < MT; i++) gradient_of_u_raw[i] += derivative_of_log_Jacobian[i];
 
         //// ---- the partials of the node
         auto partials = stan::math::make_partials_propagator(u_raw, intercept_ref, coefficients, cutpoints,
                                                              L_Omega, log_class_probability_ref);
         if constexpr (!stan::is_constant_all<T_u_raw>::value) {
-            for (int m = 0; m < M; ++m) {
-                for (int j = 0; j < T; ++j) {
+            for (int m = 0; m < M; m++) {
+                for (int j = 0; j < T; j++) {
                     stan::math::partials_vec<0>(partials)[m](j) =
                           gradient_of_u_raw[static_cast<std::size_t>(j) * M + m];
                 }
@@ -1454,11 +1518,11 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             stan::math::partials<1>(partials) = gradient_of_intercept;
         }
         if constexpr (!stan::is_constant_all<T_coefficients>::value) {
-            for (int s = 0; s < n_coefficient_sets; ++s) {
+            for (int s = 0; s < n_coefficient_sets; s++) {
                 stan::math::partials_vec<2>(partials)[s].setZero();
                 if (!there_are_covariates) continue;
                 const int s_X = (n_covariate_sets == 1) ? 0 : s;
-                for (int t = 0; t < T; ++t) {
+                for (int t = 0; t < T; t++) {
                     const int P = n_covariates[s_X][t];
                     if (P == 0) continue;
                     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> gradient_of_linear_predictor_of_set(
@@ -1469,16 +1533,16 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             }
         }
         if constexpr (!stan::is_constant_all<T_cutpoints>::value) {
-            for (int s = 0; s < n_cutpoint_sets; ++s) {
+            for (int s = 0; s < n_cutpoint_sets; s++) {
                 stan::math::partials_vec<3>(partials)[s] = gradient_of_cutpoints[s];
             }
         }
         if constexpr (!stan::is_constant_all<T_L_Omega>::value) {
-            for (int c = 0; c < C; ++c) stan::math::partials_vec<4>(partials)[c] = gradient_of_L[c];
+            for (int c = 0; c < C; c++) stan::math::partials_vec<4>(partials)[c] = gradient_of_L[c];
         }
         if constexpr (!stan::is_constant_all<T_log_class_probability>::value) {
-            for (int c = 0; c < C; ++c) {
-                for (int m = 0; m < M; ++m) {
+            for (int c = 0; c < C; c++) {
+                for (int m = 0; m < M; m++) {
                     stan::math::partials<5>(partials)(m, c) = weight_of_each_class[static_cast<std::size_t>(c) * M
                                                                                    + m];
                 }

@@ -10,9 +10,9 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
         theta_nuisance,
         n_chains_sampling,
         sample_nuisance,
-        partitioned_HMC = TRUE,
-        Model_args_as_Rcpp_List = NULL,
-        tolerance = 1e-7) {
+        partitioned_HMC,
+        Model_args_as_Rcpp_List,
+        tolerance) {
 
         fn_stop <-  function(reason) {
 
@@ -20,23 +20,27 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
         }
 
 
-        fn_require_list <-  function(value, label) {
+        fn_require_list <-  function(value,
+                                     label) {
 
                 if (!is.list(value)) fn_stop(paste0(label, " must be a list."))
-                invisible(TRUE)
+                value_not_printed <- TRUE
         }
 
 
-        fn_get_field <-  function(value, field, label) {
+        fn_get_field <-  function(value,
+                                  field,
+                                  label) {
 
                 if (!(field %in% names(value))) {
                         fn_stop(paste0(label, "$", field, " is missing."))
                 }
-                value[[field]]
+                return(value[[field]])
         }
 
 
-        fn_require_flag <-  function(value, label) {
+        fn_require_flag <-  function(value,
+                                     label) {
 
                 if (!is.logical(value) || length(value) != 1 || is.na(value)) {
                         fn_stop(paste0(label, " must be one non-missing logical value."))
@@ -47,8 +51,8 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
 
         fn_require_numeric <-  function(value,
                                        label,
-                                       expected_length = NULL,
-                                       positive = FALSE) {
+                                       expected_length,
+                                       positive) {
 
                 if (!is.numeric(value) || is.complex(value) ||
                     (!is.null(expected_length) && length(value) != expected_length) ||
@@ -60,13 +64,13 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
                 if (positive && any(value <= 0)) {
                         fn_stop(paste0(label, " must contain only positive values."))
                 }
-                invisible(value)
+                value_not_printed <- value
         }
 
 
         fn_require_matrix <-  function(value,
                                       label,
-                                      expected_nrow = NULL,
+                                      expected_nrow,
                                       expected_ncol) {
 
                 if (!is.matrix(value) || !is.numeric(value) || is.complex(value) ||
@@ -83,21 +87,24 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
                 if (any(!is.finite(value))) {
                         fn_stop(paste0(label, " must contain only finite values."))
                 }
-                invisible(value)
+                value_not_printed <- value
         }
 
 
-        fn_require_close <-  function(actual, target, label) {
+        fn_require_close <-  function(actual,
+                                      target,
+                                      label) {
 
                 residual <-  actual - target
                 if (any(!is.finite(residual)) || any(abs(residual) > tolerance)) {
                         fn_stop(paste0(label, " exceeds tolerance = ", format(tolerance, scientific = TRUE), "."))
                 }
-                invisible(TRUE)
+                value_not_printed <- TRUE
         }
 
 
-        fn_require_spd <-  function(value, label) {
+        fn_require_spd <-  function(value,
+                                    label) {
 
                 if (any(abs(value - t(value)) > tolerance)) {
                         fn_stop(paste0(label, " must be symmetric within tolerance = ",
@@ -110,7 +117,7 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
                                 fn_stop(paste0(label, " must be positive definite."))
                         })
 
-                invisible(TRUE)
+                value_not_printed <- TRUE
         }
 
 
@@ -152,7 +159,7 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
                 expected_n_nuisance <-  fn_get_field(Model_args_as_Rcpp_List,
                                                     "n_nuisance", "Model_args_as_Rcpp_List")
                 fn_require_numeric(expected_n_main, "Model_args_as_Rcpp_List$n_params_main", 1, TRUE)
-                fn_require_numeric(expected_n_nuisance, "Model_args_as_Rcpp_List$n_nuisance", 1)
+                fn_require_numeric(expected_n_nuisance, "Model_args_as_Rcpp_List$n_nuisance", 1, positive = FALSE)
                 if (expected_n_main != floor(expected_n_main) ||
                     expected_n_nuisance != floor(expected_n_nuisance) || expected_n_nuisance < 0) {
                         fn_stop("Model parameter counts must be whole numbers with non-negative nuisance count.")
@@ -299,11 +306,12 @@ R_fn_validate_frozen_sampling_geometry <-  function( EHMC_args_as_Rcpp_List,
                                 "EHMC_Metric_as_Rcpp_List")
                         fn_require_numeric(theta_hat_us_vec,
                                            "EHMC_Metric_as_Rcpp_List$theta_hat_us_vec",
-                                           expected_length = n_nuisance)
+                                           expected_length = n_nuisance,
+                                           positive = FALSE)
                 }
         }
 
-        return(invisible(TRUE))
+        return(value_not_printed <- TRUE)
 }
 
 

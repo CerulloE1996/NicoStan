@@ -11,10 +11,10 @@ namespace math {
 //// A model evaluated with AD therefore retains nuisance derivatives even with data-only map arguments.
 
 template <typename T_model, int call_id, typename F, typename T_shared, typename T_job>
-Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, Eigen::Dynamic, 1>
+Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, -1, 1>
 nicostan_map_rect_chunked_auto(
       const T_shared& shared_parameters,
-      const std::vector<Eigen::Matrix<T_job, Eigen::Dynamic, 1>>& job_parameters,
+      const std::vector<Eigen::Matrix<T_job, -1, 1>>& job_parameters,
       const std::vector<std::vector<double>>& real_data,
       const std::vector<std::vector<int>>& integer_data,
       std::ostream* messages) {
@@ -24,7 +24,7 @@ nicostan_map_rect_chunked_auto(
     //// With no hidden nuisance parameters, retain the ordinary map implementation and its AD types.
     const auto ordinary_output = map_rect<call_id, F>(shared_parameters, job_parameters,
                                                      real_data, integer_data, messages);
-    Eigen::Matrix<T_result, Eigen::Dynamic, 1> output = ordinary_output.template cast<T_result>();
+    Eigen::Matrix<T_result, -1, 1> output = ordinary_output.template cast<T_result>();
     return output;
   }
   //// The native map scheduler does not require an observation partition.
@@ -35,13 +35,13 @@ nicostan_map_rect_chunked_auto(
 }
 
 template <typename T_model, int call_id, typename F, typename T_shared, typename T_job>
-Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, Eigen::Dynamic, 1>
+Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, -1, 1>
 nicostan_map_rect_chunked_in_observation_chunks_auto(
       const int chunk_size,
       const std::vector<int>& first_observation,
       const std::vector<int>& last_observation,
       const T_shared& shared_parameters,
-      const std::vector<Eigen::Matrix<T_job, Eigen::Dynamic, 1>>& job_parameters,
+      const std::vector<Eigen::Matrix<T_job, -1, 1>>& job_parameters,
       const std::vector<std::vector<double>>& real_data,
       const std::vector<std::vector<int>>& integer_data,
       std::ostream* messages) {
@@ -55,7 +55,7 @@ nicostan_map_rect_chunked_in_observation_chunks_auto(
 }
 
 template <typename T_model, int call_id, typename F, typename T_shared, typename T_loader>
-Eigen::Matrix<return_type_t<T_model, T_shared>, Eigen::Dynamic, 1>
+Eigen::Matrix<return_type_t<T_model, T_shared>, -1, 1>
 nicostan_map_rect_chunked_in_observation_chunks_auto(
       const int chunk_size,
       const std::vector<int>& first_observation,

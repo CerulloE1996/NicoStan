@@ -4,16 +4,18 @@
 
 // sum_i log(x[i]^2 + offset), without separate autodiff nodes for square/add.
 // The existing full double-precision AVX log kernel preserves native Stan log accuracy;
-// the installed nico_sum_log uses a different, single-precision-accuracy log polynomial.
+//// the installed nico_sum_log uses a different, single-precision-accuracy log polynomial.
 // This is a general mathematical reduction; interpolation and model terms stay at the call site.
-// Values at zero/nonpositive arguments use the existing log kernel, without clipping or jitter.
+//// Values at zero/nonpositive arguments use the existing log kernel, without clipping or jitter.
 namespace nico::math {
 
 template <typename T_x, typename T_offset,
           stan::require_eigen_col_vector_t<T_x>* = nullptr,
           stan::require_stan_scalar_t<T_offset>* = nullptr>
 inline stan::return_type_t<T_x, T_offset> nico_sum_log_square_plus(
-    const T_x& x, const T_offset& offset, std::ostream* /*pstream__*/ = nullptr) {
+    const T_x& x,
+    const T_offset& offset,
+    std::ostream* /*pstream__*/) {
 
   const auto& x_ref = stan::math::to_ref(x);
   const Eigen::Index n = x_ref.size();

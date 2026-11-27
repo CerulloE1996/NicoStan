@@ -19,7 +19,7 @@
 
  
  
-// Helper to check positive-definiteness using Eigen's LDLT decomposition
+//// Helper to check positive-definiteness using Eigen's LDLT decomposition
 bool is_positive_definite(const Eigen::Ref<const Eigen::Matrix<double, -1, -1>>  mat) {
   
         Eigen::LLT<Eigen::Matrix<double, -1, -1> > llt((mat + mat.transpose()) * 0.50);  /// make symmetric first  and then attempt Cholesky factorisation
@@ -29,7 +29,7 @@ bool is_positive_definite(const Eigen::Ref<const Eigen::Matrix<double, -1, -1>> 
 }
 
 
-// Helper function to make a matrix positive-definite
+//// Helper function to make a matrix positive-definite
 Eigen::Matrix<double, -1, -1> near_PD(const Eigen::Ref<const Eigen::Matrix<double, -1, -1>>  mat) {
   
          // Eigen::Matrix<double, -1, -1>  symMat = (mat + mat.transpose()) / 2.0; 
@@ -40,7 +40,7 @@ Eigen::Matrix<double, -1, -1> near_PD(const Eigen::Ref<const Eigen::Matrix<doubl
         
         double max_eigenvalue = eigenValues.maxCoeff();
         double epsilon = std::max(1e-8, 1e-6 * max_eigenvalue);
-        for (int i = 0; i < eigenValues.size(); ++i) {
+        for (int i = 0; i < eigenValues.size(); i++) {
           eigenValues(i) = std::max(eigenValues(i), epsilon);
         }
         
@@ -51,7 +51,7 @@ Eigen::Matrix<double, -1, -1> near_PD(const Eigen::Ref<const Eigen::Matrix<doubl
         //   }
         // } 
         
-        // Recompose the matrix with positive eigenvalues
+        //// Recompose the matrix with positive eigenvalues
         return eigenVectors * eigenValues.asDiagonal() * eigenVectors.transpose();
   
 }
@@ -99,51 +99,61 @@ Eigen::Matrix<double, -1, -1> num_diff_Hessian_main_given_nuisance(   const doub
           LC_MVP_ws_structs.resize(1);
           LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
           
-          for (int j = 0; j < n_params_main; ++j) {
+          for (int j = 0; j < n_params_main; j++) {
             
                 // Compute g(x + hⱼeⱼ)
                 theta_main_vec_perturbed(j) = theta_main_vec_ref(j) + num_diff_e;
             
-                fn_lp_grad_InPlace(  lp_and_grad_outs, 
-                                     Model_type,
-                                     force_autodiff, force_PartialLog, multi_attemps,
-                                     theta_main_vec_perturbed, theta_us_vec_ref, y_ref, grad_option, 
-                                     Model_args_as_cpp_struct,
-                                     Stan_model_as_cpp_struct,
-                                     LC_MVP_ws_structs,
-                                     1);
+                fn_lp_grad_InPlace( lp_and_grad_outs,
+                                    Model_type,
+                                    force_autodiff,
+                                    force_PartialLog,
+                                    multi_attemps,
+                                    theta_main_vec_perturbed,
+                                    theta_us_vec_ref,
+                                    y_ref,
+                                    grad_option,
+                                    Model_args_as_cpp_struct,
+                                    Stan_model_as_cpp_struct,
+                                    LC_MVP_ws_structs,
+                                    1);
                 
                 grad_plus.array() = - lp_and_grad_outs.segment(1 + n_us, n_params_main).array();
                 
                 // Compute g(x - hⱼeⱼ)
                 theta_main_vec_perturbed(j) = theta_main_vec_ref(j) - num_diff_e;
                 
-                fn_lp_grad_InPlace(  lp_and_grad_outs, 
-                                     Model_type, 
-                                     force_autodiff, force_PartialLog, multi_attemps,
-                                     theta_main_vec_perturbed, theta_us_vec_ref, y_ref, grad_option, 
-                                     Model_args_as_cpp_struct,
-                                     Stan_model_as_cpp_struct,
-                                     LC_MVP_ws_structs,
-                                     1);
+                fn_lp_grad_InPlace( lp_and_grad_outs,
+                                    Model_type,
+                                    force_autodiff,
+                                    force_PartialLog,
+                                    multi_attemps,
+                                    theta_main_vec_perturbed,
+                                    theta_us_vec_ref,
+                                    y_ref,
+                                    grad_option,
+                                    Model_args_as_cpp_struct,
+                                    Stan_model_as_cpp_struct,
+                                    LC_MVP_ws_structs,
+                                    1);
                 
                 grad_minus.array() = - lp_and_grad_outs.segment(1 + n_us, n_params_main).array();
                 
-                // Compute j-th column of Hessian
+                //// Compute j-th column of Hessian
                 Hessian.col(j) = (grad_plus - grad_minus) * num_diff_e_inv;
                 
-                // Reset perturbed vector
+                //// Reset perturbed vector
                 theta_main_vec_perturbed(j) = theta_main_vec_ref(j);
             
           }
           
-          // Symmetrize the Hessian
+          //// Symmetrize the Hessian
           Hessian = (Hessian + Hessian.transpose()) * 0.5;
           
-          // Apply shrinkage
+          //// Apply shrinkage
           Hessian = shrink_hessian(Hessian, shrinkage_factor);
           
-          // Symmetrize the Hessian
+          //// Symmetrize the Hessian
           Hessian = (Hessian + Hessian.transpose()) * 0.5;
           
           return Hessian;
@@ -187,7 +197,7 @@ Eigen::Matrix<double, -1, -1> num_diff_Hessian_main_given_nuisance_parallel(   c
                 
                 const int tid = omp_get_thread_num();
                 
-                // Thread-local buffers
+                //// Thread-local buffers
              // Eigen::Matrix<double, -1, 1> lp_and_grad_outs = Eigen::Matrix<double, -1, 1>::Zero(1 + N + n_params);
              // Eigen::Matrix<double, -1, 1> theta_perturbed = theta_main_vec_ref;
              // Eigen::Matrix<double, -1, 1> grad_plus(n_params_main);
@@ -215,7 +225,7 @@ Eigen::Matrix<double, -1, -1> num_diff_Hessian_main_given_nuisance_parallel(   c
                 }
                 
                 #pragma omp for schedule(dynamic)
-                for (int j = 0; j < n_params_main; ++j) {
+                for (int j = 0; j < n_params_main; j++) {
                   if (exception_thrown_in_set_up_of_this_thread) {
                         exception_thrown_in_column[j] = exception_thrown_in_set_up_of_this_thread;
                         continue;
@@ -225,35 +235,45 @@ Eigen::Matrix<double, -1, -1> num_diff_Hessian_main_given_nuisance_parallel(   c
                       // g(x + h*e_j)
                       theta_perturbed(j) = theta_main_vec_ref(j) + num_diff_e;
                       
-                      fn_lp_grad_InPlace(lp_and_grad_outs,
-                                         Model_type,
-                                         force_autodiff, force_PartialLog, multi_attemps,
-                                         theta_perturbed, theta_us_vec_ref, y_ref, grad_option,
-                                         Model_args_as_cpp_struct,
-                                         Stan_model_as_cpp_struct,
-                                         ws_vec,
-                                         1);
+                      fn_lp_grad_InPlace( lp_and_grad_outs,
+                                          Model_type,
+                                          force_autodiff,
+                                          force_PartialLog,
+                                          multi_attemps,
+                                          theta_perturbed,
+                                          theta_us_vec_ref,
+                                          y_ref,
+                                          grad_option,
+                                          Model_args_as_cpp_struct,
+                                          Stan_model_as_cpp_struct,
+                                          ws_vec,
+                                          1);
                       
                       grad_plus = -lp_and_grad_outs.segment(1 + n_us, n_params_main);
                       
                       // g(x - h*e_j)
                       theta_perturbed(j) = theta_main_vec_ref(j) - num_diff_e;
                       
-                      fn_lp_grad_InPlace(lp_and_grad_outs,
-                                         Model_type,
-                                         force_autodiff, force_PartialLog, multi_attemps,
-                                         theta_perturbed, theta_us_vec_ref, y_ref, grad_option,
-                                         Model_args_as_cpp_struct,
-                                         Stan_model_as_cpp_struct,
-                                         ws_vec,
-                                         1);
+                      fn_lp_grad_InPlace( lp_and_grad_outs,
+                                          Model_type,
+                                          force_autodiff,
+                                          force_PartialLog,
+                                          multi_attemps,
+                                          theta_perturbed,
+                                          theta_us_vec_ref,
+                                          y_ref,
+                                          grad_option,
+                                          Model_args_as_cpp_struct,
+                                          Stan_model_as_cpp_struct,
+                                          ws_vec,
+                                          1);
                       
                       grad_minus = -lp_and_grad_outs.segment(1 + n_us, n_params_main);
                       
-                      // Write to column j — no sync needed, columns are independent
+                      //// Write to column j — no sync needed, columns are independent
                       Hessian.col(j) = (grad_plus - grad_minus) * num_diff_e_inv;
                       
-                      // Reset
+                      //// Reset
                       theta_perturbed(j) = theta_main_vec_ref(j);
                   
                   } catch (...) {
@@ -261,7 +281,7 @@ Eigen::Matrix<double, -1, -1> num_diff_Hessian_main_given_nuisance_parallel(   c
                   }
                 }
           }
-          for (int j = 0; j < n_params_main; ++j) {
+          for (int j = 0; j < n_params_main; j++) {
             if (exception_thrown_in_column[j]) std::rethrow_exception(exception_thrown_in_column[j]);
           }
         
@@ -335,7 +355,7 @@ Eigen::Matrix<double, -1, -1>  compute_PD_Hessian_main(     const double shrinka
                   const int n_threads_hessian = std::min(n_params_main, omp_get_max_threads());
                   std::vector<LC_MVP_workspace_struct> LC_MVP_ws_structs(n_threads_hessian);
                   
-                  if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                  if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
                           
                           const int n_tests = y_ref.cols();
                           const int n_class = Model_args_as_cpp_struct.Model_args_ints(1);
@@ -345,7 +365,8 @@ Eigen::Matrix<double, -1, -1>  compute_PD_Hessian_main(     const double shrinka
                           
                           const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                           
-                          int n_covariates_total, n_covariates_max;
+                          int n_covariates_total;
+                          int n_covariates_max;
                           if (n_class > 1) {
                             const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                             const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -370,7 +391,7 @@ Eigen::Matrix<double, -1, -1>  compute_PD_Hessian_main(     const double shrinka
                                                                             vec_size, 
                                                                             n_chunks);
 
-                          for (int t = 0; t < n_threads_hessian; ++t) {
+                          for (int t = 0; t < n_threads_hessian; t++) {
                             LC_MVP_ws_structs[t].allocate(chunk_info.normal_chunk_size,
                                                           n_tests,
                                                           n_class,
@@ -409,7 +430,7 @@ Eigen::Matrix<double, -1, -1>  compute_PD_Hessian_main(     const double shrinka
             
           }
   
-          // force-symmetric positive-definiteness check
+          //// force-symmetric positive-definiteness check
           if (!is_positive_definite(Hessian)) {
             Hessian = near_PD(Hessian); // Make the Hessian positive-definite
           }
@@ -484,7 +505,7 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
                         const int n_threads_hessian = std::min(n_params_main, omp_get_max_threads());
                         std::vector<LC_MVP_workspace_struct> LC_MVP_ws_structs(n_threads_hessian);
                         
-                        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
                           
                               const int n_tests = y_ref.cols();
                               const int n_class = Model_args_as_cpp_struct.Model_args_ints(1);
@@ -494,7 +515,8 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
                               
                               const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                               
-                              int n_covariates_total, n_covariates_max;
+                              int n_covariates_total;
+                              int n_covariates_max;
                               if (n_class > 1) {
                                 const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                                 const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -519,7 +541,7 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
                                                                                 vec_size, 
                                                                                 n_chunks); 
                               
-                              for (int t = 0; t < n_threads_hessian; ++t) {
+                              for (int t = 0; t < n_threads_hessian; t++) {
                                 LC_MVP_ws_structs[t].allocate(chunk_info.normal_chunk_size,
                                                               n_tests,
                                                               n_class,
@@ -554,12 +576,12 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
             
           }
                 
-          // force-symmetric positive-definiteness check
+          //// force-symmetric positive-definiteness check
           if (!is_positive_definite(Hessian)) {
             Hessian = near_PD(Hessian); // Make the Hessian positive-definite
           }
           
-          // update M_dense_main
+          //// update M_dense_main
           M_dense_main = (1.0 - ratio) * M_dense_main + ratio * Hessian;  
           
          
@@ -567,10 +589,10 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
             M_dense_main = near_PD(M_dense_main);
           }
           
-          // update M_inv_dense_main
+          //// update M_inv_dense_main
           M_inv_dense_main = M_dense_main.inverse();
           
-          // update M_inv_dense_main_chol
+          //// update M_inv_dense_main_chol
           Eigen::LLT<Eigen::Matrix<double, -1, -1>> llt(M_inv_dense_main);
           if (llt.info() == Eigen::Success) {
             
@@ -592,7 +614,7 @@ void update_M_dense_main_Hessian_InPlace( Eigen::Ref<Eigen::Matrix<double, -1, -
 
 
 
-// Compute only diagonal of Hessian using numerical differentiation
+//// Compute only diagonal of Hessian using numerical differentiation
 Eigen::Matrix<double, -1, 1> num_diff_Hessian_diag_main_given_nuisance( const double num_diff_e,
                                                                         const double shrinkage_factor,
                                                                         const std::string &Model_type,
@@ -623,40 +645,50 @@ Eigen::Matrix<double, -1, 1> num_diff_Hessian_diag_main_given_nuisance( const do
                     LC_MVP_ws_structs.resize(1);
                     LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
                     
-                    for (int j = 0; j < n_params_main; ++j) {
+                    for (int j = 0; j < n_params_main; j++) {
                       
                           // Compute g(x + hⱼeⱼ) - only need j-th component
                           theta_main_vec_perturbed(j) = theta_main_vec_ref(j) + num_diff_e;
                       
-                          fn_lp_grad_InPlace(lp_and_grad_outs, 
-                                             Model_type,
-                                             force_autodiff, force_PartialLog, multi_attemps,
-                                             theta_main_vec_perturbed, theta_us_vec_ref, y_ref, grad_option, 
-                                             Model_args_as_cpp_struct, 
-                                             Stan_model_as_cpp_struct, 
-                                             LC_MVP_ws_structs,
-                                             1);
+                          fn_lp_grad_InPlace( lp_and_grad_outs,
+                                              Model_type,
+                                              force_autodiff,
+                                              force_PartialLog,
+                                              multi_attemps,
+                                              theta_main_vec_perturbed,
+                                              theta_us_vec_ref,
+                                              y_ref,
+                                              grad_option,
+                                              Model_args_as_cpp_struct,
+                                              Stan_model_as_cpp_struct,
+                                              LC_MVP_ws_structs,
+                                              1);
                           
                           double grad_j_plus = -lp_and_grad_outs(1 + n_us + j);
                           
                           // Compute g(x - hⱼeⱼ) - only need j-th component
                           theta_main_vec_perturbed(j) = theta_main_vec_ref(j) - num_diff_e;
                           
-                          fn_lp_grad_InPlace(lp_and_grad_outs, 
-                                             Model_type, 
-                                             force_autodiff, force_PartialLog, multi_attemps,
-                                             theta_main_vec_perturbed, theta_us_vec_ref, y_ref, grad_option, 
-                                             Model_args_as_cpp_struct, 
-                                             Stan_model_as_cpp_struct,
-                                             LC_MVP_ws_structs,
-                                             1);
+                          fn_lp_grad_InPlace( lp_and_grad_outs,
+                                              Model_type,
+                                              force_autodiff,
+                                              force_PartialLog,
+                                              multi_attemps,
+                                              theta_main_vec_perturbed,
+                                              theta_us_vec_ref,
+                                              y_ref,
+                                              grad_option,
+                                              Model_args_as_cpp_struct,
+                                              Stan_model_as_cpp_struct,
+                                              LC_MVP_ws_structs,
+                                              1);
                           
                           double grad_j_minus = -lp_and_grad_outs(1 + n_us + j);
                           
-                          // Compute j-th diagonal element of Hessian
+                          //// Compute j-th diagonal element of Hessian
                           Hessian_diag(j) = (grad_j_plus - grad_j_minus) * num_diff_e_inv;
                           
-                          // Reset perturbed vector
+                          //// Reset perturbed vector
                           theta_main_vec_perturbed(j) = theta_main_vec_ref(j);
                       
                     }
@@ -672,7 +704,7 @@ Eigen::Matrix<double, -1, 1> num_diff_Hessian_diag_main_given_nuisance( const do
 
 
 
-// Compute positive-definite diagonal Hessian
+//// Compute positive-definite diagonal Hessian
 Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinkage_factor,
                                                             const double num_diff_e,
                                                             const std::string &Model_type,
@@ -699,7 +731,7 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                           LC_MVP_ws_structs.resize(1);
                           LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
                           
-                          // Compute diagonal Hessian
+                          //// Compute diagonal Hessian
                           Hessian_diag = num_diff_Hessian_diag_main_given_nuisance( num_diff_e,
                                                                                    shrinkage_factor,
                                                                                    Model_type,
@@ -710,7 +742,7 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                                                                                     Stan_model_as_cpp_struct, 
                                                                                     LC_MVP_ws_struct);
                            
-                          // Destroy Stan model object
+                          //// Destroy Stan model object
                           fn_bs_destroy_Stan_model(Stan_model_as_cpp_struct);
                       
                     } else {  
@@ -719,7 +751,7 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                           
                           LC_MVP_workspace_struct LC_MVP_ws_struct;
                         
-                          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
                             
                                     const int n_tests = y_ref.cols();
                                     const int n_class = Model_args_as_cpp_struct.Model_args_ints(1);
@@ -729,7 +761,8 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                                     
                                     const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                                     
-                                    int n_covariates_total, n_covariates_max;
+                                    int n_covariates_total;
+                                    int n_covariates_max;
                                     if (n_class > 1) {
                                       const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                                       const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -774,7 +807,7 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                           LC_MVP_ws_structs.resize(1);
                           LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
                           
-                          // Compute diagonal Hessian
+                          //// Compute diagonal Hessian
                           Hessian_diag = num_diff_Hessian_diag_main_given_nuisance( num_diff_e,
                                                                                    shrinkage_factor,
                                                                                    Model_type,
@@ -787,11 +820,11 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
                       
                     }
                     
-                    // Ensure all diagonal elements are positive
+                    //// Ensure all diagonal elements are positive
                     double min_eigenvalue = Hessian_diag.minCoeff();
                     double epsilon = std::max(1e-8, 1e-6 * Hessian_diag.maxCoeff());
                     
-                    for (int i = 0; i < n_params_main; ++i) {
+                    for (int i = 0; i < n_params_main; i++) {
                       if (Hessian_diag(i) < epsilon) {
                         Hessian_diag(i) = epsilon;
                       } 
@@ -805,7 +838,7 @@ Eigen::Matrix<double, -1, 1> compute_PD_Hessian_diag_main(  const double shrinka
 
 
 
-// Update diagonal metric using Hessian
+//// Update diagonal metric using Hessian
 void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1>> M_main_vec,  // to be updated 
                                           Eigen::Ref<Eigen::Matrix<double, -1, 1>> M_inv_main_vec, // to be updated 
                                           const double shrinkage_factor,
@@ -840,7 +873,7 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                           LC_MVP_ws_structs.resize(1);
                           LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
                           
-                          // Compute diagonal Hessian
+                          //// Compute diagonal Hessian
                           Hessian_diag = num_diff_Hessian_diag_main_given_nuisance( num_diff_e,
                                                                                    shrinkage_factor,
                                                                                    Model_type,
@@ -851,7 +884,7 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                                                                                     Stan_model_as_cpp_struct, 
                                                                                     LC_MVP_ws_struct);
                           
-                          // Destroy Stan model object
+                          //// Destroy Stan model object
                           fn_bs_destroy_Stan_model(Stan_model_as_cpp_struct);
                       
                     } else {  
@@ -860,7 +893,7 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                           
                           LC_MVP_workspace_struct LC_MVP_ws_struct;
                           
-                          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
                             
                                     const int n_tests = y_ref.cols();
                                     const int n_class = Model_args_as_cpp_struct.Model_args_ints(1);
@@ -870,7 +903,8 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                                     
                                     const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                                     
-                                    int n_covariates_total, n_covariates_max;
+                                    int n_covariates_total;
+                                    int n_covariates_max;
                                     if (n_class > 1) {
                                       const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                                       const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -916,7 +950,7 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                           LC_MVP_ws_structs.resize(1);
                           LC_MVP_ws_structs[0] = LC_MVP_ws_struct;
                           
-                          // Compute diagonal Hessian
+                          //// Compute diagonal Hessian
                           Hessian_diag = num_diff_Hessian_diag_main_given_nuisance( num_diff_e,
                                                                                    shrinkage_factor,
                                                                                    Model_type,
@@ -929,9 +963,9 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                       
                     }
                     
-                    // Ensure all diagonal elements are positive
+                    //// Ensure all diagonal elements are positive
                     double epsilon = std::max(1e-8, 1e-6 * Hessian_diag.maxCoeff());
-                    for (int i = 0; i < n_params_main; ++i) {
+                    for (int i = 0; i < n_params_main; i++) {
                       if (Hessian_diag(i) < epsilon) {
                         Hessian_diag(i) = epsilon;
                       }
@@ -940,8 +974,8 @@ void update_M_diag_main_Hessian_InPlace(  Eigen::Ref<Eigen::Matrix<double, -1, 1
                     // Update M_main_vec (diagonal of M)
                     M_main_vec = (1.0 - ratio) * M_main_vec + ratio * Hessian_diag;
                     
-                    // Ensure positive
-                    for (int i = 0; i < n_params_main; ++i) {
+                    //// Ensure positive
+                    for (int i = 0; i < n_params_main; i++) {
                       if (M_main_vec(i) < epsilon) {
                         M_main_vec(i) = epsilon;
                       } 

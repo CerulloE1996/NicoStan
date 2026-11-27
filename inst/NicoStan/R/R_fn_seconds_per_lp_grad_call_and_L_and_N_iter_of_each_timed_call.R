@@ -67,15 +67,17 @@
 #' @noRd
 fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
                                                                  JSON_text_of_Stan_data,
-                                                                 seconds_of_repeated_calls       = 0.1,
-                                                                 n_batches                       = 5,
-                                                                 unconstrained_parameter_vector  = NULL,
-                                                                 propto                          = TRUE,
-                                                                 jacobian                        = TRUE,
-                                                                 seed                            = 123,
-                                                                 stop_if_library_already_loaded  = TRUE,
-                                                                 n_nuisance_owned_by_NicoStan    = 0,
-                                                    measure_the_memory_of_one_gradient_in_this_R_process  = FALSE,
+                                                                 seconds_of_repeated_calls = 0.1,
+                                                                 n_batches = 5,
+                                                                 unconstrained_parameter_vector = NULL,
+                                                                 propto = TRUE,
+                                                                 jacobian = TRUE,
+                                                                 seed = 123,
+                                                                 stop_if_library_already_loaded,
+                                                                 n_nuisance_owned_by_NicoStan = 0,
+                                                                 n_nuisance_of_a_regular_library = 0,
+                                                                 auto_chunking = FALSE,
+                                                    measure_the_memory_of_one_gradient_in_this_R_process = FALSE,
                                             BridgeStan_model_already_built_from_the_same_JSON_text,
                                                     fn_whether_the_repeated_calls_are_needed
 ) {
@@ -145,6 +147,23 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
         ##
         fn_lp_grad_call <-  function(theta) {
 
+              if (isTRUE(auto_chunking) && n_nuisance_of_a_regular_library > 0) {
+                    ## (an auto-chunked library: the FULL theta goes in, its nuisance coordinates first, and the
+                    ##  library adds the nuisance block's gradient into the first n_nuisance positions itself)
+                    return(do.call(".C", list( "nicostan_bs_log_density_gradient_with_the_nuisance_block_first_R",
+                                               as.raw(model_pointer),
+                                               as.integer(propto),
+                                               as.integer(jacobian),
+                                               as.double(theta),
+                                               as.integer(n_nuisance_of_a_regular_library),
+                                               val          = double(1),
+                                               gradient     = double(n_unconstrained_parameters),
+                                               return_code  = as.integer(0),
+                                               err_msg      = as.character(""),
+                                               err_ptr      = raw(8),
+                                               NAOK         = TRUE,
+                                               PACKAGE      = library_name)))
+              }
               if (n_nuisance_owned_by_NicoStan > 0) {
                     ## (NicoStan's gradient call of a library in its nuisance-block form: theta holds the nuisance
                     ##  values first, then the main parameters, as NicoStan's complete vector)
@@ -194,6 +213,8 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
                                                model_pointer                 = model_pointer,
                                                n_unconstrained_parameters    = n_unconstrained_parameters,
                                                n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
+                                               n_nuisance_of_a_regular_library = n_nuisance_of_a_regular_library,
+                                               auto_chunking                 = auto_chunking,
                                                propto                        = propto,
                                                jacobian                      = jacobian,
                                                seed                          = seed)
@@ -388,7 +409,7 @@ fn_JSON_text_of_the_data_file_of_init_object_when_it_is_of_the_Stan_data_given <
 ##  fresh process's bytes, robust Student-t and hierarchical logistic regression, N = 25,000. NicoStan records the
 ##  library at its lp_grad timing, its layout timings and $sample(); a gradient made outside NicoStan, e.g. with
 ##  bridgestan::StanModel$log_density_gradient(), is not seen)
-environment_of_the_libraries_whose_gradient_ran_in_this_R_process <-  new.env()
+environment_of_the_libraries_whose_gradient_ran_in_this_R_process <-  list2env(list())
 
 #' Records that a gradient of a compiled Stan model's library ran in this R process
 #' @param model_so_file The model's compiled BridgeStan library (.so).
@@ -397,11 +418,11 @@ environment_of_the_libraries_whose_gradient_ran_in_this_R_process <-  new.env()
 fn_record_that_a_gradient_of_the_library_ran_in_this_R_process <-  function(model_so_file) {
 
         if (!is.character(model_so_file) || (length(model_so_file) != 1) || !file.exists(model_so_file)) {
-              return(invisible(NULL))
+              return(value_not_printed <- NULL)
         }
         assign(x = normalizePath(model_so_file), value = TRUE,
                envir = environment_of_the_libraries_whose_gradient_ran_in_this_R_process)
-        return(invisible(NULL))
+        return(value_not_printed <- NULL)
 
 }
 
@@ -456,10 +477,12 @@ fn_a_gradient_of_the_library_ran_in_this_R_process <-  function(model_so_file) {
 fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
                                                                    model_pointer,
                                                                    n_unconstrained_parameters,
-                                                                   n_nuisance_owned_by_NicoStan  = 0,
-                                                                   propto                        = TRUE,
-                                                                   jacobian                      = TRUE,
-                                                                   seed                          = 123
+                                                                   n_nuisance_owned_by_NicoStan,
+                                                                   n_nuisance_of_a_regular_library,
+                                                                   auto_chunking,
+                                                                   propto,
+                                                                   jacobian,
+                                                                   seed
 ) {
 
         ##
@@ -468,8 +491,8 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
         fn_field_bytes <-  function( lines_of_file,
                                      field_name) {
 
-              field_line <-  lines_of_file[startsWith(x = lines_of_file, prefix = paste0(field_name, ":"))][1]
-              field_value_text <-  trimws(x = sub(pattern = paste0("^", field_name, ":"), replacement = "",
+              field_line <-  lines_of_file[substr(lines_of_file, 1, nchar(paste0(field_name, ":"))) == paste0(field_name, ":")][1]
+              field_value_text <-  gsub("^\\s+|\\s+$", "", sub(pattern = paste0("^", field_name, ":"), replacement = "",
                                                   x = field_line))
               return(1024 * as.numeric(strsplit(x = field_value_text, split = "[[:space:]]+")[[1]][1]))
         }
@@ -544,7 +567,7 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
         ## (a collection of R's younger generations only: a full one costs about 0.1 s in a process with NicoStan
         ##  loaded, and gave the same bytes to within 1%, robust Student-t and hierarchical logistic regression,
         ##  N = 25,000)
-        invisible(gc(verbose = FALSE, full = FALSE))
+        gc(verbose = FALSE, full = FALSE)
         free_heap_release_result <-  tryCatch(expr  = as.numeric(Rcpp_fn_release_free_heap_memory()),
                                               error = function(condition) NA_real_)
         thread_memory_released <-  FALSE
@@ -558,7 +581,7 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
                                                                       "nicostan_bs_release_thread_memory_v1",
                                                                       PACKAGE = library_name)
               ## (an int function without arguments, called for its effect; its status is not returned by .C())
-              invisible(.C(page_release_routine_of_the_model_library$address))
+              .C(page_release_routine_of_the_model_library$address)
               thread_memory_released <-  TRUE
         }
 
@@ -568,85 +591,104 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
         ##
         CPUs_of_thread_before_pinning <-  tryCatch(expr  = parallel::mcaffinity(),
                                                    error = function(condition) NULL)
-        on.exit(if (length(CPUs_of_thread_before_pinning) > 1) {
+        tryCatch({
 
-                      invisible(tryCatch(expr = parallel::mcaffinity(affinity = CPUs_of_thread_before_pinning),
-                                         error = function(condition) NULL))
-                }, add = TRUE)
+            pinned_CPU_index <-  NA_real_
+            if (length(CPUs_of_thread_before_pinning) > 1) {
 
-        pinned_CPU_index <-  NA_real_
-        if (length(CPUs_of_thread_before_pinning) > 1) {
+                  process_stat_line <-  readLines(con = "/proc/self/stat", warn = FALSE)[1]
+                  process_stat_fields <-  strsplit(x = sub(pattern = "^.*\\) ", replacement = "",
+                                                           x = process_stat_line),
+                                                   split = " ", fixed = TRUE)[[1]]
+                  current_CPU_index <-  suppressWarnings(as.numeric(process_stat_fields[37])) + 1
+                  pinned_CPU_index <-  if (isTRUE(current_CPU_index %in% CPUs_of_thread_before_pinning)) {
+                        current_CPU_index
+                  } else {
+                        CPUs_of_thread_before_pinning[1]
+                  }
+                  tryCatch(expr = parallel::mcaffinity(affinity = pinned_CPU_index),
+                                     error = function(condition) NULL)
+            }
 
-              process_stat_line <-  readLines(con = "/proc/self/stat", warn = FALSE)[1]
-              process_stat_fields <-  strsplit(x = sub(pattern = "^.*\\) ", replacement = "",
-                                                       x = process_stat_line),
-                                               split = " ", fixed = TRUE)[[1]]
-              current_CPU_index <-  suppressWarnings(as.numeric(process_stat_fields[37])) + 1
-              pinned_CPU_index <-  if (isTRUE(current_CPU_index %in% CPUs_of_thread_before_pinning)) {
-                    current_CPU_index
-              } else {
-                    CPUs_of_thread_before_pinning[1]
-              }
-              invisible(tryCatch(expr = parallel::mcaffinity(affinity = pinned_CPU_index),
-                                 error = function(condition) NULL))
-        }
+            ##
+            ## ---- the peak reset, the readings before, ONE log density and gradient, and the readings after:
+            ##
+            page_size_bytes <-  4096
+            resident_memory_counter_batch_bytes <-  max(32, 2 * parallel::detectCores(logical = TRUE)) *
+                                                    page_size_bytes
+            peak_reset_tolerance_bytes <-  max(1024^2, 4 * resident_memory_counter_batch_bytes)
+            VmHWM_before_reset_bytes <-  fn_VmHWM_and_VmRSS_bytes()[["VmHWM"]]
+            peak_reset_write_succeeded <-  tryCatch(expr    = { cat("5", file = "/proc/self/clear_refs"); TRUE },
 
-        ##
-        ## ---- the peak reset, the readings before, ONE log density and gradient, and the readings after:
-        ##
-        page_size_bytes <-  4096
-        resident_memory_counter_batch_bytes <-  max(32, 2 * parallel::detectCores(logical = TRUE)) *
-                                                page_size_bytes
-        peak_reset_tolerance_bytes <-  max(1024^2, 4 * resident_memory_counter_batch_bytes)
-        VmHWM_before_reset_bytes <-  fn_VmHWM_and_VmRSS_bytes()[["VmHWM"]]
-        peak_reset_write_succeeded <-  tryCatch(expr    = { cat("5", file = "/proc/self/clear_refs"); TRUE },
+                                                    warning = function(condition) FALSE,
+                                                    error   = function(condition) FALSE)
+            VmHWM_and_VmRSS_before_gradient <-  fn_VmHWM_and_VmRSS_bytes()
+            peak_reset_succeeded <-  peak_reset_write_succeeded &&
+                                     ((VmHWM_and_VmRSS_before_gradient[["VmHWM"]] < VmHWM_before_reset_bytes) ||
+                                      (VmHWM_and_VmRSS_before_gradient[["VmHWM"]] -
+                                       VmHWM_and_VmRSS_before_gradient[["VmRSS"]] <= peak_reset_tolerance_bytes))
+            resident_memory_before_gradient_bytes <-  fn_exact_resident_memory_bytes()
+            if (isTRUE(auto_chunking) && n_nuisance_of_a_regular_library > 0) {
+                  ## (an auto-chunked library: the FULL theta goes in, its nuisance coordinates first, and the
+                  ##  library adds the nuisance block's gradient into the first n_nuisance positions itself)
+                  gradient_call <-  do.call(".C", list( paste0("nicostan_bs_log_density_gradient_with_the_nuisance_",
+                                                               "block_first_R"),
+                                                        as.raw(model_pointer),
+                                                        as.integer(propto),
+                                                        as.integer(jacobian),
+                                                        as.double(theta),
+                                                        as.integer(n_nuisance_of_a_regular_library),
+                                                        val          = double(1),
+                                                        gradient     = double(n_unconstrained_parameters),
+                                                        return_code  = as.integer(0),
+                                                        err_msg      = as.character(""),
+                                                        err_ptr      = raw(8),
+                                                        NAOK         = TRUE,
+                                                        PACKAGE      = library_name))
+            } else {
+                  gradient_call <-  .C( "bs_log_density_gradient_R",
+                                        as.raw(model_pointer),
+                                        as.logical(propto),
+                                        as.logical(jacobian),
+                                        as.double(theta),
+                                        val          = double(1),
+                                        gradient     = double(n_unconstrained_parameters),
+                                        return_code  = as.integer(0),
+                                        err_msg      = as.character(""),
+                                        err_ptr      = raw(8),
+                                        NAOK         = TRUE,
+                                        PACKAGE      = library_name)
+            }
+            VmHWM_and_VmRSS_after_gradient <-  fn_VmHWM_and_VmRSS_bytes()
+            resident_memory_after_gradient_bytes <-  fn_exact_resident_memory_bytes()
+            if (gradient_call$return_code != 0) {
 
-                                                warning = function(condition) FALSE,
-                                                error   = function(condition) FALSE)
-        VmHWM_and_VmRSS_before_gradient <-  fn_VmHWM_and_VmRSS_bytes()
-        peak_reset_succeeded <-  peak_reset_write_succeeded &&
-                                 ((VmHWM_and_VmRSS_before_gradient[["VmHWM"]] < VmHWM_before_reset_bytes) ||
-                                  (VmHWM_and_VmRSS_before_gradient[["VmHWM"]] -
-                                   VmHWM_and_VmRSS_before_gradient[["VmRSS"]] <= peak_reset_tolerance_bytes))
-        resident_memory_before_gradient_bytes <-  fn_exact_resident_memory_bytes()
-        gradient_call <-  .C( "bs_log_density_gradient_R",
-                              as.raw(model_pointer),
-                              as.logical(propto),
-                              as.logical(jacobian),
-                              as.double(theta),
-                              val          = double(1),
-                              gradient     = double(n_unconstrained_parameters),
-                              return_code  = as.integer(0),
-                              err_msg      = as.character(""),
-                              err_ptr      = raw(8),
-                              NAOK         = TRUE,
-                              PACKAGE      = library_name)
-        VmHWM_and_VmRSS_after_gradient <-  fn_VmHWM_and_VmRSS_bytes()
-        resident_memory_after_gradient_bytes <-  fn_exact_resident_memory_bytes()
-        if (gradient_call$return_code != 0) {
+                  stop(paste0("fn_memory_of_one_gradient_measured_in_this_R_process: the gradient of ", library_name,
+                              " failed: ", gradient_call$err_msg))
+            }
 
-              stop(paste0("fn_memory_of_one_gradient_measured_in_this_R_process: the gradient of ", library_name,
-                          " failed: ", gradient_call$err_msg))
-        }
+            ##
+            ## ---- the resident growth (exact) plus the transient part (touched and freed before the gradient ended):
+            ##
+            resident_memory_growth_bytes <-  resident_memory_after_gradient_bytes -
+                                             resident_memory_before_gradient_bytes
+            transient_peak_bytes <-  max(0, VmHWM_and_VmRSS_after_gradient[["VmHWM"]] -
+                                            VmHWM_and_VmRSS_after_gradient[["VmRSS"]])
+            M_bytes_per_chain <-  resident_memory_growth_bytes + if (peak_reset_succeeded) transient_peak_bytes else 0
+            ##
+            return(list( M_bytes_per_chain                       = M_bytes_per_chain,
+                         resident_memory_growth_bytes            = resident_memory_growth_bytes,
+                         transient_peak_bytes                    = transient_peak_bytes,
+                         peak_reset_succeeded                    = peak_reset_succeeded,
+                         thread_memory_released                  = thread_memory_released,
+                         free_heap_release_result                = free_heap_release_result,
+                         pinned_CPU_index                        = pinned_CPU_index,
+                         evaluation_point_description            = evaluation_point_description))
+        }, finally = if (length(CPUs_of_thread_before_pinning) > 1) {
 
-        ##
-        ## ---- the resident growth (exact) plus the transient part (touched and freed before the gradient ended):
-        ##
-        resident_memory_growth_bytes <-  resident_memory_after_gradient_bytes -
-                                         resident_memory_before_gradient_bytes
-        transient_peak_bytes <-  max(0, VmHWM_and_VmRSS_after_gradient[["VmHWM"]] -
-                                        VmHWM_and_VmRSS_after_gradient[["VmRSS"]])
-        M_bytes_per_chain <-  resident_memory_growth_bytes + if (peak_reset_succeeded) transient_peak_bytes else 0
-        ##
-        return(list( M_bytes_per_chain                       = M_bytes_per_chain,
-                     resident_memory_growth_bytes            = resident_memory_growth_bytes,
-                     transient_peak_bytes                    = transient_peak_bytes,
-                     peak_reset_succeeded                    = peak_reset_succeeded,
-                     thread_memory_released                  = thread_memory_released,
-                     free_heap_release_result                = free_heap_release_result,
-                     pinned_CPU_index                        = pinned_CPU_index,
-                     evaluation_point_description            = evaluation_point_description))
-
+                      tryCatch(expr = parallel::mcaffinity(affinity = CPUs_of_thread_before_pinning),
+                                         error = function(condition) NULL)
+                })
 }
 
 
@@ -670,7 +712,7 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
 # #' @param n_iterations_of_short_call The iterations of the short call (default 1, as in Paper 1's runners).
 # #' @param L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target TRUE (default): L lowered as a
 # #'   last resort; FALSE: L stays at L_preferred whatever the seconds of the long call (the ground truth, where
-# #'   every math backend is timed at the same L, so that their throughputs are compared at the same L).
+# #'   every math backend is timed at the same L, so that their speeds are compared at the same L).
 # #' @return A list with L, N_iter_of_long_call, N_iter_of_short_call, predicted_seconds_per_iteration,
 # #'   predicted_seconds_of_long_call (one chain, one thread, without the sampler's own work) and L_lowered (TRUE
 # #'   when L is below L_preferred).
@@ -720,7 +762,7 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
 #' N_iter = floor(target_seconds_of_long_call / (L x seconds per lp_grad call)), down to 1; only when even
 #' 1 iteration at L_preferred lasts longer than target_seconds_of_long_call is L lowered, as
 #' L = floor(target_seconds_of_long_call / seconds per lp_grad call), down to 1. Hence a timed call lasts between
-#' about half of and target_seconds_of_long_call, whatever the model, N and math backend. Throughputs at
+#' about half of and target_seconds_of_long_call, whatever the model, N and math backend. Speeds at
 #' different L are compared per L_preferred leapfrog steps (TP_iter x L / L_preferred).
 #'
 #' @param seconds_per_lp_grad_call From fn_seconds_per_lp_grad_call_of_compiled_Stan_model(), or the seconds per
@@ -738,11 +780,11 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
 #' @noRd
 fn_L_and_N_iter_of_each_timed_call_from_seconds_per_lp_grad_call <-  function(
         seconds_per_lp_grad_call,
-        target_seconds_of_long_call     = 0.2,
-        L_preferred                     = 10,
-        fewest_iterations_of_long_call  = 1,
-        n_iterations_of_short_call      = 0,
-        L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target  = TRUE
+        target_seconds_of_long_call,
+        L_preferred = 10,
+        fewest_iterations_of_long_call = 1,
+        n_iterations_of_short_call = 0,
+        L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target = TRUE
 ) {
 
         if (!isTRUE(L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target)) {
@@ -756,7 +798,8 @@ fn_L_and_N_iter_of_each_timed_call_from_seconds_per_lp_grad_call <-  function(
         if (!is.finite(seconds_per_lp_grad_call) || (seconds_per_lp_grad_call <= 0)) {
               stop(paste0("seconds_per_lp_grad_call must be a positive number, not ", seconds_per_lp_grad_call))
         }
-        L <-  L_preferred
+        minimum_L <-  1L
+        L <-  max(minimum_L, L_preferred)
         N_iter_of_long_call <-  floor(target_seconds_of_long_call / (L * seconds_per_lp_grad_call))
         N_iter_of_long_call <-  max(fewest_iterations_of_long_call,
                                     n_iterations_of_short_call + 1,
@@ -765,7 +808,8 @@ fn_L_and_N_iter_of_each_timed_call_from_seconds_per_lp_grad_call <-  function(
         ## ---- then L, only when even those iterations at L_preferred last longer than the target:
         ##
         if (N_iter_of_long_call * L * seconds_per_lp_grad_call > target_seconds_of_long_call) {
-              L <-  max(1, floor(target_seconds_of_long_call / (N_iter_of_long_call * seconds_per_lp_grad_call)))
+              L <-  max(minimum_L,
+                         floor(target_seconds_of_long_call / (N_iter_of_long_call * seconds_per_lp_grad_call)))
         }
         predicted_seconds_per_iteration <-  L * seconds_per_lp_grad_call
         ##

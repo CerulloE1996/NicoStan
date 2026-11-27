@@ -36,7 +36,7 @@
 fn_gradient_evaluations_to_target_ESS <-  function( efficiency_info,
                                                     target_ESS,
                                                     ## quantities = "generated_quantities",
-                                                    quantities = "parameters_of_interest",
+                                                    quantities,
                                                     ESS_type = "min_of_bulk_tail_and_sd"
 ) {
 

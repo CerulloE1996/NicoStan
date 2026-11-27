@@ -60,6 +60,10 @@ double main_energy_change_;
            //// Burn-in-only endpoint derivatives. Capture before rejection restores the cached gradient.
            double kinetic_energy_rate_main_proposed = 0.0;
            double kinetic_energy_rate_us_proposed = 0.0;
+           //// (true when lp_and_grad_outs_ holds the log density and gradient at main_theta_vec_, left there by the
+           ////  last main-only iteration with no nuisance block: that iteration's first gradient is then not made
+           ////  again; EHMC_main_sampler_fns.hpp, EHMC_single_threaded_samp_fns.hpp)
+           bool main_lp_and_grad_are_at_the_current_state = false;
            void record_kinetic_energy_rate_main() {
              kinetic_energy_rate_main_proposed = main_velocity_vec_proposed_.dot(
                  lp_and_grad_outs_.segment(1 + us_theta_vec_.size(), main_theta_vec_.size()));
@@ -109,7 +113,7 @@ double main_energy_change_;
            // HMCResult(HMCResult&&) = default;
            // HMCResult& operator=(HMCResult&&) = default;
            
-           // Keep default copy and move (all members are copyable/movable):
+           //// Keep default copy and move (all members are copyable/movable):
            HMCResult(const HMCResult&) = default;
            HMCResult& operator=(const HMCResult&) = default;
            HMCResult(HMCResult&&) = default;
@@ -123,8 +127,9 @@ double main_energy_change_;
              return lp_and_grad_outs_0_; 
            }
            // const Eigen::Matrix<double, -1, 1> &lp_and_grad_outs() const { return lp_and_grad_outs_; }
-           Eigen::Matrix<double, -1, 1> log_lik() { return lp_and_grad_outs_.tail(N_); }
-           Eigen::Matrix<double, -1, 1> log_lik() const { return lp_and_grad_outs_.tail(N_); } 
+           //// (a view of the tail of lp_and_grad_outs, never a copy of it)
+           Eigen::Ref<Eigen::Matrix<double, -1, 1>> log_lik() { return lp_and_grad_outs_.tail(N_); }
+           Eigen::Ref<const Eigen::Matrix<double, -1, 1>> log_lik() const { return lp_and_grad_outs_.tail(N_); }
            // // cant do this (line below), since .tail() creates a temp. expression, not reference to existing storage!
            // const Eigen::Matrix<double, -1, 1> &log_lik() const {  return lp_and_grad_outs_.tail(N_); } 
            ////
@@ -234,17 +239,17 @@ class HMC_output_single_chain {
   
        //// -------------- PRIVATE members (ONLY accessible WITHIN this class)
        private:
-          // Make result_input private since it's internal state
+          //// Make result_input private since it's internal state
           HMCResult result_input_;
           
-          // Internal trace storage structures
+          //// Internal trace storage structures
           struct TraceBuffers {
                 Eigen::Matrix<double, -1, -1> main;
                 Eigen::Matrix<double, -1, -1> div;
                 Eigen::Matrix<double, -1, -1> nuisance;
                 Eigen::Matrix<double, -1, -1> log_lik;
                 
-                // Modified constructor - takes flag for disk mode
+                //// Modified constructor - takes flag for disk mode
                 TraceBuffers(int n_params_main, int n_iter, int n_nuisance_to_track, int N, bool use_disk = false) 
                     : main(Eigen::Matrix<double, -1, -1>::Zero(n_params_main, n_iter))
                     , div(Eigen::Matrix<double, -1, -1>::Zero(1, n_iter))
@@ -252,7 +257,7 @@ class HMC_output_single_chain {
                     , log_lik(use_disk ? Eigen::Matrix<double, -1, -1>() : Eigen::Matrix<double, -1, -1>::Zero(N, n_iter))
                 {}
                 
-                // Default move operations are fine for Eigen matrices:
+                //// Default move operations are fine for Eigen matrices:
                 TraceBuffers(TraceBuffers&&) = default;
                 TraceBuffers& operator=(TraceBuffers&&) = default;
                 TraceBuffers(const TraceBuffers&) = delete;
@@ -278,14 +283,14 @@ class HMC_output_single_chain {
                   , p_jump_main(Eigen::Matrix<double, -1, 1>::Zero(n_iter)) 
                   {}
                 
-                // Default move operations are fine for Eigen matrices:
+                //// Default move operations are fine for Eigen matrices:
                 DiagnosticBuffers(DiagnosticBuffers&&) = default;
                 DiagnosticBuffers& operator=(DiagnosticBuffers&&) = default;
                 DiagnosticBuffers(const DiagnosticBuffers&) = delete;
                 DiagnosticBuffers& operator=(const DiagnosticBuffers&) = delete;
           };
 
-          // In HMC_output_single_chain, add file streams:
+          //// In HMC_output_single_chain, add file streams:
           struct TraceFiles {
                 std::ofstream nuisance_file;
                 std::ofstream log_lik_file;
@@ -294,7 +299,7 @@ class HMC_output_single_chain {
 
                 TraceFiles() = default;
 
-                // Move constructor
+                //// Move constructor
                 TraceFiles(TraceFiles&& other) noexcept
                   : nuisance_file(std::move(other.nuisance_file))
                   , log_lik_file(std::move(other.log_lik_file))
@@ -304,7 +309,7 @@ class HMC_output_single_chain {
                   other.is_open = false;
                 }
 
-                // Move assignment
+                //// Move assignment
                 TraceFiles& operator=(TraceFiles&& other) noexcept {
                   if (this != &other) {
                     close();  // Close current files first
@@ -317,11 +322,12 @@ class HMC_output_single_chain {
                   return *this;
                 }
 
-                // Delete copy
+                //// Delete copy
                 TraceFiles(const TraceFiles&) = delete;
                 TraceFiles& operator=(const TraceFiles&) = delete;
 
-                void open(int chain_id, const std::string& dir = "/tmp/hmc_traces") {
+                void open(int chain_id,
+                          const std::string& dir) {
                     std::filesystem::create_directories(dir);
                     base_path = dir + "/chain_" + std::to_string(chain_id);
                     nuisance_file.open(base_path + "_nuisance.bin", std::ios::binary);
@@ -372,7 +378,7 @@ class HMC_output_single_chain {
             }
           }
 
-            // Destructor to close files
+            //// Destructor to close files
             ~HMC_output_single_chain() {
               trace_files_.close();
           }
@@ -381,7 +387,7 @@ class HMC_output_single_chain {
           HMC_output_single_chain(const HMC_output_single_chain&) = delete;
           HMC_output_single_chain& operator=(const HMC_output_single_chain&) = delete;
           
-          // Move constructor
+          //// Move constructor
           HMC_output_single_chain(HMC_output_single_chain&& other) noexcept
             : result_input_(std::move(other.result_input_))
             , traces_(std::move(other.traces_))
@@ -390,7 +396,7 @@ class HMC_output_single_chain {
             , use_disk_(other.use_disk_)
           {}
           
-          // Move assignment
+          //// Move assignment
           HMC_output_single_chain& operator=(HMC_output_single_chain&& other) noexcept {
             if (this != &other) {
               result_input_ = std::move(other.result_input_);
@@ -490,7 +496,7 @@ class HMC_output_single_chain {
                             trace_files_.nuisance_file.flush();
                         }
                         //// Write log_lik to disk:
-                        Eigen::VectorXd ll_col = result.log_lik();
+                        const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> ll_col = result.log_lik();
                         trace_files_.log_lik_file.write(
                             reinterpret_cast<const char*>(ll_col.data()),
                             ll_col.size() * sizeof(double)
@@ -522,7 +528,7 @@ class HMC_output_single_chain {
                                   if (trace_nuisance().rows() != n_kept) {
                                     trace_nuisance().resize(n_kept, trace_nuisance().cols());
                                   }
-                                  for (int j = 0; j < n_kept; ++j) {
+                                  for (int j = 0; j < n_kept; j++) {
                                     trace_nuisance()(j, ii) = us(positions[j]);
                                   }
                             }

@@ -69,7 +69,7 @@ inline double nico_mills_ratio_tail(const double x) {
 
     double f = x;
 
-    for (int k = NICO_DOUBLE_PROBABILITY_MILLS_CF_DEPTH; k >= 1; --k) {
+    for (int k = NICO_DOUBLE_PROBABILITY_MILLS_CF_DEPTH; k >= 1; k--) {
         f = x + static_cast<double>(k) / f;
     }
 
@@ -258,7 +258,7 @@ inline double nico_inv_Phi_approx_from_logit_prob_public(const double logit_p) {
     const double y_squared = y * y;
 
     double series = odd_inverse_factorials[0];
-    for (int k = 1; k < 8; ++k) {
+    for (int k = 1; k < 8; k++) {
         series = std::fma(series, y_squared, odd_inverse_factorials[k]);
     }
     series = series * y;

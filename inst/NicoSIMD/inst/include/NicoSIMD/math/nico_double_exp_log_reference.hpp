@@ -11,9 +11,9 @@
 
 namespace nico::math::reference {
 
-double __int_as_double (int64_t a) {  double r; memcpy (&r, &a, sizeof r); return r;}
+inline double __int_as_double (int64_t a) {  double r; memcpy (&r, &a, sizeof r); return r;}
 
-int64_t __double_as_int (double a) { int64_t r; memcpy (&r, &a, sizeof r); return r;}
+inline int64_t __double_as_int (double a) { int64_t r; memcpy (&r, &a, sizeof r); return r;}
 
 inline double nico_ldexp(const double a, 
                          const int i) {
@@ -26,35 +26,35 @@ inline double nico_ldexp(const double a,
 inline double nico_ldexp_2(const double a, 
                            const int i) {
 
-  // In IEEE 754 double precision format:
+  //// In IEEE 754 double precision format:
   // Bits 0-51:  Fraction (mantissa)
   // Bits 52-62: Exponent (11 bits)
-  // Bit 63:     Sign
+  //// Bit 63:     Sign
   
-  // First attempt: try to directly manipulate the exponent bits
-  // Shifting i by 52 positions puts it in the exponent field
+  //// First attempt: try to directly manipulate the exponent bits
+  //// Shifting i by 52 positions puts it in the exponent field
   int64_t ia = ((uint64_t)i << 52ULL) + __double_as_int(a);
   
-  // Check if |i| is too large to prevent exponent overflow
-  // For IEEE 754 doubles:
+  //// Check if |i| is too large to prevent exponent overflow
+  //// For IEEE 754 doubles:
   // - Minimum exponent is -1022 (subnormal numbers)
   // - Maximum exponent is +1023 (before infinity)
-  // We use ±1000 as a safe threshold
+  //// We use ±1000 as a safe threshold
   if ((unsigned int)(i + 1000) > 2000) { // This checks if |i| > 1000
-    // If |i| is too large, split the scaling into two steps
-    // to avoid exponent overflow/underflow
+    //// If |i| is too large, split the scaling into two steps
+    //// to avoid exponent overflow/underflow
      
     // Scale by +/- 1000 (depending on sign of i)
     int i1 = (i < 0) ? -1000 : 1000;
-    // Scale by the remaining amount
+    //// Scale by the remaining amount
     int i2 = i - i1;
     
-    // Perform the two-step scaling
-    // first scale by i1
+    //// Perform the two-step scaling
+    //// first scale by i1
     int64_t step1 = ((uint64_t)i1 << 52ULL) + __double_as_int(a);
     double mid = __int_as_double(step1);
     
-    // then scale by i2
+    //// then scale by i2
     // int64_t step2 = ((uint64_t)i2 << 52ULL) + __double_as_int(mid);
     // return __int_as_double(step2);
     return nico_ldexp(mid, i2);
@@ -123,7 +123,7 @@ inline double nico_exp_1(const double a)    {
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline  double nico_log_1_wo_checks (const double a)  {
 //
 //         double  r,  t;
@@ -150,7 +150,7 @@ inline double nico_exp_1(const double a)    {
 //
 // }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline   double nico_log1p_1_wo_checks(const double x)   {
 //
 //   if (fabs(x) > 1e-4)   return nico_log_1_wo_checks(1.0 + x);     // x is large enough that the obvious evaluation is OK
@@ -171,7 +171,7 @@ inline   double nico_log1p_exp_1_wo_checks(const double x)   {
   
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline   double nico_log_1  (const double a)  {
 //
 //       if (!((a > 0.0) && (a < INFINITY))) {
@@ -187,7 +187,7 @@ inline   double nico_log1p_exp_1_wo_checks(const double x)   {
 //
 // }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline   double nico_log1p_1(const double x)   {
 //
 //   if (fabs(x) > 1e-4)   return nico_log_1(1.0 + x);     // x is large enough that the obvious evaluation is OK

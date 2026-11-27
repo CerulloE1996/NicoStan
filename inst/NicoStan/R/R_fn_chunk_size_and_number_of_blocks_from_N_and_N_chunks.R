@@ -85,20 +85,57 @@ fn_chunk_size_and_number_of_blocks_from_N_and_N_chunks <-  function(
 #' block_last as one-dimensional arrays, so that cmdstanr::write_stan_json() writes them in brackets even for one
 #' chunk.
 #'
-#' @param Stan_data_list The Stan data, with its N.
+#' @param Stan_data_list The Stan data.
+#' @param N The number of units the chunks cut (given; never read from the data by a name).
 #' @param N_chunks The number of chunks asked for.
 #' @return The Stan data with the four fields set.
 #' @export
 fn_Stan_data_list_with_the_chunks_of_N_chunks <-  function(
         Stan_data_list,
+        N,
         N_chunks ) {
 
-        chunks <-  fn_chunk_size_and_number_of_blocks_from_N_and_N_chunks(N         = Stan_data_list$N,
+        chunks <-  fn_chunk_size_and_number_of_blocks_from_N_and_N_chunks(N         = N,
                                                                            N_chunks  = N_chunks)
         Stan_data_list$chunk_size <-  chunks$chunk_size
         Stan_data_list$N_blocks <-  chunks$N_blocks
         Stan_data_list$block_first <-  array(chunks$block_first, dim = chunks$N_blocks)
         Stan_data_list$block_last <-  array(chunks$block_last, dim = chunks$N_blocks)
         return(Stan_data_list)
+
+}
+
+##
+## ---- The N of the model: given to initialise_model(), never read from the data by a name ------------------------------------
+##
+#' Whether the N of the model was given to initialise_model()
+#'
+#' A model may call its size N, T, M or anything else: NicoStan reads no variable of the data by name. N (the number
+#' of units the chunks cut) is given to initialise_model() and kept on its init object.
+#'
+#' @param init_object The init object of initialise_model().
+#' @return TRUE when init_object holds one positive whole number N.
+#' @export
+fn_N_is_given <-  function( init_object ) {
+
+        N <-  init_object$N
+        return(is.numeric(N) && length(N) == 1 && is.finite(N) && N >= 1 && N == floor(N))
+
+}
+##
+## ---- The N of the model, or a stop naming what to give ------------------------------------------------------------------------
+##
+#' The N of the model (the number of units the chunks cut)
+#'
+#' @param init_object The init object of initialise_model().
+#' @return N as one integer; stops when N was not given to initialise_model().
+#' @export
+fn_N_of_the_model <-  function( init_object ) {
+
+        if (!fn_N_is_given(init_object)) {
+              stop(paste0("N (the number of units the chunks cut) was not given to initialise_model(): NicoStan reads ",
+                          "no variable of the data by name; give N = <the number of units> to initialise_model()."))
+        }
+        return(as.integer(init_object$N))
 
 }

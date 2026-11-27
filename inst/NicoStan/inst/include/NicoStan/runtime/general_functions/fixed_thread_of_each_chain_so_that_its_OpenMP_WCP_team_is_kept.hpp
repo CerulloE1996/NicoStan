@@ -37,7 +37,8 @@
 inline bool fn_is_built_in_model_whose_WCP_is_OpenMP(const std::string &Model_type) {
 
         return (Model_type == "LC_MVP") || (Model_type == "MVP") ||
-               (Model_type == "LC_MVOP") || (Model_type == "MVOP");
+               (Model_type == "LC_MVOP") || (Model_type == "MVOP") ||
+               (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP");
 
 }
 
@@ -200,7 +201,8 @@ private:
 ////      then go back to libomp's pool, for the next call):
 ////
 template <typename Worker>
-inline void fn_run_each_chain_on_a_fixed_thread_for_this_call(const int n_chains, Worker &worker) {
+inline void fn_run_each_chain_on_a_fixed_thread_for_this_call(const int n_chains,
+                                                              Worker &worker) {
 
         fixed_threads_of_the_chains threads_of_the_chains(n_chains, fn_number_of_threads_of_RcppParallel());
         threads_of_the_chains.fn_run_every_chain([&worker](const int chain_index) {

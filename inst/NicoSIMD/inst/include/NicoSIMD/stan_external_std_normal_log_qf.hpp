@@ -1,6 +1,6 @@
 #pragma once
 
-// Normal quantiles from log probabilities, with the existing log-space polynomial.
+//// Normal quantiles from log probabilities, with the existing log-space polynomial.
 
 #include "stan_external_log_diff_exp.hpp"
 #include "stan_external_log_sum_exp_with_nico_exponential.hpp"
@@ -61,11 +61,6 @@ inline double nico_std_normal_log_qf_value(
     const double log_p,
     std::ostream* pstream__) {
 
-    using stan::math::INFTY;
-    using stan::math::LOG_HALF;
-    using stan::math::LOG_TEN;
-    using stan::math::LOG_TWO;
-    using stan::math::NEGATIVE_INFTY;
 
     stan::math::check_not_nan(
         "std_normal_log_qf",
@@ -77,14 +72,14 @@ inline double nico_std_normal_log_qf_value(
         log_p,
         0);
 
-    if (log_p == NEGATIVE_INFTY) {
+    if (log_p == stan::math::NEGATIVE_INFTY) {
 
-        return NEGATIVE_INFTY;
+        return stan::math::NEGATIVE_INFTY;
 
     }
     if (log_p == 0) {
 
-        return INFTY;
+        return stan::math::INFTY;
 
     }
 
@@ -125,16 +120,16 @@ inline double nico_std_normal_log_qf_value(
                                        -15.76637472711685,
                                        -33.82373901099482};
 
-    double log_q = log_p <= LOG_HALF
+    double log_q = log_p <= stan::math::LOG_HALF
         ? nico_std_normal_log_qf_log_difference(
-            LOG_HALF,
+            stan::math::LOG_HALF,
             log_p,
             pstream__)
         : nico_std_normal_log_qf_log_difference(
             log_p,
-            LOG_HALF,
+            stan::math::LOG_HALF,
             pstream__);
-    int log_q_sign = log_p <= LOG_HALF ? -1 : 1;
+    int log_q_sign = log_p <= stan::math::LOG_HALF ? -1 : 1;
     double log_r = log_q_sign == -1 ? log_p : nico_std_normal_log_qf_log_complement(
         log_p,
         pstream__);
@@ -150,10 +145,10 @@ inline double nico_std_normal_log_qf_value(
     const double* num_ptr;
     const double* den_ptr;
 
-    static constexpr double LOG_FIVE = LOG_TEN - LOG_TWO;
-    static constexpr double LOG_16 = LOG_TWO * 4;
+    static constexpr double LOG_FIVE = stan::math::LOG_TEN - stan::math::LOG_TWO;
+    static constexpr double LOG_16 = stan::math::LOG_TWO * 4;
     static constexpr double LOG_425 = 6.0520891689244171729;
-    static constexpr double LOG_425_OVER_1000 = LOG_425 - LOG_TEN * 3;
+    static constexpr double LOG_425_OVER_1000 = LOG_425 - stan::math::LOG_TEN * 3;
 
     if (log_q <= LOG_425_OVER_1000) {
 
@@ -174,7 +169,7 @@ inline double nico_std_normal_log_qf_value(
 
             log_inner_r = nico_std_normal_log_qf_log_difference(
                 log_temp_r,
-                LOG_16 - LOG_TEN,
+                LOG_16 - stan::math::LOG_TEN,
                 pstream__);
             num_ptr = &log_c[0];
             den_ptr = &log_d[0];
@@ -193,15 +188,15 @@ inline double nico_std_normal_log_qf_value(
 
     }
 
-    Eigen::VectorXd log_r_pow
-        = Eigen::ArrayXd::LinSpaced(
+    Eigen::Matrix<double, -1, 1> log_r_pow
+        = Eigen::Array<double, -1, 1>::LinSpaced(
             8,
             0,
-            7) * log_inner_r - LOG_TEN;
-    Eigen::Map<const Eigen::VectorXd> num_map(
+            7) * log_inner_r - stan::math::LOG_TEN;
+    Eigen::Map<const Eigen::Matrix<double, -1, 1>> num_map(
         num_ptr,
         8);
-    Eigen::Map<const Eigen::VectorXd> den_map(
+    Eigen::Map<const Eigen::Matrix<double, -1, 1>> den_map(
         den_ptr,
         8);
     double log_result

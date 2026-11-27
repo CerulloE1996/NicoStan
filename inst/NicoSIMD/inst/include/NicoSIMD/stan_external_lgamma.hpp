@@ -14,13 +14,13 @@ inline double nico_lgamma(const double x,
 
 }
 
-// (the vector overload, one lgamma_r per value, commented out: the SIMD one is in
+//// (the vector overload, one lgamma_r per value, commented out: the SIMD one is in
 //  stan_external_lgamma_and_digamma_simd.hpp, included below)
-// inline Eigen::Matrix<double, Eigen::Dynamic, 1>
-// nico_lgamma(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x,
+//// inline Eigen::Matrix<double, -1, 1>
+// nico_lgamma(const Eigen::Matrix<double, -1, 1>& x,
 //              std::ostream* pstream__) {
 //
-//     Eigen::Matrix<double, Eigen::Dynamic, 1> result(x.size());
+//     Eigen::Matrix<double, -1, 1> result(x.size());
 //     for (Eigen::Index i = 0; i < x.size(); ++i) {
 //         result[i] = nico_lgamma(x[i], pstream__);
 //     }

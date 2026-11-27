@@ -1,7 +1,7 @@
 #pragma once
 
-// Fused normal log-density functions for external Stan declarations.
-// The value and partial arrays are evaluated in one pass using the selected AVX2 or AVX-512 lane width.
+//// Fused normal log-density functions for external Stan declarations.
+//// The value and partial arrays are evaluated in one pass using the selected AVX2 or AVX-512 lane width.
 // Scalar broadcast scales use one exact std::log or std::exp call; vector scales use guarded kernels.
 // The log-scale form uses sigma = exp(log_scale) algebraically, with d/d(log_scale) = z^2 - 1.
 
@@ -20,7 +20,8 @@ namespace nico::math::normal_detail {
 using nico::math::simd_t;
 
 template <typename Original, typename Values>
-inline double value_at(const Values& values, std::size_t index) {
+inline double value_at(const Values& values,
+                       std::size_t index) {
 
   if constexpr (stan::is_vector<std::decay_t<Original>>::value) {
     return values.coeff(static_cast<Eigen::Index>(index));
@@ -52,7 +53,10 @@ struct workspace_t {
   Eigen::Matrix<double, -1, 1> partial_mu;
   Eigen::Matrix<double, -1, 1> partial_scale;
 
-  void ensure(std::size_t n, bool need_y, bool need_mu, bool need_scale,
+  void ensure(std::size_t n,
+              bool need_y,
+              bool need_mu,
+              bool need_scale,
               bool need_inverse_scale) {
 
     y.resize(n);
@@ -91,10 +95,11 @@ inline workspace_t& workspace() {
 }
 
 template <typename Original, typename Values>
-inline void copy_values(const Values& values, std::size_t n,
+inline void copy_values(const Values& values,
+                        std::size_t n,
                         std::vector<double>& output) {
 
-  for (std::size_t i = 0; i < n; ++i) {
+  for (std::size_t i = 0; i < n; i++) {
     output[i] = value_at<Original>(values, i);
   }
 
@@ -195,7 +200,7 @@ inline double simd_sum(simd_t values) {
   alignas(64) double lanes[BMVP_LANES];
   nico::math::simd_storeu(lanes, values);
   double result = 0.0;
-  for (int lane = 0; lane < BMVP_LANES; ++lane) {
+  for (int lane = 0; lane < BMVP_LANES; lane++) {
     result += lanes[lane];
   }
   return result;
@@ -203,7 +208,8 @@ inline double simd_sum(simd_t values) {
 }
 
 template <typename Original, typename Values>
-inline simd_t load_block(const Values& values, std::size_t index,
+inline simd_t load_block(const Values& values,
+                         std::size_t index,
                          double* strided_buffer) {
 
   // Eigen maps and ordinary column vectors stay on the direct packet path; only strided views gather.
@@ -211,7 +217,7 @@ inline simd_t load_block(const Values& values, std::size_t index,
     if (values.innerStride() == 1) {
       return nico::math::simd_loadu(values.data() + index);
     }
-    for (int lane = 0; lane < BMVP_LANES; ++lane) {
+    for (int lane = 0; lane < BMVP_LANES; lane++) {
       strided_buffer[lane] = value_at<Original>(
           values, index + static_cast<std::size_t>(lane));
     }
@@ -223,7 +229,8 @@ inline simd_t load_block(const Values& values, std::size_t index,
 }
 
 template <bool need_y, bool need_mu, bool need_scale>
-inline void calculate_normal_terms(workspace_t& buffers, std::size_t n) {
+inline void calculate_normal_terms(workspace_t& buffers,
+                                   std::size_t n) {
 
   std::size_t i = 0;
   for (; i + BMVP_LANES <= n; i += BMVP_LANES) {
@@ -254,7 +261,7 @@ inline void calculate_normal_terms(workspace_t& buffers, std::size_t n) {
     }
   }
 
-  for (; i < n; ++i) {
+  for (; i < n; i++) {
     const double inverse_scale = 1.0 / buffers.scale[i];
     buffers.z[i] = (buffers.y[i] - buffers.mu[i]) * inverse_scale;
     if constexpr (need_y || need_mu || need_scale) {
@@ -274,20 +281,21 @@ inline void calculate_normal_terms(workspace_t& buffers, std::size_t n) {
 
 }
 
-// The log-scale path uses the guarded SIMD exp kernel for vector scales and scalar exp for a
-// broadcast scale. The remaining arithmetic is evaluated using the selected SIMD lane width.
+//// The log-scale path uses the guarded SIMD exp kernel for vector scales and scalar exp for a
+//// broadcast scale. The remaining arithmetic is evaluated using the selected SIMD lane width.
 template <bool need_y, bool need_mu, bool need_scale, bool scale_vector>
-inline void calculate_log_scale_terms(workspace_t& buffers, std::size_t n) {
+inline void calculate_log_scale_terms(workspace_t& buffers,
+                                      std::size_t n) {
 
   if constexpr (scale_vector) {
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; i++) {
       buffers.inverse_scale[i] = -buffers.scale[i];
     }
     nico::math::k_exp(buffers.inverse_scale.data(),
                          static_cast<int>(n));
   } else {
     const double inverse_scale = std::exp(-buffers.scale[0]);
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; i++) {
       buffers.inverse_scale[i] = inverse_scale;
     }
   }
@@ -320,7 +328,7 @@ inline void calculate_log_scale_terms(workspace_t& buffers, std::size_t n) {
     }
   }
 
-  for (; i < n; ++i) {
+  for (; i < n; i++) {
     const double inverse_scale = buffers.inverse_scale[i];
     buffers.z[i] = (buffers.y[i] - buffers.mu[i]) * inverse_scale;
     if constexpr (need_y || need_mu || need_scale) {
@@ -340,20 +348,22 @@ inline void calculate_log_scale_terms(workspace_t& buffers, std::size_t n) {
 
 }
 
-inline double sum_squared_z(const workspace_t& buffers, std::size_t n) {
+inline double sum_squared_z(const workspace_t& buffers,
+                            std::size_t n) {
 
   double result = 0.0;
-  for (std::size_t i = 0; i < n; ++i) {
+  for (std::size_t i = 0; i < n; i++) {
     result += buffers.z[i] * buffers.z[i];
   }
   return result;
 
 }
 
-inline double sum_values(const std::vector<double>& values, std::size_t n) {
+inline double sum_values(const std::vector<double>& values,
+                         std::size_t n) {
 
   double result = 0.0;
-  for (std::size_t i = 0; i < n; ++i) {
+  for (std::size_t i = 0; i < n; i++) {
     result += values[i];
   }
   return result;
@@ -361,10 +371,11 @@ inline double sum_values(const std::vector<double>& values, std::size_t n) {
 }
 
 template <bool scale_vector>
-inline double sum_log_scale(workspace_t& buffers, std::size_t n) {
+inline double sum_log_scale(workspace_t& buffers,
+                            std::size_t n) {
 
   if constexpr (scale_vector) {
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; i++) {
       buffers.inverse_scale[i] = buffers.scale[i];
     }
     nico::math::k_log(buffers.inverse_scale.data(),
@@ -379,8 +390,10 @@ inline double sum_log_scale(workspace_t& buffers, std::size_t n) {
 template <bool propto, bool log_scale, typename T_y, typename T_loc,
           typename T_scale, typename YValues, typename MuValues,
           typename ScaleValues>
-inline double primitive_lpdf(const YValues& y_values, const MuValues& mu_values,
-                             const ScaleValues& scale_values, std::size_t n) {
+inline double primitive_lpdf(const YValues& y_values,
+                             const MuValues& mu_values,
+                             const ScaleValues& scale_values,
+                             std::size_t n) {
 
   constexpr bool scale_vector = stan::is_vector<std::decay_t<T_scale>>::value;
   alignas(64) double y_buffer[BMVP_LANES];
@@ -424,7 +437,7 @@ inline double primitive_lpdf(const YValues& y_values, const MuValues& mu_values,
     sum_z_squared = simd_add(sum_z_squared, simd_mul(z, z));
   }
 
-  for (std::size_t i = n_full; i < n; ++i) {
+  for (std::size_t i = n_full; i < n; i++) {
     const double y = value_at<T_y>(y_values, i);
     const double mu = value_at<T_loc>(mu_values, i);
     double inverse_scale;
@@ -472,8 +485,10 @@ inline double primitive_lpdf(const YValues& y_values, const MuValues& mu_values,
 }
 
 template <std::size_t Index, bool vector_operand, typename OpsPartials>
-inline void store_partial_block(OpsPartials& ops_partials, std::size_t index,
-                                simd_t partial, double& scalar_sum) {
+inline void store_partial_block(OpsPartials& ops_partials,
+                                std::size_t index,
+                                simd_t partial,
+                                double& scalar_sum) {
 
   if constexpr (vector_operand) {
     nico::math::simd_storeu(
@@ -485,8 +500,10 @@ inline void store_partial_block(OpsPartials& ops_partials, std::size_t index,
 }
 
 template <std::size_t Index, bool vector_operand, typename OpsPartials>
-inline void store_partial_scalar(OpsPartials& ops_partials, std::size_t index,
-                                 double partial, double& scalar_sum) {
+inline void store_partial_scalar(OpsPartials& ops_partials,
+                                 std::size_t index,
+                                 double partial,
+                                 double& scalar_sum) {
 
   if constexpr (vector_operand) {
     stan::math::partials<Index>(ops_partials).coeffRef(
@@ -513,9 +530,9 @@ struct custom_reverse_operand_supported<T, true>
 
 struct custom_reverse_storage {
   using vari = stan::math::vari;
-  vari** y_parent = nullptr;
-  vari** mu_parent = nullptr;
-  vari** scale_parent = nullptr;
+  stan::math::vari** y_parent = nullptr;
+  stan::math::vari** mu_parent = nullptr;
+  stan::math::vari** scale_parent = nullptr;
   double* y_partial = nullptr;
   double* mu_partial = nullptr;
   double* scale_partial = nullptr;
@@ -544,7 +561,8 @@ inline stan::math::vari* custom_parent_at(const T& values,
 }
 
 template <typename T>
-inline void allocate_custom_operand(const T& values, std::size_t n,
+inline void allocate_custom_operand(const T& values,
+                                    std::size_t n,
                                     stan::math::vari**& parents,
                                     double*& partials) {
 
@@ -552,7 +570,7 @@ inline void allocate_custom_operand(const T& values, std::size_t n,
   if constexpr (stan::is_vector<std::decay_t<T>>::value) {
     parents = memory.alloc_array<stan::math::vari*>(n);
     partials = memory.alloc_array<double>(n);
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; i++) {
       parents[i] = custom_parent_at(values, i);
     }
   } else {
@@ -565,7 +583,8 @@ inline void allocate_custom_operand(const T& values, std::size_t n,
 
 template <std::size_t Index, bool vector_operand>
 inline void store_custom_block(custom_reverse_storage& storage,
-                               std::size_t index, simd_t partial) {
+                               std::size_t index,
+                               simd_t partial) {
 
   if constexpr (vector_operand) {
     if constexpr (Index == 0) {
@@ -587,7 +606,8 @@ inline void store_custom_block(custom_reverse_storage& storage,
 
 template <std::size_t Index, bool vector_operand>
 inline void store_custom_scalar(custom_reverse_storage& storage,
-                                std::size_t index, double partial) {
+                                std::size_t index,
+                                double partial) {
 
   if constexpr (vector_operand) {
     if constexpr (Index == 0) {
@@ -618,7 +638,9 @@ struct custom_partial_sink {
       stan::is_vector<std::decay_t<T_scale>>::value;
   custom_reverse_storage storage;
 
-  custom_partial_sink(const T_y& y, const T_loc& mu, const T_scale& scale,
+  custom_partial_sink(const T_y& y,
+                      const T_loc& mu,
+                      const T_scale& scale,
                       std::size_t n) {
 
     if constexpr (need_y) {
@@ -644,14 +666,16 @@ struct custom_partial_sink {
   }
 
   template <std::size_t Index, bool vector_operand>
-  inline void store_block(std::size_t index, simd_t partial) {
+  inline void store_block(std::size_t index,
+                          simd_t partial) {
 
     store_custom_block<Index, vector_operand>(storage, index, partial);
 
   }
 
   template <std::size_t Index, bool vector_operand>
-  inline void store_scalar(std::size_t index, double partial) {
+  inline void store_scalar(std::size_t index,
+                           double partial) {
 
     store_custom_scalar<Index, vector_operand>(storage, index, partial);
 
@@ -668,7 +692,7 @@ struct custom_partial_sink {
       const double result_adjoint = result.adj();
       if constexpr (need_y) {
         if constexpr (vector_y) {
-          for (std::size_t i = 0; i < saved.y_size; ++i) {
+          for (std::size_t i = 0; i < saved.y_size; i++) {
             saved.y_parent[i]->adj_ += result_adjoint * saved.y_partial[i];
           }
         } else {
@@ -678,7 +702,7 @@ struct custom_partial_sink {
       }
       if constexpr (need_mu) {
         if constexpr (vector_mu) {
-          for (std::size_t i = 0; i < saved.mu_size; ++i) {
+          for (std::size_t i = 0; i < saved.mu_size; i++) {
             saved.mu_parent[i]->adj_ += result_adjoint * saved.mu_partial[i];
           }
         } else {
@@ -688,7 +712,7 @@ struct custom_partial_sink {
       }
       if constexpr (need_scale) {
         if constexpr (vector_scale) {
-          for (std::size_t i = 0; i < saved.scale_size; ++i) {
+          for (std::size_t i = 0; i < saved.scale_size; i++) {
             saved.scale_parent[i]->adj_ += result_adjoint
                                            * saved.scale_partial[i];
           }
@@ -708,9 +732,13 @@ template <bool propto, bool log_scale, typename T_y, typename T_loc,
           typename T_scale, typename YValues, typename MuValues,
           typename ScaleValues>
 inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf_custom(
-    const T_y& y, const T_loc& mu, const T_scale& scale,
-    const YValues& y_values, const MuValues& mu_values,
-    const ScaleValues& scale_values, std::size_t n) {
+    const T_y& y,
+    const T_loc& mu,
+    const T_scale& scale,
+    const YValues& y_values,
+    const MuValues& mu_values,
+    const ScaleValues& scale_values,
+    std::size_t n) {
 
   constexpr bool need_y = !stan::is_constant_all<T_y>::value;
   constexpr bool need_mu = !stan::is_constant_all<T_loc>::value;
@@ -777,7 +805,7 @@ inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf_custom(
     }
   }
 
-  for (std::size_t i = n_full; i < n; ++i) {
+  for (std::size_t i = n_full; i < n; i++) {
     const double y_value = value_at<T_y>(y_values, i);
     const double mu_value = value_at<T_loc>(mu_values, i);
     double inverse_scale;
@@ -842,9 +870,13 @@ template <bool propto, bool log_scale, typename T_y, typename T_loc,
           typename T_scale, typename YValues, typename MuValues,
           typename ScaleValues>
 inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf_legacy(
-    const T_y& y, const T_loc& mu, const T_scale& scale,
-    const YValues& y_values, const MuValues& mu_values,
-    const ScaleValues& scale_values, std::size_t n) {
+    const T_y& y,
+    const T_loc& mu,
+    const T_scale& scale,
+    const YValues& y_values,
+    const MuValues& mu_values,
+    const ScaleValues& scale_values,
+    std::size_t n) {
 
   constexpr bool need_y = !stan::is_constant_all<T_y>::value;
   constexpr bool need_mu = !stan::is_constant_all<T_loc>::value;
@@ -926,7 +958,7 @@ inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf_legacy(
     }
   }
 
-  for (std::size_t i = n_full; i < n; ++i) {
+  for (std::size_t i = n_full; i < n; i++) {
     const double y_value = value_at<T_y>(y_values, i);
     const double mu_value = value_at<T_loc>(mu_values, i);
     double inverse_scale;
@@ -1002,9 +1034,13 @@ template <bool propto, bool log_scale, typename T_y, typename T_loc,
           typename T_scale, typename YValues, typename MuValues,
           typename ScaleValues>
 inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf(
-    const T_y& y, const T_loc& mu, const T_scale& scale,
-    const YValues& y_values, const MuValues& mu_values,
-    const ScaleValues& scale_values, std::size_t n) {
+    const T_y& y,
+    const T_loc& mu,
+    const T_scale& scale,
+    const YValues& y_values,
+    const MuValues& mu_values,
+    const ScaleValues& scale_values,
+    std::size_t n) {
 
   constexpr bool custom_supported =
       custom_reverse_operand_supported<T_y>::value
@@ -1025,7 +1061,9 @@ inline stan::return_type_t<T_y, T_loc, T_scale> reverse_lpdf(
 template <bool propto, bool log_scale, typename T_y, typename T_loc,
           typename T_scale>
 inline stan::return_type_t<T_y, T_loc, T_scale> normal_lpdf_impl(
-    T_y&& y, T_loc&& mu, T_scale&& scale) {
+    T_y&& y,
+    T_loc&& mu,
+    T_scale&& scale) {
 
   using T_y_ref = stan::ref_type_if_not_constant_t<T_y>;
   using T_mu_ref = stan::ref_type_if_not_constant_t<T_loc>;
@@ -1084,7 +1122,7 @@ inline stan::return_type_t<T_y, T_loc, T_scale> normal_lpdf_impl(
 // template <bool propto = false, typename T_y, typename T_loc, typename T_scale,
 //           stan::require_all_not_nonscalar_prim_or_rev_kernel_expression_t<
 //               T_y, T_loc, T_scale>* = nullptr>
-// inline stan::return_type_t<T_y, T_loc, T_scale> nico_normal_lpdf(
+//// inline stan::return_type_t<T_y, T_loc, T_scale> nico_normal_lpdf(
 //     T_y&& y, T_loc&& mu, T_scale&& sigma,
 //     std::ostream* /* pstream__ */ = nullptr) {
 //   return nico::math::normal_detail::normal_lpdf_impl<propto, false>(
@@ -1098,8 +1136,10 @@ template <bool propto = false, typename T_y, typename T_loc, typename T_log_scal
           stan::require_all_not_nonscalar_prim_or_rev_kernel_expression_t<
               T_y, T_loc, T_log_scale>* = nullptr>
 inline stan::return_type_t<T_y, T_loc, T_log_scale>
-nico_normal_log_scale_lpdf(T_y&& y, T_loc&& mu, T_log_scale&& log_scale,
-                           std::ostream* /* pstream__ */ = nullptr) {
+nico_normal_log_scale_lpdf(T_y&& y,
+                           T_loc&& mu,
+                           T_log_scale&& log_scale,
+                           std::ostream* /* pstream__ */) {
 
   return nico::math::normal_detail::normal_lpdf_impl<propto, true>(
       std::forward<T_y>(y), std::forward<T_loc>(mu),

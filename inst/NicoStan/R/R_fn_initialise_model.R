@@ -17,26 +17,30 @@ initialise_model <- function( Model_type,
                               ##
                               stream = NULL,
                               ##
-                              sample_nuisance = NULL,
+                              sample_nuisance,
                               n_nuisance_override = NULL,
                               nuisance_params = NULL,
                               names_of_the_nuisance_blocks_of_a_regular_library = NULL,
                               ##
                               model_args_list = NULL, # For internal/hard-coded models 
                               ##
-                              Stan_data_list = NULL, ## for user-supplied Stan models
+                              Stan_data_list, ## for user-supplied Stan models
+                              ##
+                              ## (the number of units the chunks cut: reduce_sum's sliced terms, the N given to
+                              ##  auto-chunking; NicoStan reads no variable of the data by name, so it is given here)
+                              N = NULL,
                               ##
                               compile = TRUE,
                               force_recompile = FALSE,
                               ##
                               cmdstanr_model_fit_obj = NULL,
                               ##
-                              Stan_model_file_path = NULL,
+                              Stan_model_file_path,
                               Stan_cpp_user_header = NULL,
                               Stan_cpp_flags = NULL,
                               stanc_args = NULL,
                               make_args = NULL,
-                              auto_chunking = TRUE,
+                              auto_chunking = FALSE,
                               ##
                               Stan_model_math_functions = "Stan_math",
                               BayesMVP_AVX_headers_folder = NULL
@@ -55,20 +59,22 @@ initialise_model <- function( Model_type,
         hard_coded_models_vec <- c("LC_MVP", 
                                    "MVP",
                                    "latent_trait",
-                                   "LC_MVOP", 
+                                   "LC_MVOP",
+                                   "CLC_MVOP",
+                                   "CLC-MVOP",
                                    "MVOP")
         ##
         models_vec <- c("Stan", hard_coded_models_vec)
         ##
         if (!(Model_type %in% models_vec)) { 
-          stop("Model_type must be set and be one of the following: 'Stan' 'LC_MVP', 'MVP', 'latent_trait', 'LC_MVOP', 'MVOP'")
+          stop("Model_type must be set and be one of the following: 'Stan', 'LC_MVP', 'MVP', 'latent_trait', 'LC_MVOP', 'CLC_MVOP', 'CLC-MVOP', 'MVOP'")
         }
         ##
         y <- model_args_list$y
         if (Model_type  %in% hard_coded_models_vec) {
           if (is.null(y)) { 
             stop("input data y (inside 'model_args_list') is needed if using a built-in/hard-coded model
-                 (i.e. for Model_type = 'LC_MVP', 'MVP', 'latent_trait', 'LC_MVOP', 'MVOP')")
+                 (i.e. for Model_type = 'LC_MVP', 'MVP', 'latent_trait', 'LC_MVOP', 'CLC_MVOP', 'CLC-MVOP', 'MVOP')")
           }
           N <- model_args_list$N
           if (is.null(N)) { 
@@ -93,7 +99,21 @@ initialise_model <- function( Model_type,
                   stop("Stan_data_list must be supplied if Model_type is 'Stan'")
                 }
                 Stan_model_name <- NULL ## not needed for external Stan models
-              
+                ##
+                ## ---- cholesky_factor_corr_LDL (NicoStan's own type, R_fn_cholesky_factor_corr_LDL.R): each
+                ##      declaration written out in Stan code before stanc reads the model, with the C++ of
+                ##      nico_cholesky_corr_LDL() in the user header; a model with none is left as it is:
+                ##
+                outs_LDL <-  R_fn_cholesky_factor_corr_LDL_of_Stan_model(
+                                   Stan_model_file_path  = Stan_model_file_path,
+                                   Stan_cpp_user_header  = Stan_cpp_user_header,
+                                   stanc_args            = stanc_args,
+                                                                         header_of_nico_cholesky_corr_LDL = NULL,
+                                   path_of_the_copy = sub("\\.stan$", "_LDL.stan", Stan_model_file_path))
+                Stan_model_file_path <-  outs_LDL$Stan_model_file_path
+                Stan_cpp_user_header <-  outs_LDL$Stan_cpp_user_header
+                stanc_args <-  outs_LDL$stanc_args
+
         } else {
           
                ##
@@ -107,6 +127,8 @@ initialise_model <- function( Model_type,
                    Stan_model_name <- "latent_trait_bin_cpp_skeleton_10.stan"
                } else if (Model_type == "LC_MVOP") {
                    Stan_model_name <- "LC_MVOP_cpp_skeleton.stan"
+               } else if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+                   Stan_model_name <- "CLC_MVOP_cpp_skeleton.stan"
                } else if (Model_type == "MVOP") {
                    Stan_model_name <- "MVOP_cpp_skeleton.stan"
                }
@@ -148,24 +170,100 @@ initialise_model <- function( Model_type,
               names_of_the_nuisance_blocks_of_a_regular_library <-  character(0)
         }
         ##
-        ## ---- A Stan model that calls neither reduce_sum nor map_rect: Stan holds its nuisance blocks -------------------------------
+        ## ---- Auto-chunking on, no reduce_sum or map_rect: every other parameter block of more than 48 values is held in the chunks too
+        ##
+        ## (a parameter block of more than 48 values that is not a named nuisance block is held by NicoStan inside the
+        ##  chunks of the gradient, exactly as a nuisance block is, but the sampler samples it as a main parameter, by
+        ##  normal HMC, never by the nuisance block's diffusion: these blocks are declared second, after the named
+        ##  nuisance blocks, and the gradient's held prefix is the two together. 48 is min(48, chunk_size - 1) at its
+        ##  largest: N_chunks, so chunk_size, is not known at the build, and a block of 48 values or fewer is a fixed
+        ##  small container anyway; so it is the block's own number of values, never N or one length. Each block's
+        ##  number of values: the product of its declared dimensions, worked out from Stan_data_list)
+        names_of_the_blocks_held_in_the_chunks_and_sampled_as_main <-  character(0)
+        if (Model_type == "Stan" && isTRUE(auto_chunking) && is.list(Stan_data_list) &&
+            !R_fn_Stan_model_calls_reduce_sum_or_map_rect(Stan_model_file_path  = Stan_model_file_path,
+                                                          stanc_args            = stanc_args)) {
+              ## (only the names and sizes of the parameters block's declarations are read, never a statement's shape;
+              ##  its // and /* */ comments are taken out first, and a dimension that is not an expression of the data,
+              ##  e.g. rows(X), gives NA, so its block is not held)
+              code_of_the_model <-  gsub("/\\*.*?\\*/", "",
+                                         paste(sub("//.*$", "", readLines(Stan_model_file_path, warn = FALSE)),
+                                               collapse = "\n"),
+                                         perl = TRUE)
+              code_of_the_parameters_block <-  regmatches(code_of_the_model,
+                                                          regexec("(^|\n)\\s*parameters\\s*\\{([^}]*)\\}",
+                                                                  code_of_the_model))[[1]][3]
+              declarations <-  if (is.na(code_of_the_parameters_block)) character(0) else
+                                     gsub("^\\s+|\\s+$", "", strsplit(code_of_the_parameters_block, ";", fixed = TRUE)[[1]])
+              for (declaration in declarations[nchar(declarations) > 0]) {
+                    name_of_the_block <-  sub("^.*?([A-Za-z_][A-Za-z0-9_]*)\\s*$", "\\1", declaration, perl = TRUE)
+                    ## (its dimensions: every [ ... ] once the < ... > of its bounds is taken out)
+                    declaration_without_its_bounds <-  gsub("<[^>]*>", "", declaration)
+                    dimensions <-  unlist(strsplit(gsub("^\\[|\\]$", "",
+                                                        regmatches(declaration_without_its_bounds,
+                                                                   gregexpr("\\[[^]]*\\]",
+                                                                            declaration_without_its_bounds))[[1]]),
+                                                   ",", fixed = TRUE))
+                    number_of_values <-  1
+                    for (dimension in dimensions) {
+                          value_of_the_dimension <-  tryCatch(as.numeric(eval(parse(text = dimension),
+                                                                              envir = Stan_data_list)),
+                                                              error = function(e) NA_real_)
+                          number_of_values <-  number_of_values * value_of_the_dimension
+                    }
+                    if (isTRUE(number_of_values > 48) && !(name_of_the_block %in% nuisance_params)) {
+                          names_of_the_blocks_held_in_the_chunks_and_sampled_as_main <-
+                                c(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main, name_of_the_block)
+                    }
+              }
+              if (length(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main) > 0 &&
+                  !(is.character(nuisance_params) && length(nuisance_params) > 0)) {
+                    Stan_model_file_path <-  R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first(Stan_model_file_path  = Stan_model_file_path,
+                                                                                                            nuisance_params       = names_of_the_blocks_held_in_the_chunks_and_sampled_as_main)
+                    options(NicoStan.reduce_sum_lean_slicing = TRUE, NicoStan.reduce_sum_nuisance_block = TRUE)
+              }
+              if (length(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main) > 0) {
+                    message(colourise(paste0("auto-chunking on: the parameter blocks ",
+                                             paste(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main,
+                                                   collapse = ", "),
+                                             " (more than 48 values each) are held by NicoStan inside the chunks ",
+                                             "and sampled as main parameters"),
+                                      "cyan",
+                                      bg = NULL))
+              }
+        }
+        ##
+        ## ---- No reduce_sum or map_rect: the nuisance blocks held by Stan, or by NicoStan when auto-chunking is on ------------------
         ##
         ## (nothing to chunk, so no nico_reduce_sum version: the nuisance blocks stay in the model's own parameters
-        ##  block, declared first, as cmdstanr runs it, and NicoStan samples them as its nuisance block)
+        ##  block, declared first, as cmdstanr runs it. With auto-chunking on, they are held by NicoStan as its
+        ##  nuisance block inside the chunks, the two options switching the build's nuisance mode on; the blocks
+        ##  held in the chunks and sampled as main parameters come second, right after them)
         if (Model_type == "Stan" && is.character(nuisance_params) && length(nuisance_params) > 0 &&
             !R_fn_Stan_model_calls_reduce_sum_or_map_rect(Stan_model_file_path  = Stan_model_file_path,
                                                           stanc_args            = stanc_args)) {
 
               Stan_model_file_path <-  R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first(
                                              Stan_model_file_path  = Stan_model_file_path,
-                                             nuisance_params       = nuisance_params)
+                                             nuisance_params       = c(nuisance_params,
+                                                                       names_of_the_blocks_held_in_the_chunks_and_sampled_as_main))
               names_of_the_nuisance_blocks_of_a_regular_library <-  nuisance_params
               sample_nuisance <-  TRUE
-              message(colourise(paste0("no reduce_sum or map_rect: the nuisance blocks ",
-                                       paste(nuisance_params, collapse = ", "),
-                                       " are held by Stan, declared first, and sampled by NicoStan as its ",
-                                       "nuisance block: ", Stan_model_file_path),
-                                "cyan"))
+              if (isTRUE(auto_chunking)) {
+                    options(NicoStan.reduce_sum_lean_slicing = TRUE, NicoStan.reduce_sum_nuisance_block = TRUE)
+                    message(colourise(paste0("no reduce_sum or map_rect, auto-chunking on: the nuisance blocks ",
+                                             paste(nuisance_params, collapse = ", "),
+                                             " are held by NicoStan inside the chunks: ", Stan_model_file_path),
+                                      "cyan",
+                                      bg = NULL))
+              } else {
+                    message(colourise(paste0("no reduce_sum or map_rect: the nuisance blocks ",
+                                             paste(nuisance_params, collapse = ", "),
+                                             " are held by Stan, declared first, and sampled by NicoStan as its ",
+                                             "nuisance block: ", Stan_model_file_path),
+                                      "cyan",
+                                      bg = NULL))
+              }
               nuisance_params <-  NULL
 
         }
@@ -175,20 +273,26 @@ initialise_model <- function( Model_type,
               if (Model_type != "Stan") {
                     stop("nuisance_params is only for Model_type = \"Stan\".")
               }
-              bridgestan_folder <-  utils::getFromNamespace("get_bridgestan_path", "bridgestan")(download = FALSE)
-              stanc_file_path <-  file.path(bridgestan_folder, "bin", "stanc")
+              bridgestan_folder <-  R_fn_bundled_bridgestan_path()
+              stanc_file_path <-  file.path(
+                    bridgestan_folder,
+                    "bin",
+                    if (identical(x = .Platform$OS.type, y = "windows")) "stanc.exe" else "stanc")
               if (!file.exists(stanc_file_path)) {
-                    stanc_file_path <-  file.path(cmdstanr::cmdstan_path(), "bin", "stanc")
+                    stop(
+                          "NicoStan bundled stanc compiler is missing: ",
+                          stanc_file_path)
               }
               stanc_args_as_text <-  as.character(unlist(stanc_args, use.names = FALSE))
-              stanc_include_paths_arguments <-  stanc_args_as_text[startsWith(x = stanc_args_as_text,
-                                                                              prefix = "--include-paths")]
+              stanc_include_paths_arguments <-  stanc_args_as_text[substr(stanc_args_as_text, 1, 15) == "--include-paths"]
               nico_reduce_sum_version <-  R_fn_write_nico_reduce_sum_version_of_Stan_model(
                                                    Stan_model_file_path           = Stan_model_file_path,
                                                    nuisance_params                = nuisance_params,
                                                    stanc_file_path                = stanc_file_path,
                                                    stanc_include_paths_arguments  = stanc_include_paths_arguments,
-                                                   Stan_cpp_user_header           = Stan_cpp_user_header)
+                                                   Stan_cpp_user_header           = Stan_cpp_user_header,
+                                                                                           nuisance_block_terms = NULL,
+                                                   nico_reduce_sum_Stan_model_file_path = fn_path_of_the_nico_reduce_sum_version_of_a_Stan_model(Stan_model_file_path))
               Stan_model_file_path <-  nico_reduce_sum_version$Stan_model_file_path
               Stan_cpp_user_header <-  nico_reduce_sum_version$Stan_cpp_user_header
               nuisance_blocks_held_by_NicoStan <-  nico_reduce_sum_version$nuisance_blocks
@@ -216,7 +320,8 @@ initialise_model <- function( Model_type,
                                        else n_nuisance_override,
                                        if (is.null(n_nuisance_override)) "the compiled model" else " values",
                                        ") are held by NicoStan inside the chunks: ", Stan_model_file_path),
-                                "cyan"))
+                                "cyan",
+                                bg = NULL))
               ##
         }
         ##
@@ -238,7 +343,7 @@ initialise_model <- function( Model_type,
                     is.character(Stan_model_math_functions) &&
                     length(Stan_model_math_functions) == 1 &&
                     !is.na(Stan_model_math_functions) &&
-                    startsWith(Stan_model_math_functions, "NicoSIMD_")
+                    substr(Stan_model_math_functions, 1, 9) == "NicoSIMD_"
               ##
               BayesMVP_AVX_version_of_Stan_model <-
                     R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header(
@@ -250,7 +355,8 @@ initialise_model <- function( Model_type,
                           BayesMVP_AVX_headers_folder  = if (Stan_model_math_functions_uses_NicoSIMD) NULL else
                                                               BayesMVP_AVX_headers_folder,
                           NicoSIMD_headers_folder      = if (Stan_model_math_functions_uses_NicoSIMD)
-                                                              BayesMVP_AVX_headers_folder else NULL)
+                                                              BayesMVP_AVX_headers_folder else NULL,
+                                                                                  calls_without_a_NicoSIMD_route_stay_on_Stan_math = FALSE)
               ##
               Stan_model_file_path <-  BayesMVP_AVX_version_of_Stan_model$Stan_model_file_path
               Stan_cpp_user_header <-  BayesMVP_AVX_version_of_Stan_model$Stan_cpp_user_header
@@ -429,7 +535,15 @@ initialise_model <- function( Model_type,
               ## external Stan models they are unused dummies:
               Model_args_as_Rcpp_List$n_binary_tests <- 0L
               Model_args_as_Rcpp_List$n_ordinal_tests <- 0L
-              
+              ##
+              ## with auto-chunking on, the sampler's gradient call hands the nuisance blocks to NicoStan's
+              ## array through the whole-theta gradient call (auto_chunking = FALSE leaves it off)
+              Model_args_as_Rcpp_List$auto_chunking <- auto_chunking
+              ## (the number of values of the blocks held in the chunks and sampled as main parameters: their
+              ##  unconstrained values, declared right after the nuisance blocks, counted by name from BridgeStan)
+              Model_args_as_Rcpp_List$n_held_in_chunks_main <-  as.integer(sum(sub("[.:].*$", "", bs_main_param_unc_names) %in%
+                                                                                 names_of_the_blocks_held_in_the_chunks_and_sampled_as_main))
+
         }
         ##
         Model_args_as_Rcpp_List$json_file_path <- json_file_path
@@ -490,6 +604,8 @@ initialise_model <- function( Model_type,
                        model_args_list = model_args_list,
                        ##
                        Stan_data_list = Stan_data_list,
+                       ##
+                       N = N,
                        ##
                        Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                        ##

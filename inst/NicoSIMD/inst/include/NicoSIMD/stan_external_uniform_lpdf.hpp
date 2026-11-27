@@ -35,7 +35,7 @@ nico_uniform_lpdf(const T_y& y,
     const double n = static_cast<double>(stan::math::size(y_ref));
     auto ops_partials = stan::math::make_partials_propagator(y_ref, alpha, beta);
     stan::scalar_seq_view<std::decay_t<decltype(y_ref)>> y_view(y_ref);
-    for (size_t i = 0; i < stan::math::size(y_ref); ++i) {
+    for (std::size_t i = 0; i < stan::math::size(y_ref); i++) {
         const double y_i = stan::math::value_of(y_view[i]);
         if (y_i < alpha_value || y_i > beta_value) return ops_partials.build(stan::math::LOG_ZERO);
     }

@@ -5,21 +5,21 @@
 // nico_student_t_lpdf(y | nu, mu, sigma): a drop-in replacement for Stan's student_t_lpdf(y | nu, mu, sigma),
 // with the same arguments and the same log density: y, nu, mu and sigma each a scalar or a vector (vector,
 // row_vector or array[] real; the vectors of one length), of data (double or int) or of parameters (var).
-// ONE pass over the observations, with the BayesMVP SIMD kernels (nico_log1p_1 and
-// nico_log_1 of nico_and_approx_AVX512_fns.hpp / nico_and_approx_AVX2_fns.hpp, as selected in
-// stan_external_functions.hpp), computes the log density and every partial derivative which the argument
-// types need:
+//// ONE pass over the observations, with the BayesMVP SIMD kernels (nico_log1p_1 and
+//// nico_log_1 of nico_and_approx_AVX512_fns.hpp / nico_and_approx_AVX2_fns.hpp, as selected in
+//// stan_external_functions.hpp), computes the log density and every partial derivative which the argument
+//// types need:
 //
 //     * all arguments data          -> double (the value only)
 //     * any argument a parameter    -> var (ONE autodiff node)
 //
-// With a parameter argument, the operand vari pointers of each vector parameter are copied to the arena and
+//// With a parameter argument, the operand vari pointers of each vector parameter are copied to the arena and
 // their values gathered (one loop, before the pass); the pass stores on the arena the partial derivatives with
-// respect to the vector parameters and sums those with respect to the scalar parameters. The reverse pass is
-// one callback, which adds adj(log density) * partial derivative to the adjoint of every operand (scalar and
-// in order, since elements of a vector may share one vari). Stan's
-// own student_t_lpdf also builds one node, but evaluates the value and the partial derivatives as separate
-// elementwise passes with temporaries (with up to five divisions per observation), and log1p in scalar code.
+//// respect to the vector parameters and sums those with respect to the scalar parameters. The reverse pass is
+//// one callback, which adds adj(log density) * partial derivative to the adjoint of every operand (scalar and
+//// in order, since elements of a vector may share one vari). Stan's
+//// own student_t_lpdf also builds one node, but evaluates the value and the partial derivatives as separate
+//// elementwise passes with temporaries (with up to five divisions per observation), and log1p in scalar code.
 //
 // With z_i = (y_i - mu_i) / sigma_i, r_i = z_i^2 / nu_i and w_i = 1 / (1 + r_i) (one division per observation):
 //
@@ -30,7 +30,7 @@
 //     d / d nu_i    = 0.5 * (digamma((nu_i + 1) / 2) - digamma(nu_i / 2) + 1 - log1p(r_i)
 //                            - (nu_i + 1) * w_i / nu_i)
 //
-// i.e., the partial derivatives of stan::math::student_t_lpdf, with (nu + 1) * r / (1 + r) - 1
+//// i.e., the partial derivatives of stan::math::student_t_lpdf, with (nu + 1) * r / (1 + r) - 1
 // = nu - (nu + 1) * w. A scalar argument's partial derivative is the sum over the observations, e.g., with nu
 // and sigma scalars, d / d sigma = (N * nu - (nu + 1) * sum_i w_i) / sigma. The terms in nu alone (lgamma,
 // log(nu) and digamma) are computed once for a scalar nu and once per element for a vector nu (after the pass).
@@ -38,30 +38,30 @@
 //
 // propto = false: every term of stan::math::student_t_lpdf<false>. propto = true: as in Stan, the terms
 // without a parameter are dropped (log(sqrt(pi)); the terms in nu alone when nu is data; log(sigma) when sigma
-// is data), and the result is 0 when no argument is a parameter.
+//// is data), and the result is 0 when no argument is a parameter.
 //
-// Checks as in Stan, with Stan's own check functions (and so the same exceptions, under the name
-// nico_student_t_lpdf): consistent sizes, y not NaN, nu positive finite, mu finite, sigma positive finite. The
-// pass flags every element of a vector nu or sigma which is not positive finite, and a NaN y or a non-finite mu
+//// Checks as in Stan, with Stan's own check functions (and so the same exceptions, under the name
+//// nico_student_t_lpdf): consistent sizes, y not NaN, nu positive finite, mu finite, sigma positive finite. The
+//// pass flags every element of a vector nu or sigma which is not positive finite, and a NaN y or a non-finite mu
 // always makes the log density non-finite; only then are the check functions run, in Stan's order (so that the
-// exception is the one Stan raises).
+//// exception is the one Stan raises).
 //
 // Accuracy: that of the log1p and log kernels, in the log density and in d / d nu; the partial derivatives
-// with respect to y, mu and sigma do not use the kernels.
+//// with respect to y, mu and sigma do not use the kernels.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined), once per combination of argument
-// types used, e.g.
+//// types used, e.g.
 //
 //     real nico_student_t_lpdf(vector y, real nu, vector mu, real sigma);
 //     real nico_student_t_lpdf(array[] real y, real nu, vector mu, real sigma);
 //
-// which also gives  nico_student_t_lupdf(y | nu, mu, sigma)  and  y ~ nico_student_t(nu, mu, sigma) (Stan's
-// student_t_lpdf takes reals for each argument: real, array[] real, vector or row_vector).
+//// which also gives  nico_student_t_lupdf(y | nu, mu, sigma)  and  y ~ nico_student_t(nu, mu, sigma) (Stan's
+//// student_t_lpdf takes reals for each argument: real, array[] real, vector or row_vector).
 //
 // Included at the end of stan_external_functions.hpp (it uses that file's namespace nico::math, simd_t,
-// BMVP_LANES, BMVP_KERNEL_NAME and its kernels). It also includes stan_external_functions.hpp itself
+//// BMVP_LANES, BMVP_KERNEL_NAME and its kernels). It also includes stan_external_functions.hpp itself
 // (#pragma once), so a user header may include this file alone. Its helpers are in their own namespace,
-// nico::math::fused_student_t, so that other fused headers included the same way cannot clash.
+//// nico::math::fused_student_t, so that other fused headers included the same way cannot clash.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -203,13 +203,21 @@ using lane_mask_t = __mmask8;
 
 inline simd_t simd_set1(const double x)                    { return _mm512_set1_pd(x); }
 inline simd_t simd_zero()                                  { return _mm512_setzero_pd(); }
-inline simd_t simd_add(const simd_t a, const simd_t b)     { return _mm512_add_pd(a, b); }
-inline simd_t simd_sub(const simd_t a, const simd_t b)     { return _mm512_sub_pd(a, b); }
-inline simd_t simd_mul(const simd_t a, const simd_t b)     { return _mm512_mul_pd(a, b); }
-inline simd_t simd_div(const simd_t a, const simd_t b)     { return _mm512_div_pd(a, b); }
+inline simd_t simd_add(const simd_t a,
+                       const simd_t b)     { return _mm512_add_pd(a, b); }
+inline simd_t simd_sub(const simd_t a,
+                       const simd_t b)     { return _mm512_sub_pd(a, b); }
+inline simd_t simd_mul(const simd_t a,
+                       const simd_t b)     { return _mm512_mul_pd(a, b); }
+inline simd_t simd_div(const simd_t a,
+                       const simd_t b)     { return _mm512_div_pd(a, b); }
 //// a * b + c, and c - a * b
-inline simd_t simd_fmadd(const simd_t a, const simd_t b, const simd_t c)  { return _mm512_fmadd_pd(a, b, c); }
-inline simd_t simd_fnmadd(const simd_t a, const simd_t b, const simd_t c) { return _mm512_fnmadd_pd(a, b, c); }
+inline simd_t simd_fmadd(const simd_t a,
+                         const simd_t b,
+                         const simd_t c)  { return _mm512_fmadd_pd(a, b, c); }
+inline simd_t simd_fnmadd(const simd_t a,
+                          const simd_t b,
+                          const simd_t c) { return _mm512_fnmadd_pd(a, b, c); }
 inline double sum_of_lanes(const simd_t x)                 { return _mm512_reduce_add_pd(x); }
 
 inline lane_mask_t first_lanes(const int n_lanes)          { return static_cast<__mmask8>((1u << n_lanes) - 1u); }
@@ -228,19 +236,24 @@ inline lane_mask_t lanes_not_positive_finite(const simd_t x) {
 }
 
 //// x + a in the lanes of the mask; x in the others
-inline simd_t simd_add_in_lanes(const simd_t x, const simd_t a, const lane_mask_t lanes) {
+inline simd_t simd_add_in_lanes(const simd_t x,
+                                const simd_t a,
+                                const lane_mask_t lanes) {
 
         return _mm512_mask_add_pd(x, lanes, x, a);
 
 }
 
 //// load / store of the lanes of the mask only (spare lanes loaded as 1.0)
-inline simd_t simd_load_lanes(const double* p, const lane_mask_t lanes) {
+inline simd_t simd_load_lanes(const double* p,
+                              const lane_mask_t lanes) {
 
         return _mm512_mask_loadu_pd(_mm512_set1_pd(1.0), lanes, p);
 
 }
-inline void simd_store_lanes(double* p, const simd_t x, const lane_mask_t lanes) {
+inline void simd_store_lanes(double* p,
+                             const simd_t x,
+                             const lane_mask_t lanes) {
 
         _mm512_mask_storeu_pd(p, lanes, x);
 
@@ -252,13 +265,21 @@ using lane_mask_t = __m256d;
 
 inline simd_t simd_set1(const double x)                    { return _mm256_set1_pd(x); }
 inline simd_t simd_zero()                                  { return _mm256_setzero_pd(); }
-inline simd_t simd_add(const simd_t a, const simd_t b)     { return _mm256_add_pd(a, b); }
-inline simd_t simd_sub(const simd_t a, const simd_t b)     { return _mm256_sub_pd(a, b); }
-inline simd_t simd_mul(const simd_t a, const simd_t b)     { return _mm256_mul_pd(a, b); }
-inline simd_t simd_div(const simd_t a, const simd_t b)     { return _mm256_div_pd(a, b); }
+inline simd_t simd_add(const simd_t a,
+                       const simd_t b)     { return _mm256_add_pd(a, b); }
+inline simd_t simd_sub(const simd_t a,
+                       const simd_t b)     { return _mm256_sub_pd(a, b); }
+inline simd_t simd_mul(const simd_t a,
+                       const simd_t b)     { return _mm256_mul_pd(a, b); }
+inline simd_t simd_div(const simd_t a,
+                       const simd_t b)     { return _mm256_div_pd(a, b); }
 //// a * b + c, and c - a * b
-inline simd_t simd_fmadd(const simd_t a, const simd_t b, const simd_t c)  { return _mm256_fmadd_pd(a, b, c); }
-inline simd_t simd_fnmadd(const simd_t a, const simd_t b, const simd_t c) { return _mm256_fnmadd_pd(a, b, c); }
+inline simd_t simd_fmadd(const simd_t a,
+                         const simd_t b,
+                         const simd_t c)  { return _mm256_fmadd_pd(a, b, c); }
+inline simd_t simd_fnmadd(const simd_t a,
+                          const simd_t b,
+                          const simd_t c) { return _mm256_fnmadd_pd(a, b, c); }
 inline double sum_of_lanes(const simd_t x) {
 
         const __m128d pairs = _mm_add_pd(_mm256_castpd256_pd128(x), _mm256_extractf128_pd(x, 1));
@@ -287,20 +308,25 @@ inline lane_mask_t lanes_not_positive_finite(const simd_t x) {
 }
 
 //// x + a in the lanes of the mask; x in the others
-inline simd_t simd_add_in_lanes(const simd_t x, const simd_t a, const lane_mask_t lanes) {
+inline simd_t simd_add_in_lanes(const simd_t x,
+                                const simd_t a,
+                                const lane_mask_t lanes) {
 
         return _mm256_add_pd(x, _mm256_and_pd(a, lanes));
 
 }
 
 //// load / store of the lanes of the mask only (spare lanes loaded as 1.0)
-inline simd_t simd_load_lanes(const double* p, const lane_mask_t lanes) {
+inline simd_t simd_load_lanes(const double* p,
+                              const lane_mask_t lanes) {
 
         const simd_t loaded = _mm256_maskload_pd(p, _mm256_castpd_si256(lanes));
         return _mm256_blendv_pd(_mm256_set1_pd(1.0), loaded, lanes);
 
 }
-inline void simd_store_lanes(double* p, const simd_t x, const lane_mask_t lanes) {
+inline void simd_store_lanes(double* p,
+                             const simd_t x,
+                             const lane_mask_t lanes) {
 
         _mm256_maskstore_pd(p, _mm256_castpd_si256(lanes), x);
 
@@ -398,7 +424,7 @@ inline const double* values_of_data_vector( const T& x,
                         return x.data();
                 } else {
                         double* values = buffer_of_length(buffer, N);
-                        for (int i = 0; i < N; ++i) values[i] = static_cast<double>(x[i]);
+                        for (int i = 0; i < N; i++) values[i] = static_cast<double>(x[i]);
                         return values;
                 }
 
@@ -455,7 +481,7 @@ inline argument_in_pass_t argument_in_pass( const T& x,
                 auto& arena = stan::math::ChainableStack::instance_->memalloc_;
                 stan::math::vari** nodes = arena.template alloc_array<stan::math::vari*>(N);
                 double* values = buffer_of_length(buffer, N);
-                for (int i = 0; i < N; ++i) {
+                for (int i = 0; i < N; i++) {
                         stan::math::vari* node;
                         if constexpr (stan::is_std_vector<std::decay_t<T>>::value) node = x[i].vi_;
                         else                                                       node = x.coeff(i).vi_;
@@ -519,11 +545,10 @@ inline stan::return_type_t<T_y, T_nu, T_mu, T_sigma> student_t_lpdf( const T_y& 
                                             mu_is_parameter || sigma_is_parameter;
 
         //// ---- the terms of the log density (as in Stan's student_t_lpdf):
-        using stan::math::include_summand;
-        constexpr bool include_log_sqrt_pi_term  = include_summand<propto>::value;
-        constexpr bool include_terms_in_nu_alone = include_summand<propto, T_nu>::value;
-        constexpr bool include_log_sigma_term    = include_summand<propto, T_sigma>::value;
-        constexpr bool include_log1p_term        = include_summand<propto, T_y, T_nu, T_mu, T_sigma>::value;
+        constexpr bool include_log_sqrt_pi_term  = stan::math::include_summand<propto>::value;
+        constexpr bool include_terms_in_nu_alone = stan::math::include_summand<propto, T_nu>::value;
+        constexpr bool include_log_sigma_term    = stan::math::include_summand<propto, T_sigma>::value;
+        constexpr bool include_log1p_term        = stan::math::include_summand<propto, T_y, T_nu, T_mu, T_sigma>::value;
 
         //// ---- what the pass stores per observation (on the arena) and what it sums:
         ////      d_location = d / d mu_i (= - d / d y_i), for a parameter vector y or mu (stored), or a scalar
@@ -729,7 +754,7 @@ inline stan::return_type_t<T_y, T_nu, T_mu, T_sigma> student_t_lpdf( const T_y& 
                                     - 0.5 * nico_log_1_double_precision(nu_scalar));
         }
         if constexpr (nu_is_vector && (include_terms_in_nu_alone || nu_is_parameter)) {
-                for (int i = 0; i < N; ++i) {
+                for (int i = 0; i < N; i++) {
                         const double nu_i = nu_in_pass.values[i];
                         const double half_nu_i = 0.5 * nu_i;
                         if constexpr (include_terms_in_nu_alone) {
@@ -788,21 +813,21 @@ inline stan::return_type_t<T_y, T_nu, T_mu, T_sigma> student_t_lpdf( const T_y& 
 
                         const double adjoint = result.adj_;
                         if constexpr (y_is_parameter && y_is_vector) {
-                                for (int i = 0; i < N; ++i) y_nodes[i]->adj_ -= adjoint * d_location_values[i];
+                                for (int i = 0; i < N; i++) y_nodes[i]->adj_ -= adjoint * d_location_values[i];
                         }
                         if constexpr (y_is_parameter && !y_is_vector) y_node->adj_ -= adjoint * d_mu_total;
                         if constexpr (mu_is_parameter && mu_is_vector) {
-                                for (int i = 0; i < N; ++i) mu_nodes[i]->adj_ += adjoint * d_location_values[i];
+                                for (int i = 0; i < N; i++) mu_nodes[i]->adj_ += adjoint * d_location_values[i];
                         }
                         if constexpr (mu_is_parameter && !mu_is_vector) mu_node->adj_ += adjoint * d_mu_total;
                         if constexpr (sigma_is_parameter && sigma_is_vector) {
-                                for (int i = 0; i < N; ++i) sigma_nodes[i]->adj_ += adjoint * d_sigma_values[i];
+                                for (int i = 0; i < N; i++) sigma_nodes[i]->adj_ += adjoint * d_sigma_values[i];
                         }
                         if constexpr (sigma_is_parameter && !sigma_is_vector) {
                                 sigma_node->adj_ += adjoint * d_sigma_total;
                         }
                         if constexpr (nu_is_parameter && nu_is_vector) {
-                                for (int i = 0; i < N; ++i) nu_nodes[i]->adj_ += adjoint * d_nu_values[i];
+                                for (int i = 0; i < N; i++) nu_nodes[i]->adj_ += adjoint * d_nu_values[i];
                         }
                         if constexpr (nu_is_parameter && !nu_is_vector) nu_node->adj_ += adjoint * d_nu_total;
 

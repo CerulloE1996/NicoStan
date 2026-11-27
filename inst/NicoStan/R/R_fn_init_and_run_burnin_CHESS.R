@@ -66,8 +66,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            LR_main,
                                            LR_us,
                                            ##
-                                           learning_rate_initial = NULL,
-                                           learning_rate_initial_iter = NULL,
+                                           learning_rate_initial,
+                                           learning_rate_initial_iter,
                                            tau_mult,
                                            tau_initial,
                                            ## tau_initial: one positive number (e.g. pi, 2*pi), or "adaptive".
@@ -91,13 +91,13 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## drift as eps adapts, so the swept quantity is not the one being held
                                            ## fixed. Note tau_ii ~ Uniform(0, 2*tau), so this fixes the MEAN
                                            ## number of leapfrog steps.
-                                           tau_if_manual_in_L_units = FALSE,
+                                           tau_if_manual_in_L_units,
                                            ##
                                            ## Weight each chain's gradient by its Metropolis acceptance
                                            ## probability rather than by the realised accept indicator. Both
                                            ## options now aggregate by a mean. Proposal weighting never also
                                            ## applies the accept indicator.
-                                           tau_weight_by_p_jump = NULL,
+                                           tau_weight_by_p_jump,
                                            ##
                                            ## Burn-in tau ramp over [clip_iter, gap), before the tau adaptation
                                            ## takes over:
@@ -108,7 +108,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## Both use equal slices of the actual window, cap their step-count
                                            ## floor at tau_initial, and hand over once. Neither is a bit-identical
                                            ## historical replay.
-                                           tau_ramp = c("original", "staged"),
+                                           tau_ramp,
                                            ##
                                            ## eps at iteration gap (the handover to the tau adaptation):
                                            ##   TRUE  - re-initialise eps with find_initial_eps (halves from 0.5
@@ -117,7 +117,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##           ADAM moments. The long-standing behaviour.
                                            ##   FALSE - keep the eps (and its ADAM moments) adapted up to gap. tau
                                            ##           is reset either way.
-                                           eps_reinit_at_ChEES_handover = FALSE,
+                                           eps_reinit_at_ChEES_handover,
                                            ##
                                            ## Cross-chain mean of the per-chain acceptance probabilities that the
                                            ## eps (step-size) ADAM update targets to adapt_delta (see
@@ -135,7 +135,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##                  [1e-8, 1] first; between the harmonic and the
                                            ##                  arithmetic mean.
                                            ## eps_acceptance_mean = c("harmonic", "arithmetic"),
-                                           eps_acceptance_mean = c("harmonic", "arithmetic", "geometric"),
+                                           eps_acceptance_mean,
                                            ##
                                            ## Divergence-triggered tau shrink during adaptation (a heuristic; not
                                            ## part of ChEES, ChEES-R or SNAPER):
@@ -151,9 +151,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##           the criterion update and the max_tau caps.
                                            ## The iterations at which the shrink fired are returned as
                                            ## tau_shrink_fired_vec.
-                                           tau_shrink_on_divergence        = FALSE,
-                                           tau_shrink_factor               = 0.95,
-                                           tau_shrink_min_divergent_chains = 2,
+                                           tau_shrink_on_divergence,
+                                           tau_shrink_factor,
+                                           tau_shrink_min_divergent_chains,
                                            ##
                                            ## burnin_algorithm = "CHESSR_time" / "SNAPER_time" only: the
                                            ## sampling-side quantities of the time-to-target-ESS criterion
@@ -164,10 +164,10 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## fn_resolve_time_criterion_sampling_quantities()
                                            ## (R_fn_time_criterion.R). time_per_leapfrog_step_burnin is measured
                                            ## below, during this burn-in.
-                                           time_criterion_sampling_quantities = NULL,
-                                           bulk_local_tuner = NULL,
-                                           bulk_local_tuner_names = NULL,
-                                           bulk_local_tuner_cost_contract = NULL,
+                                           time_criterion_sampling_quantities,
+                                           bulk_local_tuner,
+                                           bulk_local_tuner_names,
+                                           bulk_local_tuner_cost_contract,
                                            ##
                                            ## Centre (theta_hat_us) of the exact Gaussian rotation for the
                                            ## nuisance block:
@@ -187,13 +187,13 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##                           kernel sampling uses.
                                            ##   "zero"                - centre fixed at 0 throughout (the original
                                            ##                           behaviour).
-                                           theta_hat_us_rule = c("running_mean", "running_mean_frozen", "zero"),
+                                           theta_hat_us_rule,
                                            ## automatic: linked to the final metric update; legacy: round(0.6 *
                                            ## n_adapt)
-                                           theta_hat_us_freeze_iter = NULL,
+                                           theta_hat_us_freeze_iter,
                                            ## preserve ordering pre-burn-in and direct historical callers
-                                           burnin_schedule = "legacy",
-                                           metric_adaptation_end_iter = NULL,
+                                           burnin_schedule,
+                                           metric_adaptation_end_iter,
                                            ##
                                            ## Non-adapting iterations to run after n_adapt. NULL = all of them, up
                                            ## to n_burnin (the behaviour without this option). eps, the metric and
@@ -207,7 +207,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## each chain's momentum stays its own). Iterations then stop waiting
                                            ## for whichever chain drew the longest trajectory. FALSE = per-chain
                                            ## tau_ii (as before).
-                                           share_tau_ii_across_chains_in_burnin = TRUE,
+                                           share_tau_ii_across_chains_in_burnin,
                                            randomize_tau_burnin,
                                            tau_gradient_estimator,
                                            tau_cost_exponent,
@@ -215,7 +215,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## burnin_algorithm = "LQ_ESSR" only: the main-block rows (indices) the
                                            ## criterion monitors, from interest_only in R_fn_sample_model; NULL =
                                            ## every row of the adapted block:
-                                           interest_rows = NULL,
+                                           interest_rows,
                                            ## TRUE = every position-based trajectory criterion of the main block
                                            ## computes its statistic on the reported quantities f(theta_main), f =
                                            ## reported_quantities_function (main parameters, n_params_main x
@@ -224,14 +224,14 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ## reported_quantities_centre_and_scale_from_last_n_iterations
                                            ## burn-in iterations (see the block before the burn-in loop); FALSE
                                            ## (default) = the main parameters' metric coordinates, unchanged:
-                                           tau_criteria_monitor_reported_quantities = FALSE,
-                                           reported_quantities_function = NULL,
-                                           reported_quantities_centre_and_scale_from_last_n_iterations = 10,
+                                           tau_criteria_monitor_reported_quantities,
+                                           reported_quantities_function,
+                                           reported_quantities_centre_and_scale_from_last_n_iterations,
                                            ## the run's planned sampling iterations per
                                            ## chain (n_iter), for the finite-run ESS of
                                            ## "ESJD_LQ_ESSR_spec_bins99_finite_N_evid_expand"; NULL = not
                                            ## given (every other burnin_algorithm ignores it):
-                                           n_iter_sampling_per_chain = NULL,
+                                           n_iter_sampling_per_chain,
                                            tau_jitter_burnin,
                                            ##
                                            ## ---- tau_adaptation_block ("interest_only" | "main" | "joint";
@@ -246,59 +246,57 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##      fall back to "main"; the effective value is reported as
                                            ##      model_results$tau_adaptation_block.
                                            ##
-                                           tau_adaptation_block = "main",
+                                           tau_adaptation_block,
                                            ##
                                            ## ---- SpESS-R only: the largest number of rows fitted per tau
                                            ##      update (0 = every row; above it, the slowest-moving
                                            ##      rows), and whether the bins decay lazily (see the R6
                                            ##      sample() method):
-                                           SpESS_R_max_rows_fitted_per_update = 0,
-                                           SpESS_R_bins_decay_lazily = FALSE,
+                                           SpESS_R_max_rows_fitted_per_update,
+                                           SpESS_R_bins_decay_lazily,
                                            ## SpESS-R only: the power of the soft minimum over the
                                            ## monitored rows (see the R6 sample() method):
-                                           SpESS_R_soft_minimum_power = 8,
+                                           SpESS_R_soft_minimum_power,
                                            ## SpESS-R only: the tau move (see the R6 sample() method):
-                                           SpESS_R_first_update_jumps_to_the_maximiser = FALSE,
-                                           SpESS_R_doubling_needs_evidence_on_updates_in_a_row = 1,
+                                           SpESS_R_first_update_jumps_to_the_maximiser,
+                                           SpESS_R_doubling_needs_evidence_on_updates_in_a_row,
                                            ## SpESS-R only, with a dense main metric: its statistics in the main
                                            ## parameters' own coordinates (see the R6 sample() method):
-                                           SpESS_R_statistics_in_parameter_coordinates = FALSE,
+                                           SpESS_R_statistics_in_parameter_coordinates,
                                            ## SpESS-R only: the tau handed to sampling (see the R6 sample()
                                            ## method):
-                                           SpESS_R_sampling_tau_from_last_fraction_of_updates = 0,
+                                           SpESS_R_sampling_tau_from_last_fraction_of_updates,
                                            ## SpESS-R only: the tau handed to sampling from the lengths that
                                            ## maximised its criterion at its performed updates (see the R6
                                            ## sample() method; NULL = off):
-                                           SpESS_R_sampling_tau_from_maximiser_over_last_fraction_of_updates =
-                                                 NULL,
+                                           SpESS_R_sampling_tau_from_maximiser_over_last_fraction_of_updates,
                                            ## SpESS-R only: the forgetting factor of its length bins (see the R6
                                            ## sample() method; NULL = its own value):
-                                           SpESS_R_bin_forgetting_factor = NULL,
+                                           SpESS_R_bin_forgetting_factor,
                                            ## SpESS-R only: the variances its squared jumps are divided by (see
                                            ## the R6 sample() method; 0 = the moving averages, as built):
-                                           SpESS_R_normalising_variances_from_last_n_updates = 0,
+                                           SpESS_R_normalising_variances_from_last_n_updates,
                                            ## SpESS-R only: the factors on its linear and quadratic ESS fractions
                                            ## (see the R6 sample() method; 1 = as built):
-                                           SpESS_R_linear_ESS_fraction_multiplier = 1,
-                                           SpESS_R_quadratic_ESS_fraction_multiplier = 1,
+                                           SpESS_R_linear_ESS_fraction_multiplier,
+                                           SpESS_R_quadratic_ESS_fraction_multiplier,
                                            ## SpESS-R only: its quadratic part from the normal-mode spectral fit
                                            ## of the squares (see the R6 sample() method; FALSE = as built):
-                                           SpESS_R_quadratic_part_normal_mode_spectral_fit = FALSE,
+                                           SpESS_R_quadratic_part_normal_mode_spectral_fit,
                                            ## SpESS-R only (its update in R; needs the option above TRUE): its
                                            ## quadratic part from the linear part's spectral mixture with the
                                            ## pair modes (see the R6 sample() method; FALSE = as built):
-                                           SpESS_R_quadratic_part_from_linear_spectrum_with_pair_modes = FALSE,
+                                           SpESS_R_quadratic_part_from_linear_spectrum_with_pair_modes,
                                            ## SpESS-R only (its update in R): the target tau of each update, the
                                            ## shortest candidate within that fraction of the largest objective
                                            ## (see the R6 sample() method; NULL = off, the maximiser):
-                                           SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective =
-                                                 NULL,
+                                           SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective,
                                            ## SpESS-R only, with the reported quantities monitored (its update in
                                            ## R): its linear part corrected by each reported quantity's integrated
                                            ## autocorrelation time measured over the last that many burn-in
                                            ## iterations (see the R6 sample() method; NULL = off, as built):
                                     ## (indented less: the argument name is long)
-                                    SpESS_R_linear_part_measured_persistence_from_last_n_burnin_iterations = NULL,
+                                    SpESS_R_linear_part_measured_persistence_from_last_n_burnin_iterations,
                                            ##
                                            ## Sole trajectory-length selector. Canonical values are
                                            ## "KE", "ChEES", "CHESSR", "CHESSR_log" and "SNAPER".
@@ -369,8 +367,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##
                                            time_pre_burnin,
                                            ##
-                                           metric_start_iter = NULL,  # first iteration whose draws feed the metric; NULL = round(n_burnin / 10)
-                                           metric_estimator = "pooled",
+                                           metric_start_iter,  # first iteration whose draws feed the metric; NULL = round(n_burnin / 10)
+                                           metric_estimator,
                                            ##
                                            ## Pooled metric estimator only (metric_estimator = "pooled"; see
                                            ## R_fn_metric_pooled_settings.R). The defaults are the rule of all
@@ -406,7 +404,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##                                          (default) = all
                                            ##                                          off-diagonals unshrunk, as
                                            ##                                          in all earlier runs.
-                                           metric_pooled_window_resets          = "stan_style",
+                                           metric_pooled_window_resets,
                                            metric_pooled_offdiagonal_shrinkage,
                                            ##
                                            ## NOTE: 'eps_init' and 'eps_initial' are DIFFERENT things.
@@ -417,7 +415,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##             first eps_initial_iter iterations only, after
                                            ##             which eps is handed back to the starting value
                                            ##             (heuristic or eps_init) and adapted as normal.
-                                           eps_init = NULL,
+                                           eps_init,
                                            ##
                                            ## eps_carry_over = the final step-sizes of a previous stage (the
                                            ##             reorder pre-burnin), as list(eps_main = , eps_us = ).
@@ -428,56 +426,56 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##             overrides its result). The joint sampler
                                            ##             (partitioned_HMC = FALSE) keeps eps_us = eps_main, as
                                            ##             after the search. eps_initial still applies.
-                                           eps_carry_over = NULL,
+                                           eps_carry_over,
                                            ##
-                                           eps_initial = NULL,
-                                           eps_initial_iter = NULL,
+                                           eps_initial,
+                                           eps_initial_iter,
                                            ##
-                                           diffusion_HMC_integrator = "kick_flow_kick",
+                                           diffusion_HMC_integrator,
                                            ##
                                            ## ---- burn-in adaptation settings (arguments of $sample(), documented
                                            ##      there):
-                                           tau_initial_moments_window_fraction = 0.5,
-                                           tau_initial_moments_window_min_iter = 1,
-                                           tau_adam_beta1 = NULL,
-                                           tau_adam_beta2 = NULL,
-                                           tau_adam_epsilon = NULL,
-                                           eps_adam_beta1 = NULL,
-                                           eps_adam_beta2 = NULL,
-                                           eps_adam_epsilon = NULL,
-                                           tau_adaptation_scheme = "adam_decay",
-                                           tau_learning_rate_restart_at_metric_end = FALSE,
-                                           eps_adam_reset_at_metric_end = TRUE,
-                                           eps_learning_rate_restart_at_metric_end = TRUE,
-                                           rate_criterion_cost_offset_steps = 0,
-                                           pooled_metric_warm_up = 16,
-                                           pooled_metric_soft_full_weight_draws = NULL,
-                                           pooled_metric_weight_k_draws = 5,
-                                           pooled_metric_signal_to_noise_centred = FALSE,
-                                           metric_update_rescales_eps_and_tau = TRUE,
-                                           metric_update_rescales_tau = TRUE,
-                                           initial_eps_search_at_each_chain = FALSE,
-                                           restart_stuck_chains_in_burnin = FALSE,
-                                           n_iter_of_a_stuck_chain = 30,
-                                           hold_tau_within_the_cap_of_steps_in_burnin = FALSE,
-                                           freeze_tau_while_the_cap_of_steps_binds_in_burnin = FALSE,
-                                           eps_search_while_the_acceptance_is_high_in_burnin = FALSE,
-                                           first_iter_of_the_eps_searches = 130L,
-                                           n_iter_between_the_eps_searches = 10L,
-                                           eps_doubling_while_the_acceptance_is_high_in_burnin = FALSE,
-                                           first_iter_of_the_eps_doublings = 60L,
-                                           n_iter_between_the_eps_doublings = 5L,
-                                           eps_search_at_handover_from_each_chain = FALSE,
+                                           tau_initial_moments_window_fraction,
+                                           tau_initial_moments_window_min_iter,
+                                           tau_adam_beta1,
+                                           tau_adam_beta2,
+                                           tau_adam_epsilon,
+                                           eps_adam_beta1,
+                                           eps_adam_beta2,
+                                           eps_adam_epsilon,
+                                           tau_adaptation_scheme,
+                                           tau_learning_rate_restart_at_metric_end,
+                                           eps_adam_reset_at_metric_end,
+                                           eps_learning_rate_restart_at_metric_end,
+                                           rate_criterion_cost_offset_steps,
+                                           pooled_metric_warm_up,
+                                           pooled_metric_soft_full_weight_draws,
+                                           pooled_metric_weight_k_draws,
+                                           pooled_metric_signal_to_noise_centred,
+                                           metric_update_rescales_eps_and_tau,
+                                           metric_update_rescales_tau,
+                                           initial_eps_search_at_each_chain,
+                                           restart_stuck_chains_in_burnin,
+                                           n_iter_of_a_stuck_chain,
+                                           hold_tau_within_the_cap_of_steps_in_burnin,
+                                           freeze_tau_while_the_cap_of_steps_binds_in_burnin,
+                                           eps_search_while_the_acceptance_is_high_in_burnin,
+                                           first_iter_of_the_eps_searches,
+                                           n_iter_between_the_eps_searches,
+                                           eps_doubling_while_the_acceptance_is_high_in_burnin,
+                                           first_iter_of_the_eps_doublings,
+                                           n_iter_between_the_eps_doublings,
+                                           eps_search_at_handover_from_each_chain,
                                            M_update_rescale_guard,
-                                           learning_rate_initial_n_tau_updates_held_from_tau_handover = NULL,
-                                           resident_burnin = TRUE,
-                                           resident_burnin_joint_block = TRUE,
-                                           tau_initial_resident_moments = TRUE,
-                                           record_burnin_metric_nuisance_variance_quantiles_history = TRUE,
-                                           burnin_tau_set_to_eps_so_every_trajectory_is_one_leapfrog_step = FALSE,
-                                           Hessian_metric_offdiagonal_shrinkage = "adaptive",
+                                           learning_rate_initial_n_tau_updates_held_from_tau_handover,
+                                           resident_burnin,
+                                           resident_burnin_joint_block,
+                                           tau_initial_resident_moments,
+                                           record_burnin_metric_nuisance_variance_quantiles_history,
+                                           burnin_tau_set_to_eps_so_every_trajectory_is_one_leapfrog_step,
+                                           Hessian_metric_offdiagonal_shrinkage,
                                            ##
-                                           debug_burnin_timing = FALSE
+                                           debug_burnin_timing
 ) {
   if (!is.logical(debug_burnin_timing) || length(debug_burnin_timing) != 1 || is.na(debug_burnin_timing)) {
       stop("debug_burnin_timing must be TRUE or FALSE.")
@@ -558,7 +556,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                              !identical(as.numeric(esjd_jump_power), 2) ||
                                              !identical(tau_jitter_burnin, "uniform")
     if (is.null(tau_weight_by_p_jump)) tau_weight_by_p_jump <-  TRUE
-    tau_ramp <-  match.arg(arg = tau_ramp, choices = c("original", "staged"))
+    tau_ramp <-  match.arg(arg = tau_ramp, choices = c("staged", "original"))
     ## eps_acceptance_mean <- match.arg(arg = eps_acceptance_mean, choices = c("harmonic", "arithmetic"))
     eps_acceptance_mean <-  match.arg(arg = eps_acceptance_mean,
                                       choices = c("harmonic", "arithmetic", "geometric"))
@@ -662,7 +660,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                           tau_shrink_min_divergent_chains,
                                                                           " burn-in chains diverge, clip_iter < ",
                                                                           "iteration < n_adapt)") else ""),
-                      "cyan"))
+                      "cyan",
+                      bg = NULL))
     ##
     ## ---- CHESSR_time / SNAPER_time: the time-to-target-ESS criteria (R_fn_time_criterion.R). Active only with
     ##      an adapted tau:
@@ -686,7 +685,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                    fn_default_time_criterion_settings(),
                                                                time_criterion_previous_run_quantities = NULL,
                                                                sampling_timing_probe_result           = NULL,
-                                                               n_iter_planned                         = NA_real_))
+                                                               n_iter_planned                         = NA_real_,
+                                                               sampling_overhead_in_leapfrog_steps_built_in_default = NULL))
         }
         ##
         ## ---- n_iter_burnin of the time model: the main burn-in iterations whose number of leapfrog steps is set
@@ -737,7 +737,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  " | n_iter_burnin = n_burnin - clip_iter_tau = ", n_burnin, " - ", clip_iter_tau,
                                  " = ", n_iter_burnin_at_adapted_tau,
                                  " (the iterations run at the adapted tau)"),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
         ##
         ## ---- MALT's exponent (lag_one_autocorrelation_rho: a number in [0, 1] or "adaptive";
         ##      R_fn_time_criterion.R). Quantities from an older resolver lack these elements and give the
@@ -767,7 +768,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                      "; lag_one_autocorrelation_rho = 1 until ",
                                                                     "the first moment update)") else "",
                 " | penalty times (1 + lag_one_autocorrelation_rho) / 2"),
-                              "cyan"))
+                              "cyan",
+                              bg = NULL))
         }
     }
     ##
@@ -849,7 +851,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ## (as the model is), rather than at the first tau update:
   if (burnin_algorithm %in% c("LQ_ESSR_spectral", "LQ_ESSR_spectral_long_bin_memory",
                               "LQ_ESSR_spec_bins99_evid_expand")) {
-        invisible(fn_spectral_LQ_ESSR_update_cpp_function())
+        fn_spectral_LQ_ESSR_update_cpp_function()
   }
   ##
   tictoc::tic()
@@ -903,7 +905,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ##      model_results$tau_adaptation_block):
   ##
   tau_adaptation_block <-  if_null_then_set_to(tau_adaptation_block,
-                                                if (!is.null(interest_rows)) "interest_only" else "main")
+                                                if (!is.null(interest_rows)) "interest_only" else "main",
+                                               debugging = FALSE)
   if (!is.character(tau_adaptation_block) ||
       length(tau_adaptation_block) != 1 ||
       !tau_adaptation_block %in% c("interest_only", "main", "joint")) {
@@ -1002,7 +1005,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
       ## (Q = f(theta_main) and its directional derivatives, each checked: a numeric matrix with one column per
       ##  chain, and the number of reported quantities of f at the initial values)
       reported_quantities_names <-  NULL
-      fn_matrix_of_reported_quantities_checked <-  function(values, n_chains_of_values, what_was_computed) {
+      fn_matrix_of_reported_quantities_checked <-  function(values,
+                                                            n_chains_of_values,
+                                                            what_was_computed) {
           if (!is.matrix(values) || !is.numeric(values) || ncol(values) != n_chains_of_values) {
               stop(paste0("tau_criteria_monitor_reported_quantities: ", what_was_computed, " must be a numeric ",
                           "matrix with one column per chain (", n_chains_of_values, "); it has class ",
@@ -1022,12 +1027,14 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                 n_chains_of_values = ncol(as.matrix(theta_main)),
                 what_was_computed  = "reported_quantities_function(theta_main)"))
       }
-      fn_derivative_of_reported_quantities_along_velocity_checked <-  function(theta_main, velocity_main) {
+      fn_derivative_of_reported_quantities_along_velocity_checked <-  function(theta_main,
+                                                                               velocity_main) {
           return(fn_matrix_of_reported_quantities_checked(
                 values             = fn_directional_derivative_of_reported_quantities(
                                            reported_quantities_function = reported_quantities_function,
                                            theta_main                   = theta_main,
-                                           velocity_main                = velocity_main),
+                                           velocity_main                = velocity_main,
+                                                                                      step_size_in_theta = 1e-6),
                 n_chains_of_values = ncol(as.matrix(theta_main)),
                 what_was_computed  = "the directional derivative of the reported quantities"))
       }
@@ -1038,7 +1045,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
       reported_quantities_at_initial_values <-  fn_reported_quantities_at_main_parameters_checked(
             theta_main_vectors_all_chains_input_from_R)
       reported_quantities_names <-  rownames(reported_quantities_at_initial_values)
-      if (is.null(reported_quantities_names) || any(!nzchar(reported_quantities_names)) ||
+      if (is.null(reported_quantities_names) || any(reported_quantities_names == "") ||
           anyDuplicated(reported_quantities_names) > 0) {
           stop(paste0("tau_criteria_monitor_reported_quantities: reported_quantities_function must return a ",
                       "matrix with one distinct row name per reported quantity."))
@@ -1058,7 +1065,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                "scaled by its mean and standard deviation over the trajectory starts (all ",
                                "chains) of the last ",
                                reported_quantities_centre_and_scale_from_last_n_iterations,
-                               " burn-in iterations."), "cyan"))
+                               " burn-in iterations."), "cyan",
+                        bg = NULL))
   }
 
   if (Model_type != "Stan") {
@@ -1212,7 +1220,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  "search skipped): eps_main = ",
                                  signif(EHMC_args_as_Rcpp_List$eps_main, 4), ", eps_us = ",
                                  signif(EHMC_args_as_Rcpp_List$eps_us, 4)),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
 
   } else {
   try({
@@ -1252,7 +1261,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                        y_ref = y,
                                                                        Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                                                                        EHMC_args_as_Rcpp_List = EHMC_args_as_Rcpp_List,
-                                                                       EHMC_Metric_as_Rcpp_List = EHMC_Metric_as_Rcpp_List))
+                                                                       EHMC_Metric_as_Rcpp_List = EHMC_Metric_as_Rcpp_List,
+                                                                       n_threads = 1))
 
         }
 
@@ -1773,7 +1783,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                    ## clip_iter, "-", gap,
                                    tau_initial_moments_start_iter, "-", gap,
                                    " in metric coordinates (main: pooled covariance; nuisance: pooled",
-                                   " within-individual second moment)."), "cyan"))
+                                   " within-individual second moment)."), "cyan",
+                            bg = NULL))
       }
   }
   ##
@@ -1856,7 +1867,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   }
   eps_adam_beta1 <-  if (is.null(eps_adam_beta1_option)) beta1_adam else as.numeric(eps_adam_beta1_option)
   message(colourise(paste0("step-size (eps) ADAM beta1 = ", eps_adam_beta1,
-                           if (is.null(eps_adam_beta1_option)) " (beta1_adam)" else " (eps_adam_beta1)"), "cyan"))
+                           if (is.null(eps_adam_beta1_option)) " (beta1_adam)" else " (eps_adam_beta1)"), "cyan",
+                    bg = NULL))
   ##
   ## ---- second-moment decay and denominator constant, separately for the step-size (eps) and the
   ##      trajectory-length (tau) ADAM updates. Options NicoStan_eps_adam_beta2, NicoStan_eps_adam_epsilon,
@@ -1897,7 +1909,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                    eps_adam,
                                                    is_decay = FALSE)
   message(colourise(paste0("eps ADAM: beta1 = ", eps_adam_beta1, ", beta2 = ", eps_adam_beta2,
-                           ", denominator constant = ", eps_adam_epsilon), "cyan"))
+                           ", denominator constant = ", eps_adam_epsilon), "cyan",
+                    bg = NULL))
   ##
   ## ---- tau learning-rate restart at the metric freeze. Option NicoStan_tau_learning_rate_restart_at_metric_end
   ##      (default FALSE = one linear decay of the tau learning rate from LR to LR^2 over the tau adaptation,
@@ -1953,7 +1966,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  if (eps_adam_reset_at_metric_end) "reset" else "kept",
                                  ", learning-rate schedule ",
                                  if (eps_learning_rate_restart_at_metric_end) "restarted" else "continued"),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- Trajectory cost offset of the rate criteria: every rate criterion (ESJD, CHESSR, SNAPER, their hybrids,
@@ -1992,7 +2006,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
         message(colourise(paste0("rate criteria: trajectory cost = tau + eps x ",
                                  signif(rate_criterion_cost_offset_steps, 3),
                                  " (expected gradient evaluations beyond tau / eps; the default 0 is the cost ",
-                                 "tau alone)"), "cyan"))
+                                 "tau alone)"), "cyan",
+                          bg = NULL))
   }
   fn_eps_schedule_iter <-  function(ii) {
         if (eps_learning_rate_restart_at_metric_end && ii >= metric_adaptation_end_iter) {
@@ -2022,7 +2037,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  metric_adaptation_end_iter, ") must be after the tau handover (iteration ", gap,
                                  ## ") and before the last tau update (iteration ", n_adapt - 1, ")."), "cyan"))
                                  ") and at or before the last tau update (iteration ", n_adapt - 1, ")."),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- tau ADAM settings of this burn-in, reported once when tau is adapted:
@@ -2039,7 +2055,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                               "iteration ",
                                                                               tau_learning_rate_restart_iter,
                                                                                " to iteration ", n_adapt - 1,
-                                                                              ")") else ""), "cyan"))
+                                                                              ")") else ""), "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- tau adaptation scheme. Option NicoStan_tau_adaptation_scheme:
@@ -2224,7 +2241,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  max(gap, tau_average_start_iteration), "-", n_adapt - 1,
                                  if (tau_learning_rate_restart_at_metric_end)
                                      " (the learning-rate restart has no effect with this scheme)" else ""),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- tau_initial = "adaptive": lambda_max = the largest eigenvalue of each block's burn-in draws in metric
@@ -2324,15 +2342,18 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           if (!is.null(moments$draws)) {
               if (moments$n < 2) return(NA_real_)
               draws <-  do.call(cbind, moments$draws)
-              metric_factor <-  fn_trajectory_metric_factor(mass, nrow(draws))
-              draws_metric <-  fn_apply_trajectory_metric(metric_factor, draws - rowMeans(draws))
+              metric_factor <-  fn_trajectory_metric_factor(mass,
+                                                            nrow(draws))
+              draws_metric <-  fn_apply_trajectory_metric(metric_factor,
+                                                          draws - rowMeans(draws))
               draws_by_draws <-  crossprod(draws_metric) / (moments$n - 1)
               if (!all(is.finite(draws_by_draws))) return(NA_real_)
               return(base::eigen(draws_by_draws, symmetric = TRUE, only.values = TRUE)$values[1])
           }
           if (is.null(moments$C2) || moments$n < 2) return(NA_real_)
           covariance <-  moments$C2 / (moments$n - 1)
-          metric_factor <-  fn_trajectory_metric_factor(mass, nrow(covariance))
+          metric_factor <-  fn_trajectory_metric_factor(mass,
+                                                        nrow(covariance))
           covariance_metric <-  fn_apply_trajectory_metric(metric_factor,
                                                            t(fn_apply_trajectory_metric(metric_factor,
                                                                                         covariance)))
@@ -2374,7 +2395,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           message(colourise(paste0("tau_initial = \"adaptive\": no (individual x test) layout is known for the ",
                                    "nuisance block (n_nuisance = ",
                                    n_nuisance, "); each nuisance coordinate is taken as its own 1 x 1 block."),
-                            "cyan"))
+                            "cyan",
+                            bg = NULL))
           return(list(positions = matrix(seq_len(n_nuisance), ncol = 1), layout = "coordinatewise"))
 
   }
@@ -2393,16 +2415,17 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           cpp_file_candidates <-  c(getOption("NicoStan_tau_initial_nuisance_moments_cpp",
                                               default = NA_character_),
                                     if (length(tau_initial_burnin_source_file) == 1 &&
-                                        nzchar(tau_initial_burnin_source_file))
+                                        tau_initial_burnin_source_file != "")
                                         file.path(dirname(dirname(tau_initial_burnin_source_file)), "inst",
                                                   "src_extra", cpp_file_name) else NA_character_,
                                     system.file("src_extra", cpp_file_name, package = "NicoStan"))
-          cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & nzchar(cpp_file_candidates)]
+          cpp_file_candidates <-  cpp_file_candidates[!is.na(cpp_file_candidates) & cpp_file_candidates != ""]
           cpp_file <-  cpp_file_candidates[file.exists(cpp_file_candidates)][1]
           if (is.na(cpp_file)) {
               message(colourise(paste0("tau_initial = \"adaptive\": ", cpp_file_name, " not found (looked in: ",
                                        paste(cpp_file_candidates, collapse = ", "),
-                                       "); the nuisance block has no estimate."), "red"))
+                                       "); the nuisance block has no estimate."), "red",
+                                bg = NULL))
               return(NULL)
           }
           ##
@@ -2418,12 +2441,12 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           ##
           fn_source_cpp_into <-  function(cache_dir) {
               dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-              moments_env <-  new.env()
+              moments_env <-  list2env(list())
               load_result <-  try(Rcpp::sourceCpp(file = cpp_file, cacheDir = cache_dir, env = moments_env),
                                   silent = TRUE)
               if (inherits(load_result, "try-error") ||
                   !exists(cpp_function_name, envir = moments_env, mode = "function", inherits = FALSE)) {
-                  return(list(moments_function = NULL, error = trimws(as.character(load_result))))
+                  return(list(moments_function = NULL, error = gsub("^\\s+|\\s+$", "", as.character(load_result))))
               }
               return(list(moments_function = get(cpp_function_name, envir = moments_env, inherits = FALSE),
                           error = NA_character_))
@@ -2437,19 +2460,22 @@ init_and_run_burnin_ChESSR   <- function(  debug,
               message(colourise(paste0("tau_initial = \"adaptive\": ", cpp_file,
                                        " did not load from the shared cache ", cache_dir, " (",
                                        loaded$error, "); compiling it again into ", process_cache_dir, "."),
-                                "cyan"))
+                                "cyan",
+                                bg = NULL))
               loaded <-  fn_source_cpp_into(process_cache_dir)
           }
           if (is.null(loaded$moments_function)) {
               message(colourise(paste0("tau_initial = \"adaptive\": ", cpp_file, " did not compile or load (",
-                                       loaded$error, "); the nuisance block has no estimate."), "red"))
+                                       loaded$error, "); the nuisance block has no estimate."), "red",
+                                bg = NULL))
               return(NULL)
           }
           options(NicoStan_tau_initial_nuisance_moments_loaded = list(cpp_file = cpp_file,
                                                                      cpp_file_md5 = cpp_file_md5,
                                                                      moments_function = loaded$moments_function))
           message(colourise(paste0("tau_initial = \"adaptive\": nuisance accumulator loaded from ", cpp_file),
-                            "cyan"))
+                            "cyan",
+                            bg = NULL))
           return(loaded$moments_function)
 
   }
@@ -2460,7 +2486,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           if (length(eigen_max) == 1 && is.finite(eigen_max) && eigen_max > 0) return(0.5 * pi * sqrt(eigen_max))
           message(colourise(paste0("tau_initial = \"adaptive\": lambda_max (", block_label, ") = ",
                                    signif(eigen_max, 5),
-                                   " is not a positive finite number; tau falls back to pi."), "red"))
+                                   " is not a positive finite number; tau falls back to pi."), "red",
+                            bg = NULL))
           return(pi)
 
   }
@@ -2584,12 +2611,11 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   resident_joint_two_ended_api_name <-  "fn_persistent_burnin_joint_position_two_ended_reductions_resident"
   ##
   fn_worker_api_has_functions <-  function(function_names) {
-        all(vapply(X = function_names,
-                   FUN = function(name) exists(x = name,
-                                               envir = worker_api_env,
-                                               mode = "function",
-                                               inherits = FALSE),
-                   FUN.VALUE = logical(1)))
+        all(unlist(sapply(X = function_names,
+                          FUN = function(name) exists(x = name,
+                                                      envir = worker_api_env,
+                                                      mode = "function",
+                                                      inherits = FALSE))))
   }
   resident_api_available <-  fn_worker_api_has_functions(resident_api_names)
   if (resident_api_available) {
@@ -2658,7 +2684,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
             "tau_initial = \"adaptive\": nuisance moments accumulated ",
             if (use_resident_tau_initial_moments)
                 "inside the burn-in worker (no copy of the nuisance state)" else
-                                                  "by the separate compiled accumulator (nuisance state copied to R)"), "cyan"))
+                                                  "by the separate compiled accumulator (nuisance state copied to R)"), "cyan",
+                          bg = NULL))
   }
   ##
   if (use_resident_burnin) {
@@ -2669,7 +2696,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   message(colourise(paste0("burn-in state transfer: ",
                             if (use_resident_burnin) "resident (main-sized quantities per iteration)" else
                             "original (full state per iteration)"),
-                     "cyan"))
+                     "cyan",
+                    bg = NULL))
   ##
   worker_ptr <- fn_create_persistent_burnin_worker(
                 n_threads_R = n_chains_burnin,
@@ -2721,7 +2749,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                    paste0(", accumulators reset at the start of iteration(s) ",
                                           paste(metric_window_resets + 1, collapse = ", ")),
                                " | off-diagonal shrinkage = ", metric_pooled_offdiagonal_shrinkage),
-                        "cyan"))
+                        "cyan",
+                        bg = NULL))
   }
   if (metric_estimator == "per_iteration") {
       message(colourise(paste0(
@@ -2736,7 +2765,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                  !metric_pooled_offdiagonal_shrinkage_adaptive_active)
                                                                  paste0(" (not applied: ",
                                                                         metric_pooled_offdiagonal_shrinkage_resolution$reason, ")") else "") else ""),
-                        "cyan"))
+                        "cyan",
+                        bg = NULL))
   }
   ## wf_min_draws: the pooled estimator updates the metric once a window holds this many draws (chains x
   ## iterations), whatever the metric shape.
@@ -2904,7 +2934,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  paste0("first window updates from 2 draws, later windows from ",
                                         pooled_metric_full_weight_draws, " draws")
                                  else paste0("no update until a window holds ", wf_min_draws,
-                                             " draws, then the full ratio_M")), "cyan"))
+                                             " draws, then the full ratio_M")), "cyan",
+                          bg = NULL))
   }
   if (metric_estimator == "pooled" && !isTRUE(manual_tau) && pooled_metric_warm_up_rule_family_member) {
         pooled_metric_warm_up_weight_description <-
@@ -2917,7 +2948,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                      ", per block at each metric update")
         message(colourise(paste0("pooled metric warm-up \"", pooled_metric_warm_up, "\": updates from 2 draws, ",
                                  "blend weight ratio_M x ", pooled_metric_warm_up_weight_description,
-                                 " (n = draws pooled in the window)"), "cyan"))
+                                 " (n = draws pooled in the window)"), "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- eps and tau rescale at metric updates. Option NicoStan_metric_update_rescales_eps_and_tau
@@ -2986,7 +3018,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  "(a dense main metric: the ratio of the determinants to the power 1 / d)",
                                  if (isTRUE(partitioned_HMC)) " (main and nuisance block)" else
                                                               " (the main block's c sets the one eps and tau)"),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
   }
   ## the main block's M_inv diagonal (dense: of M_inv_dense_main; diag: M_inv_main_vec, the dense matrices
   ## being placeholders then):
@@ -3140,7 +3173,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  Hessian_metric_offdiagonal_shrinkage,
                                  if (identical(Hessian_metric_offdiagonal_shrinkage, "adaptive")) {
                                        " (Schafer-Strimmer, one proposal per metric update)"
-                                 } else ""), "cyan"))
+                                 } else ""), "cyan",
+                          bg = NULL))
   }
   ##
   # pooled: wait for draws; chain_mean(_scaled): behave exactly as before
@@ -3165,7 +3199,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
         ## ---- the joint SNAPER direction (tau_adaptation_block = "joint") moves into the worker too:
 ##
         if (use_resident_joint_block) {
-              resident_api$fn_persistent_burnin_joint_direction_set(worker_ptr, trajectory_direction$joint)
+              resident_api$fn_persistent_burnin_joint_direction_set(worker_ptr,
+                                                                    trajectory_direction$joint)
         }
         ##
         ## ---- the nuisance state is resident: any use of these would now be stale, so a missed use raises an
@@ -3217,9 +3252,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
 
               warning(paste0(
                           "learning_rate_initial (",
-                          trimws(formatC(x = learning_rate_initial, format = "g", digits = 4, width = 0)),
+                          gsub("^\\s+|\\s+$", "", formatC(x = learning_rate_initial, format = "g", digits = 4, width = 0)),
                           ") is NOT above the run's learning_rate (",
-                          trimws(formatC(x = learning_rate_main_after_hold, format = "g", digits = 4, width = 0)),
+                          gsub("^\\s+|\\s+$", "", formatC(x = learning_rate_main_after_hold, format = "g", digits = 4, width = 0)),
                           "), so the learning-rate hold ",
                           if (isTRUE(all.equal(learning_rate_initial, learning_rate_main_after_hold)))
                             "changes NOTHING - the rate is the same before and after. Either raise learning_rate_initial, or lower learning_rate so there is something to hand back down to."
@@ -3264,8 +3299,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ## ---- TRUE for the tau updates held at learning_rate_initial (tau update counter from 1 at the handover):
 ##
   fn_tau_learning_rate_held_at_learning_rate_initial <-  function(tau_adaptation_iteration) {
-        tau_learning_rate_held_at_learning_rate_initial_from_tau_handover_active &&
-              (tau_adaptation_iteration <= learning_rate_initial_n_tau_updates_held_from_tau_handover)
+        return(tau_learning_rate_held_at_learning_rate_initial_from_tau_handover_active &&
+              (tau_adaptation_iteration <= learning_rate_initial_n_tau_updates_held_from_tau_handover))
   }
   ##
   if (tau_learning_rate_held_at_learning_rate_initial_from_tau_handover_active) {
@@ -3286,7 +3321,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                  " tau updates (iterations ", gap, "-",
                                  gap + learning_rate_initial_n_tau_updates_held_from_tau_handover - 1,
                                  "), then the usual tau learning rate and schedule;",
-                                 " the eps hold is unchanged."), "cyan"))
+                                 " the eps hold is unchanged."), "cyan",
+                          bg = NULL))
   }
   ##
   ## ---- Per-iteration constants, built once here before the loop (the same values at every iteration; R copies
@@ -3427,7 +3463,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                           ## if (!tau_initial_moments$us$loader_failed) {
                           if (!use_resident_tau_initial_moments && !tau_initial_moments$us$loader_failed) {
                               tau_initial_us_states <-  if (use_resident_burnin)
-                                                            resident_api$fn_persistent_burnin_get_state(worker_ptr, "theta_us_vectors_all_chains_output_to_R") else
+                                                            resident_api$fn_persistent_burnin_get_state(worker_ptr,
+                                                                                                        "theta_us_vectors_all_chains_output_to_R") else
                                                                                  theta_us_vectors_all_chains_input_from_R
                               tau_initial_us_centre <-  if (
                                   use_resident_burnin)
@@ -3511,7 +3548,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                                          "from the worker ",
                                                                                          "failed: ",
                                                                                          conditionMessage(e)),
-                                                                                  "red")) ; NULL })
+                                                                                  "red",
+                                                                                  bg = NULL)) ; return(NULL) })
                                       if (!is.null(tau_initial_resident_moments) &&
                                           (tau_initial_resident_moments$count > 0)) {
                                           tau_initial_moments$us$sum   <-  tau_initial_resident_moments$sum
@@ -3529,7 +3567,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                                      "\"adaptive\": lambda_max ",
                                                                                      "(main) failed: ",
                                                                                      conditionMessage(e)),
-                                                                              "red")) ; NA_real_ })
+                                                                              "red",
+                                                                              bg = NULL)) ; return(NA_real_) })
                                   lambda_max_us_handover   <-
                                       if (!tau_initial_moments$nuisance_sampled)
                                           NA_real_ else
@@ -3540,7 +3579,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                    "lambda_max ",
                                                    "(nuisance) ",
                                                    "failed: ",
-                                                   conditionMessage(e)), "red")) ; NA_real_ })
+                                                   conditionMessage(e)), "red",
+                                                                                       bg = NULL)) ; return(NA_real_) })
                                   ## the Marchenko-Pastur upper edge (1 + sqrt(d / n))^2: the lambda_max that
                                   ## sampling noise alone gives for n independent draws with covariance I in
                                   ## metric coordinates (diagnostic, not used for tau):
@@ -3621,7 +3661,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                            " -> tau_main = ",
                                                            signif(tau_main_adaptive_handover, 5),
                                                            ", tau_us = ", signif(tau_us_adaptive_handover, 5)),
-                                                    "cyan"))
+                                                    "cyan",
+                                                    bg = NULL))
                                   message(colourise(paste0("tau_initial = \"adaptive\" diagnostics (not used ",
                                                            "for tau): main noise edge (1 + sqrt(d/n))^2 = ",
                                                            signif(lambda_max_main_noise_edge, 5), " (d = ",
@@ -3640,7 +3681,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                            signif(tau_initial_moments$seconds_loader, 4),
                                                            ", handover = ",
                                                            signif(tau_initial_moments$seconds_handover, 4)),
-                                                    "cyan"))
+                                                    "cyan",
+                                                    bg = NULL))
                                   if (tau_main_adaptive_handover > max_tau_main || tau_us_adaptive_handover >
                                                                                    max_tau_us) {
                                       message(colourise(paste0("tau_initial = \"adaptive\": handover tau ",
@@ -3650,7 +3692,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                signif(tau_us_adaptive_handover, 5),
                                                                " vs max_tau_us = ", max_tau_us,
                                                                "); the ceiling is applied later in this ",
-                                                               "iteration."), "red"))
+                                                               "iteration."), "red",
+                                                        bg = NULL))
                                   }
 
                             }
@@ -3661,13 +3704,15 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                         ## or: ## tau_mult * sqrt(EHMC_burnin_as_Rcpp_List$eigen_max_main)
                                         tau_main_prop <-    tau_initial
                                         if (tau_initial_adaptive) tau_main_prop <-  tau_main_adaptive_handover
-                                        EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop, 5.0 *   EHMC_args_as_Rcpp_List$eps_main)
+                                        EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop,
+                                                                                                    5.0 *   EHMC_args_as_Rcpp_List$eps_main)
                                         message(paste("tau handover: main =", EHMC_args_as_Rcpp_List$tau_main))
 
                                         ## For nuisance:
                                         tau_us_prop <-   tau_initial
                                         if (tau_initial_adaptive) tau_us_prop <-  tau_us_adaptive_handover
-                                        EHMC_args_as_Rcpp_List$tau_us  <-   if_not_NA_or_INF_else(tau_us_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_us)
+                                        EHMC_args_as_Rcpp_List$tau_us  <-   if_not_NA_or_INF_else(tau_us_prop,
+                                                                                                  5.0 * EHMC_args_as_Rcpp_List$eps_us)
                                         message(paste("tau handover: nuisance =", EHMC_args_as_Rcpp_List$tau_us))
 
                             } else if (partitioned_HMC == FALSE) {
@@ -3675,7 +3720,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                         ## For ALL:
                                         tau_main_prop <- tau_initial
                                         if (tau_initial_adaptive) tau_main_prop <-  tau_main_adaptive_handover
-                                        EHMC_args_as_Rcpp_List$tau_main <-   if_not_NA_or_INF_else(tau_main_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_main)
+                                        EHMC_args_as_Rcpp_List$tau_main <-   if_not_NA_or_INF_else(tau_main_prop,
+                                                                                                   5.0 * EHMC_args_as_Rcpp_List$eps_main)
                                         message(paste("tau handover: joint =", EHMC_args_as_Rcpp_List$tau_main))
                                         ##
                                         # EHMC_args_as_Rcpp_List$tau_main <- EHMC_args_as_Rcpp_List$tau_main
@@ -3880,12 +3926,15 @@ init_and_run_burnin_ChESSR   <- function(  debug,
          
                              if (partitioned_HMC == TRUE) {
 
-                                     EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_main)
-                                     EHMC_args_as_Rcpp_List$tau_us    <-   if_not_NA_or_INF_else(tau_us_prop,   5.0 * EHMC_args_as_Rcpp_List$eps_us)
+                                     EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop,
+                                                                                                 5.0 * EHMC_args_as_Rcpp_List$eps_main)
+                                     EHMC_args_as_Rcpp_List$tau_us    <-   if_not_NA_or_INF_else(tau_us_prop,
+                                                                                                 5.0 * EHMC_args_as_Rcpp_List$eps_us)
 
                              } else if (partitioned_HMC == FALSE) {
 
-                                     EHMC_args_as_Rcpp_List$tau_main <- if_not_NA_or_INF_else(tau_main_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_main)
+                                     EHMC_args_as_Rcpp_List$tau_main <- if_not_NA_or_INF_else(tau_main_prop,
+                                                                                              5.0 * EHMC_args_as_Rcpp_List$eps_main)
                                      ##
                                      EHMC_args_as_Rcpp_List$tau_main <- EHMC_args_as_Rcpp_List$tau_main
                                      EHMC_args_as_Rcpp_List$tau_us   <- EHMC_args_as_Rcpp_List$tau_main
@@ -3953,15 +4002,18 @@ init_and_run_burnin_ChESSR   <- function(  debug,
          
                              if (partitioned_HMC == TRUE) {
 
-                                     EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_main)
-                                     EHMC_args_as_Rcpp_List$tau_us    <-   if_not_NA_or_INF_else(tau_us_prop,   5.0 * EHMC_args_as_Rcpp_List$eps_us)
+                                     EHMC_args_as_Rcpp_List$tau_main  <-   if_not_NA_or_INF_else(tau_main_prop,
+                                                                                                 5.0 * EHMC_args_as_Rcpp_List$eps_main)
+                                     EHMC_args_as_Rcpp_List$tau_us    <-   if_not_NA_or_INF_else(tau_us_prop,
+                                                                                                 5.0 * EHMC_args_as_Rcpp_List$eps_us)
 
                              } else if (partitioned_HMC == FALSE) {
 
                                      ## the fallback here used to be 5 * tau_main, which compounds the
                                      ## CURRENT path length rather than falling back to a short one;
                                      ## matched to the partitioned branch (5 * eps_main):
-                                     EHMC_args_as_Rcpp_List$tau_main <- if_not_NA_or_INF_else(tau_main_prop, 5.0 * EHMC_args_as_Rcpp_List$eps_main)
+                                     EHMC_args_as_Rcpp_List$tau_main <- if_not_NA_or_INF_else(tau_main_prop,
+                                                                                              5.0 * EHMC_args_as_Rcpp_List$eps_main)
                                      ##
                                      EHMC_args_as_Rcpp_List$tau_us   <- EHMC_args_as_Rcpp_List$tau_main
 
@@ -4662,11 +4714,14 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                     ## the same rule, applied to every chain's centre in the worker (R's copy is refreshed where R
                     ## reads it, and at the end):
                     if (identical(theta_hat_us_rule, "zero") || (ii <= clip_iter)) {
-                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr, "zero")
+                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
+                                                                                     "zero")
                     } else if (identical(theta_hat_us_rule, "running_mean") || (ii < theta_hat_us_freeze_iter)) {
-                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr, "running_mean")
+                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
+                                                                                     "running_mean")
                     } else if (ii == theta_hat_us_freeze_iter) {
-                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr, "running_mean")
+                      resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
+                                                                                     "running_mean")
                       cat("nuisance centre (theta_hat_us) FROZEN from iteration", ii,
                           "(theta_hat_us_rule = running_mean_frozen)\n")
                     } ## else: running_mean_frozen past the freeze iteration - the centre stays exactly as it is
@@ -4716,7 +4771,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                     try({
                       empicical_cov_main <- update_cov_Welford(delta_old = delta_old_main, delta_new = delta_new_main,
                                                                ii = ii, cov_mat = empicical_cov_main)
-                      empicical_cov_main <- Rcpp_shrink_matrix(shrinkage_factor = shrinkage_factor, mat = empicical_cov_main)
+                      empicical_cov_main <- Rcpp_shrink_matrix(shrinkage_factor = shrinkage_factor,
+                                                               mat = empicical_cov_main)
                     })
                   }
               }
@@ -5072,7 +5128,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                         resident_api$fn_persistent_burnin_get_resident_statistic(
                                                             worker_ptr, "var_draws_us")
                                                } else {
-                                                    EHMC_burnin_as_Rcpp_List$snaper_s_vec_us_empirical <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "snaper_s_vec_us_empirical")
+                                                    EHMC_burnin_as_Rcpp_List$snaper_s_vec_us_empirical <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                                                                    "snaper_s_vec_us_empirical")
                                                }
                                        }
                                        ## "signal_to_noise": the nuisance block's own factor, from its pooled
@@ -5226,7 +5283,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
               if (use_resident_burnin) {
                   ## the search below reads the nuisance centre from the metric list; the centre is kept in the
                   ## worker:
-                  EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "theta_hat_us_vec"))
+                  EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                                "theta_hat_us_vec"))
               }
               ## threads for the search: see the initial step-size block above
               if (isTRUE(eps_search_has_n_threads)) {
@@ -5234,7 +5292,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                     theta_main_vec_initial_ref = matrix(rowMeans(theta_main_vectors_all_chains_input_from_R), ncol = 1),
                     theta_us_vec_initial_ref   = matrix(if (
                         use_resident_burnin)
-                        resident_api$fn_persistent_burnin_state_row_means_resident(worker_ptr, "theta_us") else
+                        resident_api$fn_persistent_burnin_state_row_means_resident(worker_ptr,
+                                                                                   "theta_us") else
                                          rowMeans(theta_us_vectors_all_chains_input_from_R),   ncol = 1),
                     partitioned_HMC = partitioned_HMC,
                     seed = seed + ii,
@@ -5252,7 +5311,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                   theta_main_vec_initial_ref = matrix(rowMeans(theta_main_vectors_all_chains_input_from_R), ncol = 1),
                   theta_us_vec_initial_ref   = matrix(if (
                       use_resident_burnin)
-                      resident_api$fn_persistent_burnin_state_row_means_resident(worker_ptr, "theta_us") else
+                      resident_api$fn_persistent_burnin_state_row_means_resident(worker_ptr,
+                                                                                 "theta_us") else
                                        rowMeans(theta_us_vectors_all_chains_input_from_R),   ncol = 1),
                   partitioned_HMC = partitioned_HMC,
                   seed = seed + ii,
@@ -5263,7 +5323,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                   y_ref = y,
                   Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                   EHMC_args_as_Rcpp_List = EHMC_args_as_Rcpp_List,
-                  EHMC_Metric_as_Rcpp_List = EHMC_Metric_as_Rcpp_List)
+                  EHMC_Metric_as_Rcpp_List = EHMC_Metric_as_Rcpp_List,
+                  n_threads = 1)
               }
               ## the search from each chain's own position, the median of the chains in place of the search above:
               if (isTRUE(eps_search_at_handover_from_each_chain)) {
@@ -5441,7 +5502,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                             mass_us_vec = mass$us,
                                                             n_main = n_params_main,
                                                             n_us = n_nuisance)
-                      } else fn_trajectory_metric_factor(mass, nrow(states))
+                      } else fn_trajectory_metric_factor(mass,
+                                                         nrow(states))
                       if (use_resident_joint_block) {
                       ## ---- fn_transport_snaper_direction() of the resident joint direction: the main-block part
                       ##      here, with the same R code on the direction's main rows; the nuisance part and the
@@ -5458,7 +5520,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                                                     FALSE)
                           transported_joint <-  fn_transport_snaper_direction(direction_joint,
                                                                               previous_joint_factor, new_factor)
-                          resident_api$fn_persistent_burnin_joint_direction_set(worker_ptr, transported_joint)
+                          resident_api$fn_persistent_burnin_joint_direction_set(worker_ptr,
+                                                                                transported_joint)
                       }
                       } else {
                       trajectory_direction[[adapted_block]] <-  fn_transport_snaper_direction(
@@ -5495,7 +5558,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                             worker_ptr,
                                             "theta_us_vectors_all_chains_output_to_R")),
                               snaper_m_vec = c(EHMC_burnin_as_Rcpp_List$snaper_m_vec_main,
-                                               resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "snaper_m_vec_us")),
+                                               resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                        "snaper_m_vec_us")),
                               snaper_w_vec = resident_api$fn_persistent_burnin_joint_direction_get(worker_ptr,
                                                                                                    FALSE),
                               eta_w = 8 / max(1, ii), metric_factor = trajectory_metric[[adapted_block]])
@@ -6358,7 +6422,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                     message(colourise(paste0("step-size ADAM moments reset at the final ",
                                                              "metric update (iteration ", ii, "); eps_main = ",
                                                              signif(EHMC_args_as_Rcpp_List$eps_main, 4)),
-                                                      "cyan"))
+                                                      "cyan",
+                                                      bg = NULL))
                             }
     
                             ## ii_eps / n_eps: the iteration and the length that the eps learning-rate
@@ -6490,7 +6555,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                              metric_adaptation_end_iter,
                                                              "): full LR, decaying linearly to LR^2 at ",
                                                              "iteration ", n_adapt - 1,
-                                                             "; tau and the ADAM moments are kept."), "cyan"))
+                                                             "; tau and the ADAM moments are kept."), "cyan",
+                                                      bg = NULL))
                                 }
                             }
                             ##
@@ -6526,7 +6592,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                 message(colourise(paste0(
                                       "tau initial-LR hold from the handover finished at iteration ", ii,
                                       ": tau learning rate ", signif(learning_rate_initial, 4),
-                                      " -> the usual tau learning rate and schedule."), "cyan"))
+                                      " -> the usual tau learning rate and schedule."), "cyan",
+                                                  bg = NULL))
                             }
                             ##
                             ## ---- CHESSR_time / SNAPER_time: tau_offset_from_sampling_overhead (at the step size
@@ -6708,7 +6775,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                             " (",
                                             lag_one_autocorrelation_rho_source_at_update,
                                             ")") else ""),
-                                                      "cyan"))
+                                                      "cyan",
+                                                      bg = NULL))
                                 }
                                 time_criterion_at_last_update <-  time_criterion_snapshot
                             }
@@ -6928,21 +6996,24 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                 worker_ptr,
                                                 "theta_us_prop_burnin_tau_adapt_all_chains_input_from_R"))
                                         theta_accepted <-  rbind(theta_main_vectors_all_chains_input_from_R,
-                                                                 resident_api$fn_persistent_burnin_get_state(worker_ptr, "theta_us_vectors_all_chains_output_to_R"))
+                                                                 resident_api$fn_persistent_burnin_get_state(worker_ptr,
+                                                                                                             "theta_us_vectors_all_chains_output_to_R"))
                                         velocity_proposed <-  rbind(
                                             velocity_main_prop_burnin_tau_adapt_all_chains_input_from_R,
                                             resident_api$fn_persistent_burnin_get_state(
                                                 worker_ptr,
                                                 "velocity_us_prop_burnin_tau_adapt_all_chains_input_from_R"))
                                         velocity_accepted <-  rbind(velocity_main_vectors_all_chains_input_from_R,
-                                                                    resident_api$fn_persistent_burnin_get_state(worker_ptr, "velocity_us_vectors_all_chains_output_to_R"))
+                                                                    resident_api$fn_persistent_burnin_get_state(worker_ptr,
+                                                                                                                "velocity_us_vectors_all_chains_output_to_R"))
                                         velocity_initial <-  rbind(
                                             velocity_main_0_burnin_tau_adapt_all_chains_input_from_R,
                                             resident_api$fn_persistent_burnin_get_state(
                                                 worker_ptr,
                                                 "velocity_us_0_burnin_tau_adapt_all_chains_input_from_R"))
                                         joint_mean_initial <-  c(EHMC_burnin_as_Rcpp_List$snaper_m_vec_main,
-                                                                 resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "snaper_m_vec_us"))
+                                                                 resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                          "snaper_m_vec_us"))
                                         joint_mean_proposed <-  c(
                                             snaper_m_prop_vec_all[index_main],
                                             resident_api$fn_persistent_burnin_get_resident_statistic(
@@ -6977,7 +7048,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                     burnin_to_sampling_leapfrog_time_ratio_at_update,
                                                 lag_one_autocorrelation_rho =
                                                     lag_one_autocorrelation_rho_at_update,
-                                                tau_cost_offset = tau_cost_offset_at_update)
+                                                tau_cost_offset = tau_cost_offset_at_update,
+                                                                                                               interest_rows = NULL)
                                         }
                                     } else {
                                         joint_position_criterion <-  if (trajectory_criterion_advanced_active)
@@ -7422,8 +7494,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                      ": the criterion statistic is not ",
                                                                      "available (",
                                                                      conditionMessage(error_object),
-                                                                     "); the moments are not updated."), "red"))
-                                            NULL
+                                                                     "); the moments are not updated."), "red",
+                                                              bg = NULL))
+                                            return(NULL)
                                         })
                                         if (!is.null(lag_one_autocorrelation_rho_statistic)) {
                                             lag_one_autocorrelation_rho_moments <-  fn_lag_one_autocorrelation_rho_moments_update(
@@ -7535,7 +7608,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                  "); ADAM with ",
                                                                  if (tau_probe_fixed_length_decay)
                                                                      "LR decaying to LR^2" else "constant LR",
-                                                                 " from the next tau update."), "cyan"))
+                                                                 " from the next tau update."), "cyan",
+                                                          bg = NULL))
                                         ## "fixed_length_probe_then_decay_and_average": the jitter (if any)
                                         ## resumes at the next iteration:
                                         if (tau_probe_fixed_length_decay)
@@ -7657,7 +7731,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                 if (n_nuisance > 0) {
                                   if (use_resident_burnin) {
                                       ## the nuisance centre is kept in the worker:
-                                      EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "theta_hat_us_vec"))
+                                      EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                                                    "theta_hat_us_vec"))
                                   }
                                   cat("max |theta_hat|:", max(abs(EHMC_Metric_as_Rcpp_List$theta_hat_us_vec)), "\n")
                                   cat("max M_i:", max(EHMC_Metric_as_Rcpp_List$M_us_vec), "\n")
@@ -7673,10 +7748,12 @@ init_and_run_burnin_ChESSR   <- function(  debug,
 
                               
                                         # print(paste("iter = ", ii))
-                                        cat(colourise(    (paste("iter = ", ii))          , "purple"), "\n")
+                                        cat(colourise(    (paste("iter = ", ii))          , "purple",
+                                                          bg = NULL), "\n")
       
                                         if (partitioned_HMC == TRUE) { # if NOT sampling all parameters at once
-                                                  cat(colourise(    (paste("p_jump_main = ", round(p_jump_main, 3)))          , "green"), "\n")
+                                                  cat(colourise(    (paste("p_jump_main = ", round(p_jump_main, 3)))          , "green",
+                                                                    bg = NULL), "\n")
                                                   # if (identical(eps_acceptance_mean, "harmonic")) {
                                                   #     cat(colourise(    (paste0("p_jump_main (harmonic mean, eps target) = ", round(p_jump_main_for_eps, 3)))          , "green"), "\n")
                                                   # }
@@ -7685,17 +7762,21 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                                                 eps_acceptance_mean,
                                                                                 " mean, eps target) = ",
                                                                                 round(p_jump_main_for_eps,
-                                                                                      3)))          , "green"),
+                                                                                      3)))          , "green",
+                                                                        bg = NULL),
                                                           "\n")
                                                   }
-                                                  cat(colourise(    (paste("eps_main = ", round(EHMC_args_as_Rcpp_List$eps_main, 3)))          , "blue"), "\n")
+                                                  cat(colourise(    (paste("eps_main = ", round(EHMC_args_as_Rcpp_List$eps_main, 3)))          , "blue",
+                                                                    bg = NULL), "\n")
                                                   ##
                                                   message((paste("tau_main = ",  round(EHMC_args_as_Rcpp_List$tau_main, 3))))#
                                                   ##
                                                   message((paste("L_main = ",  round(ceiling(EHMC_args_as_Rcpp_List$tau_main/EHMC_args_as_Rcpp_List$eps_main), 0))))
-                                                  cat(colourise(    (paste("div_main = ", sum(div_main)))          , "red"), "\n")
+                                                  cat(colourise(    (paste("div_main = ", sum(div_main)))          , "red",
+                                                                    bg = NULL), "\n")
                                         } else {
-                                                  cat(colourise(    (paste("p_jump = ", round(p_jump_main, 3)))          , "green"), "\n")
+                                                  cat(colourise(    (paste("p_jump = ", round(p_jump_main, 3)))          , "green",
+                                                                    bg = NULL), "\n")
                                                   # if (identical(eps_acceptance_mean, "harmonic")) {
                                                   #     cat(colourise(    (paste0("p_jump (harmonic mean, eps target) = ", round(p_jump_main_for_eps, 3)))          , "green"), "\n")
                                                   # }
@@ -7703,15 +7784,18 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                       cat(colourise(    (paste0("p_jump (", eps_acceptance_mean,
                                                                                 " mean, eps target) = ",
                                                                                 round(p_jump_main_for_eps,
-                                                                                      3)))          , "green"),
+                                                                                      3)))          , "green",
+                                                                        bg = NULL),
                                                           "\n")
                                                   }
-                                                  cat(colourise(    (paste("eps = ", round(EHMC_args_as_Rcpp_List$eps_main, 3)))          , "blue"), "\n")
+                                                  cat(colourise(    (paste("eps = ", round(EHMC_args_as_Rcpp_List$eps_main, 3)))          , "blue",
+                                                                    bg = NULL), "\n")
                                                   ##
                                                   message((paste("tau = ",  signif(EHMC_args_as_Rcpp_List$tau_main, 3))))
                                                   ##
                                                   message((paste("L = ",  round(ceiling(EHMC_args_as_Rcpp_List$tau_main/EHMC_args_as_Rcpp_List$eps_main), 0))))
-                                                  cat(colourise(    (paste("div = ", sum(div_main)))          , "red"), "\n")
+                                                  cat(colourise(    (paste("div = ", sum(div_main)))          , "red",
+                                                                    bg = NULL), "\n")
                                                   if (time_criterion_active && ii >= gap && ii < n_adapt) {
                                                       message(colourise(paste0(
                                                           "time criterion: ",
@@ -7738,14 +7822,16 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                               signif(lag_one_autocorrelation_rho_used_vec[ii], 4),
                                                               if (lag_one_autocorrelation_rho_is_adaptive) paste0(" (adaptive; estimate after this update ",
                                                                                                                   signif(lag_one_autocorrelation_rho_estimate_after_update_vec[ii], 4), ")") else "") else ""),
-                                                                        "cyan"))
+                                                                        "cyan",
+                                                                        bg = NULL))
                                                   }
                                         }
 
 
                                         if (partitioned_HMC == TRUE) { # if NOT sampling all parameters at once
                                             if     (sample_nuisance == TRUE)   {
-                                                cat(colourise(    (paste("p_jump_us = ", round(p_jump_us, 3)))          , "green"), "\n")
+                                                cat(colourise(    (paste("p_jump_us = ", round(p_jump_us, 3)))          , "green",
+                                                                  bg = NULL), "\n")
                                                 # if (identical(eps_acceptance_mean, "harmonic")) {
                                                 #     cat(colourise(    (paste0("p_jump_us (harmonic mean, eps target) = ", round(p_jump_us_for_eps, 3)))          , "green"), "\n")
                                                 # }
@@ -7753,15 +7839,18 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                                     cat(colourise(    (paste0("p_jump_us (", eps_acceptance_mean,
                                                                               " mean, eps target) = ",
                                                                               round(p_jump_us_for_eps,
-                                                                                    3)))          , "green"),
+                                                                                    3)))          , "green",
+                                                                      bg = NULL),
                                                         "\n")
                                                 }
-                                                cat(colourise(    (paste("eps_us = ", round(EHMC_args_as_Rcpp_List$eps_us, 3)))          , "blue"), "\n")
+                                                cat(colourise(    (paste("eps_us = ", round(EHMC_args_as_Rcpp_List$eps_us, 3)))          , "blue",
+                                                                  bg = NULL), "\n")
                                                 ##
                                                 message((paste("tau_us = ",  round(EHMC_args_as_Rcpp_List$tau_us, 3))))
                                                 ##
                                                 message((paste("L_us = ",  round(ceiling(EHMC_args_as_Rcpp_List$tau_us / EHMC_args_as_Rcpp_List$eps_us), 0))))
-                                                cat(colourise(    (paste("div_us = ", sum(div_us)))          , "red"), "\n")
+                                                cat(colourise(    (paste("div_us = ", sum(div_us)))          , "red",
+                                                                  bg = NULL), "\n")
                                             }
                                         }
                                           
@@ -7832,7 +7921,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                    paste(signif(M_update_rescale_guard, 4), collapse = ", "), ")",
                                    ", ", sum(metric_update_rescale_skipped_by_the_guard_us_vec %in% TRUE),
                                    " nuisance-block rescales skipped"),
-                            "cyan"))
+                            "cyan",
+                            bg = NULL))
     }
     ##
     stage_wall <- time_burnin                      # wall time of THIS stage only
@@ -7859,7 +7949,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                    tau_average_n_updates, " tau updates = ",
                                    signif(EHMC_args_as_Rcpp_List$tau_main, 5), " (last tau of the burn-in: ",
                                    signif(tau_main_last_iterate, 5),
-                                   "; probe ended at iteration ", tau_probe_state$end_iteration, ")"), "cyan"))
+                                   "; probe ended at iteration ", tau_probe_state$end_iteration, ")"), "cyan",
+                            bg = NULL))
     }
     ##
     ## ---- SpESS-R, SpESS_R_sampling_tau_from_last_fraction_of_updates > 0: the tau handed to sampling (only) is
@@ -7878,7 +7969,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
           message(colourise(paste0("tau for sampling (SpESS-R, last ", n_updates_averaged, " of ",
                                    length(SpESS_R_tau_after_performed_updates), " performed updates): ",
                                    signif(tau_main_from_last_updates, 5), " (last tau of the burn-in: ",
-                                   signif(SpESS_R_sampling_tau_last_iterate, 5), ")"), "cyan"))
+                                   signif(SpESS_R_sampling_tau_last_iterate, 5), ")"), "cyan",
+                            bg = NULL))
     }
     ##
     ## ---- SpESS-R, SpESS_R_sampling_tau_from_maximiser_over_last_fraction_of_updates set (a number in (0, 1]):
@@ -7913,7 +8005,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                    n_performed_updates_with_maximiser, " performed updates): ",
                                    signif(SpESS_R_sampling_tau_from_maximisers, 5), " (last tau of the burn-in: ",
                                    signif(SpESS_R_last_tau_of_burnin_before_sampling_tau_from_maximisers, 5),
-                                   ")"), "cyan"))
+                                   ")"), "cyan",
+                            bg = NULL))
     }
     ##
     cat("stage wall time:        ", stage_wall, "\n")
@@ -8089,16 +8182,21 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                 " | lag_one_autocorrelation_rho at the end = ",
                 signif(lag_one_autocorrelation_rho_at_end$value, 4),
                 " (", lag_one_autocorrelation_rho_at_end$source, ")") else ""),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
     }
     ##
     if (use_resident_burnin) {
           ##
           ## ---- the resident nuisance-sized results come back: the same objects the original loop leaves in R
-          theta_us_vectors_all_chains_input_from_R <-  resident_api$fn_persistent_burnin_get_state(worker_ptr, "theta_us_vectors_all_chains_output_to_R")
-          EHMC_burnin_as_Rcpp_List$snaper_m_vec_us <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "snaper_m_vec_us")
-          EHMC_burnin_as_Rcpp_List$snaper_s_vec_us_empirical <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "snaper_s_vec_us_empirical")
-          EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr, "theta_hat_us_vec"))
+          theta_us_vectors_all_chains_input_from_R <-  resident_api$fn_persistent_burnin_get_state(worker_ptr,
+                                                                                                   "theta_us_vectors_all_chains_output_to_R")
+          EHMC_burnin_as_Rcpp_List$snaper_m_vec_us <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                "snaper_m_vec_us")
+          EHMC_burnin_as_Rcpp_List$snaper_s_vec_us_empirical <-  resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                          "snaper_s_vec_us_empirical")
+          EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(resident_api$fn_persistent_burnin_get_resident_statistic(worker_ptr,
+                                                                                                                        "theta_hat_us_vec"))
           if (use_resident_joint_block) {
                 trajectory_direction$joint <-  resident_api$fn_persistent_burnin_joint_direction_get(worker_ptr,
                                                                                                      FALSE)
@@ -8142,7 +8240,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
     ##      everything needed to rebuild the persistent burn-in worker, so the C++ kernel can be replayed offline
     ##      on it. One file per burn-in (the pre-burnin and the main burn-in differ in n_burnin).
     dump_burnin_end_state_path <-  Sys.getenv("BAYESMVP_DUMP_BURNIN_END_STATE_PATH")
-    if (nzchar(dump_burnin_end_state_path)) {
+    if (dump_burnin_end_state_path != "") {
           dump_burnin_end_state_file <-  paste0(dump_burnin_end_state_path, "_nburnin", n_burnin, ".rds")
           saveRDS(list( y                                          = y,
                         Model_args_as_Rcpp_List                    = Model_args_as_Rcpp_List,

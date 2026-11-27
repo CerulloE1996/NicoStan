@@ -40,16 +40,18 @@
 fn_check_the_value_and_every_derivative_of_an_auto_chunked_library <-  function( model_so_file,
                                                                                   JSON_text_of_Stan_data,
                                                                                   bytes_of_one_gradient,
-                                                                                  numbers_of_pieces  = 2^(1:6),
-                                                                                  tolerance          = 1e-4,
-                                                                                  propto             = TRUE,
-                                                                                  jacobian           = TRUE,
-                                                                                  seed               = 123,
-                                                                                  max_stops_listed   = 5000
+                                                                                  numbers_of_pieces,
+                                                                                  tolerance,
+                                                                                  propto,
+                                                                                  jacobian,
+                                                                                  seed,
+                                                                                  max_stops_listed
 ) {
 
-        stopifnot(all(numbers_of_pieces >= 2), all(log2(numbers_of_pieces) == round(log2(numbers_of_pieces))))
-        stopifnot(is.finite(bytes_of_one_gradient), bytes_of_one_gradient > 0)
+        if (!all(numbers_of_pieces >= 2)) stop("all(numbers_of_pieces >= 2) is not TRUE")
+        if (!all(log2(numbers_of_pieces) == round(log2(numbers_of_pieces)))) stop("all(log2(numbers_of_pieces) == round(log2(numbers_of_pieces))) is not TRUE")
+        if (!all(is.finite(bytes_of_one_gradient))) stop("is.finite(bytes_of_one_gradient) is not TRUE")
+        if (!all(bytes_of_one_gradient > 0)) stop("bytes_of_one_gradient > 0 is not TRUE")
         model_so_file <-  normalizePath(model_so_file, mustWork = TRUE)
         library_name <-  tools::file_path_sans_ext(basename(model_so_file))
         if (!is.loaded("bs_model_construct_R", PACKAGE = library_name)) dyn.load(model_so_file)
@@ -101,10 +103,10 @@ fn_check_the_value_and_every_derivative_of_an_auto_chunked_library <-  function(
 
         }
         fn_switch_auto_chunking <-  function(on) {
-              invisible(fn_call_C("nicostan_set_auto_chunking", as.integer(on), PACKAGE = library_name))
+              value_not_printed <- fn_call_C("nicostan_set_auto_chunking", as.integer(on), PACKAGE = library_name)
         }
         fn_set_the_bytes_of_a_piece <-  function(bytes) {
-              invisible(fn_call_C("nicostan_set_chunk_budget_bytes", as.double(bytes), PACKAGE = library_name))
+              value_not_printed <- fn_call_C("nicostan_set_chunk_budget_bytes", as.double(bytes), PACKAGE = library_name)
         }
         fn_two_doubles_if_exported <-  function(symbol) {
               if (!is.loaded(symbol, PACKAGE = library_name)) return(c(NA_real_, NA_real_))
@@ -178,7 +180,7 @@ fn_check_the_value_and_every_derivative_of_an_auto_chunked_library <-  function(
               }
         }
         fn_switch_auto_chunking(0L)
-        invisible(fn_call_C("bs_model_destruct_R", as.raw(model_pointer), PACKAGE = library_name))
+        fn_call_C("bs_model_destruct_R", as.raw(model_pointer), PACKAGE = library_name)
         return(do.call(rbind, rows))
 
 }

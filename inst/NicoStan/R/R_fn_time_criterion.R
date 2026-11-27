@@ -238,7 +238,7 @@ fn_time_to_target_ESS_tau_penalty <-  function( tau_values,
                                                 ##      times (1 + lag_one_autocorrelation_rho) / 2, which is
                                                 ##      exactly 1 at the default 1 and leaves the penalty
                                                 ##      unchanged bit for bit:
-                                                lag_one_autocorrelation_rho = 1) {
+                                                lag_one_autocorrelation_rho) {
 
         ## return((1 + burnin_to_sampling_leapfrog_time_ratio) * tau_values / (tau_values + tau_offset_from_sampling_overhead))
         time_to_target_ESS_tau_penalty_at_rho_one <-  (1 + burnin_to_sampling_leapfrog_time_ratio) * tau_values /
@@ -406,20 +406,21 @@ fn_validate_time_criterion_settings <-  function(time_criterion_settings) {
                                                                                       1 && !is.na(setting_value)
         fn_is_single_positive_number <-  function(setting_value) {
 
-              is.numeric(setting_value) && length(setting_value) == 1 && is.finite(setting_value) &&
-              setting_value > 0
+              return(is.numeric(setting_value) && length(setting_value) == 1 && is.finite(setting_value) &&
+              setting_value > 0)
         }
 
         fn_is_single_non_negative_number <-  function(setting_value) {
 
-              is.numeric(setting_value) && length(setting_value) == 1 && is.finite(setting_value) &&
-              setting_value >= 0
+              return(is.numeric(setting_value) && length(setting_value) == 1 && is.finite(setting_value) &&
+              setting_value >= 0)
         }
 
-        fn_is_single_whole_number_at_least <-  function(setting_value, minimum_whole_number) {
+        fn_is_single_whole_number_at_least <-  function(setting_value,
+                                                        minimum_whole_number) {
 
-              fn_is_single_positive_number(setting_value) && setting_value == round(setting_value) &&
-              setting_value >= minimum_whole_number
+              return(fn_is_single_positive_number(setting_value) && setting_value == round(setting_value) &&
+              setting_value >= minimum_whole_number)
         }
 
         ##
@@ -573,14 +574,14 @@ fn_validate_time_criterion_settings <-  function(time_criterion_settings) {
         }
         time_criterion_ess_parameter_set <-  validated_settings$time_criterion_ess_parameter_set
         if (!is.character(time_criterion_ess_parameter_set) || length(time_criterion_ess_parameter_set) < 1 ||
-            anyNA(time_criterion_ess_parameter_set) || any(!nzchar(trimws(time_criterion_ess_parameter_set))) ||
+            anyNA(time_criterion_ess_parameter_set) || any(gsub("^\\s+|\\s+$", "", time_criterion_ess_parameter_set) == "") ||
             (length(time_criterion_ess_parameter_set) > 1 &&
              any(time_criterion_ess_parameter_set %in% c("diagnostic", "main")))) {
               stop(paste0("time_criterion_settings$time_criterion_ess_parameter_set must be \"diagnostic\", ",
                           "\"main\" or a character vector of ",
                           "parameter names / base names (e.g. c(\"p\", \"Se_baseline\", \"Sp_baseline\"))."))
         }
-        validated_settings$time_criterion_ess_parameter_set <-  trimws(time_criterion_ess_parameter_set)
+        validated_settings$time_criterion_ess_parameter_set <-  gsub("^\\s+|\\s+$", "", time_criterion_ess_parameter_set)
         ##
         return(validated_settings)
 
@@ -865,10 +866,10 @@ fn_sampling_overhead_in_leapfrog_steps_calibration_table <-  function() {
 fn_default_sampling_overhead_in_leapfrog_steps <-  function( model_type,
                                                              n_observations,
                                                              n_chains_sampling,
-                                                             n_threads_WCP_sampling  = 1,
-                                                             num_chunks_sampling     = NA_real_,
-                                                             calibration_table       = fn_sampling_overhead_in_leapfrog_steps_calibration_table(),
-                                                             n_physical_cores_of_this_machine = parallel::detectCores(logical = FALSE)) {
+                                                             n_threads_WCP_sampling,
+                                                             num_chunks_sampling,
+                                                             calibration_table,
+                                                             n_physical_cores_of_this_machine) {
 
         fn_is_single_finite_number <-  function(candidate_value) is.numeric(candidate_value) &&
                                                                  length(candidate_value) == 1 &&
@@ -997,8 +998,8 @@ fn_sampling_overhead_in_leapfrog_steps_built_in_default_for_run <-  function(
     num_chunks_sampling,
     n_chains_sampling,
     n_threads_WCP_sampling,
-    n_physical_cores_of_this_machine = parallel::detectCores(logical = FALSE),
-    calibration_table                = fn_sampling_overhead_in_leapfrog_steps_calibration_table()) {
+    n_physical_cores_of_this_machine,
+    calibration_table) {
 
         fn_is_single_finite_number <-  function(candidate_value) is.numeric(candidate_value) &&
                                                                  length(candidate_value) == 1 &&
@@ -1054,10 +1055,10 @@ fn_lag_one_autocorrelation_rho_statistic_per_chain <-  function( algorithm,
                                                                  mean_initial,
                                                                  metric_factor,
                                                                  ## direction = NULL) {
-                                                                 direction = NULL,
+                                                                 direction,
                                                                  ## interest_only: the rows of the statistic (NULL
                                                                  ## = every row):
-                                                                 interest_rows = NULL) {
+                                                                 interest_rows) {
 
         theta_initial <-  as.matrix(theta_initial)
         theta_accepted <-  as.matrix(theta_accepted)
@@ -1065,7 +1066,8 @@ fn_lag_one_autocorrelation_rho_statistic_per_chain <-  function( algorithm,
               stop("fn_lag_one_autocorrelation_rho_statistic_per_chain: trajectory endpoint dimensions do not ",
                    "agree.")
         }
-        initial_in_metric_coordinates <-  fn_apply_trajectory_metric(metric_factor, theta_initial - mean_initial)
+        initial_in_metric_coordinates <-  fn_apply_trajectory_metric(metric_factor,
+                                                                     theta_initial - mean_initial)
         accepted_in_metric_coordinates <-  fn_apply_trajectory_metric(metric_factor, theta_accepted -
                                                                                      mean_initial)
         if (!is.null(interest_rows)) {
@@ -1075,7 +1077,8 @@ fn_lag_one_autocorrelation_rho_statistic_per_chain <-  function( algorithm,
               accepted_in_metric_coordinates <-  fn_rows_of_the_tau_criterion_statistic(
                     values_in_metric_coordinates = accepted_in_metric_coordinates,
                     interest_rows                = interest_rows)
-              direction <-  fn_snaper_direction_on_the_interest_rows(direction, interest_rows)
+              direction <-  fn_snaper_direction_on_the_interest_rows(direction,
+                                                                     interest_rows)
         }
         if (algorithm %in% c("SNAPER", "SNAPER_time")) {
               if (length(direction) != nrow(initial_in_metric_coordinates) || any(!is.finite(direction)))
@@ -1328,9 +1331,9 @@ fn_lag_one_autocorrelation_rho_for_tau_update <-  function( lag_one_autocorrelat
 ##                      same minimum ESS as the accuracy parameters.
 ##
 fn_time_criterion_min_ESS_of_saved_run <-  function( saved_run,
-                                                     time_criterion_ess_parameter_set = "diagnostic",
-                                                     model_diagnostic_parameter_names = NULL,
-                                                     saved_run_label                  = "saved run") {
+                                                     time_criterion_ess_parameter_set,
+                                                     model_diagnostic_parameter_names,
+                                                     saved_run_label) {
 
         fn_first_single_finite_number <-  function(candidate_value) {
 
@@ -1350,14 +1353,15 @@ fn_time_criterion_min_ESS_of_saved_run <-  function( saved_run,
                                stringsAsFactors = FALSE)
               })
 
-              per_parameter_tables <-  per_parameter_tables[!vapply(X = per_parameter_tables,
-                                                                    FUN = is.null,
-                                                                    FUN.VALUE = logical(1))]
+              per_parameter_tables <-  per_parameter_tables[!unlist(sapply(X = per_parameter_tables,
+                                                                           FUN = is.null))]
               if (length(per_parameter_tables) == 0) return(NULL)
               return(do.call(what = rbind, args = per_parameter_tables))
         }
 
-        fn_min_ESS_result <-  function(min_ESS_value, min_ESS_source, n_parameters) {
+        fn_min_ESS_result <-  function(min_ESS_value,
+                                       min_ESS_source,
+                                       n_parameters) {
 
               list(min_ESS = min_ESS_value,
                    min_ESS_source = min_ESS_source,
@@ -1412,13 +1416,12 @@ fn_time_criterion_min_ESS_of_saved_run <-  function( saved_run,
         per_parameter_base_names <-  sub(pattern = "\\[.*$",
                                          replacement = "",
                                          x = per_parameter_ESS_all$parameter)
-        requested_name_found <-  vapply(X = time_criterion_ess_parameter_set,
-                                        FUN.VALUE = logical(1),
-                                        FUN = function(requested_name) {
+        requested_name_found <-  unlist(sapply(X = time_criterion_ess_parameter_set,
+                                               FUN = function(requested_name) {
 
-              any(per_parameter_ESS_all$parameter == requested_name) ||
-              any(per_parameter_base_names == requested_name)
-        })
+                     return(any(per_parameter_ESS_all$parameter == requested_name) ||
+                     any(per_parameter_base_names == requested_name))
+               }))
 
         if (!all(requested_name_found)) {
               stop(paste0("fn_time_criterion_min_ESS_of_saved_run: ", saved_run_label, " has no ESS for ",
@@ -1458,8 +1461,8 @@ fn_time_criterion_min_ESS_of_saved_run <-  function( saved_run,
 #'   sampling-time estimation method used and a per-saved-run table.
 #' @export
 fn_time_criterion_quantities_from_saved_run <-  function( time_criterion_previous_run_path,
-                                                          time_criterion_ess_parameter_set  = "diagnostic",
-                                                          model_diagnostic_parameter_names  = NULL) {
+                                                          time_criterion_ess_parameter_set,
+                                                          model_diagnostic_parameter_names) {
 
         saved_runs <-  if (is.character(time_criterion_previous_run_path)) {
               lapply(X = time_criterion_previous_run_path, FUN = function(saved_run_path) {
@@ -1470,7 +1473,7 @@ fn_time_criterion_quantities_from_saved_run <-  function( time_criterion_previou
               })
 
         } else if (is.list(time_criterion_previous_run_path) && length(time_criterion_previous_run_path) > 0 &&
-                   all(vapply(X = time_criterion_previous_run_path, FUN = is.list, FUN.VALUE = logical(1)))) {
+                   all(unlist(sapply(X = time_criterion_previous_run_path, FUN = is.list)))) {
               time_criterion_previous_run_path
         } else {
               stop("fn_time_criterion_quantities_from_saved_run: supply one or more saved-run paths, or a list ",
@@ -1763,7 +1766,7 @@ fn_run_sampling_timing_probe <-  function( time_criterion_settings,
                                            ##
                                            ## ---- "full" (default; the probe described above) or "lite" (see
                                            ##      "Lite mode" above):
-                                           sampling_timing_probe_mode = "full") {
+                                           sampling_timing_probe_mode) {
 
         sampling_timing_probe_start_time <-  Sys.time()
         fn_wall_time_in_seconds_since <-  function(start_time) as.numeric(difftime(Sys.time(),
@@ -1797,731 +1800,738 @@ fn_run_sampling_timing_probe <-  function( time_criterion_settings,
         random_seed_existed_before_probe <-  exists(x = ".Random.seed", envir = globalenv(), inherits = FALSE)
         if (random_seed_existed_before_probe)
             random_seed_before_probe <-  get(x = ".Random.seed", envir = globalenv(), inherits = FALSE)
-        on.exit({
+        tryCatch({
+            ##
+            message(colourise(paste0("sampling timing probe: ", n_chains_sampling, " chains x ",
+                                     n_threads_WCP_sampling,
+                                     " thread(s), fixed leapfrog steps ",
+                                     paste(sampling_timing_probe_L_values, collapse = " / "),
+                                     ", calls of ", sampling_timing_probe_n_iter_short_call, " and ",
+                                     sampling_timing_probe_n_iter_per_L,
+                                     " iterations at each, after an untimed ",
+                                     sampling_timing_probe_n_iter_warm_up_call, "-iteration warm-up call at ",
+                                     max(sampling_timing_probe_L_values)), "cyan",
+                              bg = NULL))
+            ## (sampling_timing_probe_mode = "lite": the cache key of the summaries' fixed set-up for this
+            ##  configuration and data, and whether the set-up is already cached in this R session; see "Lite mode"
+            ##  above:)
+            sampling_timing_probe_summaries_set_up_cache_key_for_probe <-  NULL
+            if (sampling_timing_probe_is_lite) {
+                  sampling_timing_probe_summaries_set_up_cache_key_for_probe <-  fn_sampling_timing_probe_summaries_set_up_cache_key(
+                        Model_type                         = Model_type,
+                        model_so_file                      = Model_args_as_Rcpp_List$model_so_file,
+                        n_params_main                      = n_params_main,
+                        n_nuisance                         = n_nuisance,
+                        n_nuisance_to_track                = n_nuisance_to_track,
+                        n_chains_sampling                  = n_chains_sampling,
+                        store_log_lik_trace                = store_log_lik_trace,
+                        summaries_arguments_from_settings  =
+                            time_criterion_settings$sampling_timing_probe_summary_arguments,
+                        data_for_cache_key                 = if (Model_type == "Stan") Stan_data_list else
+                                                             list(y = y))
+                  summaries_set_up_is_cached_at_probe_start <-  exists(
+                      x        =
+                          sampling_timing_probe_summaries_set_up_cache_key_for_probe,
+                      envir    =
+                          fn_sampling_timing_probe_summaries_set_up_cache(),
+                      inherits = FALSE)
+                  lite_probe_makes_fewer_native_calls <-  n_distinct_sampling_timing_probe_L_values_of_full_probe > 2
+                  lite_probe_times_summaries <-
+                      isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries) && !isTRUE(use_disk)
+                  lite_probe_makes_fewer_summaries_calls <-  lite_probe_times_summaries &&
+                                                             summaries_set_up_is_cached_at_probe_start
+                  message(colourise(paste0("sampling timing probe: \"lite\" mode (the smallest and the largest ",
+                                           "number of leapfrog steps only; the summaries ",
+                                           "timed once, less their fixed set-up, which is measured once per R ",
+                                           "session and cached)"), "cyan",
+                                    bg = NULL))
+                  message(colourise(paste0(
+                      "sampling timing probe (lite): native calls ",
+                      if (lite_probe_makes_fewer_native_calls) paste0("at 2 of the ",
+                                                                      n_distinct_sampling_timing_probe_L_values_of_full_probe,
+                                                                      " numbers of leapfrog ",
+                                                                      "steps of the full ",
+                                                                      "probe") else
+                                                               "the same as the full probe's (sampling_timing_probe_L_values has at most 2 values)",
+                      if (!lite_probe_times_summaries)
+                          "; summaries not timed (use_disk = TRUE or sampling_timing_probe_time_summaries = FALSE), as in the full probe" else
+                      if (summaries_set_up_is_cached_at_probe_start)
+                          "; summaries set-up cached, so one summaries call" else
+                          "; summaries set-up not yet cached in this R session, so the full probe's four summaries calls",
+                      if (lite_probe_makes_fewer_native_calls ||
+                          lite_probe_makes_fewer_summaries_calls) "" else
+                          "; this probe costs as much as the full probe"), "cyan",
+                                    bg = NULL))
+            }
+            ##
+            ## ---- y for the native calls: the built-in models read it; for Stan models it is a placeholder (the data
+            ##      come from the JSON file), made here without drawing random numbers:
+            ##
+            y_data_for_probe <-  if (Model_type == "Stan") matrix(data = rep(1, 1000), ncol = 1) else y
+            ##
+            ## ---- Model arguments as the sampling phase will have them (the edits init_and_run_burnin_ChESSR and the
+            ##      sampling block of R_fn_sample_model make):
+            ##
+            Model_args_for_probe <-  Model_args_as_Rcpp_List
+            Model_args_for_probe$n_nuisance <-  n_nuisance
+            Model_args_for_probe$n_params_main <-  n_params_main
+            if (Model_type != "Stan") Model_args_for_probe$Model_args_bools[15, 1] <-  FALSE
+            ##
+            ## ---- step size: carried over from the pre-burn-in, else the burn-in's own search (burn-in model
+            ##      arguments and layout):
+            ##
+            EHMC_Metric_for_probe <-  init_EHMC_Metric_as_Rcpp_List( n_params_main     = n_params_main,
+                                                                     n_nuisance        = n_nuisance,
+                                                                     metric_shape_main = metric_shape_main)
+            EHMC_args_for_probe <-  init_EHMC_args_as_Rcpp_List( diffusion_HMC            = diffusion_HMC,
+                                                                 diffusion_HMC_integrator = diffusion_HMC_integrator)
+            EHMC_args_for_probe$eps_main <-  0.00001
+            EHMC_args_for_probe$eps_us   <-  0.00001
+            ##
+            if (!is.null(eps_carry_over)) {
+                  eps_main_for_probe <-  eps_carry_over$eps_main
+                  eps_us_for_probe   <-  if (isTRUE(partitioned_HMC)) eps_carry_over$eps_us else eps_main_for_probe
+                  eps_source_for_probe <-  "carried_over_from_pre_burnin"
+            } else {
+                  theta_mean_main_for_eps_search <-  rowMeans(theta_main_vectors_all_chains_input_from_R)
+                  theta_mean_us_for_eps_search <-  if (isTRUE(sample_nuisance) && n_nuisance > 0)
+                                                       rowMeans(theta_nuisance_vectors_all_chains_input_from_R) else
+                                                   rep(1, n_nuisance)
+                  eps_search_arguments <-  list( theta_main_vec_initial_ref =
+                                                     matrix(c(theta_mean_main_for_eps_search), ncol = 1),
+                                                 theta_us_vec_initial_ref   = matrix( c(theta_mean_us_for_eps_search),
+                                                                                      ncol = 1),
+                                                 partitioned_HMC            = partitioned_HMC,
+                                                 seed                       = seed,
+                                                 Model_type                 = Model_type,
+                                                 force_autodiff             = force_autodiff,
+                                                 force_PartialLog           = force_PartialLog,
+                                                 multi_attempts             = multi_attempts,
+                                                 y_ref                      = y_data_for_probe,
+                                                 Model_args_as_Rcpp_List    = Model_args_for_probe,
+                                                 EHMC_args_as_Rcpp_List     = EHMC_args_for_probe,
+                                                 EHMC_Metric_as_Rcpp_List   = EHMC_Metric_for_probe)
+                  if (isTRUE(tryCatch("n_threads" %in% names(formals(fn_find_initial_eps_main_and_us)),
+                                      error = function(error_object) FALSE))) {
+
+                        eps_search_arguments$n_threads <-  max(1, floor(n_threads_WCP_burnin))
+                  }
+
+                  eps_search_result <-  do.call(what = fn_find_initial_eps_main_and_us, args = eps_search_arguments)
+                  eps_main_for_probe <-  min(0.50, eps_search_result[[1]])
+                  eps_us_for_probe   <-  if (isTRUE(partitioned_HMC)) min(0.50, eps_search_result[[2]]) else
+                                         eps_main_for_probe
+                  eps_source_for_probe <-  "find_initial_eps_search"
+            }
+            if (!is.finite(eps_main_for_probe) || eps_main_for_probe <= 0 || !is.finite(eps_us_for_probe) ||
+                eps_us_for_probe <= 0) {
+                  stop("sampling timing probe: no usable step size.")
+            }
+            EHMC_args_for_probe$eps_main <-  eps_main_for_probe
+            EHMC_args_for_probe$eps_us   <-  eps_us_for_probe
+            EHMC_args_for_probe$randomize_tau <-  FALSE
+            EHMC_args_for_probe$share_tau_ii_across_chains <-  FALSE
+            EHMC_args_for_probe$use_given_tau_main_ii <-  FALSE
+            EHMC_args_for_probe$store_log_lik_trace <-  store_log_lik_trace
+            EHMC_args_for_probe$record_kinetic_energy_tau_derivatives <-  FALSE
+            ##
+            ## ---- sampling chunk count and nuisance layout (the sampling block of R_fn_sample_model):
+            ##
+            theta_nuisance_for_probe <-  theta_nuisance_vectors_all_chains_input_from_R
+            if (Model_type != "Stan") {
+                  num_chunks_used_in_burnin <-  Model_args_for_probe$Model_args_ints[4]
+                  Model_args_for_probe$Model_args_ints[4] <-  if (is.null(num_chunks_sampling))
+                                                                  model_args_list$num_chunks else num_chunks_sampling
+                  num_chunks_used_in_sampling <-  Model_args_for_probe$Model_args_ints[4]
+                  if ((n_nuisance > 0) && (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
+                        N_for_remap       <-  init_object$model_args_list$N
+                        n_tests_for_remap <-  init_object$model_args_list$n_tests
+                        if (is.null(N_for_remap) || is.null(n_tests_for_remap) ||
+                            (N_for_remap * n_tests_for_remap != n_nuisance)) {
+                              stop("sampling timing probe: cannot re-lay-out the nuisance vector for the sampling ",
+                                   "chunk count.")
+                        }
+                        nuisance_chunk_remap_index <-  fn_nuisance_chunk_remap_index(
+                            N             = N_for_remap,
+                            n_tests       =
+                                n_tests_for_remap,
+                            n_chunks_from =
+                                num_chunks_used_in_burnin,
+                            n_chunks_to   =
+                                num_chunks_used_in_sampling,
+                            vect_type     =
+                                Model_args_for_probe$Model_args_strings[1])
+                        theta_nuisance_for_probe <-  theta_nuisance_for_probe[nuisance_chunk_remap_index,
+                                                                              ,
+                                                                              drop = FALSE]
+                  }
+                  Model_args_for_probe$model_so_file <-  "none"
+                  Model_args_for_probe$json_file_path <-  "none"
+            } else if (!is.null(stan_chunk_size_sampling)) {
+                  Stan_data_for_probe <-  Stan_data_list
+                  Stan_data_for_probe$chunk_size <-  stan_chunk_size_sampling
+                  Model_args_for_probe$json_file_path <-  convert_stan_data_list_to_JSON(
+                      stan_data_list =
+                          Stan_data_for_probe,
+                      pkg_data_dir   =
+                          dirname(init_object$json_file_path))
+            }
+            ##
+            ## ---- starting states of the sampling chains (sampling chain number sampling_chain_index <- burn-in chain number
+            ##      ((sampling_chain_index - 1) mod n_chains_burnin) + 1):
+            ##
+            sampling_chain_to_burnin_chain_index <-  rep_len(seq_len(n_chains_burnin), n_chains_sampling)
+            theta_main_for_probe <-  theta_main_vectors_all_chains_input_from_R[,
+                                                                                sampling_chain_to_burnin_chain_index,
+                                                                                drop = FALSE]
+            theta_nuisance_for_probe <-  theta_nuisance_for_probe[,
+                                                                  sampling_chain_to_burnin_chain_index,
+                                                                  drop = FALSE]
+            if (n_nuisance > 0 && nrow(theta_nuisance_for_probe) == n_nuisance) {
+                  EHMC_Metric_for_probe$theta_hat_us_vec <-  matrix(rowMeans(theta_nuisance_for_probe), ncol = 1)
+            }
+            ##
+            RcppParallel::setThreadOptions(numThreads = n_chains_sampling * n_threads_WCP_sampling)
+            ##
+            fn_call_sampling_entry_point <-  function(n_iter_for_call,
+                                                      EHMC_args_for_call) {
+
+                  if (parallel_method == "OpenMP") {
+                        return(Rcpp_fn_OpenMP_EHMC_sampling( n_threads_R                                 = n_chains_sampling,
+                                                             sample_nuisance_R                           = sample_nuisance,
+                                                             n_nuisance_to_track                         = n_nuisance_to_track,
+                                                             seed_R                                      = seed,
+                                                             iter_one_by_one                             = FALSE,
+                                                             n_iter_R                                    =
+                                                                 n_iter_for_call,
+                                                             partitioned_HMC_R                           = partitioned_HMC,
+                                                             diffusion_HMC_R                             = diffusion_HMC,
+                                                             Model_type_R                                = Model_type,
+                                                             force_autodiff_R                            = force_autodiff,
+                                                             force_PartialLog                            = force_PartialLog,
+                                                             multi_attempts_R                            = multi_attempts,
+                                                             theta_main_vectors_all_chains_input_from_R  = theta_main_for_probe,
+                                                             theta_us_vectors_all_chains_input_from_R    = theta_nuisance_for_probe,
+                                                             y                                           =
+                                                                 y_data_for_probe,
+                                                             Model_args_as_Rcpp_List                     =
+                                                                 Model_args_for_probe,
+                                                             EHMC_args_as_Rcpp_List                      =
+                                                                 EHMC_args_for_call,
+                                                             EHMC_Metric_as_Rcpp_List                    =
+                                                                 EHMC_Metric_for_probe,
+                                                             n_threads_WCP                               =
+                                                                 n_threads_WCP_sampling))
+                  }
+                  return(Rcpp_fn_RcppParallel_EHMC_sampling( n_threads_R                                 = n_chains_sampling,
+                                                             sample_nuisance_R                           = sample_nuisance,
+                                                             n_nuisance_to_track                         = n_nuisance_to_track,
+                                                             seed_R                                      = seed,
+                                                             iter_one_by_one                             = FALSE,
+                                                             n_iter_R                                    =
+                                                                 n_iter_for_call,
+                                                             partitioned_HMC_R                           = partitioned_HMC,
+                                                             diffusion_HMC_R                             = diffusion_HMC,
+                                                             Model_type_R                                = Model_type,
+                                                             force_autodiff_R                            = force_autodiff,
+                                                             force_PartialLog                            = force_PartialLog,
+                                                             multi_attempts_R                            = multi_attempts,
+                                                             theta_main_vectors_all_chains_input_from_R  = theta_main_for_probe,
+                                                             theta_us_vectors_all_chains_input_from_R    = theta_nuisance_for_probe,
+                                                             y                                           =
+                                                                 y_data_for_probe,
+                                                             Model_args_as_Rcpp_List                     =
+                                                                 Model_args_for_probe,
+                                                             EHMC_args_as_Rcpp_List                      =
+                                                                 EHMC_args_for_call,
+                                                             EHMC_Metric_as_Rcpp_List                    =
+                                                                 EHMC_Metric_for_probe,
+                                                             use_disk                                    = use_disk,
+                                                             trace_dir                                   = use_disk_path,
+                                                             n_threads_WCP                               =
+                                                                 n_threads_WCP_sampling))
+            }
+
+            ##
+            ## ---- the draws of one call tiled along the iterations to n_iter_target rows (the per-chain matrices and
+            ##      vectors of the main, divergence, nuisance and log-likelihood traces; every other element is left
+            ##      as it is):
+            ##
+            fn_tile_sampling_object_draws <-  function(sampling_object,
+                                                       n_iter_source,
+                                                       n_iter_target) {
+
+                  iteration_index_after_tiling <-  rep_len(seq_len(n_iter_source), n_iter_target)
+                  fn_tile_one_chain_trace <-  function(chain_trace) {
+
+                        if (is.matrix(chain_trace) && ncol(chain_trace) == n_iter_source)
+                            return(chain_trace[, iteration_index_after_tiling, drop = FALSE])
+                        if (is.numeric(chain_trace) && is.null(dim(chain_trace)) && length(chain_trace) ==
+                                                                                    n_iter_source)
+                            return(chain_trace[iteration_index_after_tiling])
+                        return(chain_trace)
+                  }
+
+                  for (trace_element_index in intersect(c(1, 2, 3, 6), seq_along(sampling_object))) {
+                        if (is.list(sampling_object[[trace_element_index]])) {
+                              sampling_object[[trace_element_index]] <-
+                                  lapply(X = sampling_object[[trace_element_index]], FUN = fn_tile_one_chain_trace)
+                        }
+                  }
+                  return(sampling_object)
+            }
+
+            ##
+            ## ---- the summaries routine on one set of draws; returns its wall time, or NA if it failed:
+            ##
+            summaries_arguments_from_settings <-  time_criterion_settings$sampling_timing_probe_summary_arguments
+            if (is.null(summaries_arguments_from_settings$use_disk_path_post_hoc_dir) &&
+                is.character(use_disk_path) && length(use_disk_path) == 1) {
+                  summaries_arguments_from_settings$use_disk_path_post_hoc_dir <-  paste0(use_disk_path,
+                                                                                          "_timing_probe_post_hoc")
+            }
+            fn_time_summaries_on_probe_draws <-  function(sampling_object,
+                                                          EHMC_args_for_call,
+                                                          time_of_native_call,
+                                                          n_leapfrog_steps_for_call) {
+
+                  probe_model_results <-  model_results_template_for_summaries
+                  probe_model_results$sampling_object <-  sampling_object
+                  probe_model_results$burnin_object <-  list( EHMC_args_as_Rcpp_List = EHMC_args_for_call,
+                                                              time_burnin            = 0,
+                                                              n_chains_burnin        = n_chains_burnin,
+                                                              L_main_during_burnin   = n_leapfrog_steps_for_call -
+                                                                                       0.5,
+                                                              L_us_during_burnin     = n_leapfrog_steps_for_call -
+                                                                                       0.5)
+                  probe_model_results$time_burnin <-  0
+                  probe_model_results$time_sampling <-  time_of_native_call
+                  summaries_arguments <-  c(list( model_results = probe_model_results,
+                                                  use_disk      = use_disk,
+                                                  use_disk_path = use_disk_path),
+                                            summaries_arguments_from_settings)
+                  ##
+                  ## a guard timer on the tictoc stack: the routine starts its own timer (tictoc::tic()) and stops it
+                  ## near its end, so after the call, whether it succeeded or failed before or after its own toc(),
+                  ## the timers are stopped down to and including the guard and no timer of a caller is touched.
+                  ## tictoc records proc.time() elapsed seconds (millisecond resolution), so the clock is let move
+                  ## past the guard's start before the call: every timer the routine starts then has a later start
+                  ## than the guard:
+                  time_of_tictoc_guard_start <-  tictoc::tic("sampling_timing_probe_summaries_tictoc_guard")
+                  while (proc.time()[["elapsed"]] <= time_of_tictoc_guard_start) Sys.sleep(0.0005)
+                  summaries_start_time <-  Sys.time()
+                  summaries_completed <-  FALSE
+                  tryCatch({
+                        ## (invisible(): capture.output() would otherwise print the routine's whole returned object,
+                        ##  draws included, into its text connection, which takes far longer than the routine itself)
+                        suppressMessages(utils::capture.output(do.call(what = create_summary_and_traces,
+                                                                                 args = summaries_arguments),
+                                                               type = "output"))
+                        summaries_completed <-  TRUE
+                  }, error = function(error_object) {
+
+                        message(colourise(paste0("sampling timing probe: the summaries routine failed on the probe ",
+                                                 "draws: ",
+                                                 conditionMessage(error_object)), "red",
+                                          bg = NULL))
+                  })
+
+                  time_summaries_on_draws <-  if (summaries_completed)
+                                                  fn_wall_time_in_seconds_since(summaries_start_time) else NA_real_
+                  repeat {
+                        stopped_timer <-  tryCatch(tictoc::toc(quiet = TRUE), error = function(error_object) NULL)
+                        if (is.null(stopped_timer) || unname(stopped_timer$tic) <= time_of_tictoc_guard_start) break
+                  }
+                  return(time_summaries_on_draws)
+            }
+
+            ##
+            fn_is_over_wall_time_limit <-  function() {
+
+                  return(!is.null(sampling_timing_probe_max_wall_time) &&
+                  fn_wall_time_in_seconds_since(sampling_timing_probe_start_time) >
+                  sampling_timing_probe_max_wall_time)
+            }
+
+            ##
+            ## ---- untimed warm-up call at the largest number of leapfrog steps (see "Warm-up" above):
+            ##
+            n_leapfrog_steps_for_warm_up_call <-  max(sampling_timing_probe_L_values)
+            EHMC_args_for_warm_up_call <-  EHMC_args_for_probe
+            EHMC_args_for_warm_up_call$tau_main <-  (n_leapfrog_steps_for_warm_up_call - 0.5) * eps_main_for_probe
+            EHMC_args_for_warm_up_call$tau_main_ii <-  EHMC_args_for_warm_up_call$tau_main
+            EHMC_args_for_warm_up_call$tau_us <-  if (isTRUE(partitioned_HMC))
+                                                      (n_leapfrog_steps_for_warm_up_call - 0.5) *
+                                                      eps_us_for_probe else EHMC_args_for_warm_up_call$tau_main
+            EHMC_args_for_warm_up_call$tau_us_ii <-  EHMC_args_for_warm_up_call$tau_us
+            warm_up_call_start_time <-  Sys.time()
+            warm_up_sampling_object <-
+                fn_call_sampling_entry_point(n_iter_for_call = sampling_timing_probe_n_iter_warm_up_call,
+                                             EHMC_args_for_call = EHMC_args_for_warm_up_call)
+            time_of_warm_up_native_call <-  fn_wall_time_in_seconds_since(warm_up_call_start_time)
+            rm(warm_up_sampling_object)
+            ##
+            ## ---- the timed calls:
+            ##
+            sampling_timing_probe_calls_table <-  data.frame( n_leapfrog_steps_per_iter = numeric(0),
+                                                              n_iter                    = numeric(0),
+                                                              time_of_native_call       = numeric(0),
+                                                              n_divergent_trajectories  = numeric(0))
+            stopped_at_wall_time_limit <-  FALSE
+            sampling_object_for_summaries <-  NULL
+            for (sampling_timing_probe_L_value_index in seq_along(sampling_timing_probe_L_values)) {
+                  n_leapfrog_steps_for_call <-  sampling_timing_probe_L_values[sampling_timing_probe_L_value_index]
+                  EHMC_args_for_call <-  EHMC_args_for_probe
+                  EHMC_args_for_call$tau_main <-  (n_leapfrog_steps_for_call - 0.5) * eps_main_for_probe
+                  EHMC_args_for_call$tau_main_ii <-  EHMC_args_for_call$tau_main
+                  EHMC_args_for_call$tau_us <-  if (isTRUE(partitioned_HMC)) (n_leapfrog_steps_for_call - 0.5) *
+                                                                             eps_us_for_probe else
+                                                EHMC_args_for_call$tau_main
+                  EHMC_args_for_call$tau_us_ii <-  EHMC_args_for_call$tau_us
+                  for (n_iter_for_call in c(sampling_timing_probe_n_iter_short_call,
+                                            sampling_timing_probe_n_iter_per_L)) {
+                        if (fn_is_over_wall_time_limit()) {
+                              stopped_at_wall_time_limit <-  TRUE
+                              break
+                        }
+                        call_start_time <-  Sys.time()
+                        sampling_object_of_call <-  fn_call_sampling_entry_point(n_iter_for_call = n_iter_for_call,
+                                                                                 EHMC_args_for_call =
+                                                                                     EHMC_args_for_call)
+                        time_of_native_call <-  fn_wall_time_in_seconds_since(call_start_time)
+                        n_divergent_trajectories <-  sum(unlist(sapply(X = sampling_object_of_call[[2]],
+                                                                       FUN = function(divergence_trace) sum(
+                                                                           divergence_trace != 0))))
+                        ## the long call's draws at the first number of leapfrog steps are kept for the summaries
+                        ## timing:
+                        if (sampling_timing_probe_L_value_index == 1 && n_iter_for_call ==
+                                                                        sampling_timing_probe_n_iter_per_L) {
+
+                              sampling_object_for_summaries <-  list( sampling_object           =
+                                                                          sampling_object_of_call,
+                                                                      EHMC_args_for_call        = EHMC_args_for_call,
+                                                                      time_of_native_call       = time_of_native_call,
+                                                                      n_leapfrog_steps_for_call =
+                                                                          n_leapfrog_steps_for_call)
+                        }
+
+                        rm(sampling_object_of_call)
+                        sampling_timing_probe_calls_table <-  rbind(sampling_timing_probe_calls_table,
+                                                                    data.frame( n_leapfrog_steps_per_iter =
+                                                                                    n_leapfrog_steps_for_call,
+                                                                                n_iter                    =
+                                                                                    n_iter_for_call,
+                                                                                time_of_native_call       =
+                                                                                    time_of_native_call,
+                                                                                n_divergent_trajectories  =
+                                                                                    n_divergent_trajectories))
+                  }
+                  if (stopped_at_wall_time_limit) break
+            }
+            ##
+            ## ---- time_per_iter_sampling at each number of leapfrog steps (NA when the long-minus-short difference
+            ##      is not positive), then the least-squares fit over the numbers of leapfrog steps with a usable
+            ##      difference:
+            ##
+            time_per_iter_sampling_by_step_count_table <-  do.call(what = rbind, args = lapply(X   =
+                                                                                                   unique(sampling_timing_probe_calls_table$n_leapfrog_steps_per_iter),
+                                                                                              FUN = function(n_leapfrog_steps_for_call) {
+
+                  probe_calls_at_this_n_leapfrog_steps <-
+                      sampling_timing_probe_calls_table[sampling_timing_probe_calls_table$n_leapfrog_steps_per_iter ==
+                                                        n_leapfrog_steps_for_call, , drop = FALSE]
+                  short_probe_call_row <-
+                      probe_calls_at_this_n_leapfrog_steps[probe_calls_at_this_n_leapfrog_steps$n_iter ==
+                                                           sampling_timing_probe_n_iter_short_call, , drop = FALSE]
+                  long_probe_call_row  <-
+                      probe_calls_at_this_n_leapfrog_steps[probe_calls_at_this_n_leapfrog_steps$n_iter ==
+                                                           sampling_timing_probe_n_iter_per_L,
+                                                           ,
+                                                           drop = FALSE]
+                  if (nrow(short_probe_call_row) != 1 || nrow(long_probe_call_row) != 1) return(NULL)
+                  time_per_iter_long_minus_short_call <-  (long_probe_call_row$time_of_native_call -
+                                                           short_probe_call_row$time_of_native_call) /
+                                                          (long_probe_call_row$n_iter - short_probe_call_row$n_iter)
+                  long_minus_short_call_is_usable <-  is.finite(time_per_iter_long_minus_short_call) &&
+                                                      time_per_iter_long_minus_short_call > 0
+                  data.frame( n_leapfrog_steps_per_iter      = n_leapfrog_steps_for_call,
+                              time_per_iter_sampling         = if (long_minus_short_call_is_usable)
+                                                                   time_per_iter_long_minus_short_call else NA_real_,
+                              time_per_iter_sampling_method  = if (long_minus_short_call_is_usable)
+                                                                   "long_minus_short_call" else
+                                                                   "long_minus_short_call_not_positive_not_used",
+                              stringsAsFactors               = FALSE)
+            }))
+
+            if (!is.null(time_per_iter_sampling_by_step_count_table) &&
+                any(time_per_iter_sampling_by_step_count_table$time_per_iter_sampling_method ==
+                    "long_minus_short_call_not_positive_not_used")) {
+                  warning(paste0("sampling timing probe: the long call was not slower than the short call at ",
+                                 paste(time_per_iter_sampling_by_step_count_table$n_leapfrog_steps_per_iter[
+                                       time_per_iter_sampling_by_step_count_table$time_per_iter_sampling_method ==
+                                       "long_minus_short_call_not_positive_not_used"],
+                                       collapse = ", "),
+                                 " leapfrog step(s); those step counts are left out of the fit (timing noise; more ",
+                                 "probe iterations reduce it)."))
+            }
+            sampling_timing_probe_least_squares_fit <-  if (is.null(time_per_iter_sampling_by_step_count_table)) {
+                  fn_fit_time_per_iter_on_n_leapfrog_steps(n_leapfrog_steps_per_iter = numeric(0),
+                                                           time_per_iter = numeric(0))
+            } else {
+                  fn_fit_time_per_iter_on_n_leapfrog_steps(
+                      n_leapfrog_steps_per_iter =
+                          time_per_iter_sampling_by_step_count_table$n_leapfrog_steps_per_iter,
+                      time_per_iter             =
+                          time_per_iter_sampling_by_step_count_table$time_per_iter_sampling)
+            }
+            ##
+            ## ---- summaries per iteration, on tiled probe draws (see "Summaries" above):
+            ##
+            time_per_iter_summaries_sampling <-  NA_real_
+            sampling_timing_probe_summaries_calls_table <-  NULL
+            ## (sampling_timing_probe_mode = "lite": the cache key of the summaries' fixed set-up and the cached
+            ## set-up used or stored)
+            sampling_timing_probe_summaries_set_up_cache_record <-  NULL
+            time_per_iter_summaries_sampling_method <-
+                if (isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries)) "not_available" else
+                "not_timed"
+            if (isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries)) {
+                  if (isTRUE(use_disk)) {
+                        time_per_iter_summaries_sampling_method <-  "not_timed_with_use_disk"
+                        ## (sampling_overhead_in_leapfrog_steps = "auto" uses neither a user-supplied
+                        ##  time_per_iter_summaries_sampling nor a previous run's value, so its warning names the
+                        ##  setting that can replace the value:)
+                        if (identical(time_criterion_settings$sampling_overhead_in_leapfrog_steps, "auto")) {
+                              warning(paste0("sampling timing probe: with use_disk = TRUE the summaries routine ",
+                                             "reads the traces from the files of the sampling ",
+                                             "call, which cannot be tiled, so the summaries are not timed; with ",
+                                             "sampling_overhead_in_leapfrog_steps = \"auto\" ",
+                                             "the summaries part of sampling_overhead_in_leapfrog_steps is then 0 ",
+                                             "(a user-supplied time_per_iter_summaries_sampling and ",
+                                             "a previous run's value are not used by \"auto\"); supply ",
+                                             "sampling_overhead_in_leapfrog_steps as a number instead."))
+                        } else {
+                              warning(paste0("sampling timing probe: with use_disk = TRUE the summaries routine ",
+                                             "reads the traces from the files of the sampling ",
+                                             "call, which cannot be tiled, so the summaries are not timed; supply ",
+                                             "time_per_iter_summaries_sampling or ",
+                                             "time_criterion_previous_run_path."))
+                        }
+                  } else if (is.null(sampling_object_for_summaries) || fn_is_over_wall_time_limit()) {
+                        time_per_iter_summaries_sampling_method <-  if (is.null(sampling_object_for_summaries))
+                                                                        "no_probe_draws" else
+                                                                    "stopped_at_wall_time_limit"
+                        warning("sampling timing probe: the summaries could not be timed (no probe draws, or the ",
+                                "wall-time limit was reached).")
+                  ## } else {
+                  } else if (!sampling_timing_probe_is_lite) {
+                        n_iter_of_draws_for_summaries <-  sampling_timing_probe_n_iter_per_L
+                        summaries_n_iter_tiled_short_call <-
+                            time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_short_call
+                        summaries_n_iter_tiled_long_call  <-
+                            time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_long_call
+                        fn_time_summaries_on_tiled_draws <-  function(n_iter_target) {
+
+                              fn_time_summaries_on_probe_draws(
+                                  sampling_object           = fn_tile_sampling_object_draws(
+                                      sampling_object =
+                                           sampling_object_for_summaries$sampling_object,
+                                      n_iter_source   =
+                                          n_iter_of_draws_for_summaries,
+                                      n_iter_target   =
+                                          n_iter_target),
+                                  EHMC_args_for_call        =
+                                      sampling_object_for_summaries$EHMC_args_for_call,
+                                  time_of_native_call       =
+                                      sampling_object_for_summaries$time_of_native_call,
+                                  n_leapfrog_steps_for_call =
+                                      sampling_object_for_summaries$n_leapfrog_steps_for_call)
+                        }
+
+                        ## two untimed warm-up calls (package loading; byte-code compilation at the second call of a
+                        ## closure):
+                        time_summaries_on_warm_up_draws <-  c(fn_time_summaries_on_tiled_draws(
+                            n_iter_target =
+                                summaries_n_iter_tiled_short_call),
+                                                              fn_time_summaries_on_tiled_draws(
+                                                                  n_iter_target =
+                                                                      summaries_n_iter_tiled_short_call))
+                        time_summaries_on_short_tiled_draws <-
+                            fn_time_summaries_on_tiled_draws(n_iter_target = summaries_n_iter_tiled_short_call)
+                        time_summaries_on_long_tiled_draws  <-
+                            fn_time_summaries_on_tiled_draws(n_iter_target = summaries_n_iter_tiled_long_call)
+                        sampling_timing_probe_summaries_calls_table <-  data.frame(
+                            summaries_call          =
+                                c("warm_up_untimed_1",
+                                  "warm_up_untimed_2",
+                                  "short_tiled",
+                                  "long_tiled"),
+                            n_iter_of_draws         = c(summaries_n_iter_tiled_short_call,
+                                                        summaries_n_iter_tiled_short_call,
+                                                        summaries_n_iter_tiled_short_call,
+                                                        summaries_n_iter_tiled_long_call),
+                            time_summaries_on_draws = c(time_summaries_on_warm_up_draws,
+                                                        time_summaries_on_short_tiled_draws,
+                                                        time_summaries_on_long_tiled_draws),
+                            stringsAsFactors        = FALSE)
+                        time_per_iter_summaries_long_minus_short_draws <-  (time_summaries_on_long_tiled_draws -
+                                                                            time_summaries_on_short_tiled_draws) /
+                                                                           (summaries_n_iter_tiled_long_call -
+                                                                            summaries_n_iter_tiled_short_call)
+                        if (is.finite(time_per_iter_summaries_long_minus_short_draws) &&
+                            time_per_iter_summaries_long_minus_short_draws > 0) {
+                              time_per_iter_summaries_sampling <-  time_per_iter_summaries_long_minus_short_draws
+                              time_per_iter_summaries_sampling_method <-  "long_minus_short_tiled_draws"
+                        } else
+                        if (!is.finite(time_summaries_on_short_tiled_draws) ||
+                            !is.finite(time_summaries_on_long_tiled_draws)) {
+                              time_per_iter_summaries_sampling_method <-  "summaries_routine_failed"
+                              warning("sampling timing probe: the summaries routine failed on the tiled probe ",
+                                      "draws; time_per_iter_summaries_sampling is not available.")
+                        } else {
+                              time_per_iter_summaries_sampling_method <-
+                                  "long_minus_short_tiled_draws_not_positive_not_used"
+                              warning(paste0("sampling timing probe: the summaries took no longer on ",
+                                             summaries_n_iter_tiled_long_call, " than on ",
+                                             summaries_n_iter_tiled_short_call,
+                                             " draw rows (timing noise); time_per_iter_summaries_sampling is not ",
+                                             "available."))
+                        }
+                  } else {
+                        ##
+                        ## ---- sampling_timing_probe_mode = "lite": the summaries routine timed once on the long
+                        ##      tiled draws, less its fixed set-up cached for this R session and configuration (see
+                        ##      "Lite mode" above; fn_time_summaries_per_draw_row_lite_with_cached_set_up):
+                        ##
+                        fn_time_summaries_on_tiled_probe_draws <-  function(n_iter_target) {
+
+                              fn_time_summaries_on_probe_draws(
+                                  sampling_object           = fn_tile_sampling_object_draws(
+                                      sampling_object =
+                                           sampling_object_for_summaries$sampling_object,
+                                      n_iter_source   =
+                                          sampling_timing_probe_n_iter_per_L,
+                                      n_iter_target   =
+                                          n_iter_target),
+                                  EHMC_args_for_call        =
+                                      sampling_object_for_summaries$EHMC_args_for_call,
+                                  time_of_native_call       =
+                                      sampling_object_for_summaries$time_of_native_call,
+                                  n_leapfrog_steps_for_call =
+                                      sampling_object_for_summaries$n_leapfrog_steps_for_call)
+                        }
+
+                        summaries_lite_result <-  fn_time_summaries_per_draw_row_lite_with_cached_set_up(
+                              fn_time_summaries_on_tiled_draws   = fn_time_summaries_on_tiled_probe_draws,
+                              summaries_n_iter_tiled_short_call  =
+                                  time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_short_call,
+                              summaries_n_iter_tiled_long_call   =
+                                  time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_long_call,
+                              summaries_set_up_cache_key         =
+                                  sampling_timing_probe_summaries_set_up_cache_key_for_probe)
+                        time_per_iter_summaries_sampling <-  summaries_lite_result$time_per_draw_row_summaries
+                        time_per_iter_summaries_sampling_method <-  summaries_lite_result$method
+                        sampling_timing_probe_summaries_calls_table <-  summaries_lite_result$summaries_calls_table
+                        sampling_timing_probe_summaries_set_up_cache_record <-  summaries_lite_result[c(
+                            "summaries_set_up_cache_key",
+                            "summaries_set_up_was_cached_before_this_probe",
+                            "summaries_set_up_cache_entry")]
+                  }
+            }
+            rm(sampling_object_for_summaries)
+            ##
+            sampling_timing_probe_n_iter_total <-  sum(sampling_timing_probe_calls_table$n_iter)
+            sampling_timing_probe_n_divergent_trajectories <-
+                sum(sampling_timing_probe_calls_table$n_divergent_trajectories)
+            sampling_timing_probe_divergent_trajectory_fraction <-  if (sampling_timing_probe_n_iter_total > 0) {
+                  sampling_timing_probe_n_divergent_trajectories /
+                  (sampling_timing_probe_n_iter_total * n_chains_sampling)
+            } else NA_real_
+            if (is.finite(sampling_timing_probe_divergent_trajectory_fraction) &&
+                sampling_timing_probe_divergent_trajectory_fraction > 0.10) {
+                  warning(paste0("sampling timing probe: ",
+                                 signif(100 * sampling_timing_probe_divergent_trajectory_fraction, 3),
+                                 "% of the probe trajectories diverged; ",
+                                 "a trajectory whose log density becomes non-finite stops early, which lowers the ",
+                                 "measured leapfrog time."))
+            }
+            ##
+            sampling_timing_probe_status <-  if (sampling_timing_probe_least_squares_fit$status %in%
+                                                 c("fitted", "fitted_intercept_set_to_zero")) "fitted" else
+                                             if (stopped_at_wall_time_limit)
+                                                 "stopped_at_wall_time_limit_before_fit" else
+                                             paste0("fit_", sampling_timing_probe_least_squares_fit$status)
+            sampling_timing_probe_wall_time <-  fn_wall_time_in_seconds_since(sampling_timing_probe_start_time)
+            ##
+            sampling_timing_probe_result <-  list( status                                          =
+                                                       sampling_timing_probe_status,
+                                                   sampling_timing_probe_L_values                  =
+                                                       sampling_timing_probe_L_values,
+                                                   sampling_timing_probe_n_iter_per_L              =
+                                                       sampling_timing_probe_n_iter_per_L,
+                                                   sampling_timing_probe_n_iter_short_call         =
+                                                       sampling_timing_probe_n_iter_short_call,
+                                                   sampling_timing_probe_max_wall_time             =
+                                                       sampling_timing_probe_max_wall_time,
+                                                   stopped_at_wall_time_limit                      =
+                                                       stopped_at_wall_time_limit,
+                                                   eps_main_for_probe                              =
+                                                       eps_main_for_probe,
+                                                   eps_us_for_probe                                = eps_us_for_probe,
+                                                   eps_source_for_probe                            =
+                                                       eps_source_for_probe,
+                                                   n_chains_sampling                               = n_chains_sampling,
+                                                   n_threads_WCP_sampling                          = n_threads_WCP_sampling,
+                                                   sampling_timing_probe_n_iter_total              =
+                                                       sampling_timing_probe_n_iter_total,
+                                                   sampling_timing_probe_n_divergent_trajectories  =
+                                                       sampling_timing_probe_n_divergent_trajectories,
+                                                   sampling_timing_probe_n_iter_warm_up_call       =
+                                                       sampling_timing_probe_n_iter_warm_up_call,
+                                                   time_of_warm_up_native_call                     =
+                                                       time_of_warm_up_native_call,
+                                                   sampling_timing_probe_calls_table               =
+                                                       sampling_timing_probe_calls_table,
+                                                   sampling_timing_probe_summaries_calls_table     =
+                                                       sampling_timing_probe_summaries_calls_table,
+                                                   time_per_iter_sampling_by_step_count_table      =
+                                                       time_per_iter_sampling_by_step_count_table,
+                                                   sampling_timing_probe_fit_status                =
+                                                       sampling_timing_probe_least_squares_fit$status,
+                                                   time_per_leapfrog_step_sampling                 =
+                                                       sampling_timing_probe_least_squares_fit$time_per_leapfrog_step,
+                                                   time_per_iter_overhead_sampling                 =
+                                                       sampling_timing_probe_least_squares_fit$time_per_iter_overhead,
+                                                   time_per_iter_summaries_sampling                =
+                                                       time_per_iter_summaries_sampling,
+                                                   time_per_iter_summaries_sampling_method         =
+                                                       time_per_iter_summaries_sampling_method,
+                                                   ## sampling_timing_probe_wall_time                 = sampling_timing_probe_wall_time)
+                                                   sampling_timing_probe_wall_time                 =
+                                                       sampling_timing_probe_wall_time,
+                                                   sampling_timing_probe_mode                      =
+                                                       sampling_timing_probe_mode,
+                                                   sampling_timing_probe_summaries_set_up_cache_record =
+                                                       sampling_timing_probe_summaries_set_up_cache_record)
+            ##
+            message(colourise(paste0("sampling timing probe: ", sampling_timing_probe_status,
+                                     " | time_per_leapfrog_step_sampling = ",
+                                     signif(sampling_timing_probe_result$time_per_leapfrog_step_sampling, 4), " s",
+                                     " | time_per_iter_overhead_sampling = ",
+                                     signif(sampling_timing_probe_result$time_per_iter_overhead_sampling, 4), " s",
+                                     " | time_per_iter_summaries_sampling = ",
+                                     signif(time_per_iter_summaries_sampling, 4), " s",
+                                     " | wall time ", signif(sampling_timing_probe_wall_time, 4), " s"), "cyan",
+                              bg = NULL))
+            return(sampling_timing_probe_result)
+        }, finally = {
               if (random_seed_existed_before_probe) {
                     assign(x = ".Random.seed", value = random_seed_before_probe, envir = globalenv())
               } else if (exists(x = ".Random.seed", envir = globalenv(), inherits = FALSE)) {
                     rm(list = ".Random.seed", envir = globalenv())
               }
               RcppParallel::setThreadOptions(numThreads = n_threads_to_restore_after_probe)
-        }, add = TRUE)
-        ##
-        message(colourise(paste0("sampling timing probe: ", n_chains_sampling, " chains x ",
-                                 n_threads_WCP_sampling,
-                                 " thread(s), fixed leapfrog steps ",
-                                 paste(sampling_timing_probe_L_values, collapse = " / "),
-                                 ", calls of ", sampling_timing_probe_n_iter_short_call, " and ",
-                                 sampling_timing_probe_n_iter_per_L,
-                                 " iterations at each, after an untimed ",
-                                 sampling_timing_probe_n_iter_warm_up_call, "-iteration warm-up call at ",
-                                 max(sampling_timing_probe_L_values)), "cyan"))
-        ## (sampling_timing_probe_mode = "lite": the cache key of the summaries' fixed set-up for this
-        ##  configuration and data, and whether the set-up is already cached in this R session; see "Lite mode"
-        ##  above:)
-        sampling_timing_probe_summaries_set_up_cache_key_for_probe <-  NULL
-        if (sampling_timing_probe_is_lite) {
-              sampling_timing_probe_summaries_set_up_cache_key_for_probe <-  fn_sampling_timing_probe_summaries_set_up_cache_key(
-                    Model_type                         = Model_type,
-                    model_so_file                      = Model_args_as_Rcpp_List$model_so_file,
-                    n_params_main                      = n_params_main,
-                    n_nuisance                         = n_nuisance,
-                    n_nuisance_to_track                = n_nuisance_to_track,
-                    n_chains_sampling                  = n_chains_sampling,
-                    store_log_lik_trace                = store_log_lik_trace,
-                    summaries_arguments_from_settings  =
-                        time_criterion_settings$sampling_timing_probe_summary_arguments,
-                    data_for_cache_key                 = if (Model_type == "Stan") Stan_data_list else
-                                                         list(y = y))
-              summaries_set_up_is_cached_at_probe_start <-  exists(
-                  x        =
-                      sampling_timing_probe_summaries_set_up_cache_key_for_probe,
-                  envir    =
-                      fn_sampling_timing_probe_summaries_set_up_cache(),
-                  inherits = FALSE)
-              lite_probe_makes_fewer_native_calls <-  n_distinct_sampling_timing_probe_L_values_of_full_probe > 2
-              lite_probe_times_summaries <-
-                  isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries) && !isTRUE(use_disk)
-              lite_probe_makes_fewer_summaries_calls <-  lite_probe_times_summaries &&
-                                                         summaries_set_up_is_cached_at_probe_start
-              message(colourise(paste0("sampling timing probe: \"lite\" mode (the smallest and the largest ",
-                                       "number of leapfrog steps only; the summaries ",
-                                       "timed once, less their fixed set-up, which is measured once per R ",
-                                       "session and cached)"), "cyan"))
-              message(colourise(paste0(
-                  "sampling timing probe (lite): native calls ",
-                  if (lite_probe_makes_fewer_native_calls) paste0("at 2 of the ",
-                                                                  n_distinct_sampling_timing_probe_L_values_of_full_probe,
-                                                                  " numbers of leapfrog ",
-                                                                  "steps of the full ",
-                                                                  "probe") else
-                                                           "the same as the full probe's (sampling_timing_probe_L_values has at most 2 values)",
-                  if (!lite_probe_times_summaries)
-                      "; summaries not timed (use_disk = TRUE or sampling_timing_probe_time_summaries = FALSE), as in the full probe" else
-                  if (summaries_set_up_is_cached_at_probe_start)
-                      "; summaries set-up cached, so one summaries call" else
-                      "; summaries set-up not yet cached in this R session, so the full probe's four summaries calls",
-                  if (lite_probe_makes_fewer_native_calls ||
-                      lite_probe_makes_fewer_summaries_calls) "" else
-                      "; this probe costs as much as the full probe"), "cyan"))
-        }
-        ##
-        ## ---- y for the native calls: the built-in models read it; for Stan models it is a placeholder (the data
-        ##      come from the JSON file), made here without drawing random numbers:
-        ##
-        y_data_for_probe <-  if (Model_type == "Stan") matrix(data = rep(1, 1000), ncol = 1) else y
-        ##
-        ## ---- Model arguments as the sampling phase will have them (the edits init_and_run_burnin_ChESSR and the
-        ##      sampling block of R_fn_sample_model make):
-        ##
-        Model_args_for_probe <-  Model_args_as_Rcpp_List
-        Model_args_for_probe$n_nuisance <-  n_nuisance
-        Model_args_for_probe$n_params_main <-  n_params_main
-        if (Model_type != "Stan") Model_args_for_probe$Model_args_bools[15, 1] <-  FALSE
-        ##
-        ## ---- step size: carried over from the pre-burn-in, else the burn-in's own search (burn-in model
-        ##      arguments and layout):
-        ##
-        EHMC_Metric_for_probe <-  init_EHMC_Metric_as_Rcpp_List( n_params_main     = n_params_main,
-                                                                 n_nuisance        = n_nuisance,
-                                                                 metric_shape_main = metric_shape_main)
-        EHMC_args_for_probe <-  init_EHMC_args_as_Rcpp_List( diffusion_HMC            = diffusion_HMC,
-                                                             diffusion_HMC_integrator = diffusion_HMC_integrator)
-        EHMC_args_for_probe$eps_main <-  0.00001
-        EHMC_args_for_probe$eps_us   <-  0.00001
-        ##
-        if (!is.null(eps_carry_over)) {
-              eps_main_for_probe <-  eps_carry_over$eps_main
-              eps_us_for_probe   <-  if (isTRUE(partitioned_HMC)) eps_carry_over$eps_us else eps_main_for_probe
-              eps_source_for_probe <-  "carried_over_from_pre_burnin"
-        } else {
-              theta_mean_main_for_eps_search <-  rowMeans(theta_main_vectors_all_chains_input_from_R)
-              theta_mean_us_for_eps_search <-  if (isTRUE(sample_nuisance) && n_nuisance > 0)
-                                                   rowMeans(theta_nuisance_vectors_all_chains_input_from_R) else
-                                               rep(1, n_nuisance)
-              eps_search_arguments <-  list( theta_main_vec_initial_ref =
-                                                 matrix(c(theta_mean_main_for_eps_search), ncol = 1),
-                                             theta_us_vec_initial_ref   = matrix( c(theta_mean_us_for_eps_search),
-                                                                                  ncol = 1),
-                                             partitioned_HMC            = partitioned_HMC,
-                                             seed                       = seed,
-                                             Model_type                 = Model_type,
-                                             force_autodiff             = force_autodiff,
-                                             force_PartialLog           = force_PartialLog,
-                                             multi_attempts             = multi_attempts,
-                                             y_ref                      = y_data_for_probe,
-                                             Model_args_as_Rcpp_List    = Model_args_for_probe,
-                                             EHMC_args_as_Rcpp_List     = EHMC_args_for_probe,
-                                             EHMC_Metric_as_Rcpp_List   = EHMC_Metric_for_probe)
-              if (isTRUE(tryCatch("n_threads" %in% names(formals(fn_find_initial_eps_main_and_us)),
-                                  error = function(error_object) FALSE))) {
-
-                    eps_search_arguments$n_threads <-  max(1, floor(n_threads_WCP_burnin))
-              }
-
-              eps_search_result <-  do.call(what = fn_find_initial_eps_main_and_us, args = eps_search_arguments)
-              eps_main_for_probe <-  min(0.50, eps_search_result[[1]])
-              eps_us_for_probe   <-  if (isTRUE(partitioned_HMC)) min(0.50, eps_search_result[[2]]) else
-                                     eps_main_for_probe
-              eps_source_for_probe <-  "find_initial_eps_search"
-        }
-        if (!is.finite(eps_main_for_probe) || eps_main_for_probe <= 0 || !is.finite(eps_us_for_probe) ||
-            eps_us_for_probe <= 0) {
-              stop("sampling timing probe: no usable step size.")
-        }
-        EHMC_args_for_probe$eps_main <-  eps_main_for_probe
-        EHMC_args_for_probe$eps_us   <-  eps_us_for_probe
-        EHMC_args_for_probe$randomize_tau <-  FALSE
-        EHMC_args_for_probe$share_tau_ii_across_chains <-  FALSE
-        EHMC_args_for_probe$use_given_tau_main_ii <-  FALSE
-        EHMC_args_for_probe$store_log_lik_trace <-  store_log_lik_trace
-        EHMC_args_for_probe$record_kinetic_energy_tau_derivatives <-  FALSE
-        ##
-        ## ---- sampling chunk count and nuisance layout (the sampling block of R_fn_sample_model):
-        ##
-        theta_nuisance_for_probe <-  theta_nuisance_vectors_all_chains_input_from_R
-        if (Model_type != "Stan") {
-              num_chunks_used_in_burnin <-  Model_args_for_probe$Model_args_ints[4]
-              Model_args_for_probe$Model_args_ints[4] <-  if (is.null(num_chunks_sampling))
-                                                              model_args_list$num_chunks else num_chunks_sampling
-              num_chunks_used_in_sampling <-  Model_args_for_probe$Model_args_ints[4]
-              if ((n_nuisance > 0) && (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
-                    N_for_remap       <-  init_object$model_args_list$N
-                    n_tests_for_remap <-  init_object$model_args_list$n_tests
-                    if (is.null(N_for_remap) || is.null(n_tests_for_remap) ||
-                        (N_for_remap * n_tests_for_remap != n_nuisance)) {
-                          stop("sampling timing probe: cannot re-lay-out the nuisance vector for the sampling ",
-                               "chunk count.")
-                    }
-                    nuisance_chunk_remap_index <-  fn_nuisance_chunk_remap_index(
-                        N             = N_for_remap,
-                        n_tests       =
-                            n_tests_for_remap,
-                        n_chunks_from =
-                            num_chunks_used_in_burnin,
-                        n_chunks_to   =
-                            num_chunks_used_in_sampling,
-                        vect_type     =
-                            Model_args_for_probe$Model_args_strings[1])
-                    theta_nuisance_for_probe <-  theta_nuisance_for_probe[nuisance_chunk_remap_index,
-                                                                          ,
-                                                                          drop = FALSE]
-              }
-              Model_args_for_probe$model_so_file <-  "none"
-              Model_args_for_probe$json_file_path <-  "none"
-        } else if (!is.null(stan_chunk_size_sampling)) {
-              Stan_data_for_probe <-  Stan_data_list
-              Stan_data_for_probe$chunk_size <-  stan_chunk_size_sampling
-              Model_args_for_probe$json_file_path <-  convert_stan_data_list_to_JSON(
-                  stan_data_list =
-                      Stan_data_for_probe,
-                  pkg_data_dir   =
-                      dirname(init_object$json_file_path))
-        }
-        ##
-        ## ---- starting states of the sampling chains (sampling chain number sampling_chain_index <- burn-in chain number
-        ##      ((sampling_chain_index - 1) mod n_chains_burnin) + 1):
-        ##
-        sampling_chain_to_burnin_chain_index <-  rep_len(seq_len(n_chains_burnin), n_chains_sampling)
-        theta_main_for_probe <-  theta_main_vectors_all_chains_input_from_R[,
-                                                                            sampling_chain_to_burnin_chain_index,
-                                                                            drop = FALSE]
-        theta_nuisance_for_probe <-  theta_nuisance_for_probe[,
-                                                              sampling_chain_to_burnin_chain_index,
-                                                              drop = FALSE]
-        if (n_nuisance > 0 && nrow(theta_nuisance_for_probe) == n_nuisance) {
-              EHMC_Metric_for_probe$theta_hat_us_vec <-  matrix(rowMeans(theta_nuisance_for_probe), ncol = 1)
-        }
-        ##
-        RcppParallel::setThreadOptions(numThreads = n_chains_sampling * n_threads_WCP_sampling)
-        ##
-        fn_call_sampling_entry_point <-  function(n_iter_for_call, EHMC_args_for_call) {
-
-              if (parallel_method == "OpenMP") {
-                    return(Rcpp_fn_OpenMP_EHMC_sampling( n_threads_R                                 = n_chains_sampling,
-                                                         sample_nuisance_R                           = sample_nuisance,
-                                                         n_nuisance_to_track                         = n_nuisance_to_track,
-                                                         seed_R                                      = seed,
-                                                         iter_one_by_one                             = FALSE,
-                                                         n_iter_R                                    =
-                                                             n_iter_for_call,
-                                                         partitioned_HMC_R                           = partitioned_HMC,
-                                                         diffusion_HMC_R                             = diffusion_HMC,
-                                                         Model_type_R                                = Model_type,
-                                                         force_autodiff_R                            = force_autodiff,
-                                                         force_PartialLog                            = force_PartialLog,
-                                                         multi_attempts_R                            = multi_attempts,
-                                                         theta_main_vectors_all_chains_input_from_R  = theta_main_for_probe,
-                                                         theta_us_vectors_all_chains_input_from_R    = theta_nuisance_for_probe,
-                                                         y                                           =
-                                                             y_data_for_probe,
-                                                         Model_args_as_Rcpp_List                     =
-                                                             Model_args_for_probe,
-                                                         EHMC_args_as_Rcpp_List                      =
-                                                             EHMC_args_for_call,
-                                                         EHMC_Metric_as_Rcpp_List                    =
-                                                             EHMC_Metric_for_probe,
-                                                         n_threads_WCP                               =
-                                                             n_threads_WCP_sampling))
-              }
-              return(Rcpp_fn_RcppParallel_EHMC_sampling( n_threads_R                                 = n_chains_sampling,
-                                                         sample_nuisance_R                           = sample_nuisance,
-                                                         n_nuisance_to_track                         = n_nuisance_to_track,
-                                                         seed_R                                      = seed,
-                                                         iter_one_by_one                             = FALSE,
-                                                         n_iter_R                                    =
-                                                             n_iter_for_call,
-                                                         partitioned_HMC_R                           = partitioned_HMC,
-                                                         diffusion_HMC_R                             = diffusion_HMC,
-                                                         Model_type_R                                = Model_type,
-                                                         force_autodiff_R                            = force_autodiff,
-                                                         force_PartialLog                            = force_PartialLog,
-                                                         multi_attempts_R                            = multi_attempts,
-                                                         theta_main_vectors_all_chains_input_from_R  = theta_main_for_probe,
-                                                         theta_us_vectors_all_chains_input_from_R    = theta_nuisance_for_probe,
-                                                         y                                           =
-                                                             y_data_for_probe,
-                                                         Model_args_as_Rcpp_List                     =
-                                                             Model_args_for_probe,
-                                                         EHMC_args_as_Rcpp_List                      =
-                                                             EHMC_args_for_call,
-                                                         EHMC_Metric_as_Rcpp_List                    =
-                                                             EHMC_Metric_for_probe,
-                                                         use_disk                                    = use_disk,
-                                                         trace_dir                                   = use_disk_path,
-                                                         n_threads_WCP                               =
-                                                             n_threads_WCP_sampling))
-        }
-
-        ##
-        ## ---- the draws of one call tiled along the iterations to n_iter_target rows (the per-chain matrices and
-        ##      vectors of the main, divergence, nuisance and log-likelihood traces; every other element is left
-        ##      as it is):
-        ##
-        fn_tile_sampling_object_draws <-  function(sampling_object, n_iter_source, n_iter_target) {
-
-              iteration_index_after_tiling <-  rep_len(seq_len(n_iter_source), n_iter_target)
-              fn_tile_one_chain_trace <-  function(chain_trace) {
-
-                    if (is.matrix(chain_trace) && ncol(chain_trace) == n_iter_source)
-                        return(chain_trace[, iteration_index_after_tiling, drop = FALSE])
-                    if (is.numeric(chain_trace) && is.null(dim(chain_trace)) && length(chain_trace) ==
-                                                                                n_iter_source)
-                        return(chain_trace[iteration_index_after_tiling])
-                    return(chain_trace)
-              }
-
-              for (trace_element_index in intersect(c(1, 2, 3, 6), seq_along(sampling_object))) {
-                    if (is.list(sampling_object[[trace_element_index]])) {
-                          sampling_object[[trace_element_index]] <-
-                              lapply(X = sampling_object[[trace_element_index]], FUN = fn_tile_one_chain_trace)
-                    }
-              }
-              return(sampling_object)
-        }
-
-        ##
-        ## ---- the summaries routine on one set of draws; returns its wall time, or NA if it failed:
-        ##
-        summaries_arguments_from_settings <-  time_criterion_settings$sampling_timing_probe_summary_arguments
-        if (is.null(summaries_arguments_from_settings$use_disk_path_post_hoc_dir) &&
-            is.character(use_disk_path) && length(use_disk_path) == 1) {
-              summaries_arguments_from_settings$use_disk_path_post_hoc_dir <-  paste0(use_disk_path,
-                                                                                      "_timing_probe_post_hoc")
-        }
-        fn_time_summaries_on_probe_draws <-  function(sampling_object,
-                                                      EHMC_args_for_call,
-                                                      time_of_native_call,
-                                                      n_leapfrog_steps_for_call) {
-
-              probe_model_results <-  model_results_template_for_summaries
-              probe_model_results$sampling_object <-  sampling_object
-              probe_model_results$burnin_object <-  list( EHMC_args_as_Rcpp_List = EHMC_args_for_call,
-                                                          time_burnin            = 0,
-                                                          n_chains_burnin        = n_chains_burnin,
-                                                          L_main_during_burnin   = n_leapfrog_steps_for_call -
-                                                                                   0.5,
-                                                          L_us_during_burnin     = n_leapfrog_steps_for_call -
-                                                                                   0.5)
-              probe_model_results$time_burnin <-  0
-              probe_model_results$time_sampling <-  time_of_native_call
-              summaries_arguments <-  c(list( model_results = probe_model_results,
-                                              use_disk      = use_disk,
-                                              use_disk_path = use_disk_path),
-                                        summaries_arguments_from_settings)
-              ##
-              ## a guard timer on the tictoc stack: the routine starts its own timer (tictoc::tic()) and stops it
-              ## near its end, so after the call, whether it succeeded or failed before or after its own toc(),
-              ## the timers are stopped down to and including the guard and no timer of a caller is touched.
-              ## tictoc records proc.time() elapsed seconds (millisecond resolution), so the clock is let move
-              ## past the guard's start before the call: every timer the routine starts then has a later start
-              ## than the guard:
-              time_of_tictoc_guard_start <-  tictoc::tic("sampling_timing_probe_summaries_tictoc_guard")
-              while (proc.time()[["elapsed"]] <= time_of_tictoc_guard_start) Sys.sleep(0.0005)
-              summaries_start_time <-  Sys.time()
-              summaries_completed <-  FALSE
-              tryCatch({
-                    ## (invisible(): capture.output() would otherwise print the routine's whole returned object,
-                    ##  draws included, into its text connection, which takes far longer than the routine itself)
-                    suppressMessages(utils::capture.output(invisible(do.call(what = create_summary_and_traces,
-                                                                             args = summaries_arguments)),
-                                                           type = "output"))
-                    summaries_completed <-  TRUE
-              }, error = function(error_object) {
-
-                    message(colourise(paste0("sampling timing probe: the summaries routine failed on the probe ",
-                                             "draws: ",
-                                             conditionMessage(error_object)), "red"))
-              })
-
-              time_summaries_on_draws <-  if (summaries_completed)
-                                              fn_wall_time_in_seconds_since(summaries_start_time) else NA_real_
-              repeat {
-                    stopped_timer <-  tryCatch(tictoc::toc(quiet = TRUE), error = function(error_object) NULL)
-                    if (is.null(stopped_timer) || unname(stopped_timer$tic) <= time_of_tictoc_guard_start) break
-              }
-              return(time_summaries_on_draws)
-        }
-
-        ##
-        fn_is_over_wall_time_limit <-  function() {
-
-              !is.null(sampling_timing_probe_max_wall_time) &&
-              fn_wall_time_in_seconds_since(sampling_timing_probe_start_time) >
-              sampling_timing_probe_max_wall_time
-        }
-
-        ##
-        ## ---- untimed warm-up call at the largest number of leapfrog steps (see "Warm-up" above):
-        ##
-        n_leapfrog_steps_for_warm_up_call <-  max(sampling_timing_probe_L_values)
-        EHMC_args_for_warm_up_call <-  EHMC_args_for_probe
-        EHMC_args_for_warm_up_call$tau_main <-  (n_leapfrog_steps_for_warm_up_call - 0.5) * eps_main_for_probe
-        EHMC_args_for_warm_up_call$tau_main_ii <-  EHMC_args_for_warm_up_call$tau_main
-        EHMC_args_for_warm_up_call$tau_us <-  if (isTRUE(partitioned_HMC))
-                                                  (n_leapfrog_steps_for_warm_up_call - 0.5) *
-                                                  eps_us_for_probe else EHMC_args_for_warm_up_call$tau_main
-        EHMC_args_for_warm_up_call$tau_us_ii <-  EHMC_args_for_warm_up_call$tau_us
-        warm_up_call_start_time <-  Sys.time()
-        warm_up_sampling_object <-
-            fn_call_sampling_entry_point(n_iter_for_call = sampling_timing_probe_n_iter_warm_up_call,
-                                         EHMC_args_for_call = EHMC_args_for_warm_up_call)
-        time_of_warm_up_native_call <-  fn_wall_time_in_seconds_since(warm_up_call_start_time)
-        rm(warm_up_sampling_object)
-        ##
-        ## ---- the timed calls:
-        ##
-        sampling_timing_probe_calls_table <-  data.frame( n_leapfrog_steps_per_iter = numeric(0),
-                                                          n_iter                    = numeric(0),
-                                                          time_of_native_call       = numeric(0),
-                                                          n_divergent_trajectories  = numeric(0))
-        stopped_at_wall_time_limit <-  FALSE
-        sampling_object_for_summaries <-  NULL
-        for (sampling_timing_probe_L_value_index in seq_along(sampling_timing_probe_L_values)) {
-              n_leapfrog_steps_for_call <-  sampling_timing_probe_L_values[sampling_timing_probe_L_value_index]
-              EHMC_args_for_call <-  EHMC_args_for_probe
-              EHMC_args_for_call$tau_main <-  (n_leapfrog_steps_for_call - 0.5) * eps_main_for_probe
-              EHMC_args_for_call$tau_main_ii <-  EHMC_args_for_call$tau_main
-              EHMC_args_for_call$tau_us <-  if (isTRUE(partitioned_HMC)) (n_leapfrog_steps_for_call - 0.5) *
-                                                                         eps_us_for_probe else
-                                            EHMC_args_for_call$tau_main
-              EHMC_args_for_call$tau_us_ii <-  EHMC_args_for_call$tau_us
-              for (n_iter_for_call in c(sampling_timing_probe_n_iter_short_call,
-                                        sampling_timing_probe_n_iter_per_L)) {
-                    if (fn_is_over_wall_time_limit()) {
-                          stopped_at_wall_time_limit <-  TRUE
-                          break
-                    }
-                    call_start_time <-  Sys.time()
-                    sampling_object_of_call <-  fn_call_sampling_entry_point(n_iter_for_call = n_iter_for_call,
-                                                                             EHMC_args_for_call =
-                                                                                 EHMC_args_for_call)
-                    time_of_native_call <-  fn_wall_time_in_seconds_since(call_start_time)
-                    n_divergent_trajectories <-  sum(vapply(X = sampling_object_of_call[[2]],
-                                                            FUN = function(divergence_trace) sum(
-                                                                divergence_trace != 0),
-                                                            FUN.VALUE = numeric(1)))
-                    ## the long call's draws at the first number of leapfrog steps are kept for the summaries
-                    ## timing:
-                    if (sampling_timing_probe_L_value_index == 1 && n_iter_for_call ==
-                                                                    sampling_timing_probe_n_iter_per_L) {
-
-                          sampling_object_for_summaries <-  list( sampling_object           =
-                                                                      sampling_object_of_call,
-                                                                  EHMC_args_for_call        = EHMC_args_for_call,
-                                                                  time_of_native_call       = time_of_native_call,
-                                                                  n_leapfrog_steps_for_call =
-                                                                      n_leapfrog_steps_for_call)
-                    }
-
-                    rm(sampling_object_of_call)
-                    sampling_timing_probe_calls_table <-  rbind(sampling_timing_probe_calls_table,
-                                                                data.frame( n_leapfrog_steps_per_iter =
-                                                                                n_leapfrog_steps_for_call,
-                                                                            n_iter                    =
-                                                                                n_iter_for_call,
-                                                                            time_of_native_call       =
-                                                                                time_of_native_call,
-                                                                            n_divergent_trajectories  =
-                                                                                n_divergent_trajectories))
-              }
-              if (stopped_at_wall_time_limit) break
-        }
-        ##
-        ## ---- time_per_iter_sampling at each number of leapfrog steps (NA when the long-minus-short difference
-        ##      is not positive), then the least-squares fit over the numbers of leapfrog steps with a usable
-        ##      difference:
-        ##
-        time_per_iter_sampling_by_step_count_table <-  do.call(what = rbind, args = lapply(X   =
-                                                                                               unique(sampling_timing_probe_calls_table$n_leapfrog_steps_per_iter),
-                                                                                          FUN = function(n_leapfrog_steps_for_call) {
-
-              probe_calls_at_this_n_leapfrog_steps <-
-                  sampling_timing_probe_calls_table[sampling_timing_probe_calls_table$n_leapfrog_steps_per_iter ==
-                                                    n_leapfrog_steps_for_call, , drop = FALSE]
-              short_probe_call_row <-
-                  probe_calls_at_this_n_leapfrog_steps[probe_calls_at_this_n_leapfrog_steps$n_iter ==
-                                                       sampling_timing_probe_n_iter_short_call, , drop = FALSE]
-              long_probe_call_row  <-
-                  probe_calls_at_this_n_leapfrog_steps[probe_calls_at_this_n_leapfrog_steps$n_iter ==
-                                                       sampling_timing_probe_n_iter_per_L,
-                                                       ,
-                                                       drop = FALSE]
-              if (nrow(short_probe_call_row) != 1 || nrow(long_probe_call_row) != 1) return(NULL)
-              time_per_iter_long_minus_short_call <-  (long_probe_call_row$time_of_native_call -
-                                                       short_probe_call_row$time_of_native_call) /
-                                                      (long_probe_call_row$n_iter - short_probe_call_row$n_iter)
-              long_minus_short_call_is_usable <-  is.finite(time_per_iter_long_minus_short_call) &&
-                                                  time_per_iter_long_minus_short_call > 0
-              data.frame( n_leapfrog_steps_per_iter      = n_leapfrog_steps_for_call,
-                          time_per_iter_sampling         = if (long_minus_short_call_is_usable)
-                                                               time_per_iter_long_minus_short_call else NA_real_,
-                          time_per_iter_sampling_method  = if (long_minus_short_call_is_usable)
-                                                               "long_minus_short_call" else
-                                                               "long_minus_short_call_not_positive_not_used",
-                          stringsAsFactors               = FALSE)
-        }))
-
-        if (!is.null(time_per_iter_sampling_by_step_count_table) &&
-            any(time_per_iter_sampling_by_step_count_table$time_per_iter_sampling_method ==
-                "long_minus_short_call_not_positive_not_used")) {
-              warning(paste0("sampling timing probe: the long call was not slower than the short call at ",
-                             paste(time_per_iter_sampling_by_step_count_table$n_leapfrog_steps_per_iter[
-                                   time_per_iter_sampling_by_step_count_table$time_per_iter_sampling_method ==
-                                   "long_minus_short_call_not_positive_not_used"],
-                                   collapse = ", "),
-                             " leapfrog step(s); those step counts are left out of the fit (timing noise; more ",
-                             "probe iterations reduce it)."))
-        }
-        sampling_timing_probe_least_squares_fit <-  if (is.null(time_per_iter_sampling_by_step_count_table)) {
-              fn_fit_time_per_iter_on_n_leapfrog_steps(n_leapfrog_steps_per_iter = numeric(0),
-                                                       time_per_iter = numeric(0))
-        } else {
-              fn_fit_time_per_iter_on_n_leapfrog_steps(
-                  n_leapfrog_steps_per_iter =
-                      time_per_iter_sampling_by_step_count_table$n_leapfrog_steps_per_iter,
-                  time_per_iter             =
-                      time_per_iter_sampling_by_step_count_table$time_per_iter_sampling)
-        }
-        ##
-        ## ---- summaries per iteration, on tiled probe draws (see "Summaries" above):
-        ##
-        time_per_iter_summaries_sampling <-  NA_real_
-        sampling_timing_probe_summaries_calls_table <-  NULL
-        ## (sampling_timing_probe_mode = "lite": the cache key of the summaries' fixed set-up and the cached
-        ## set-up used or stored)
-        sampling_timing_probe_summaries_set_up_cache_record <-  NULL
-        time_per_iter_summaries_sampling_method <-
-            if (isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries)) "not_available" else
-            "not_timed"
-        if (isTRUE(time_criterion_settings$sampling_timing_probe_time_summaries)) {
-              if (isTRUE(use_disk)) {
-                    time_per_iter_summaries_sampling_method <-  "not_timed_with_use_disk"
-                    ## (sampling_overhead_in_leapfrog_steps = "auto" uses neither a user-supplied
-                    ##  time_per_iter_summaries_sampling nor a previous run's value, so its warning names the
-                    ##  setting that can replace the value:)
-                    if (identical(time_criterion_settings$sampling_overhead_in_leapfrog_steps, "auto")) {
-                          warning(paste0("sampling timing probe: with use_disk = TRUE the summaries routine ",
-                                         "reads the traces from the files of the sampling ",
-                                         "call, which cannot be tiled, so the summaries are not timed; with ",
-                                         "sampling_overhead_in_leapfrog_steps = \"auto\" ",
-                                         "the summaries part of sampling_overhead_in_leapfrog_steps is then 0 ",
-                                         "(a user-supplied time_per_iter_summaries_sampling and ",
-                                         "a previous run's value are not used by \"auto\"); supply ",
-                                         "sampling_overhead_in_leapfrog_steps as a number instead."))
-                    } else {
-                          warning(paste0("sampling timing probe: with use_disk = TRUE the summaries routine ",
-                                         "reads the traces from the files of the sampling ",
-                                         "call, which cannot be tiled, so the summaries are not timed; supply ",
-                                         "time_per_iter_summaries_sampling or ",
-                                         "time_criterion_previous_run_path."))
-                    }
-              } else if (is.null(sampling_object_for_summaries) || fn_is_over_wall_time_limit()) {
-                    time_per_iter_summaries_sampling_method <-  if (is.null(sampling_object_for_summaries))
-                                                                    "no_probe_draws" else
-                                                                "stopped_at_wall_time_limit"
-                    warning("sampling timing probe: the summaries could not be timed (no probe draws, or the ",
-                            "wall-time limit was reached).")
-              ## } else {
-              } else if (!sampling_timing_probe_is_lite) {
-                    n_iter_of_draws_for_summaries <-  sampling_timing_probe_n_iter_per_L
-                    summaries_n_iter_tiled_short_call <-
-                        time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_short_call
-                    summaries_n_iter_tiled_long_call  <-
-                        time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_long_call
-                    fn_time_summaries_on_tiled_draws <-  function(n_iter_target) {
-
-                          fn_time_summaries_on_probe_draws(
-                              sampling_object           = fn_tile_sampling_object_draws(
-                                  sampling_object =
-                                       sampling_object_for_summaries$sampling_object,
-                                  n_iter_source   =
-                                      n_iter_of_draws_for_summaries,
-                                  n_iter_target   =
-                                      n_iter_target),
-                              EHMC_args_for_call        =
-                                  sampling_object_for_summaries$EHMC_args_for_call,
-                              time_of_native_call       =
-                                  sampling_object_for_summaries$time_of_native_call,
-                              n_leapfrog_steps_for_call =
-                                  sampling_object_for_summaries$n_leapfrog_steps_for_call)
-                    }
-
-                    ## two untimed warm-up calls (package loading; byte-code compilation at the second call of a
-                    ## closure):
-                    time_summaries_on_warm_up_draws <-  c(fn_time_summaries_on_tiled_draws(
-                        n_iter_target =
-                            summaries_n_iter_tiled_short_call),
-                                                          fn_time_summaries_on_tiled_draws(
-                                                              n_iter_target =
-                                                                  summaries_n_iter_tiled_short_call))
-                    time_summaries_on_short_tiled_draws <-
-                        fn_time_summaries_on_tiled_draws(n_iter_target = summaries_n_iter_tiled_short_call)
-                    time_summaries_on_long_tiled_draws  <-
-                        fn_time_summaries_on_tiled_draws(n_iter_target = summaries_n_iter_tiled_long_call)
-                    sampling_timing_probe_summaries_calls_table <-  data.frame(
-                        summaries_call          =
-                            c("warm_up_untimed_1",
-                              "warm_up_untimed_2",
-                              "short_tiled",
-                              "long_tiled"),
-                        n_iter_of_draws         = c(summaries_n_iter_tiled_short_call,
-                                                    summaries_n_iter_tiled_short_call,
-                                                    summaries_n_iter_tiled_short_call,
-                                                    summaries_n_iter_tiled_long_call),
-                        time_summaries_on_draws = c(time_summaries_on_warm_up_draws,
-                                                    time_summaries_on_short_tiled_draws,
-                                                    time_summaries_on_long_tiled_draws),
-                        stringsAsFactors        = FALSE)
-                    time_per_iter_summaries_long_minus_short_draws <-  (time_summaries_on_long_tiled_draws -
-                                                                        time_summaries_on_short_tiled_draws) /
-                                                                       (summaries_n_iter_tiled_long_call -
-                                                                        summaries_n_iter_tiled_short_call)
-                    if (is.finite(time_per_iter_summaries_long_minus_short_draws) &&
-                        time_per_iter_summaries_long_minus_short_draws > 0) {
-                          time_per_iter_summaries_sampling <-  time_per_iter_summaries_long_minus_short_draws
-                          time_per_iter_summaries_sampling_method <-  "long_minus_short_tiled_draws"
-                    } else
-                    if (!is.finite(time_summaries_on_short_tiled_draws) ||
-                        !is.finite(time_summaries_on_long_tiled_draws)) {
-                          time_per_iter_summaries_sampling_method <-  "summaries_routine_failed"
-                          warning("sampling timing probe: the summaries routine failed on the tiled probe ",
-                                  "draws; time_per_iter_summaries_sampling is not available.")
-                    } else {
-                          time_per_iter_summaries_sampling_method <-
-                              "long_minus_short_tiled_draws_not_positive_not_used"
-                          warning(paste0("sampling timing probe: the summaries took no longer on ",
-                                         summaries_n_iter_tiled_long_call, " than on ",
-                                         summaries_n_iter_tiled_short_call,
-                                         " draw rows (timing noise); time_per_iter_summaries_sampling is not ",
-                                         "available."))
-                    }
-              } else {
-                    ##
-                    ## ---- sampling_timing_probe_mode = "lite": the summaries routine timed once on the long
-                    ##      tiled draws, less its fixed set-up cached for this R session and configuration (see
-                    ##      "Lite mode" above; fn_time_summaries_per_draw_row_lite_with_cached_set_up):
-                    ##
-                    fn_time_summaries_on_tiled_probe_draws <-  function(n_iter_target) {
-
-                          fn_time_summaries_on_probe_draws(
-                              sampling_object           = fn_tile_sampling_object_draws(
-                                  sampling_object =
-                                       sampling_object_for_summaries$sampling_object,
-                                  n_iter_source   =
-                                      sampling_timing_probe_n_iter_per_L,
-                                  n_iter_target   =
-                                      n_iter_target),
-                              EHMC_args_for_call        =
-                                  sampling_object_for_summaries$EHMC_args_for_call,
-                              time_of_native_call       =
-                                  sampling_object_for_summaries$time_of_native_call,
-                              n_leapfrog_steps_for_call =
-                                  sampling_object_for_summaries$n_leapfrog_steps_for_call)
-                    }
-
-                    summaries_lite_result <-  fn_time_summaries_per_draw_row_lite_with_cached_set_up(
-                          fn_time_summaries_on_tiled_draws   = fn_time_summaries_on_tiled_probe_draws,
-                          summaries_n_iter_tiled_short_call  =
-                              time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_short_call,
-                          summaries_n_iter_tiled_long_call   =
-                              time_criterion_settings$sampling_timing_probe_summaries_n_iter_tiled_long_call,
-                          summaries_set_up_cache_key         =
-                              sampling_timing_probe_summaries_set_up_cache_key_for_probe)
-                    time_per_iter_summaries_sampling <-  summaries_lite_result$time_per_draw_row_summaries
-                    time_per_iter_summaries_sampling_method <-  summaries_lite_result$method
-                    sampling_timing_probe_summaries_calls_table <-  summaries_lite_result$summaries_calls_table
-                    sampling_timing_probe_summaries_set_up_cache_record <-  summaries_lite_result[c(
-                        "summaries_set_up_cache_key",
-                        "summaries_set_up_was_cached_before_this_probe",
-                        "summaries_set_up_cache_entry")]
-              }
-        }
-        rm(sampling_object_for_summaries)
-        ##
-        sampling_timing_probe_n_iter_total <-  sum(sampling_timing_probe_calls_table$n_iter)
-        sampling_timing_probe_n_divergent_trajectories <-
-            sum(sampling_timing_probe_calls_table$n_divergent_trajectories)
-        sampling_timing_probe_divergent_trajectory_fraction <-  if (sampling_timing_probe_n_iter_total > 0) {
-              sampling_timing_probe_n_divergent_trajectories /
-              (sampling_timing_probe_n_iter_total * n_chains_sampling)
-        } else NA_real_
-        if (is.finite(sampling_timing_probe_divergent_trajectory_fraction) &&
-            sampling_timing_probe_divergent_trajectory_fraction > 0.10) {
-              warning(paste0("sampling timing probe: ",
-                             signif(100 * sampling_timing_probe_divergent_trajectory_fraction, 3),
-                             "% of the probe trajectories diverged; ",
-                             "a trajectory whose log density becomes non-finite stops early, which lowers the ",
-                             "measured leapfrog time."))
-        }
-        ##
-        sampling_timing_probe_status <-  if (sampling_timing_probe_least_squares_fit$status %in%
-                                             c("fitted", "fitted_intercept_set_to_zero")) "fitted" else
-                                         if (stopped_at_wall_time_limit)
-                                             "stopped_at_wall_time_limit_before_fit" else
-                                         paste0("fit_", sampling_timing_probe_least_squares_fit$status)
-        sampling_timing_probe_wall_time <-  fn_wall_time_in_seconds_since(sampling_timing_probe_start_time)
-        ##
-        sampling_timing_probe_result <-  list( status                                          =
-                                                   sampling_timing_probe_status,
-                                               sampling_timing_probe_L_values                  =
-                                                   sampling_timing_probe_L_values,
-                                               sampling_timing_probe_n_iter_per_L              =
-                                                   sampling_timing_probe_n_iter_per_L,
-                                               sampling_timing_probe_n_iter_short_call         =
-                                                   sampling_timing_probe_n_iter_short_call,
-                                               sampling_timing_probe_max_wall_time             =
-                                                   sampling_timing_probe_max_wall_time,
-                                               stopped_at_wall_time_limit                      =
-                                                   stopped_at_wall_time_limit,
-                                               eps_main_for_probe                              =
-                                                   eps_main_for_probe,
-                                               eps_us_for_probe                                = eps_us_for_probe,
-                                               eps_source_for_probe                            =
-                                                   eps_source_for_probe,
-                                               n_chains_sampling                               = n_chains_sampling,
-                                               n_threads_WCP_sampling                          = n_threads_WCP_sampling,
-                                               sampling_timing_probe_n_iter_total              =
-                                                   sampling_timing_probe_n_iter_total,
-                                               sampling_timing_probe_n_divergent_trajectories  =
-                                                   sampling_timing_probe_n_divergent_trajectories,
-                                               sampling_timing_probe_n_iter_warm_up_call       =
-                                                   sampling_timing_probe_n_iter_warm_up_call,
-                                               time_of_warm_up_native_call                     =
-                                                   time_of_warm_up_native_call,
-                                               sampling_timing_probe_calls_table               =
-                                                   sampling_timing_probe_calls_table,
-                                               sampling_timing_probe_summaries_calls_table     =
-                                                   sampling_timing_probe_summaries_calls_table,
-                                               time_per_iter_sampling_by_step_count_table      =
-                                                   time_per_iter_sampling_by_step_count_table,
-                                               sampling_timing_probe_fit_status                =
-                                                   sampling_timing_probe_least_squares_fit$status,
-                                               time_per_leapfrog_step_sampling                 =
-                                                   sampling_timing_probe_least_squares_fit$time_per_leapfrog_step,
-                                               time_per_iter_overhead_sampling                 =
-                                                   sampling_timing_probe_least_squares_fit$time_per_iter_overhead,
-                                               time_per_iter_summaries_sampling                =
-                                                   time_per_iter_summaries_sampling,
-                                               time_per_iter_summaries_sampling_method         =
-                                                   time_per_iter_summaries_sampling_method,
-                                               ## sampling_timing_probe_wall_time                 = sampling_timing_probe_wall_time)
-                                               sampling_timing_probe_wall_time                 =
-                                                   sampling_timing_probe_wall_time,
-                                               sampling_timing_probe_mode                      =
-                                                   sampling_timing_probe_mode,
-                                               sampling_timing_probe_summaries_set_up_cache_record =
-                                                   sampling_timing_probe_summaries_set_up_cache_record)
-        ##
-        message(colourise(paste0("sampling timing probe: ", sampling_timing_probe_status,
-                                 " | time_per_leapfrog_step_sampling = ",
-                                 signif(sampling_timing_probe_result$time_per_leapfrog_step_sampling, 4), " s",
-                                 " | time_per_iter_overhead_sampling = ",
-                                 signif(sampling_timing_probe_result$time_per_iter_overhead_sampling, 4), " s",
-                                 " | time_per_iter_summaries_sampling = ",
-                                 signif(time_per_iter_summaries_sampling, 4), " s",
-                                 " | wall time ", signif(sampling_timing_probe_wall_time, 4), " s"), "cyan"))
-        return(sampling_timing_probe_result)
-
+        })
 }
 
 
@@ -2572,7 +2582,7 @@ fn_sampling_timing_probe_mode_for_run <-  function(time_criterion_settings) {
 ##
 fn_sampling_timing_probe_summaries_set_up_cache <-  local({
 
-        sampling_timing_probe_summaries_set_up_cache_environment <-  new.env(parent = emptyenv())
+        sampling_timing_probe_summaries_set_up_cache_environment <-  list2env(list(), parent = emptyenv())
         function() sampling_timing_probe_summaries_set_up_cache_environment
 
 })
@@ -2583,8 +2593,9 @@ fn_clear_sampling_timing_probe_summaries_set_up_cache <-  function() {
         cached_summaries_set_up_keys <-  ls(envir = summaries_set_up_cache_environment, all.names = TRUE)
         rm(list = cached_summaries_set_up_keys, envir = summaries_set_up_cache_environment)
         message(colourise(paste0("sampling timing probe: ", length(cached_summaries_set_up_keys),
-                                 " cached summaries set-up time(s) cleared."), "cyan"))
-        return(invisible(length(cached_summaries_set_up_keys)))
+                                 " cached summaries set-up time(s) cleared."), "cyan",
+                          bg = NULL))
+        return(value_not_printed <- length(cached_summaries_set_up_keys))
 
 }
 
@@ -2604,7 +2615,7 @@ fn_sampling_timing_probe_summaries_set_up_cache_key <-  function( Model_type,
                                                                   n_chains_sampling,
                                                                   store_log_lik_trace,
                                                                   summaries_arguments_from_settings,
-                                                                  data_for_cache_key = NULL) {
+                                                                  data_for_cache_key) {
 
         ## (the output folder of the routine's post-hoc files does not change its work, and it changes with
         ## use_disk_path from run to run:)
@@ -2633,9 +2644,8 @@ fn_sampling_timing_probe_summaries_set_up_cache_key <-  function( Model_type,
               data_element_names <-  names(data_for_cache_key)
               if (is.null(data_element_names)) data_element_names <-  rep("", length(data_for_cache_key))
               paste(paste0(data_element_names, ": ",
-                           vapply(X = data_for_cache_key,
-                                  FUN = fn_size_of_one_data_element_for_cache_key,
-                                  FUN.VALUE = character(1))),
+                           unlist(sapply(X = data_for_cache_key,
+                                         FUN = fn_size_of_one_data_element_for_cache_key))),
                     collapse = "; ")
         } else "none"
         ##
@@ -2783,7 +2793,8 @@ fn_time_summaries_per_draw_row_lite_with_cached_set_up <-  function( fn_time_sum
                                             signif(summaries_set_up_cache_entry$time_of_summaries_fixed_set_up,
                                                    4), " s") else "",
                                  " | time_per_iter_summaries_sampling = ", signif(time_per_draw_row_summaries, 4),
-                                 " s"), "cyan"))
+                                 " s"), "cyan",
+                          bg = NULL))
         return(list( time_per_draw_row_summaries                    = time_per_draw_row_summaries,
                      method                                         = method,
                      summaries_calls_table                          = summaries_calls_table,
@@ -2806,7 +2817,7 @@ fn_sampling_timing_probe_is_needed <-  function( time_criterion_settings,
                                                  ##      built-in default for the model and sampling configuration
                                                  ##      (fn_default_sampling_overhead_in_leapfrog_steps); NULL =
                                                  ##      none:
-                                                 sampling_overhead_in_leapfrog_steps_built_in_default = NULL) {
+                                                 sampling_overhead_in_leapfrog_steps_built_in_default) {
 
         fn_is_single_finite_number <-  function(candidate_value) is.numeric(candidate_value) &&
                                                                  length(candidate_value) == 1 &&
@@ -2856,7 +2867,7 @@ fn_resolve_time_criterion_sampling_quantities <-  function(
     ##
     ## ---- sampling_overhead_in_leapfrog_steps = "auto" only: the built-in default for the model and sampling
     ##      configuration (fn_default_sampling_overhead_in_leapfrog_steps); NULL = none:
-    sampling_overhead_in_leapfrog_steps_built_in_default = NULL) {
+    sampling_overhead_in_leapfrog_steps_built_in_default) {
 
         fn_is_single_finite_number <-  function(candidate_value) is.numeric(candidate_value) &&
                                                                  length(candidate_value) == 1 &&
@@ -2993,7 +3004,7 @@ fn_resolve_time_criterion_sampling_quantities <-  function(
         ##      setting), as for "auto":
         ##
         if (!sampling_overhead_in_leapfrog_steps_is_auto &&
-            startsWith(sampling_overhead_in_leapfrog_steps_resolved$source, "computed_from_times")) {
+            substr(sampling_overhead_in_leapfrog_steps_resolved$source, 1, 19) == "computed_from_times") {
               sampling_overhead_in_leapfrog_steps_from_iteration_overhead <-
                   time_per_iter_overhead_sampling_resolved$value / time_per_leapfrog_step_sampling_resolved$value
               sampling_overhead_in_leapfrog_steps_from_summaries <-  (if (

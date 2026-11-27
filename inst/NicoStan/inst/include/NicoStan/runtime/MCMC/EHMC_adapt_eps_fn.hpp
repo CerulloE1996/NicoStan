@@ -35,7 +35,7 @@ Eigen::Matrix<double, -1, 1>        adapt_eps_ADAM(double eps,   //// updating t
           
           const double eps_noisy_grad_across_chains = p_jump - adapt_delta;
           
-          // update moving avg's for ADAM
+          //// update moving avg's for ADAM
           const double eps_m_adam_new = beta1_adam * eps_m_adam + (1.0 - beta1_adam) * eps_noisy_grad_across_chains;  
           const double eps_v_adam_new = beta2_adam * eps_v_adam + (1.0 - beta2_adam) * std::pow(eps_noisy_grad_across_chains, 2.0);   
           

@@ -12,9 +12,9 @@
 // cache (Stan's version reads x twice from memory, for x * beta and for x^T d). lgamma(y_i + 1) with NicoSIMD's
 // lgamma kernel, only when propto is false (_lpmf; _lupmf leaves it out, as Stan does). Partials: beta: x^T d;
 // alpha: sum_i d_i (real) or d (vector); x (when it is a parameter): d_i beta_k, formed in the reverse pass. ONE
-// autodiff node, whose operands are the parameters among x, alpha and beta.
+//// autodiff node, whose operands are the parameters among x, alpha and beta.
 //
-// Checks as in Stan's poisson_log_glm_lpmf, with Stan's check functions (and so the same exceptions): consistent
+//// Checks as in Stan's poisson_log_glm_lpmf, with Stan's check functions (and so the same exceptions): consistent
 // sizes, y nonnegative; when sum_i d_i is not finite: beta, alpha and eta finite. With every argument of double
 // and propto = true the result is 0, as in Stan.
 //
@@ -78,7 +78,7 @@ inline double sum_of_poisson_glm_log_probabilities(poisson_glm_pass& pass,
     double sum_of_partials = 0.0;
     if constexpr (compute_partials) {
         if (pass.partials_of_beta != nullptr) {
-            for (int k = 0; k < pass.K; ++k) pass.partials_of_beta[k] = 0.0;
+            for (int k = 0; k < pass.K; k++) pass.partials_of_beta[k] = 0.0;
         }
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += rows_per_chunk) {
@@ -95,7 +95,7 @@ inline double sum_of_poisson_glm_log_probabilities(poisson_glm_pass& pass,
         std::copy(eta_of_chunk, eta_of_chunk + chunk_rows, exp_eta_of_chunk);
         nico::math::k_exp(exp_eta_of_chunk, chunk_rows);
         // ---- the chunk's sum and partials d_i = y_i - exp(eta_i):
-        for (int i = 0; i < chunk_rows; ++i) {
+        for (int i = 0; i < chunk_rows; i++) {
             const double y_i = static_cast<double>(y_of_chunk[i]);
             sum += y_i * eta_of_chunk[i] - exp_eta_of_chunk[i];
             const double d_i = y_i - exp_eta_of_chunk[i];
@@ -104,9 +104,9 @@ inline double sum_of_poisson_glm_log_probabilities(poisson_glm_pass& pass,
         }
         // ---- minus lgamma(y_i + 1) (NicoSIMD), only for _lpmf:
         if constexpr (!propto) {
-            for (int i = 0; i < chunk_rows; ++i) exp_eta_of_chunk[i] = static_cast<double>(y_of_chunk[i]) + 1.0;
+            for (int i = 0; i < chunk_rows; i++) exp_eta_of_chunk[i] = static_cast<double>(y_of_chunk[i]) + 1.0;
             nico::math::k_lgamma(exp_eta_of_chunk, chunk_rows);
-            for (int i = 0; i < chunk_rows; ++i) sum -= exp_eta_of_chunk[i];
+            for (int i = 0; i < chunk_rows; i++) sum -= exp_eta_of_chunk[i];
         }
         // ---- the chunk's partials: d kept where asked for, and x^T d (Eigen) added to the partials of beta:
         if constexpr (compute_partials) {
@@ -154,12 +154,12 @@ class vari_fused_poisson_log_glm_lpmf final : public stan::math::vari {
 
     void chain() final {
         const double adjoint = adj_;
-        for (int j = 0; j < n_operands_; ++j) operands_[j]->adj_ += adjoint * partials_[j];
+        for (int j = 0; j < n_operands_; j++) operands_[j]->adj_ += adjoint * partials_[j];
         if (x_operands_ != nullptr) {
-            for (int k = 0; k < K_; ++k) {
+            for (int k = 0; k < K_; k++) {
                 const double adjoint_times_beta_k = adjoint * beta_values_[k];
                 stan::math::vari** x_operands_of_column = x_operands_ + static_cast<std::ptrdiff_t>(k) * N_;
-                for (int i = 0; i < N_; ++i) {
+                for (int i = 0; i < N_; i++) {
                     x_operands_of_column[i]->adj_ += adjoint_times_beta_k * partials_of_eta_[i];
                 }
             }
@@ -172,7 +172,8 @@ class vari_fused_poisson_log_glm_lpmf final : public stan::math::vari {
 
 // ---- the checks, the values, the pass and the node
 template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_beta>
-inline stan::return_type_t<T_x, T_alpha, T_beta> fused_poisson_log_glm_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta> fused_poisson_log_glm_lpmf(const T_y& y,
+                                                                            const T_x& x,
                                                                             const T_alpha& alpha,
                                                                             const T_beta& beta) {
 
@@ -213,7 +214,7 @@ inline stan::return_type_t<T_x, T_alpha, T_beta> fused_poisson_log_glm_lpmf(cons
             stan::math::check_finite(function_name, "Weight vector", beta);
             stan::math::check_finite(function_name, "Intercept", alpha);
             Eigen::Matrix<double, -1, 1> eta = x_values * beta_values;
-            for (int i = 0; i < N; ++i) eta[i] += alpha_is_vector ? pass.alpha_vector[i] : pass.alpha_scalar;
+            for (int i = 0; i < N; i++) eta[i] += alpha_is_vector ? pass.alpha_vector[i] : pass.alpha_scalar;
             stan::math::check_finite(function_name, "Matrix of independent variables", eta);
         }
 
@@ -242,11 +243,11 @@ inline stan::return_type_t<T_x, T_alpha, T_beta> fused_poisson_log_glm_lpmf(cons
         stan::math::vari** operands = arena.alloc_array<stan::math::vari*>(n_operands);
         int operand = 0;
         if constexpr (beta_is_var) {
-            for (int k = 0; k < K; ++k) operands[operand++] = beta.coeff(k).vi_;
+            for (int k = 0; k < K; k++) operands[operand++] = beta.coeff(k).vi_;
         }
         if constexpr (alpha_is_var) {
             if constexpr (alpha_is_vector) {
-                for (int i = 0; i < N; ++i) operands[operand++] = alpha.coeff(i).vi_;
+                for (int i = 0; i < N; i++) operands[operand++] = alpha.coeff(i).vi_;
             } else {
                 operands[operand++] = alpha.vi_;
             }
@@ -255,13 +256,13 @@ inline stan::return_type_t<T_x, T_alpha, T_beta> fused_poisson_log_glm_lpmf(cons
         double* beta_values_on_arena = nullptr;
         if constexpr (x_is_var) {
             x_operands = arena.alloc_array<stan::math::vari*>(static_cast<std::size_t>(N) * K);
-            for (int k = 0; k < K; ++k) {
-                for (int i = 0; i < N; ++i) {
+            for (int k = 0; k < K; k++) {
+                for (int i = 0; i < N; i++) {
                     x_operands[static_cast<std::ptrdiff_t>(k) * N + i] = x.coeff(i, k).vi_;
                 }
             }
             beta_values_on_arena = arena.alloc_array<double>(K);
-            for (int k = 0; k < K; ++k) beta_values_on_arena[k] = beta_values[k];
+            for (int k = 0; k < K; k++) beta_values_on_arena[k] = beta_values[k];
         }
         return stan::math::var(new vari_fused_poisson_log_glm_lpmf(sum, operands, partials, n_operands,
                                                                    x_operands, pass.partials_of_eta,
@@ -287,7 +288,8 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_matrix_dynamic_t<T_x>* = nullptr,
           stan::require_any_t<stan::is_stan_scalar<T_alpha>, stan::is_eigen_col_vector<T_alpha>>* = nullptr,
           stan::require_eigen_col_vector_t<T_beta>* = nullptr>
-inline stan::return_type_t<T_x, T_alpha, T_beta> nico_poisson_log_glm_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta> nico_poisson_log_glm_lpmf(const T_y& y,
+                                                                           const T_x& x,
                                                                            const T_alpha& alpha,
                                                                            const T_beta& beta,
                                                                            std::ostream* /*pstream__*/) {

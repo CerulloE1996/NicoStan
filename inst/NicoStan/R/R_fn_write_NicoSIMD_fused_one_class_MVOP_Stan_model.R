@@ -363,11 +363,14 @@ fn_write_NicoSIMD_one_class_MVOP_Stan_model <-  function(
             covariates_anchor <-  fn_one_line("      real s = 1 / 1.702;")
             corrs_line <-  fn_one_line("      int n_corrs = n_class*n_corrs_per_class;")
             sum_start <-  fn_one_line("          target += reduce_sum_static(partial_log_lik,")
-            sum_end <-  sum_start - 1L + which(trimws(source_lines[sum_start:length(source_lines)]) ==
+            sum_end <-  sum_start - 1L + which(gsub("^\\s+|\\s+$", "", source_lines[sum_start:length(source_lines)]) ==
                                                  "underflow_threshold);")[1]
-            stopifnot(functions_line < closing_of_functions, closing_of_functions < data_line,
-                      data_line < covariates_anchor, covariates_anchor < corrs_line, corrs_line < sum_start,
-                      !is.na(sum_end))
+            if (!all(functions_line < closing_of_functions)) stop("functions_line < closing_of_functions is not TRUE")
+            if (!all(closing_of_functions < data_line)) stop("closing_of_functions < data_line is not TRUE")
+            if (!all(data_line < covariates_anchor)) stop("data_line < covariates_anchor is not TRUE")
+            if (!all(covariates_anchor < corrs_line)) stop("covariates_anchor < corrs_line is not TRUE")
+            if (!all(corrs_line < sum_start)) stop("corrs_line < sum_start is not TRUE")
+            if (any(is.na(sum_end))) stop("!is.na(sum_end) is not TRUE")
             source_lines <-  c(source_lines[seq_len(functions_line)],
                                GHK_declaration,
                                source_lines[(functions_line + 1L):(closing_of_functions - 1L)],
@@ -389,28 +392,28 @@ fn_write_NicoSIMD_one_class_MVOP_Stan_model <-  function(
       ##
       ## ---- Removes the temporary file on exit --------------------------------------------------------------------------------------
       ##
-      on.exit({
+      tryCatch({
+          writeLines(source_lines, temporary_path)
+          ##
+          ## ---- Links the temporary file to the output ----------------------------------------------------------------------------------
+          ##
+          if (!file.link(temporary_path, output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          ##
+          ## ---- Returns the output and its fused calls ----------------------------------------------------------------------------------
+          ##
+          return(list(
+                NicoSIMD_Stan_model_file_path = output_path,
+                fused_calls = if (fuse_likelihood) {
+                      "nico_LC_MVP_MVOP_GHK_log_lik_using_tiles"
+                } else {
+                      character(0)
+                },
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeLines(source_lines, temporary_path)
-      ##
-      ## ---- Links the temporary file to the output ----------------------------------------------------------------------------------
-      ##
-      if (!file.link(temporary_path, output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      ##
-      ## ---- Returns the output and its fused calls ----------------------------------------------------------------------------------
-      ##
-      return(list(
-            NicoSIMD_Stan_model_file_path = output_path,
-            fused_calls = if (fuse_likelihood) {
-                  "nico_LC_MVP_MVOP_GHK_log_lik_using_tiles"
-            } else {
-                  character(0)
-            },
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 ##

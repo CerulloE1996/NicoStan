@@ -65,28 +65,48 @@ fn_print_the_layout_and_settings_of_a_timed_call_or_fit <-  function(
         seconds_text <-  if (is.na(seconds_per_timed_call)) "not a timed call" else {
               format(seconds_per_timed_call, trim = TRUE)
         }
-        message(colourise("---- the layout and settings of this timed call or fit ----", fg = "cyan"))
-        message(colourise("model", fg = "light blue"), " = ", model)
-        message(colourise("version", fg = "violet"), " = ", version)
-        message(colourise("phase", fg = "cyan"), " = ", display_phase)
-        message(colourise("machine", fg = "white"), " = ", machine)
-        message(colourise("CPUs", fg = "light gray"), " = ", CPUs)
-        message(colourise("math_backend", fg = "light green"), " = ", display_math_backend)
-        message(colourise("N", fg = "yellow"), " = ", format(N, big.mark = ",", trim = TRUE), " (",
+        message(colourise("---- the layout and settings of this timed call or fit ----", fg = "cyan",
+                          bg = NULL))
+        message(colourise("model", fg = "light blue",
+                          bg = NULL), " = ", model)
+        message(colourise("version", fg = "violet",
+                          bg = NULL), " = ", version)
+        message(colourise("phase", fg = "cyan",
+                          bg = NULL), " = ", display_phase)
+        message(colourise("machine", fg = "white",
+                          bg = NULL), " = ", machine)
+        message(colourise("CPUs", fg = "light gray",
+                          bg = NULL), " = ", CPUs)
+        message(colourise("math_backend", fg = "light green",
+                          bg = NULL), " = ", display_math_backend)
+        message(colourise("N", fg = "yellow",
+                          bg = NULL), " = ", format(N, big.mark = ",", trim = TRUE), " (",
                 what_N_counts, ")")
-        message(colourise("threads_per_chain", fg = "light purple"), " = ", threads_per_chain)
-        message(colourise(n_chains_name, fg = "dark gray"), " = ", n_chains)
-        message(colourise("n_threads_total", fg = "brown"), " = ", n_threads_total)
-        message(colourise("n_chunks", fg = "light red"), " = ", n_chunks)
-        message(colourise("chunk_size", fg = "orange"), " = ", chunk_size)
-        message(colourise("L", fg = "light cyan"), " = ", L)
-        message(colourise("N_iter", fg = "purple"), " = ", N_iter)
-        message(colourise("seconds_per_timed_call", fg = "sky blue"), " = ", seconds_text)
-        message(colourise("metric", fg = "lime"), " = main: ", main_metric, "; nuisance: ", nuisance_metric)
-        message(colourise("eps", fg = "blue"), " = ", format(eps, trim = TRUE))
-        message(colourise("seed", fg = "pink"), " = ", seed)
-        message(colourise("nuisance_block", fg = "teal"), " = ", nuisance_block)
-        invisible(NULL)
+        message(colourise("threads_per_chain", fg = "light purple",
+                          bg = NULL), " = ", threads_per_chain)
+        message(colourise(n_chains_name, fg = "dark gray",
+                          bg = NULL), " = ", n_chains)
+        message(colourise("n_threads_total", fg = "brown",
+                          bg = NULL), " = ", n_threads_total)
+        message(colourise("n_chunks", fg = "light red",
+                          bg = NULL), " = ", n_chunks)
+        message(colourise("chunk_size", fg = "orange",
+                          bg = NULL), " = ", chunk_size)
+        message(colourise("L", fg = "light cyan",
+                          bg = NULL), " = ", L)
+        message(colourise("N_iter", fg = "purple",
+                          bg = NULL), " = ", N_iter)
+        message(colourise("seconds_per_timed_call", fg = "sky blue",
+                          bg = NULL), " = ", seconds_text)
+        message(colourise("metric", fg = "lime",
+                          bg = NULL), " = main: ", main_metric, "; nuisance: ", nuisance_metric)
+        message(colourise("eps", fg = "blue",
+                          bg = NULL), " = ", format(eps, trim = TRUE))
+        message(colourise("seed", fg = "pink",
+                          bg = NULL), " = ", seed)
+        message(colourise("nuisance_block", fg = "teal",
+                          bg = NULL), " = ", nuisance_block)
+        value_not_printed <- NULL
 }
 
 

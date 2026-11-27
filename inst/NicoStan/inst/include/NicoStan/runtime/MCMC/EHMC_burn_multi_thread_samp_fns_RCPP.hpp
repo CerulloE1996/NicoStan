@@ -37,7 +37,6 @@
 #define CYAN    "\033[36m"
 
  
-using namespace Rcpp;
  
  
  
@@ -260,7 +259,7 @@ public:
                  HMC_outputs.reserve(n_threads_R);
                  HMC_inputs.reserve(n_threads_R);
 
-                 for (int i = 0; i < n_threads_R; ++i) {
+                 for (int i = 0; i < n_threads_R; i++) {
                    HMC_outputs.emplace_back( n_iter_R, n_nuisance_to_track, n_params_main, n_nuisance, N);
                    HMC_inputs.emplace_back( n_params_main,
                                            n_nuisance,
@@ -272,7 +271,7 @@ public:
 
                  LC_MVP_ws_structs_double_vec.resize(n_threads_R);
 
-                 if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                 if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
 
                          const int n_tests = y_copies_[0].cols();
                          const int n_class = Model_args_as_cpp_struct_copies_[0].Model_args_ints(1);
@@ -282,7 +281,8 @@ public:
 
                          const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
 
-                         int n_covariates_total, n_covariates_max;
+                         int n_covariates_total;
+                         int n_covariates_max;
                          if (n_class > 1) {
                              const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                              const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -307,11 +307,11 @@ public:
                          //           << " n_chunks=" << n_chunks
                          //           << "Model_args_as_cpp_struct_copies[0].N = " << Model_args_as_cpp_struct_copies[0].N  << std::endl;
 
-                         for (int i = 0; i < n_threads_R; ++i) {
+                         for (int i = 0; i < n_threads_R; i++) {
 
                              LC_MVP_ws_structs_double_vec[i].reserve(n_threads_WCP_);
 
-                             for (int t = 0; t < n_threads_WCP_; ++t) {
+                             for (int t = 0; t < n_threads_WCP_; t++) {
 
                                  LC_MVP_ws_structs_double_vec[i].emplace_back(  chunk_info.normal_chunk_size,
                                                                                 n_tests,
@@ -347,14 +347,18 @@ public:
                const int global_seed_nuisance_int =  static_cast<int>(global_seed_nuisance);
 
                //// Process all chains from begin to end:
-               for (std::size_t i = begin; i < end; ++i) {
+               for (std::size_t i = begin; i < end; i++) {
 
                             const int chain_id_int = static_cast<int>(i);
                             // const int seed_main_int_i =     global_seed_main_int +     n_iter*(1 + chain_id_int);
                             // const int seed_nuisance_int_i = global_seed_nuisance_int + n_iter*(1 + chain_id_int);
-                            // One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
-                            const int seed_main_int_i =     fn_chain_seed_int(static_cast<std::uint64_t>(global_seed), chain_id_int, 0);
-                            const int seed_nuisance_int_i = fn_chain_seed_int(static_cast<std::uint64_t>(global_seed), chain_id_int, 1);
+                            //// One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
+                            const int seed_main_int_i =     fn_chain_seed_int( static_cast<std::uint64_t>(global_seed),
+                                                                               chain_id_int,
+                                                                               0);
+                            const int seed_nuisance_int_i = fn_chain_seed_int( static_cast<std::uint64_t>(global_seed),
+                                                                               chain_id_int,
+                                                                               1);
 
                              #if RNG_TYPE_dqrng_xoshiro256plusplus == 1
                                          dqrng::xoshiro256plus rng_main_i; // (global_rng_main);      // make thread local copy of rng
@@ -411,27 +415,32 @@ public:
                                                                                                                      Model_args_as_cpp_struct_copies[i].json_file_path,
                                                                                                                      seed_main_int_i);
 
-                                          fn_sample_HMC_multi_iter_single_thread(    HMC_outputs[i],
-                                                                                     HMC_inputs[i],
-                                                                                     burnin_indicator,
-                                                                                     chain_id_int,
-                                                                                     current_iter,
-                                                                                     seed_main_int_i,
-                                                                                     seed_nuisance_int_i,
-                                                                                     rng_main_i,
-                                                                                     rng_nuisance_i,
-                                                                                     n_iter,
-                                                                                     partitioned_HMC,
-                                                                                     diffusion_HMC,
-                                                                                     Model_type, sample_nuisance,
-                                                                                     force_autodiff, force_PartialLog,  multi_attempts,  n_nuisance_to_track,
-                                                                                     y_copies[i],
-                                                                                     Model_args_as_cpp_struct_copies[i],
-                                                                                     EHMC_args_as_cpp_struct_copies[i],
-                                                                                     EHMC_Metric_as_cpp_struct_copies[i],
-                                                                                     Stan_model_as_cpp_struct,
-                                                                                     LC_MVP_ws_structs_double_vec[i],
-                                                                                     n_threads_WCP);
+                                          fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                                                  HMC_inputs[i],
+                                                                                  burnin_indicator,
+                                                                                  chain_id_int,
+                                                                                  current_iter,
+                                                                                  seed_main_int_i,
+                                                                                  seed_nuisance_int_i,
+                                                                                  rng_main_i,
+                                                                                  rng_nuisance_i,
+                                                                                  n_iter,
+                                                                                  partitioned_HMC,
+                                                                                  diffusion_HMC,
+                                                                                  Model_type,
+                                                                                  sample_nuisance,
+                                                                                  force_autodiff,
+                                                                                  force_PartialLog,
+                                                                                  multi_attempts,
+                                                                                  n_nuisance_to_track,
+                                                                                  y_copies[i],
+                                                                                  Model_args_as_cpp_struct_copies[i],
+                                                                                  EHMC_args_as_cpp_struct_copies[i],
+                                                                                  EHMC_Metric_as_cpp_struct_copies[i],
+                                                                                  Stan_model_as_cpp_struct,
+                                                                                  LC_MVP_ws_structs_double_vec[i],
+                                                                                  n_threads_WCP,
+                                                                                  nullptr);
                                           //// destroy Stan model object:
                                           fn_bs_destroy_Stan_model(Stan_model_as_cpp_struct);
 
@@ -439,27 +448,32 @@ public:
 
                                           Stan_model_struct Stan_model_as_cpp_struct; ///  dummy struct
 
-                                          fn_sample_HMC_multi_iter_single_thread(    HMC_outputs[i],
-                                                                                     HMC_inputs[i],
-                                                                                     burnin_indicator,
-                                                                                     chain_id_int,
-                                                                                     current_iter,
-                                                                                     seed_main_int_i,
-                                                                                     seed_nuisance_int_i,
-                                                                                     rng_main_i,
-                                                                                     rng_nuisance_i,
-                                                                                     n_iter,
-                                                                                     partitioned_HMC,
-                                                                                     diffusion_HMC,
-                                                                                     Model_type, sample_nuisance,
-                                                                                     force_autodiff, force_PartialLog,  multi_attempts,  n_nuisance_to_track,
-                                                                                     y_copies[i],
-                                                                                     Model_args_as_cpp_struct_copies[i],
-                                                                                     EHMC_args_as_cpp_struct_copies[i],
-                                                                                     EHMC_Metric_as_cpp_struct_copies[i],
-                                                                                     Stan_model_as_cpp_struct,
-                                                                                     LC_MVP_ws_structs_double_vec[i],
-                                                                                     n_threads_WCP);
+                                          fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                                                  HMC_inputs[i],
+                                                                                  burnin_indicator,
+                                                                                  chain_id_int,
+                                                                                  current_iter,
+                                                                                  seed_main_int_i,
+                                                                                  seed_nuisance_int_i,
+                                                                                  rng_main_i,
+                                                                                  rng_nuisance_i,
+                                                                                  n_iter,
+                                                                                  partitioned_HMC,
+                                                                                  diffusion_HMC,
+                                                                                  Model_type,
+                                                                                  sample_nuisance,
+                                                                                  force_autodiff,
+                                                                                  force_PartialLog,
+                                                                                  multi_attempts,
+                                                                                  n_nuisance_to_track,
+                                                                                  y_copies[i],
+                                                                                  Model_args_as_cpp_struct_copies[i],
+                                                                                  EHMC_args_as_cpp_struct_copies[i],
+                                                                                  EHMC_Metric_as_cpp_struct_copies[i],
+                                                                                  Stan_model_as_cpp_struct,
+                                                                                  LC_MVP_ws_structs_double_vec[i],
+                                                                                  n_threads_WCP,
+                                                                                  nullptr);
 
 
                                     }
@@ -474,10 +488,10 @@ public:
 
   } /// end of void RcppParallel operator
 
-       // Copy results directly to R matrices
+       //// Copy results directly to R matrices
        void copy_results_to_output() {
 
-               for (int i = 0; i < n_threads; ++i) {
+               for (int i = 0; i < n_threads; i++) {
 
                        //////// Write results back to the shared array - MAIN PARAMS:
                        theta_main_vectors_all_chains_output.column(i) =                  fn_convert_EigenVec_to_RcppVec_dbl(HMC_inputs[i].main_theta_vec());
@@ -565,14 +579,14 @@ public:
 
 struct WarmUp : public RcppParallel::Worker {
   void operator()(std::size_t begin, std::size_t end) override {
-    // Perform a dummy operation
-    for (std::size_t i = begin; i < end; ++i) {
+    //// Perform a dummy operation
+    for (std::size_t i = begin; i < end; i++) {
       volatile double x = i * 0.1; // Prevent compiler optimization
     }
   }
 };
 
-// Call this before starting the main function
+//// Call this before starting the main function
 void warmUpThreads(std::size_t nThreads) {
 
   WarmUp warmUpTask;
@@ -588,7 +602,8 @@ void warmUpThreads(std::size_t nThreads) {
 inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &model_so_file,
                                                              const std::string &json_file,
                                                              const unsigned int seed);
-inline void fn_count_a_burn_in_worker_using_a_kept_Stan_model(const bs_model *bs_model_ptr, const int change);
+inline void fn_count_a_burn_in_worker_using_a_kept_Stan_model(const bs_model *bs_model_ptr,
+                                                              const int change);
 
 class PersistentBurninState {
   
@@ -687,7 +702,7 @@ public:
                                             const Eigen::Index expected_rows) {
 
         std::vector<const double *> columns(static_cast<std::size_t>(n_threads));
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
               const Eigen::Matrix<double, -1, 1> &column = (HMC_inputs[i].*accessor)();
               if (column.size() != expected_rows) {
                     Rcpp::stop("PersistentBurninState::state_columns: a resident state vector has length " + std::to_string(column.size()) +
@@ -737,7 +752,7 @@ public:
         
         //// ---- y copies ONCE:
         y_copies = vec_of_mats<int>(y_Eigen_R.rows(), y_Eigen_R.cols(), n_threads);
-        for (int kk = 0; kk < n_threads; ++kk)  y_copies[kk] = y_Eigen_R;
+        for (int kk = 0; kk < n_threads; kk++)  y_copies[kk] = y_Eigen_R;
         
         N             = Model_args_copies[0].N;
         n_nuisance    = Model_args_copies[0].n_nuisance;
@@ -754,14 +769,14 @@ public:
         HMC_outputs.reserve(n_threads);
         HMC_inputs.reserve(n_threads);
     
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
           HMC_outputs.emplace_back(n_iter_local, n_nuisance_to_track_alloc, n_params_main, n_nuisance, N);
           HMC_inputs.emplace_back(n_params_main, n_nuisance, N);
         }
         
         //// ---- LC-MVP / LC-MVOP cache-blocked workspaces ONCE:
         LC_MVP_ws_structs_double_vec.resize(n_threads);
-        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
           
               const int n_tests = y_copies[0].cols();
               const int n_class  = Model_args_copies[0].Model_args_ints(1);
@@ -771,7 +786,8 @@ public:
               
               const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
               
-              int n_covariates_total, n_covariates_max;
+              int n_covariates_total;
+              int n_covariates_max;
               if (n_class > 1) {
                 const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                 const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -792,9 +808,9 @@ public:
               
               ChunkSizeInfo chunk_info = calculate_chunk_sizes(N, vec_size, n_chunks);
               
-              for (int i = 0; i < n_threads; ++i) {
+              for (int i = 0; i < n_threads; i++) {
                 LC_MVP_ws_structs_double_vec[i].reserve(n_threads_WCP);
-                for (int t = 0; t < n_threads_WCP; ++t) {
+                for (int t = 0; t < n_threads_WCP; t++) {
                   LC_MVP_ws_structs_double_vec[i].emplace_back(  chunk_info.normal_chunk_size,
                                                                  n_tests,
                                                                  n_class,
@@ -851,7 +867,7 @@ public:
         ////  handles)
         if (Model_type == "Stan") {
               try {
-                    // Stan_model_shared_by_the_burn_in_chains =
+                    //// Stan_model_shared_by_the_burn_in_chains =
                     //       fn_load_Stan_model_and_data(Model_args_copies[0].model_so_file,
                     //                                   Model_args_copies[0].json_file_path,
                     //                                   static_cast<unsigned int>(1));
@@ -860,8 +876,8 @@ public:
                           fn_Stan_model_of_this_sampling_call(Model_args_copies[0].model_so_file,
                                                               Model_args_copies[0].json_file_path,
                                                               static_cast<unsigned int>(1));
-                    fn_count_a_burn_in_worker_using_a_kept_Stan_model(
-                          Stan_model_shared_by_the_burn_in_chains.bs_model_ptr, 1);
+                    fn_count_a_burn_in_worker_using_a_kept_Stan_model( Stan_model_shared_by_the_burn_in_chains.bs_model_ptr,
+                                                                       1);
               } catch (const std::exception &e) {
                     const std::string message = std::string("PersistentBurninState: Stan model load failed: ") +
                                                 e.what();
@@ -898,8 +914,8 @@ public:
         // }
         //// (the model belongs to the list of models kept between calls, which destroys it when it makes room:
         ////  this worker only stops counting as one of its users)
-        fn_count_a_burn_in_worker_using_a_kept_Stan_model(
-              Stan_model_shared_by_the_burn_in_chains.bs_model_ptr, -1);
+        fn_count_a_burn_in_worker_using_a_kept_Stan_model( Stan_model_shared_by_the_burn_in_chains.bs_model_ptr,
+                                                           -1);
         Stan_model_shared_by_the_burn_in_chains = Stan_model_struct{};
         Stan_models_per_chain.clear();
 
@@ -918,7 +934,7 @@ public:
         if (theta_main.cols() != n_threads || theta_us.cols() != n_threads) {
           Rcpp::stop("set_theta: number of columns must equal n_threads (one column per chain).");
         }
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
           HMC_inputs[i].main_theta_vec()   = theta_main.col(i);
           lp_grad_cache[i].valid = false;
           HMC_inputs[i].main_theta_vec_0() = theta_main.col(i);
@@ -936,7 +952,7 @@ public:
     
         EHMC_fn_args_struct  args   = convert_R_List_EHMC_fn_args_struct(EHMC_args_as_Rcpp_List);
         EHMC_Metric_struct   metric = convert_R_List_EHMC_Metric_struct(EHMC_Metric_as_Rcpp_List);
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
           EHMC_args_copies[i]   = args;
           EHMC_Metric_copies[i] = metric;
         }
@@ -983,9 +999,9 @@ public:
         //// All chains then take the same number of leapfrog steps, so an iteration no longer waits for whichever
         //// chain drew the longest trajectory (E[max of k draws of U(0, 2 tau)] = 2 tau k / (k + 1) grows with k).
         EHMC_args_copies[i].use_given_tau_main_ii = false;
-        if (EHMC_args_copies[i].randomize_tau && fn_burnin_tau_jitter_override().active) {
-              EHMC_args_copies[i].tau_main_ii = fn_burnin_tau_jitter_override().tau_main_ii;
-              EHMC_args_copies[i].tau_us_ii = fn_burnin_tau_jitter_override().tau_us_ii;
+        if (EHMC_args_copies[i].randomize_tau && fn_burnin_tau_jitter_override(LC_MVP_ws_structs_double_vec[i]).active) {
+              EHMC_args_copies[i].tau_main_ii = fn_burnin_tau_jitter_override(LC_MVP_ws_structs_double_vec[i]).tau_main_ii;
+              EHMC_args_copies[i].tau_us_ii = fn_burnin_tau_jitter_override(LC_MVP_ws_structs_double_vec[i]).tau_us_ii;
               EHMC_args_copies[i].use_given_tau_main_ii = true;
         } else if (EHMC_args_copies[i].randomize_tau && EHMC_args_copies[i].share_tau_ii_across_chains) {
               #if RNG_TYPE_dqrng_xoshiro256plusplus == 1
@@ -1008,60 +1024,111 @@ public:
               //                                                                            Model_args_copies[i].json_file_path,
               //                                                                            seed_main_int_i);
               const Stan_model_struct &Stan_model_as_cpp_struct = Stan_models_per_chain[i];   //// loaded once, in the constructor
-              fn_sample_HMC_multi_iter_single_thread(   HMC_outputs[i],
-                                                        HMC_inputs[i],
-                                                        burnin_indicator,
-                                                        i,
-                                                        current_iter,
-                                                        seed_main_int_i,
-                                                        seed_nuisance_int_i,
-                                                        rng_main_i,
-                                                        rng_nuisance_i,
-                                                        n_iter_local,
-                                                        partitioned_HMC,
-                                                        diffusion_HMC,
-                                                        Model_type, sample_nuisance,
-                                                        force_autodiff, force_PartialLog, multi_attempts,
-                                                        n_nuisance_to_track_local,
-                                                        y_copies[i],
-                                                        Model_args_copies[i],
-                                                        EHMC_args_copies[i],
-                                                        EHMC_Metric_copies[i],
-                                                        Stan_model_as_cpp_struct,
-                                                        LC_MVP_ws_structs_double_vec[i],
-                                                        n_threads_WCP);
+              //// (an auto-chunked library: the one workspace of this thread, made once at its first interval of
+              ////  burn-in, as LC_MVP_workspace_struct: two sizing gradients at the current state, the workspace
+              ////  allocated, two gradients that fill it, then sealed; every later interval finds it sealed)
+              if (Model_args_copies[i].auto_chunking
+                  && (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain == nullptr)) {
+                    throw std::runtime_error("auto-chunking: the model library has no nicostan_bs_allocate_the_workspace_of_the_chain, nicostan_bs_seal_the_workspace_of_the_chain, nicostan_bs_recover_the_memory_of_the_chain or nicostan_bs_the_workspace_of_the_chain_is_sealed; rebuild it with the current NicoStan headers");
+              }
+              if ((Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain != nullptr)
+                  && (Stan_model_as_cpp_struct.nicostan_bs_the_workspace_of_the_chain_is_sealed() == 0)) {
+                    //// (anything an earlier call left on this thread given back first, so this one sizes its own)
+                    Stan_model_as_cpp_struct.nicostan_bs_recover_the_memory_of_the_chain();
+                    //// (every gradient entry the iterations use, each twice: the gradient call of the library's own
+                    ////  form, and the gradient call of a leapfrog step with a step that moves no value)
+                    chain_runtime_workspace_t& chain_ws_of_the_sizing =
+                          fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]);
+                    nicostan_chunk_local_leapfrog_step_t step_that_moves_no_value = {};
+                    step_that_moves_no_value.fn_make_the_step_of_the_values_first_to_end = [](void*, int, int) {};
+                    for (int sizing = 0; sizing < 8; sizing++) {
+                          //// (allocated before the 5th, then made again before the 7th at twice what the 5th and 6th
+                          ////  carved from it, bridgestan.cpp nicostan_bs_allocate_the_workspace_of_the_chain)
+                          if ((sizing == 4) || (sizing == 6)) {
+                                if (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain() != 0) {
+                                      throw std::runtime_error("auto-chunking: the workspace of the chain was not allocated");
+                                }
+                          }
+                          chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call =
+                                ((sizing % 2) == 1) ? &step_that_moves_no_value : nullptr;
+                          fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
+                                             Model_type,
+                                             force_autodiff,
+                                             force_PartialLog,
+                                             multi_attempts,
+                                             HMC_inputs[i].main_theta_vec(),
+                                             HMC_inputs[i].us_theta_vec(),
+                                             y_copies[i],
+                                             "all",
+                                             Model_args_copies[i],
+                                             Stan_model_as_cpp_struct,
+                                             LC_MVP_ws_structs_double_vec[i],
+                                             n_threads_WCP);
+                    }
+                    chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
+                    Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
+              }
+              fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                      HMC_inputs[i],
+                                                      burnin_indicator,
+                                                      i,
+                                                      current_iter,
+                                                      seed_main_int_i,
+                                                      seed_nuisance_int_i,
+                                                      rng_main_i,
+                                                      rng_nuisance_i,
+                                                      n_iter_local,
+                                                      partitioned_HMC,
+                                                      diffusion_HMC,
+                                                      Model_type,
+                                                      sample_nuisance,
+                                                      force_autodiff,
+                                                      force_PartialLog,
+                                                      multi_attempts,
+                                                      n_nuisance_to_track_local,
+                                                      y_copies[i],
+                                                      Model_args_copies[i],
+                                                      EHMC_args_copies[i],
+                                                      EHMC_Metric_copies[i],
+                                                      Stan_model_as_cpp_struct,
+                                                      LC_MVP_ws_structs_double_vec[i],
+                                                      n_threads_WCP,
+                                                      nullptr);
               // fn_bs_destroy_Stan_model(Stan_model_as_cpp_struct);   //// now destroyed once, in the destructor
           
         } else {
           
               Stan_model_struct Stan_model_as_cpp_struct; //// dummy
           
-              fn_sample_HMC_multi_iter_single_thread(   HMC_outputs[i],
-                                                        HMC_inputs[i],
-                                                        burnin_indicator,
-                                                        i,
-                                                        current_iter,
-                                                        seed_main_int_i,
-                                                        seed_nuisance_int_i,
-                                                        rng_main_i,
-                                                        rng_nuisance_i,
-                                                        n_iter_local,
-                                                        partitioned_HMC,
-                                                        diffusion_HMC,
-                                                        Model_type, sample_nuisance,
-                                                        force_autodiff, force_PartialLog, multi_attempts,
-                                                        n_nuisance_to_track_local,
-                                                        y_copies[i],
-                                                        Model_args_copies[i],
-                                                        EHMC_args_copies[i],
-                                                        EHMC_Metric_copies[i],
-                                                        Stan_model_as_cpp_struct,
-                                                        LC_MVP_ws_structs_double_vec[i],
-                                                         n_threads_WCP,
-                                                         &lp_grad_cache[i].valid);
+              fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                      HMC_inputs[i],
+                                                      burnin_indicator,
+                                                      i,
+                                                      current_iter,
+                                                      seed_main_int_i,
+                                                      seed_nuisance_int_i,
+                                                      rng_main_i,
+                                                      rng_nuisance_i,
+                                                      n_iter_local,
+                                                      partitioned_HMC,
+                                                      diffusion_HMC,
+                                                      Model_type,
+                                                      sample_nuisance,
+                                                      force_autodiff,
+                                                      force_PartialLog,
+                                                      multi_attempts,
+                                                      n_nuisance_to_track_local,
+                                                      y_copies[i],
+                                                      Model_args_copies[i],
+                                                      EHMC_args_copies[i],
+                                                      EHMC_Metric_copies[i],
+                                                      Stan_model_as_cpp_struct,
+                                                      LC_MVP_ws_structs_double_vec[i],
+                                                      n_threads_WCP,
+                                                      &lp_grad_cache[i].valid);
           
         }
-        if (fn_burnin_tau_jitter_override().active && !partitioned_HMC) {
+        if (fn_burnin_tau_jitter_override(LC_MVP_ws_structs_double_vec[i]).active && !partitioned_HMC) {
               EHMC_args_copies[i].tau_us_ii = EHMC_args_copies[i].tau_main_ii;
         }
     
@@ -1131,8 +1198,9 @@ public:
 
         //// (this chain's thread asks for the full clock, once: full_clock_of_the_compute_threads.hpp)
         fn_ask_the_clock_governor_for_the_full_clock_whenever_this_thread_runs();
-        for (std::size_t i = begin; i < end; ++i) {
-          BurninTauJitterScope tau_jitter_scope(tau_main_ii_overrides != nullptr,
+        for (std::size_t i = begin; i < end; i++) {
+          BurninTauJitterScope tau_jitter_scope(st->LC_MVP_ws_structs_double_vec[i],
+                                                tau_main_ii_overrides != nullptr,
                                                 tau_main_ii_overrides == nullptr ? 0.0 : (*tau_main_ii_overrides)[i],
                                                 tau_us_ii_overrides == nullptr ? 0.0 : (*tau_us_ii_overrides)[i]);
           if (chain_profiles == nullptr) {
@@ -1170,7 +1238,8 @@ public:
         if (gap_since_last_burnin_iteration_ms >=
             minimum_gap_ms_for_putting_WCP_team_to_sleep_after_burnin_iteration) {
 
-          fn_put_WCP_team_of_this_thread_to_sleep_after_burnin_iteration(st->Model_type, st->n_threads_WCP);
+          fn_put_WCP_team_of_this_thread_to_sleep_after_burnin_iteration( st->Model_type,
+                                                                          st->n_threads_WCP);
 
         }
         fn_record_end_of_burnin_iteration_chain();

@@ -81,7 +81,7 @@ fn_sampling_eps_to_adapt_delta_from_acceptance_of_burnin_chains <-  function(
                                                   fraction_of_burnin_iterations_at_end_used,
                                                   ## max_eps_main
                                                   max_eps_main,
-                                                  first_burnin_iteration_used_for_sampling_eps = NULL
+                                                  first_burnin_iteration_used_for_sampling_eps
 ) {
 
         ##
@@ -199,7 +199,8 @@ fn_sampling_eps_to_adapt_delta_from_acceptance_of_burnin_chains <-  function(
                                        paste0(" (predicted mean acceptance at the eps handed over ",
                                               signif(predicted_mean_acceptance_at_eps_handed_over_by_burnin, 3),
                                               ")")),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
         return(list( eps_main = eps_main_for_sampling,
                      c_main = c_main,
                      eps_main_handed_over_by_burnin = eps_main_handed_over_by_burnin,

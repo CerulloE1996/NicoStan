@@ -68,15 +68,15 @@ fn_burnin_debug_record_add_tau_update <-  function( record,
 ##
                 spectral_inputs <-  update$spectral_update_inputs
                 if (!is.null(spectral_inputs)) {
-                        is_spectral_entry <-  vapply(record$records, function(previous) {
+                        is_spectral_entry <-  unlist(sapply(record$records, function(previous) {
 
-                                !is.null(previous$spectral_update)
-                        }, logical(1))
+                                       return(!is.null(previous$spectral_update))
+                               }))
 
-                        was_performed <-  vapply(record$records, function(previous) {
+                        was_performed <-  unlist(sapply(record$records, function(previous) {
 
-                                isTRUE(previous$adam_update_performed)
-                        }, logical(1))
+                                       isTRUE(previous$adam_update_performed)
+                               }))
 
                         n_spectral_updates <-  sum(is_spectral_entry) + 1
                         first_performed <-  isTRUE(update$adam_update_performed) &&
@@ -102,7 +102,7 @@ fn_burnin_debug_record_add_tau_update <-  function( record,
 
                 record$errors <-  c(record$errors, paste0("iteration ", iteration, ": ",
                                                           conditionMessage(error_object)))
-                record
+                return(record)
         })
 
         ##

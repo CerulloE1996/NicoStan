@@ -4,9 +4,11 @@
 R_fn_Cox_source_uses_checked_indices <- function(
       code) {
 
-      node <- paste0(
-            "nico_dot_products_of_affine_predictor_with_indexed_effects_",
-            "and_log_cumulative_sum_exp_with_one_vector_of_N_values")
+      ## (16 Nov: the long name, in two pieces, made short)
+      ## node <- paste0(
+      ##       "nico_dot_products_of_affine_predictor_with_indexed_effects_",
+      ##       "and_log_cumulative_sum_exp_with_one_vector_of_N_values")
+      node <- "nico_dot_prods_w_effects_log_cumul_sum_exp_one_vec"
       return(grepl(
             pattern = paste0(
                   "\\bmodel\\s*\\{[\\s\\S]*?\\btarget\\s*\\+=\\s*",
@@ -59,11 +61,10 @@ R_fn_Cox_checked_generation_hooks <- function(
                   "Stan generation failed with exit ",
                   status,
                   ".")))
-      map_position <- which(vapply(
-            X = generation_parts,
-            FUN = identical,
-            FUN.VALUE = logical(1L),
-            y = map_statement))
+      map_position <- which(unlist(sapply(
+                   X = generation_parts,
+                   FUN = identical,
+                   y = map_statement)))
       ##
       ## ---- Require the post-compiler boundary --------------------------------------------------------------------------------------
       ##
@@ -104,19 +105,17 @@ R_fn_Cox_checked_generation_hooks <- function(
                   R_fn_Stan_map_type_in_helper_functions = R_fn_Stan_map_type_in_helper_functions,
                   R_fn_bridge_memory_patch_generated_map_calls = R_fn_bridge_memory_patch_generated_map_calls,
                   R_fn_bridge_memory_generate_Stan_model = R_fn_bridge_memory_generate_Stan_model))
-      functions_position <- which(vapply(
-            X = serializer_parts,
-            FUN = identical,
-            FUN.VALUE = logical(1L),
-            y = functions_statement))
+      functions_position <- which(unlist(sapply(
+                   X = serializer_parts,
+                   FUN = identical,
+                   y = functions_statement)))
       ##
       ## ---- Require the existing helper list ----------------------------------------------------------------------------------------
       ##
       if (length(functions_position) != 1L) {
             stop("The serialized source-generation helpers are not recognised.")
       }
-      hooks_environment <- new.env(
-            parent = environment(generate_Stan_model))
+      hooks_environment <- list2env(list(), parent = environment(generate_Stan_model))
       hooks_environment$R_fn_Cox_checked_indices_in_generated_model <- check_generated_model
       checked_generation <- generate_Stan_model
       body(checked_generation) <- as.call(append(

@@ -3,14 +3,14 @@
 // -| --------- NicoSIMD Gaussian process functions with a choice of kernel, each ONE autodiff node with its
 //              gradient computed by hand, exposed to Stan as external functions
 //
-// (1) nico_gp_normal_marginal_lpdf(y | mu, x, kernel, sigma, length_scale, diagonal): the same value as
+//// (1) nico_gp_normal_marginal_lpdf(y | mu, x, kernel, sigma, length_scale, diagonal): the same value as
 //
 //         multi_normal_lpdf(y | mu, add_diag(K, diagonal)),
 //
 //     the marginal log likelihood of a Gaussian process with a normal likelihood (the diagonal term: a noise
 //     variance, a nugget or a jitter; one for every point, or one per point).
 //
-// (2) nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(x, kernel, sigma, length_scale, diagonal,
+// (2) nico_gp_chol_cov_times_vec(x, kernel, sigma, length_scale, diagonal,
 //     z): the same value as
 //
 //         cholesky_decompose(add_diag(K, diagonal)) * z,
@@ -18,9 +18,9 @@
 //     the latent values f = L z of a Gaussian process in its non-centred form (z standard normal), for a model
 //     with any likelihood of f (e.g. bernoulli_logit for classification, poisson_log for counts).
 //
-// The covariance K of the points x, by the kernel argument (data int), with d_ij the distance between the points
+//// The covariance K of the points x, by the kernel argument (data int), with d_ij the distance between the points
 // x_i and x_j, each coordinate divided by its length scale, d_ij = sqrt(sum_k ((x_ik - x_jk) / l_k)^2) (as
-// Stan's gp_exp_quad_cov, gp_exponential_cov, gp_matern32_cov and gp_matern52_cov):
+//// Stan's gp_exp_quad_cov, gp_exponential_cov, gp_matern32_cov and gp_matern52_cov):
 //     kernel = 1, squared exponential:  K_ij = sigma^2 exp(-d^2 / 2);
 //     kernel = 2, Matern 1/2:           K_ij = sigma^2 exp(-d);
 //     kernel = 3, Matern 3/2:           K_ij = sigma^2 (1 + sqrt(3) d) exp(-sqrt(3) d);
@@ -32,31 +32,31 @@
 // The points x: data, array[] real (one dimension) or array[] vector (D dimensions); length_scale: real (the
 // same for every dimension) or array[] real of size D (one per dimension, "ARD"); sigma: real; diagonal: real or
 // vector of size N; mu: real or vector; y and z: vectors. Every argument but x and kernel may be data or a
-// parameter.
+//// parameter.
 //
-// What they are general for: any Gaussian process with one of these five stationary kernels (the ones used in
-// most applied work, and all of Stan's stationary ones), inputs of any dimension, with or without ARD, any
+//// What they are general for: any Gaussian process with one of these five stationary kernels (the ones used in
+//// most applied work, and all of Stan's stationary ones), inputs of any dimension, with or without ARD, any
 // mean (mu, or added to f outside the node), homoscedastic or heteroscedastic normal noise in (1), and any
-// likelihood of the latent values in (2) (the likelihood is left to Stan or to BayesMVP's fused densities).
-// (3), (4): the same two functions for a SUM of these kernels (nico_gp_sum_of_kernels_normal_marginal_lpdf and
+//// likelihood of the latent values in (2) (the likelihood is left to Stan or to BayesMVP's fused densities).
+//// (3), (4): the same two functions for a SUM of these kernels (nico_gp_sum_of_kernels_normal_marginal_lpdf and
 // nico_gp_sum_of_kernels_cholesky_factor_of_covariance_plus_diagonal_times_vector; up to 8 terms, each with its
-// own kernel, sigma, length scale and period), e.g. a smooth trend plus a seasonal pattern.
-// What they are NOT general for: products of kernels, other kernels (rational
+//// own kernel, sigma, length scale and period), e.g. a smooth trend plus a seasonal pattern.
+//// What they are NOT general for: products of kernels, other kernels (rational
 // quadratic, dot product), non-stationary kernels, a mean function with its own parameters inside the node,
-// sparse or approximate Gaussian processes (inducing points, Hilbert space basis functions: these never form the
-// N x N covariance), and in (1) a non-normal likelihood.
+//// sparse or approximate Gaussian processes (inducing points, Hilbert space basis functions: these never form the
+//// N x N covariance), and in (1) a non-normal likelihood.
 //
 // Forward pass (doubles only; nothing on the autodiff tape): the lower triangle of add_diag(K, diagonal), written
-// into the one N x N matrix of the node one column segment at a time in SIMD (the distances in SIMD, BayesMVP's
+//// into the one N x N matrix of the node one column segment at a time in SIMD (the distances in SIMD, BayesMVP's
 // AVX exp kernel, masked stores; AVX-512: 8 lanes, AVX2 including -DBAYESMVP_FORCE_AVX2: 4 lanes); L its lower
 // Cholesky factor, in place, in tiles (stan_external_gp_exp_quad_cov_normal_marginal_lpdf.hpp: the same tiles,
-// kernels of the tiles, OpenBLAS option and within-chain threads). Then
+//// kernels of the tiles, OpenBLAS option and within-chain threads). Then
 //   (1) z = L \ (y - mu), alpha = L' \ z, log density = -0.5 z' z - sum(log(diagonal(L))) - 0.5 N log(2 pi) (with
 //       propto = true the terms which do not depend on a parameter are dropped, as in Stan);
 //   (2) f = L z.
 //
 // Reverse pass (ONE callback; the O(N^3) work only when sigma, length_scale or diagonal is a parameter). With a
-// symmetric weight matrix Omega (below), the derivative of the log density with respect to each covariance
+//// symmetric weight matrix Omega (below), the derivative of the log density with respect to each covariance
 // parameter theta is  sum_{i > j} Omega_ij dK_ij / d theta + 0.5 sum_i Omega_ii dK_ii / d theta,  i.e.
 //   d / d sigma           = (2 sum_{i > j} Omega_ij K_ij + sigma^2 sum_i Omega_ii) / sigma,
 //   d / d length_scale    = sum_{i > j} Omega_ij g_ij d_ij^2 / l             (one length scale),
@@ -73,31 +73,31 @@
 //       (rows i >= j), R_ij = a_i sum_{j <= k <= i} z_k M_kj + z_i sum_{k > i} a_k M_kj, and R_ij = z_i
 //       sum_{k >= j} a_k M_kj for i < j, with the two running sums as SIMD prefix and suffix scans (in-register
 //       scans of each packet and a carry between packets).
-// Omega is made tile by tile of its lower triangle (64 x 64 tiles, in each core's L2), never as an N x N matrix:
+//// Omega is made tile by tile of its lower triangle (64 x 64 tiles, in each core's L2), never as an N x N matrix:
 //   (1) the tile of inverse(K) = M' M (as stan_external_gp_exp_quad_cov_normal_marginal_lpdf.hpp), then
 //       W = alpha_i alpha_j - inverse(K)_ij in SIMD;
 //   (2) the tile of G = M_II' R_IJ + M(after I, I)' R(after I, J);
 // then, in the same pass over each column segment of the tile, in SIMD: the distances, K_ij and g_ij recomputed,
-// and the sums above (masked loads for the last partial packet). The sums of the tiles are added in the order of
-// the tiles, so the result is the same whatever the number of threads.
+//// and the sums above (masked loads for the last partial packet). The sums of the tiles are added in the order of
+//// the tiles, so the result is the same whatever the number of threads.
 //
-// Checks, as Stan: sigma positive, the length scales positive and finite, no coordinate of a point NaN, the
+//// Checks, as Stan: sigma positive, the length scales positive and finite, no coordinate of a point NaN, the
 // kernel 1 to 4, the sizes (y, mu, z, diagonal: N; length_scale: 1 or D), y not NaN, mu finite, the diagonal not
-// NaN, and cholesky_decompose's (positive definite, Stan's message).
+//// NaN, and cholesky_decompose's (positive definite, Stan's message).
 //
-// Declared in the Stan functions block (no body), one declaration per shape of the arguments used, e.g.
+//// Declared in the Stan functions block (no body), one declaration per shape of the arguments used, e.g.
 //
 //     real nico_gp_normal_marginal_lpdf(vector y, real mu, data array[] real x, data int kernel, real sigma,
 //                                       real length_scale, real diagonal);
 //     real nico_gp_normal_marginal_lpdf(vector y, vector mu, data array[] vector x, data int kernel, real sigma,
 //                                       array[] real length_scale, vector diagonal);
-//     vector nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(data array[] real x,
+//     vector nico_gp_chol_cov_times_vec(data array[] real x,
 //                                                                            data int kernel, real sigma,
 //                                                                            real length_scale,
 //                                                                            real diagonal, vector z);
 //
 // and called as  y ~ nico_gp_normal_marginal(mu, x, kernel, sigma, length_scale, diagonal);  and
-// vector[N] f = mu + nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(x, kernel, sigma,
+// vector[N] f = mu + nico_gp_chol_cov_times_vec(x, kernel, sigma,
 //                                                                                     length_scale, 1e-8, z);
 //
 // ---------------------------------------------------------------------------------------------------------------
@@ -146,7 +146,7 @@ namespace tiles = nico::math::gp_exp_quad_cov_normal_marginal;
 
 static constexpr const char* name_of_the_marginal_lpdf = "nico_gp_normal_marginal_lpdf";
 static constexpr const char* name_of_the_latent_values
-    = "nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector";
+    = "nico_gp_chol_cov_times_vec";
 
 static constexpr int squared_exponential_kernel = 1;
 static constexpr int Matern_1_2_kernel          = 2;
@@ -166,17 +166,24 @@ static constexpr double two_pi           = 6.2831853071795864769252867665590;
 #if defined(NICO_SIMD_SCALAR_KERNELS)
 inline simd_t simd_all_lanes(const double value) { return value; }
 inline simd_t simd_zero() { return 0.0; }
-inline simd_t simd_add(const simd_t a, const simd_t b) { return a + b; }
-inline simd_t simd_subtract(const simd_t a, const simd_t b) { return a - b; }
-inline simd_t simd_multiply(const simd_t a, const simd_t b) { return a * b; }
+inline simd_t simd_add(const simd_t a,
+                       const simd_t b) { return a + b; }
+inline simd_t simd_subtract(const simd_t a,
+                            const simd_t b) { return a - b; }
+inline simd_t simd_multiply(const simd_t a,
+                            const simd_t b) { return a * b; }
 //  (a b + c, fused)
-inline simd_t simd_multiply_add(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_add(const simd_t a,
+                                const simd_t b,
+                                const simd_t c) {
 
     return std::fma(a, b, c);
 
 }
 //  (a b - c, fused)
-inline simd_t simd_multiply_subtract(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_subtract(const simd_t a,
+                                     const simd_t b,
+                                     const simd_t c) {
 
     return std::fma(a, b, -c);
 
@@ -184,19 +191,23 @@ inline simd_t simd_multiply_subtract(const simd_t a, const simd_t b, const simd_
 inline simd_t simd_square_root(const simd_t a) { return std::sqrt(a); }
 inline double simd_sum_of_the_lanes(const simd_t a) { return a; }
 //  (the first count lanes from p, 0 in the others; nothing read beyond them)
-inline simd_t simd_load_first_lanes(const double* p, const int count) {
+inline simd_t simd_load_first_lanes(const double* p,
+                                    const int count) {
 
     return count >= 1 ? *p : 0.0;
 
 }
 //  (the first count lanes into p; nothing written beyond them)
-inline void simd_store_first_lanes(double* p, const simd_t a, const int count) {
+inline void simd_store_first_lanes(double* p,
+                                   const simd_t a,
+                                   const int count) {
 
     if (count >= 1) *p = a;
 
 }
 //  (numerator / denominator where the denominator is positive, 0 elsewhere)
-inline simd_t simd_divide_where_positive(const simd_t numerator, const simd_t denominator) {
+inline simd_t simd_divide_where_positive(const simd_t numerator,
+                                         const simd_t denominator) {
 
     return denominator > 0.0 ? numerator / denominator : 0.0;
 
@@ -228,16 +239,23 @@ inline void simd_place_by_quadrant(const simd_t quadrant,
 #elif BMVP_LANES == 8
 inline simd_t simd_all_lanes(const double value) { return _mm512_set1_pd(value); }
 inline simd_t simd_zero() { return _mm512_setzero_pd(); }
-inline simd_t simd_add(const simd_t a, const simd_t b) { return _mm512_add_pd(a, b); }
-inline simd_t simd_subtract(const simd_t a, const simd_t b) { return _mm512_sub_pd(a, b); }
-inline simd_t simd_multiply(const simd_t a, const simd_t b) { return _mm512_mul_pd(a, b); }
+inline simd_t simd_add(const simd_t a,
+                       const simd_t b) { return _mm512_add_pd(a, b); }
+inline simd_t simd_subtract(const simd_t a,
+                            const simd_t b) { return _mm512_sub_pd(a, b); }
+inline simd_t simd_multiply(const simd_t a,
+                            const simd_t b) { return _mm512_mul_pd(a, b); }
 //  (a b + c, and a b - c)
-inline simd_t simd_multiply_add(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_add(const simd_t a,
+                                const simd_t b,
+                                const simd_t c) {
 
     return _mm512_fmadd_pd(a, b, c);
 
 }
-inline simd_t simd_multiply_subtract(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_subtract(const simd_t a,
+                                     const simd_t b,
+                                     const simd_t c) {
 
     return _mm512_fmsub_pd(a, b, c);
 
@@ -251,19 +269,23 @@ inline __mmask8 mask_of_the_first_lanes(const int count) {
 
 }
 //  (the first count lanes from p, 0 in the others; nothing read beyond them)
-inline simd_t simd_load_first_lanes(const double* p, const int count) {
+inline simd_t simd_load_first_lanes(const double* p,
+                                    const int count) {
 
     return _mm512_maskz_loadu_pd(mask_of_the_first_lanes(count), p);
 
 }
 //  (the first count lanes into p; nothing written beyond them)
-inline void simd_store_first_lanes(double* p, const simd_t a, const int count) {
+inline void simd_store_first_lanes(double* p,
+                                   const simd_t a,
+                                   const int count) {
 
     _mm512_mask_storeu_pd(p, mask_of_the_first_lanes(count), a);
 
 }
 //  (numerator / denominator where the denominator is positive, 0 elsewhere)
-inline simd_t simd_divide_where_positive(const simd_t numerator, const simd_t denominator) {
+inline simd_t simd_divide_where_positive(const simd_t numerator,
+                                         const simd_t denominator) {
 
     const __mmask8 positive = _mm512_cmp_pd_mask(denominator, _mm512_setzero_pd(), _CMP_GT_OQ);
     return _mm512_maskz_div_pd(positive, numerator, denominator);
@@ -317,8 +339,11 @@ inline simd_t simd_floor(const simd_t a) {
 }
 //  (the sine and cosine of the reduced argument swapped in the lanes where the quadrant is odd, and negated where
 //   it says so: sine in quadrants 2 and 3, cosine in quadrants 1 and 2)
-inline void simd_place_by_quadrant(const simd_t quadrant, const simd_t sine_of_reduced,
-                                   const simd_t cosine_of_reduced, simd_t& sine, simd_t& cosine) {
+inline void simd_place_by_quadrant(const simd_t quadrant,
+                                   const simd_t sine_of_reduced,
+                                   const simd_t cosine_of_reduced,
+                                   simd_t& sine,
+                                   simd_t& cosine) {
 
     const __mmask8 quadrant_1 = _mm512_cmp_pd_mask(quadrant, _mm512_set1_pd(1.0), _CMP_EQ_OQ);
     const __mmask8 quadrant_2 = _mm512_cmp_pd_mask(quadrant, _mm512_set1_pd(2.0), _CMP_EQ_OQ);
@@ -333,16 +358,23 @@ inline void simd_place_by_quadrant(const simd_t quadrant, const simd_t sine_of_r
 #else
 inline simd_t simd_all_lanes(const double value) { return _mm256_set1_pd(value); }
 inline simd_t simd_zero() { return _mm256_setzero_pd(); }
-inline simd_t simd_add(const simd_t a, const simd_t b) { return _mm256_add_pd(a, b); }
-inline simd_t simd_subtract(const simd_t a, const simd_t b) { return _mm256_sub_pd(a, b); }
-inline simd_t simd_multiply(const simd_t a, const simd_t b) { return _mm256_mul_pd(a, b); }
+inline simd_t simd_add(const simd_t a,
+                       const simd_t b) { return _mm256_add_pd(a, b); }
+inline simd_t simd_subtract(const simd_t a,
+                            const simd_t b) { return _mm256_sub_pd(a, b); }
+inline simd_t simd_multiply(const simd_t a,
+                            const simd_t b) { return _mm256_mul_pd(a, b); }
 //  (a b + c, and a b - c)
-inline simd_t simd_multiply_add(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_add(const simd_t a,
+                                const simd_t b,
+                                const simd_t c) {
 
     return _mm256_fmadd_pd(a, b, c);
 
 }
-inline simd_t simd_multiply_subtract(const simd_t a, const simd_t b, const simd_t c) {
+inline simd_t simd_multiply_subtract(const simd_t a,
+                                     const simd_t b,
+                                     const simd_t c) {
 
     return _mm256_fmsub_pd(a, b, c);
 
@@ -363,19 +395,23 @@ inline __m256i mask_of_the_first_lanes(const int count) {
 
 }
 //  (the first count lanes from p, 0 in the others; nothing read beyond them)
-inline simd_t simd_load_first_lanes(const double* p, const int count) {
+inline simd_t simd_load_first_lanes(const double* p,
+                                    const int count) {
 
     return _mm256_maskload_pd(p, mask_of_the_first_lanes(count));
 
 }
 //  (the first count lanes into p; nothing written beyond them)
-inline void simd_store_first_lanes(double* p, const simd_t a, const int count) {
+inline void simd_store_first_lanes(double* p,
+                                   const simd_t a,
+                                   const int count) {
 
     _mm256_maskstore_pd(p, mask_of_the_first_lanes(count), a);
 
 }
 //  (numerator / denominator where the denominator is positive, 0 elsewhere)
-inline simd_t simd_divide_where_positive(const simd_t numerator, const simd_t denominator) {
+inline simd_t simd_divide_where_positive(const simd_t numerator,
+                                         const simd_t denominator) {
 
     ALIGN32 __m256d const positive = _mm256_cmp_pd(denominator, _mm256_setzero_pd(), _CMP_GT_OQ);
     return _mm256_and_pd(_mm256_div_pd(numerator, denominator), positive);
@@ -417,8 +453,11 @@ inline simd_t simd_round_to_nearest_integer(const simd_t a) {
 inline simd_t simd_floor(const simd_t a) { return _mm256_floor_pd(a); }
 //  (the sine and cosine of the reduced argument swapped in the lanes where the quadrant is odd, and negated where
 //   it says so: sine in quadrants 2 and 3, cosine in quadrants 1 and 2)
-inline void simd_place_by_quadrant(const simd_t quadrant, const simd_t sine_of_reduced,
-                                   const simd_t cosine_of_reduced, simd_t& sine, simd_t& cosine) {
+inline void simd_place_by_quadrant(const simd_t quadrant,
+                                   const simd_t sine_of_reduced,
+                                   const simd_t cosine_of_reduced,
+                                   simd_t& sine,
+                                   simd_t& cosine) {
 
     ALIGN32 __m256d const quadrant_1 = _mm256_cmp_pd(quadrant, _mm256_set1_pd(1.0), _CMP_EQ_OQ);
     ALIGN32 __m256d const quadrant_2 = _mm256_cmp_pd(quadrant, _mm256_set1_pd(2.0), _CMP_EQ_OQ);
@@ -466,7 +505,9 @@ inline simd_t simd_exp(const simd_t a) {
 //      Cephes on [-pi / 4, pi / 4] (sin(r) = r + r z P(z), cos(r) = 1 - z / 2 + z^2 Q(z), z = r^2; relative error
 //      about 1e-16); then the quadrant q mod 4: (sin(v), cos(v)) = (sin r, cos r), (cos r, -sin r),
 //      (-sin r, -cos r), (-cos r, sin r)
-ALWAYS_INLINE void simd_sine_and_cosine(const simd_t v, simd_t& sine, simd_t& cosine) {
+ALWAYS_INLINE void simd_sine_and_cosine(const simd_t v,
+                                        simd_t& sine,
+                                        simd_t& cosine) {
 
     BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const q
         = simd_round_to_nearest_integer(simd_multiply(v, simd_all_lanes(0.63661977236758134307553505349006)));
@@ -509,7 +550,8 @@ struct constants_of_the_periodic_kernel {
 
 // ---- the kernel, as a compile-time constant (one copy of each loop per kernel; no branch inside the loops)
 template <typename Task>
-inline void with_the_kernel(const int kernel, const Task& task) {
+inline void with_the_kernel(const int kernel,
+                            const Task& task) {
 
     switch (kernel) {
         case squared_exponential_kernel: task(std::integral_constant<int, squared_exponential_kernel>()); break;
@@ -528,8 +570,11 @@ inline void with_the_kernel(const int kernel, const Task& task) {
 //      i.e. dK / dl times l, and period_term = K sin(2 pi r / p) r, i.e. dK / dp times l^2 p^2 / (2 pi)
 template <int kernel, bool derivative_weight_wanted>
 ALWAYS_INLINE void kernel_value_and_derivative_weight_of_a_packet(
-        const simd_t squared_distance, const simd_t squared_sigma,
-        const constants_of_the_periodic_kernel& periodic, simd_t& kernel_value, simd_t& derivative_weight,
+        const simd_t squared_distance,
+        const simd_t squared_sigma,
+        const constants_of_the_periodic_kernel& periodic,
+        simd_t& kernel_value,
+        simd_t& derivative_weight,
         simd_t& period_term) {
 
     if constexpr (kernel == squared_exponential_kernel) {
@@ -607,15 +652,18 @@ inline int stride_of_each_dimension(const int n_points) {
 //  (from the coordinates dimension by dimension, x_by_dimension[k n + i], and the n_dimensions length scales;
 //   storage of n_dimensions stride doubles)
 inline points_divided_by_their_length_scales divide_the_points_by_their_length_scales(
-        const std::vector<double>& x_by_dimension, const int n_points, const int n_dimensions,
-        const std::vector<double>& length_scales, double* storage) {
+        const std::vector<double>& x_by_dimension,
+        const int n_points,
+        const int n_dimensions,
+        const std::vector<double>& length_scales,
+        double* storage) {
 
     points_divided_by_their_length_scales points;
     points.n_points     = n_points;
     points.n_dimensions = n_dimensions;
     points.stride       = stride_of_each_dimension(n_points);
     points.values       = storage;
-    for (int k = 0; k < n_dimensions; ++k) {
+    for (int k = 0; k < n_dimensions; k++) {
         const double* coordinates = x_by_dimension.data() + static_cast<std::ptrdiff_t>(k) * n_points;
         double* divided = storage + static_cast<std::ptrdiff_t>(k) * points.stride;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const inverse_length_scale = simd_all_lanes(1.0 / length_scales[k]);
@@ -631,10 +679,11 @@ inline points_divided_by_their_length_scales divide_the_points_by_their_length_s
 
 //  (the squared distances between the points first_row, ..., first_row + lanes - 1 and the point column)
 ALWAYS_INLINE simd_t squared_distances_of_a_packet(const points_divided_by_their_length_scales& points,
-                                                   const int first_row, const int column) {
+                                                   const int first_row,
+                                                   const int column) {
 
     BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t sums = simd_zero();
-    for (int k = 0; k < points.n_dimensions; ++k) {
+    for (int k = 0; k < points.n_dimensions; k++) {
         const double* dimension = points.values + static_cast<std::ptrdiff_t>(k) * points.stride;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const difference
             = simd_subtract(simd_loadu(dimension + first_row), simd_all_lanes(dimension[column]));
@@ -652,7 +701,8 @@ template <int kernel>
 inline void lower_triangle_of_covariance_plus_diagonal(const points_divided_by_their_length_scales& points,
                                                        const double squared_sigma_value,
                                                        const constants_of_the_periodic_kernel& periodic,
-                                                       const double* diagonal_values, const int diagonal_stride,
+                                                       const double* diagonal_values,
+                                                       const int diagonal_stride,
                                                        double* values) {
 
     const int n = points.n_points;
@@ -665,7 +715,7 @@ inline void lower_triangle_of_covariance_plus_diagonal(const points_divided_by_t
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t period_term_not_used;
         const int first_column = panel * size_of_the_tiles;
         const int end_column = std::min(n, first_column + size_of_the_tiles);
-        for (int j = first_column; j < end_column; ++j) {
+        for (int j = first_column; j < end_column; j++) {
             double* column = values + static_cast<std::ptrdiff_t>(j) * n;
             for (int r = j + 1; r < n; r += lanes) {
                 kernel_value_and_derivative_weight_of_a_packet<kernel, false>(
@@ -702,9 +752,11 @@ struct sums_of_the_weights_times_the_derivatives_of_the_covariance {
 //  for each point.
 template <int kernel, typename Fill_the_tile_of_weights>
 inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the_tiles_of_the_weights(
-        const points_divided_by_their_length_scales& points, const double squared_sigma_value,
+        const points_divided_by_their_length_scales& points,
+        const double squared_sigma_value,
         const constants_of_the_periodic_kernel& periodic,
-        const bool one_length_scale_per_dimension, const Fill_the_tile_of_weights& fill_the_tile_of_weights,
+        const bool one_length_scale_per_dimension,
+        const Fill_the_tile_of_weights& fill_the_tile_of_weights,
         double* weights_on_the_diagonal_of_each_point) {
 
     const int n = points.n_points;
@@ -713,8 +765,8 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
     const int n_panels = (n + b - 1) / b;
     std::vector<int> row_panel_of_each_tile;
     std::vector<int> column_panel_of_each_tile;
-    for (int column_panel = 0; column_panel < n_panels; ++column_panel) {
-        for (int row_panel = column_panel; row_panel < n_panels; ++row_panel) {
+    for (int column_panel = 0; column_panel < n_panels; column_panel++) {
+        for (int row_panel = column_panel; row_panel < n_panels; row_panel++) {
             row_panel_of_each_tile.push_back(row_panel);
             column_panel_of_each_tile.push_back(column_panel);
         }
@@ -746,7 +798,7 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t kernel_value;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t derivative_weight;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t period_term;
-        for (int column = 0; column < columns; ++column) {
+        for (int column = 0; column < columns; column++) {
             const int column_of_K = first_column + column;
             const int first_row_in_the_tile = on_the_diagonal ? column + 1 : 0;
             const int count = rows - first_row_in_the_tile;
@@ -781,7 +833,7 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
                         = simd_multiply_add(weight_times_derivative_weight, squared_distance,
                                             sums_of_weights_times_derivative_weights_times_squared_distances);
                 } else {
-                    for (int k = 0; k < n_dimensions; ++k) {
+                    for (int k = 0; k < n_dimensions; k++) {
                         const double* dimension = points.values + static_cast<std::ptrdiff_t>(k) * points.stride;
                         double* sums_of_dimension_k = sums_of_each_dimension_in_lanes.data()
                                                       + static_cast<std::ptrdiff_t>(k) * lanes;
@@ -801,7 +853,7 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
             = simd_sum_of_the_lanes(sums_of_weights_times_derivative_weights_times_squared_distances);
         sums.weights_times_period_terms_below_the_diagonal
             = simd_sum_of_the_lanes(sums_of_weights_times_period_terms);
-        for (int k = 0; k < n_sums_of_the_dimensions; ++k) {
+        for (int k = 0; k < n_sums_of_the_dimensions; k++) {
             sums.weights_times_derivative_weights_times_squared_differences_of_each_dimension[k]
                 = simd_sum_of_the_lanes(simd_loadu(sums_of_each_dimension_in_lanes.data()
                                                    + static_cast<std::ptrdiff_t>(k) * lanes));
@@ -812,13 +864,13 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
     sums_of_the_weights_times_the_derivatives_of_the_covariance sums;
     sums.weights_times_derivative_weights_times_squared_differences_of_each_dimension.assign(
             n_sums_of_the_dimensions, 0.0);
-    for (int tile = 0; tile < n_tiles; ++tile) {
+    for (int tile = 0; tile < n_tiles; tile++) {
         const auto& sums_of_the_tile = sums_of_each_tile[tile];
         sums.weights_times_kernel_values_below_the_diagonal
             += sums_of_the_tile.weights_times_kernel_values_below_the_diagonal;
         sums.weights_times_derivative_weights_times_squared_distances_below_the_diagonal
             += sums_of_the_tile.weights_times_derivative_weights_times_squared_distances_below_the_diagonal;
-        for (int k = 0; k < n_sums_of_the_dimensions; ++k) {
+        for (int k = 0; k < n_sums_of_the_dimensions; k++) {
             sums.weights_times_derivative_weights_times_squared_differences_of_each_dimension[k]
                 += sums_of_the_tile
                        .weights_times_derivative_weights_times_squared_differences_of_each_dimension[k];
@@ -835,9 +887,13 @@ inline sums_of_the_weights_times_the_derivatives_of_the_covariance sums_over_the
 // ---- (1) the tile of W = alpha alpha' - inverse(K), with M = inverse(L) (lower, leading dimension n): the tile
 //      of inverse(K) = M' M from the rows of the tile's row panel on (as tiles::sums_over_the_tiles_of_W), then W
 //      in SIMD, column segment by column segment (on a diagonal tile, from the diagonal down)
-inline void tile_of_alpha_alpha_transpose_minus_inverse_of_K(const double* M, const int n, const double* alpha,
-                                                             const int first_row, const int rows,
-                                                             const int first_column, const int columns,
+inline void tile_of_alpha_alpha_transpose_minus_inverse_of_K(const double* M,
+                                                             const int n,
+                                                             const double* alpha,
+                                                             const int first_row,
+                                                             const int rows,
+                                                             const int first_column,
+                                                             const int columns,
                                                              double* tile) {
 
     const bool on_the_diagonal = first_row == first_column;
@@ -865,7 +921,7 @@ inline void tile_of_alpha_alpha_transpose_minus_inverse_of_K(const double* M, co
                                tile, rows);
         }
     }
-    for (int column = 0; column < columns; ++column) {
+    for (int column = 0; column < columns; column++) {
         const int first_row_in_the_tile = on_the_diagonal ? column : 0;
         double* column_of_the_tile = tile + static_cast<std::ptrdiff_t>(column) * rows;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const alpha_of_the_column
@@ -888,17 +944,22 @@ inline void tile_of_alpha_alpha_transpose_minus_inverse_of_K(const double* M, co
 //      the suffix sums of a_k M_kj (from the last packet up: an in-register suffix scan of each packet, shifted
 //      down one lane, plus the sum of the packets below it), then the prefix sums of z_k M_kj (from the first
 //      packet down: an in-register prefix scan plus the sum of the packets above it)
-inline void columns_of_Q_times_inverse_of_L(const double* M, const int n, const double* a, const double* z,
-                                            const int first_column, const int end_column, double* R) {
+inline void columns_of_Q_times_inverse_of_L(const double* M,
+                                            const int n,
+                                            const double* a,
+                                            const double* z,
+                                            const int first_column,
+                                            const int end_column,
+                                            double* R) {
 
-    for (int j = first_column; j < end_column; ++j) {
+    for (int j = first_column; j < end_column; j++) {
         const double* column_of_M = M + static_cast<std::ptrdiff_t>(j) * n;
         double* column_of_R = R + static_cast<std::ptrdiff_t>(j) * n;
         const int count_from_j = n - j;
         const int n_packets = (count_from_j + lanes - 1) / lanes;
         // (rows j, ..., n - 1: R_ij = z_i sum_{k > i} a_k M_kj)
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t sum_of_the_packets_below = simd_zero();
-        for (int packet = n_packets - 1; packet >= 0; --packet) {
+        for (int packet = n_packets - 1; packet >= 0; packet--) {
             const int r = j + packet * lanes;
             const int count = n - r;
             BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const suffix_sums
@@ -922,7 +983,7 @@ inline void columns_of_Q_times_inverse_of_L(const double* M, const int n, const 
         }
         // (rows j, ..., n - 1: R_ij += a_i sum_{j <= k <= i} z_k M_kj)
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t sum_of_the_packets_above = simd_zero();
-        for (int packet = 0; packet < n_packets; ++packet) {
+        for (int packet = 0; packet < n_packets; packet++) {
             const int r = j + packet * lanes;
             const int count = n - r;
             BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const sums_up_to_each_row
@@ -941,8 +1002,14 @@ inline void columns_of_Q_times_inverse_of_L(const double* M, const int n, const 
 }
 
 //      the tile of G = M' R: M_II' R_IJ + M(after I, I)' R(after I, J)
-inline void tile_of_G(const double* M, const double* R, const int n, const int first_row, const int rows,
-                      const int first_column, const int columns, double* tile) {
+inline void tile_of_G(const double* M,
+                      const double* R,
+                      const int n,
+                      const int first_row,
+                      const int rows,
+                      const int first_column,
+                      const int columns,
+                      double* tile) {
 
     const int first_row_after = first_row + rows;
     const int rows_after = n - first_row_after;
@@ -974,19 +1041,19 @@ inline void tile_of_G(const double* M, const double* R, const int n, const int f
 //      X kept transposed, C_adj' = D^-T \ C_adj', B_adj' -= R' C_adj', D_adj -= C_adj' C, ..., R_adj' -= B'
 //      C_adj' ' and R_adj' -= R' sym(D_adj)
 inline void adjoint_of_covariance_from_adjoint_of_cholesky_factor_times_vector_in_place(
-        double* factor, const int n, const double* v, const double* z, double* adjoint_on_the_diagonal) {
+        double* factor,
+        const int n,
+        const double* v,
+        const double* z,
+        double* adjoint_on_the_diagonal) {
 
-    using Eigen::Lower;
-    using Eigen::StrictlyLower;
-    using Eigen::StrictlyUpper;
-    using Eigen::Upper;
     Eigen::Map<Eigen::Matrix<double, -1, -1>> A(factor, n, n);
     // (the adjoint of L, v_i z_j for i > j, into column i of the strict upper triangle; v_i z_i on the diagonal)
-    for (int i = 1; i < n; ++i) {
+    for (int i = 1; i < n; i++) {
         Eigen::Map<Eigen::Matrix<double, -1, 1>>(factor + static_cast<std::ptrdiff_t>(i) * n, i)
             = v[i] * Eigen::Map<const Eigen::Matrix<double, -1, 1>>(z, i);
     }
-    for (int i = 0; i < n; ++i) adjoint_on_the_diagonal[i] = v[i] * z[i];
+    for (int i = 0; i < n; i++) adjoint_on_the_diagonal[i] = v[i] * z[i];
     // const int block_size = std::max(8, std::min(n, size_of_the_tiles));
     const int block_size = std::min(std::max(n / 8, 8), 128);
     thread_local Eigen::Matrix<double, -1, -1> D;
@@ -1032,14 +1099,19 @@ inline void adjoint_of_covariance_from_adjoint_of_cholesky_factor_times_vector_i
 //      the tile of Omega from the adjoint kept in place by the function above: adjoint_ij below the diagonal (at
 //      factor[j + i n], read along row i of the adjoint), 2 adjoint_ii on it (Omega counts half of the
 //      diagonal), 0 above
-inline void tile_of_the_adjoint_kept_in_place(const double* factor, const double* adjoint_on_the_diagonal,
-                                              const int n, const int first_row, const int rows,
-                                              const int first_column, const int columns, double* tile) {
+inline void tile_of_the_adjoint_kept_in_place(const double* factor,
+                                              const double* adjoint_on_the_diagonal,
+                                              const int n,
+                                              const int first_row,
+                                              const int rows,
+                                              const int first_column,
+                                              const int columns,
+                                              double* tile) {
 
-    for (int row = 0; row < rows; ++row) {
+    for (int row = 0; row < rows; row++) {
         const int i = first_row + row;
         const double* row_of_the_adjoint = factor + static_cast<std::ptrdiff_t>(i) * n;
-        for (int column = 0; column < columns; ++column) {
+        for (int column = 0; column < columns; column++) {
             const int j = first_column + column;
             tile[row + static_cast<std::ptrdiff_t>(column) * rows]
                 = i > j ? row_of_the_adjoint[j] : (i == j ? 2.0 * adjoint_on_the_diagonal[i] : 0.0);
@@ -1051,7 +1123,8 @@ inline void tile_of_the_adjoint_kept_in_place(const double* factor, const double
 // ---- the arguments: the points dimension by dimension, the length scales, the diagonal terms
 //      (array[] real: one dimension)
 template <typename T_x, std::enable_if_t<std::is_arithmetic<T_x>::value>* = nullptr>
-inline std::vector<double> points_dimension_by_dimension(const std::vector<T_x>& x, int& n_dimensions) {
+inline std::vector<double> points_dimension_by_dimension(const std::vector<T_x>& x,
+                                                         int& n_dimensions) {
 
     n_dimensions = 1;
     return std::vector<double>(x.begin(), x.end());
@@ -1060,16 +1133,17 @@ inline std::vector<double> points_dimension_by_dimension(const std::vector<T_x>&
 
 //      (array[] vector: every point with the same number of dimensions)
 template <typename T_x, stan::require_eigen_col_vector_t<T_x>* = nullptr>
-inline std::vector<double> points_dimension_by_dimension(const std::vector<T_x>& x, int& n_dimensions) {
+inline std::vector<double> points_dimension_by_dimension(const std::vector<T_x>& x,
+                                                         int& n_dimensions) {
 
     static_assert(std::is_arithmetic<stan::value_type_t<T_x>>::value, "the points x must be data");
     const int n_points = static_cast<int>(x.size());
     n_dimensions = n_points > 0 ? static_cast<int>(x[0].size()) : 1;
     std::vector<double> by_dimension(static_cast<std::size_t>(n_dimensions) * n_points);
-    for (int i = 0; i < n_points; ++i) {
+    for (int i = 0; i < n_points; i++) {
         stan::math::check_size_match("nico_gp", "dimensions of each point", x[i].size(), "dimensions of point 1",
                                      n_dimensions);
-        for (int k = 0; k < n_dimensions; ++k) {
+        for (int k = 0; k < n_dimensions; k++) {
             by_dimension[static_cast<std::size_t>(k) * n_points + i] = x[i].coeff(k);
         }
     }
@@ -1094,7 +1168,9 @@ inline std::vector<double> length_scale_of_each_dimension(const char* function_n
 }
 
 template <typename T_diagonal>
-inline std::vector<double> diagonal_terms(const char* function_name, const T_diagonal& diagonal, const int n,
+inline std::vector<double> diagonal_terms(const char* function_name,
+                                          const T_diagonal& diagonal,
+                                          const int n,
                                           int& diagonal_stride) {
 
     if constexpr (stan::is_eigen<T_diagonal>::value) {
@@ -1110,9 +1186,14 @@ inline std::vector<double> diagonal_terms(const char* function_name, const T_dia
 }
 
 template <typename T_sigma, typename T_length_scale, typename T_period, typename T_diagonal>
-inline void check_arguments(const char* function_name, const std::vector<double>& x_by_dimension,
-                            const int kernel, const T_sigma& sigma, const T_length_scale& length_scale,
-                            const T_period& period, const bool period_given, const T_diagonal& diagonal) {
+inline void check_arguments(const char* function_name,
+                            const std::vector<double>& x_by_dimension,
+                            const int kernel,
+                            const T_sigma& sigma,
+                            const T_length_scale& length_scale,
+                            const T_period& period,
+                            const bool period_given,
+                            const T_diagonal& diagonal) {
 
     stan::math::check_bounded(function_name, "kernel", kernel, squared_exponential_kernel, periodic_kernel);
     if (kernel == periodic_kernel) {
@@ -1137,7 +1218,8 @@ inline void check_arguments(const char* function_name, const std::vector<double>
 //  (the periodic kernel of a distance in two or more dimensions is not positive definite in general; it is a
 //   covariance for one-dimensional points, e.g. times)
 inline void check_that_the_periodic_kernel_has_points_of_one_dimension(const char* function_name,
-                                                                       const int kernel, const int n_dimensions) {
+                                                                       const int kernel,
+                                                                       const int n_dimensions) {
 
     if (kernel == periodic_kernel && n_dimensions != 1) {
         throw std::domain_error(std::string(function_name) + ": the periodic kernel (5) needs points of one "
@@ -1149,19 +1231,23 @@ inline void check_that_the_periodic_kernel_has_points_of_one_dimension(const cha
 
 // ---- the adjoints of sigma, the length scales and the diagonal terms from the sums over Omega (times factor)
 struct nodes_of_the_covariance_parameters {
-    vari*  sigma_node = nullptr;                       // nullptr: data
-    vari** length_scale_nodes = nullptr;               // one, or one per dimension; nullptr: data
+    stan::math::vari*  sigma_node = nullptr;                       // nullptr: data
+    stan::math::vari** length_scale_nodes = nullptr;               // one, or one per dimension; nullptr: data
     int    n_length_scale_nodes = 0;
-    vari*  diagonal_node = nullptr;                    // one diagonal term, a parameter
-    vari** diagonal_nodes_of_each_point = nullptr;     // one per point, parameters
-    vari*  period_node = nullptr;                      // the periodic kernel's period, a parameter
+    stan::math::vari*  diagonal_node = nullptr;                    // one diagonal term, a parameter
+    stan::math::vari** diagonal_nodes_of_each_point = nullptr;     // one per point, parameters
+    stan::math::vari*  period_node = nullptr;                      // the periodic kernel's period, a parameter
 };
 
 inline void add_the_adjoints_of_the_covariance_parameters(
         const nodes_of_the_covariance_parameters& nodes,
         const sums_of_the_weights_times_the_derivatives_of_the_covariance& sums,
-        const double* weights_on_the_diagonal_of_each_point, const int n, const double sigma_value,
-        const double* length_scales, const constants_of_the_periodic_kernel& periodic, const double factor) {
+        const double* weights_on_the_diagonal_of_each_point,
+        const int n,
+        const double sigma_value,
+        const double* length_scales,
+        const constants_of_the_periodic_kernel& periodic,
+        const double factor) {
 
     if (nodes.sigma_node != nullptr) {
         nodes.sigma_node->adj_ += factor * (2.0 * sums.weights_times_kernel_values_below_the_diagonal
@@ -1174,7 +1260,7 @@ inline void add_the_adjoints_of_the_covariance_parameters(
                 += factor * sums.weights_times_derivative_weights_times_squared_distances_below_the_diagonal
                    / length_scales[0];
         } else {
-            for (int k = 0; k < nodes.n_length_scale_nodes; ++k) {
+            for (int k = 0; k < nodes.n_length_scale_nodes; k++) {
                 nodes.length_scale_nodes[k]->adj_
                     += factor
                        * sums.weights_times_derivative_weights_times_squared_differences_of_each_dimension[k]
@@ -1189,7 +1275,7 @@ inline void add_the_adjoints_of_the_covariance_parameters(
     }
     if (nodes.diagonal_node != nullptr) nodes.diagonal_node->adj_ += factor * 0.5 * sums.weights_on_the_diagonal;
     if (nodes.diagonal_nodes_of_each_point != nullptr) {
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             nodes.diagonal_nodes_of_each_point[i]->adj_
                 += factor * 0.5 * weights_on_the_diagonal_of_each_point[i];
         }
@@ -1199,8 +1285,10 @@ inline void add_the_adjoints_of_the_covariance_parameters(
 
 //  (the nodes of the covariance parameters that are parameters, on the arena)
 template <typename T_sigma, typename T_length_scale, typename T_period, typename T_diagonal>
-inline nodes_of_the_covariance_parameters nodes_of(const T_sigma& sigma, const T_length_scale& length_scale,
-                                                   const T_period& period, const T_diagonal& diagonal,
+inline nodes_of_the_covariance_parameters nodes_of(const T_sigma& sigma,
+                                                   const T_length_scale& length_scale,
+                                                   const T_period& period,
+                                                   const T_diagonal& diagonal,
                                                    const int n_dimensions) {
 
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
@@ -1210,19 +1298,19 @@ inline nodes_of_the_covariance_parameters nodes_of(const T_sigma& sigma, const T
     if constexpr (stan::is_var<stan::scalar_type_t<T_length_scale>>::value) {
         if constexpr (stan::is_std_vector<T_length_scale>::value) {
             nodes.n_length_scale_nodes = n_dimensions;
-            nodes.length_scale_nodes = arena.alloc_array<vari*>(n_dimensions);
-            for (int k = 0; k < n_dimensions; ++k) nodes.length_scale_nodes[k] = length_scale[k].vi_;
+            nodes.length_scale_nodes = arena.alloc_array<stan::math::vari*>(n_dimensions);
+            for (int k = 0; k < n_dimensions; k++) nodes.length_scale_nodes[k] = length_scale[k].vi_;
         } else {
             nodes.n_length_scale_nodes = 1;
-            nodes.length_scale_nodes = arena.alloc_array<vari*>(1);
+            nodes.length_scale_nodes = arena.alloc_array<stan::math::vari*>(1);
             nodes.length_scale_nodes[0] = length_scale.vi_;
         }
     }
     if constexpr (stan::is_var<stan::scalar_type_t<T_diagonal>>::value) {
         if constexpr (stan::is_eigen<T_diagonal>::value) {
             const int n = static_cast<int>(diagonal.size());
-            nodes.diagonal_nodes_of_each_point = arena.alloc_array<vari*>(n);
-            for (int i = 0; i < n; ++i) nodes.diagonal_nodes_of_each_point[i] = diagonal.coeff(i).vi_;
+            nodes.diagonal_nodes_of_each_point = arena.alloc_array<stan::math::vari*>(n);
+            for (int i = 0; i < n; i++) nodes.diagonal_nodes_of_each_point[i] = diagonal.coeff(i).vi_;
         } else {
             nodes.diagonal_node = diagonal.vi_;
         }
@@ -1251,10 +1339,12 @@ struct terms_of_a_sum_of_kernels {
 
 //  (one packet of one term: its kernel chosen at run time, the same packet functions as one kernel)
 template <bool derivative_weight_wanted>
-ALWAYS_INLINE void kernel_value_and_derivative_weight_of_a_term(const int kernel, const simd_t squared_distance,
+ALWAYS_INLINE void kernel_value_and_derivative_weight_of_a_term(const int kernel,
+                                                                const simd_t squared_distance,
                                                                 const simd_t squared_sigma,
                                                                 const constants_of_the_periodic_kernel& periodic,
-                                                                simd_t& kernel_value, simd_t& derivative_weight,
+                                                                simd_t& kernel_value,
+                                                                simd_t& derivative_weight,
                                                                 simd_t& period_term) {
 
     switch (kernel) {
@@ -1295,13 +1385,16 @@ inline constants_of_the_periodic_kernel periodic_constants_of_a_term(const terms
 //  (the lower triangle and the diagonal of add_diag(sum_t K_t, diagonal), as lower_triangle_of_covariance_plus_
 //   diagonal; points undivided)
 inline void lower_triangle_of_covariance_of_a_sum_of_kernels_plus_diagonal(
-        const points_divided_by_their_length_scales& points, const terms_of_a_sum_of_kernels& terms,
-        const double* diagonal_values, const int diagonal_stride, double* values) {
+        const points_divided_by_their_length_scales& points,
+        const terms_of_a_sum_of_kernels& terms,
+        const double* diagonal_values,
+        const int diagonal_stride,
+        double* values) {
 
     const int n = points.n_points;
     const int n_panels = (n + size_of_the_tiles - 1) / size_of_the_tiles;
     double sum_of_the_squared_sigmas = 0.0;
-    for (int t = 0; t < terms.n_terms; ++t) {
+    for (int t = 0; t < terms.n_terms; t++) {
         sum_of_the_squared_sigmas += terms.sigma_of_each_term[t] * terms.sigma_of_each_term[t];
     }
     tiles::for_each_tile(n_panels, [&](const int panel) {
@@ -1311,13 +1404,13 @@ inline void lower_triangle_of_covariance_of_a_sum_of_kernels_plus_diagonal(
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t period_term_not_used;
         const int first_column = panel * size_of_the_tiles;
         const int end_column = std::min(n, first_column + size_of_the_tiles);
-        for (int j = first_column; j < end_column; ++j) {
+        for (int j = first_column; j < end_column; j++) {
             double* column = values + static_cast<std::ptrdiff_t>(j) * n;
             for (int r = j + 1; r < n; r += lanes) {
                 BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const squared_distance
                     = squared_distances_of_a_packet(points, r, j);
                 BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t sum_of_the_terms = simd_zero();
-                for (int t = 0; t < terms.n_terms; ++t) {
+                for (int t = 0; t < terms.n_terms; t++) {
                     const double length_scale = terms.length_scale_of_each_term[t];
                     const double sigma = terms.sigma_of_each_term[t];
                     kernel_value_and_derivative_weight_of_a_term<false>(
@@ -1348,8 +1441,10 @@ struct sums_of_the_weights_for_a_sum_of_kernels {
 
 template <typename Fill_the_tile_of_weights>
 inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weights_for_a_sum_of_kernels(
-        const points_divided_by_their_length_scales& points, const terms_of_a_sum_of_kernels& terms,
-        const Fill_the_tile_of_weights& fill_the_tile_of_weights, double* weights_on_the_diagonal_of_each_point) {
+        const points_divided_by_their_length_scales& points,
+        const terms_of_a_sum_of_kernels& terms,
+        const Fill_the_tile_of_weights& fill_the_tile_of_weights,
+        double* weights_on_the_diagonal_of_each_point) {
 
     const int n = points.n_points;
     const int b = size_of_the_tiles;
@@ -1357,8 +1452,8 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
     const int n_terms = terms.n_terms;
     std::vector<int> row_panel_of_each_tile;
     std::vector<int> column_panel_of_each_tile;
-    for (int column_panel = 0; column_panel < n_panels; ++column_panel) {
-        for (int row_panel = column_panel; row_panel < n_panels; ++row_panel) {
+    for (int column_panel = 0; column_panel < n_panels; column_panel++) {
+        for (int row_panel = column_panel; row_panel < n_panels; row_panel++) {
             row_panel_of_each_tile.push_back(row_panel);
             column_panel_of_each_tile.push_back(column_panel);
         }
@@ -1382,7 +1477,7 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t derivative_weight;
         BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t period_term;
         sums_of_the_weights_for_a_sum_of_kernels sums;
-        for (int column = 0; column < columns; ++column) {
+        for (int column = 0; column < columns; column++) {
             const int column_of_K = first_column + column;
             const int first_row_in_the_tile = on_the_diagonal ? column + 1 : 0;
             const int count = rows - first_row_in_the_tile;
@@ -1399,7 +1494,7 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
                     = simd_load_first_lanes(weights_of_the_column + first_row_in_the_tile + r, count - r);
                 BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const squared_distance
                     = squared_distances_of_a_packet(points, first_row_of_K + r, column_of_K);
-                for (int t = 0; t < n_terms; ++t) {
+                for (int t = 0; t < n_terms; t++) {
                     const double length_scale = terms.length_scale_of_each_term[t];
                     const double sigma = terms.sigma_of_each_term[t];
                     BMVP_ALIGN_OF_A_SIMD_VARIABLE simd_t const squared_distance_of_the_term
@@ -1428,7 +1523,7 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
                 }
             }
         }
-        for (int t = 0; t < n_terms; ++t) {
+        for (int t = 0; t < n_terms; t++) {
             sums.weights_times_kernel_values_below_the_diagonal[t]
                 = simd_sum_of_the_lanes(simd_loadu(lanes_of_the_sums + (3 * t) * lanes));
             sums.weights_times_length_scale_terms_below_the_diagonal[t]
@@ -1440,8 +1535,8 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
 
     });
     sums_of_the_weights_for_a_sum_of_kernels sums;
-    for (int tile = 0; tile < n_tiles; ++tile) {
-        for (int t = 0; t < n_terms; ++t) {
+    for (int tile = 0; tile < n_tiles; tile++) {
+        for (int t = 0; t < n_terms; t++) {
             sums.weights_times_kernel_values_below_the_diagonal[t]
                 += sums_of_each_tile[tile].weights_times_kernel_values_below_the_diagonal[t];
             sums.weights_times_length_scale_terms_below_the_diagonal[t]
@@ -1457,21 +1552,21 @@ inline sums_of_the_weights_for_a_sum_of_kernels sums_over_the_tiles_of_the_weigh
 
 //  (the nodes of the parameters of the terms and of the diagonal, on the arena; nullptr: data)
 struct nodes_of_the_parameters_of_a_sum_of_kernels {
-    vari** sigma_nodes = nullptr;
-    vari** length_scale_nodes = nullptr;
-    vari** period_nodes = nullptr;
-    vari*  diagonal_node = nullptr;
-    vari** diagonal_nodes_of_each_point = nullptr;
+    stan::math::vari** sigma_nodes = nullptr;
+    stan::math::vari** length_scale_nodes = nullptr;
+    stan::math::vari** period_nodes = nullptr;
+    stan::math::vari*  diagonal_node = nullptr;
+    stan::math::vari** diagonal_nodes_of_each_point = nullptr;
 };
 
 template <typename T_vector>
-inline vari** nodes_of_a_vector(const T_vector& vector_of_values) {
+inline stan::math::vari** nodes_of_a_vector(const T_vector& vector_of_values) {
 
     if constexpr (stan::is_var<stan::scalar_type_t<T_vector>>::value) {
         auto& arena = stan::math::ChainableStack::instance_->memalloc_;
         const int size = static_cast<int>(vector_of_values.size());
-        vari** nodes = arena.alloc_array<vari*>(size > 0 ? size : 1);
-        for (int k = 0; k < size; ++k) nodes[k] = vector_of_values.coeff(k).vi_;
+        stan::math::vari** nodes = arena.alloc_array<stan::math::vari*>(size > 0 ? size : 1);
+        for (int k = 0; k < size; k++) nodes[k] = vector_of_values.coeff(k).vi_;
         return nodes;
     } else {
         return nullptr;
@@ -1503,10 +1598,12 @@ inline nodes_of_the_parameters_of_a_sum_of_kernels nodes_of_a_sum_of_kernels(con
 inline void add_the_adjoints_of_the_parameters_of_a_sum_of_kernels(
         const nodes_of_the_parameters_of_a_sum_of_kernels& nodes,
         const sums_of_the_weights_for_a_sum_of_kernels& sums,
-        const double* weights_on_the_diagonal_of_each_point, const int n, const terms_of_a_sum_of_kernels& terms,
+        const double* weights_on_the_diagonal_of_each_point,
+        const int n,
+        const terms_of_a_sum_of_kernels& terms,
         const double factor) {
 
-    for (int t = 0; t < terms.n_terms; ++t) {
+    for (int t = 0; t < terms.n_terms; t++) {
         const double sigma = terms.sigma_of_each_term[t];
         const double length_scale = terms.length_scale_of_each_term[t];
         const double period = terms.period_of_each_term[t];
@@ -1526,7 +1623,7 @@ inline void add_the_adjoints_of_the_parameters_of_a_sum_of_kernels(
     }
     if (nodes.diagonal_node != nullptr) nodes.diagonal_node->adj_ += factor * 0.5 * sums.weights_on_the_diagonal;
     if (nodes.diagonal_nodes_of_each_point != nullptr) {
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             nodes.diagonal_nodes_of_each_point[i]->adj_
                 += factor * 0.5 * weights_on_the_diagonal_of_each_point[i];
         }
@@ -1539,9 +1636,11 @@ inline void add_the_adjoints_of_the_parameters_of_a_sum_of_kernels(
 //   periodic kernel only with points of one dimension)
 template <typename T_sigmas, typename T_length_scales, typename T_periods>
 inline terms_of_a_sum_of_kernels terms_of_the_arguments(const char* function_name,
-                                                        const std::vector<int>& kernels, const T_sigmas& sigmas,
+                                                        const std::vector<int>& kernels,
+                                                        const T_sigmas& sigmas,
                                                         const T_length_scales& length_scales,
-                                                        const T_periods& periods, const int n_dimensions) {
+                                                        const T_periods& periods,
+                                                        const int n_dimensions) {
 
     const int n_terms = static_cast<int>(kernels.size());
     stan::math::check_bounded(function_name, "number of kernels", n_terms, 1, maximum_number_of_terms);
@@ -1554,7 +1653,7 @@ inline terms_of_a_sum_of_kernels terms_of_the_arguments(const char* function_nam
     const Eigen::Matrix<double, -1, 1> sigma_values = stan::math::value_of(sigmas);
     const Eigen::Matrix<double, -1, 1> length_scale_values = stan::math::value_of(length_scales);
     const Eigen::Matrix<double, -1, 1> period_values = stan::math::value_of(periods);
-    for (int t = 0; t < n_terms; ++t) {
+    for (int t = 0; t < n_terms; t++) {
         stan::math::check_bounded(function_name, "kernel", kernels[t], squared_exponential_kernel,
                                   periodic_kernel);
         check_that_the_periodic_kernel_has_points_of_one_dimension(function_name, kernels[t], n_dimensions);
@@ -1583,15 +1682,19 @@ namespace nico::math {
 template <bool propto__, typename T_y, typename T_mu, typename T_x, typename T_sigma, typename T_length_scale,
           typename T_period, typename T_diagonal>
 inline stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_period, T_diagonal>
-nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period(
-        const T_y& y, const T_mu& mu, const std::vector<T_x>& x, const int kernel, const T_sigma& sigma,
-        const T_length_scale& length_scale, const T_period& period, const bool period_given,
+nico_gp_normal_marginal_lpdf_any_kernel_w_period(
+        const T_y& y,
+        const T_mu& mu,
+        const std::vector<T_x>& x,
+        const int kernel,
+        const T_sigma& sigma,
+        const T_length_scale& length_scale,
+        const T_period& period,
+        const bool period_given,
         const T_diagonal& diagonal) {
 
     namespace gp    = nico::math::gp_with_a_choice_of_kernel;
     namespace tiles = nico::math::gp_exp_quad_cov_normal_marginal;
-    using stan::math::var;
-    using stan::math::vari;
     using return_t = stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_period, T_diagonal>;
     constexpr bool mu_is_a_vector = stan::is_eigen<T_mu>::value;
     constexpr bool y_is_a_parameter = stan::is_var<stan::value_type_t<T_y>>::value;
@@ -1699,13 +1802,13 @@ nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period(
                                                                           n_dimensions);
         double* weights_on_the_diagonal_of_each_point
             = nodes.diagonal_nodes_of_each_point != nullptr ? arena.alloc_array<double>(n) : nullptr;
-        vari* mu_node = nullptr;
+        stan::math::vari* mu_node = nullptr;
         if constexpr (!mu_is_a_vector && stan::is_var<T_mu>::value) mu_node = mu_ref.vi_;
         // (the var vectors y and mu on the arena, for their adjoints; data: an empty vector, never used)
-        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         using mu_on_arena_t = std::conditional_t<mu_is_a_vector_parameter,
-                                                 stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+                                                 stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         y_on_arena_t y_on_arena;
         mu_on_arena_t mu_on_arena;
@@ -1749,7 +1852,7 @@ nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period(
             }
             if constexpr (y_is_a_parameter) y_on_arena.adj() -= adjoint * alpha;
             if constexpr (mu_is_a_vector_parameter) mu_on_arena.adj() += adjoint * alpha;
-            if (mu_node != nullptr) mu_node->adj_ += adjoint * alpha.sum();
+            if (mu_node != nullptr) mu_node->adj_ += adjoint * nico::math::sum_in_a_fixed_order(alpha.data(), n);
         });
     }
 
@@ -1757,7 +1860,7 @@ nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period(
 
 }  // namespace nico::math
 
-using nico::math::nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period;
+using nico::math::nico_gp_normal_marginal_lpdf_any_kernel_w_period;
 
 
 //      the Stan-facing overloads (global scope; stanc calls them as
@@ -1770,11 +1873,16 @@ template <bool propto__, typename T_y, typename T_mu, typename T_x, typename T_s
           typename T_diagonal, stan::require_eigen_col_vector_t<T_y>* = nullptr,
           stan::require_stan_scalar_t<T_sigma>* = nullptr>
 inline stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_diagonal>
-nico_gp_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const std::vector<T_x>& x, const int& kernel,
-                             const T_sigma& sigma, const T_length_scale& length_scale, const T_diagonal& diagonal,
+nico_gp_normal_marginal_lpdf(const T_y& y,
+                             const T_mu& mu,
+                             const std::vector<T_x>& x,
+                             const int& kernel,
+                             const T_sigma& sigma,
+                             const T_length_scale& length_scale,
+                             const T_diagonal& diagonal,
                              std::ostream* /*pstream__*/) {
 
-    return nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period<propto__>(y, mu, x, kernel, sigma,
+    return nico_gp_normal_marginal_lpdf_any_kernel_w_period<propto__>(y, mu, x, kernel, sigma,
                                                                                 length_scale, 1.0, false,
                                                                                 diagonal);
 
@@ -1790,11 +1898,17 @@ template <bool propto__, typename T_y, typename T_mu, typename T_x, typename T_s
           typename T_period, typename T_diagonal, stan::require_eigen_col_vector_t<T_y>* = nullptr,
           stan::require_all_stan_scalar_t<T_sigma, T_period>* = nullptr>
 inline stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_period, T_diagonal>
-nico_gp_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const std::vector<T_x>& x, const int& kernel,
-                             const T_sigma& sigma, const T_length_scale& length_scale, const T_period& period,
-                             const T_diagonal& diagonal, std::ostream* /*pstream__*/) {
+nico_gp_normal_marginal_lpdf(const T_y& y,
+                             const T_mu& mu,
+                             const std::vector<T_x>& x,
+                             const int& kernel,
+                             const T_sigma& sigma,
+                             const T_length_scale& length_scale,
+                             const T_period& period,
+                             const T_diagonal& diagonal,
+                             std::ostream* /*pstream__*/) {
 
-    return nico_gp_normal_marginal_lpdf_of_any_kernel_with_its_period<propto__>(y, mu, x, kernel, sigma,
+    return nico_gp_normal_marginal_lpdf_any_kernel_w_period<propto__>(y, mu, x, kernel, sigma,
                                                                                 length_scale, period, true,
                                                                                 diagonal);
 
@@ -1812,13 +1926,18 @@ namespace nico::math {
 template <typename T_x, typename T_sigma, typename T_length_scale, typename T_period, typename T_diagonal,
           typename T_z>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale, T_period, T_diagonal, T_z>, -1, 1>
-nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_with_its_period(
-        const std::vector<T_x>& x, const int kernel, const T_sigma& sigma, const T_length_scale& length_scale,
-        const T_period& period, const bool period_given, const T_diagonal& diagonal, const T_z& z) {
+nico_gp_chol_cov_times_vec_any_kernel_w_period(
+        const std::vector<T_x>& x,
+        const int kernel,
+        const T_sigma& sigma,
+        const T_length_scale& length_scale,
+        const T_period& period,
+        const bool period_given,
+        const T_diagonal& diagonal,
+        const T_z& z) {
 
     namespace gp    = nico::math::gp_with_a_choice_of_kernel;
     namespace tiles = nico::math::gp_exp_quad_cov_normal_marginal;
-    using stan::math::var;
     using return_t = stan::return_type_t<T_sigma, T_length_scale, T_period, T_diagonal, T_z>;
     constexpr bool z_is_a_parameter = stan::is_var<stan::value_type_t<T_z>>::value;
     constexpr bool covariance_has_a_parameter = stan::is_var<T_sigma>::value
@@ -1886,13 +2005,13 @@ nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_w
         const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_of_the_forward_pass(factor, n, n);
         const Eigen::Matrix<double, -1,
                             1> f_values = L_of_the_forward_pass.triangularView<Eigen::Lower>() * z_values;
-        stan::arena_t<Eigen::Matrix<var, -1, 1>> f_on_arena = f_values;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> f_on_arena = f_values;
 
         const gp::nodes_of_the_covariance_parameters nodes = gp::nodes_of(sigma, length_scale, period, diagonal,
                                                                           n_dimensions);
         double* weights_on_the_diagonal_of_each_point
             = nodes.diagonal_nodes_of_each_point != nullptr ? arena.alloc_array<double>(n) : nullptr;
-        using z_on_arena_t = std::conditional_t<z_is_a_parameter, stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+        using z_on_arena_t = std::conditional_t<z_is_a_parameter, stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                 stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         z_on_arena_t z_on_arena;
         if constexpr (z_is_a_parameter) z_on_arena = z_ref;
@@ -1937,7 +2056,7 @@ nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_w
                 adjoint_on_the_diagonal.resize(n);
                 gp::adjoint_of_covariance_from_adjoint_of_cholesky_factor_times_vector_in_place(
                         factor, n, v.data(), z_values.data(), adjoint_on_the_diagonal.data());
-                // (the tiles below may run on the other threads of the chain, where adjoint_on_the_diagonal would
+                //// (the tiles below may run on the other threads of the chain, where adjoint_on_the_diagonal would
                 //  name their own, empty, vector: they read this thread's through a pointer)
                 const double* diagonal_of_the_adjoint_on_this_thread = adjoint_on_the_diagonal.data();
 #else
@@ -1967,9 +2086,6 @@ nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_w
                 adjoint_of_K.setZero(n, n);
                 adjoint_of_K.triangularView<Eigen::Lower>() = (v * z_values.transpose()).eval();
                 {
-                    using Eigen::Lower;
-                    using Eigen::StrictlyUpper;
-                    using Eigen::Upper;
                     const Eigen::Matrix<double, -1, -1>& L_A = L_without_its_upper_triangle;
                     Eigen::Matrix<double, -1, -1>& L_adj = adjoint_of_K;
                     const int M_ = n;
@@ -2022,8 +2138,8 @@ nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_w
                                                                           n, first_row, rows, first_column,
                                                                           columns, tile);
 #else
-                                    for (int column = 0; column < columns; ++column) {
-                                        for (int row = 0; row < rows; ++row) {
+                                    for (int column = 0; column < columns; column++) {
+                                        for (int row = 0; row < rows; row++) {
                                             const int i = first_row + row;
                                             const int j = first_column + column;
                                             tile[row + static_cast<std::ptrdiff_t>(column) * rows]
@@ -2043,18 +2159,18 @@ nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_w
                 });
             }
         });
-        return Eigen::Matrix<var, -1, 1>(f_on_arena);
+        return Eigen::Matrix<stan::math::var, -1, 1>(f_on_arena);
     }
 
 }
 
 }  // namespace nico::math
 
-using nico::math::nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_with_its_period;
+using nico::math::nico_gp_chol_cov_times_vec_any_kernel_w_period;
 
 
 //      the Stan-facing overloads (global scope; stanc calls them as
-//      nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(x, kernel, sigma, length_scale, diagonal,
+//      nico_gp_chol_cov_times_vec(x, kernel, sigma, length_scale, diagonal,
 //      z, pstream__) and, with the period of the periodic kernel, (x, kernel, sigma, length_scale, period,
 //      diagonal, z, pstream__))
 namespace nico::math {
@@ -2062,20 +2178,22 @@ namespace nico::math {
 template <typename T_x, typename T_sigma, typename T_length_scale, typename T_diagonal, typename T_z,
           stan::require_eigen_col_vector_t<T_z>* = nullptr, stan::require_stan_scalar_t<T_sigma>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale, T_diagonal, T_z>, -1, 1>
-nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(const std::vector<T_x>& x, const int& kernel,
-                                                                 const T_sigma& sigma,
-                                                                 const T_length_scale& length_scale,
-                                                                 const T_diagonal& diagonal, const T_z& z,
-                                                                 std::ostream* /*pstream__*/) {
+nico_gp_chol_cov_times_vec(const std::vector<T_x>& x,
+                           const int& kernel,
+                           const T_sigma& sigma,
+                           const T_length_scale& length_scale,
+                           const T_diagonal& diagonal,
+                           const T_z& z,
+                           std::ostream* /*pstream__*/) {
 
-    return nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_with_its_period(
+    return nico_gp_chol_cov_times_vec_any_kernel_w_period(
             x, kernel, sigma, length_scale, 1.0, false, diagonal, z);
 
 }
 
 }  // namespace nico::math
 
-using nico::math::nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector;
+using nico::math::nico_gp_chol_cov_times_vec;
 
 namespace nico::math {
 
@@ -2083,21 +2201,23 @@ template <typename T_x, typename T_sigma, typename T_length_scale, typename T_pe
           typename T_z, stan::require_eigen_col_vector_t<T_z>* = nullptr,
           stan::require_all_stan_scalar_t<T_sigma, T_period>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale, T_period, T_diagonal, T_z>, -1, 1>
-nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(const std::vector<T_x>& x, const int& kernel,
-                                                                 const T_sigma& sigma,
-                                                                 const T_length_scale& length_scale,
-                                                                 const T_period& period,
-                                                                 const T_diagonal& diagonal, const T_z& z,
-                                                                 std::ostream* /*pstream__*/) {
+nico_gp_chol_cov_times_vec(const std::vector<T_x>& x,
+                           const int& kernel,
+                           const T_sigma& sigma,
+                           const T_length_scale& length_scale,
+                           const T_period& period,
+                           const T_diagonal& diagonal,
+                           const T_z& z,
+                           std::ostream* /*pstream__*/) {
 
-    return nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector_of_any_kernel_with_its_period(
+    return nico_gp_chol_cov_times_vec_any_kernel_w_period(
             x, kernel, sigma, length_scale, period, true, diagonal, z);
 
 }
 
 }  // namespace nico::math
 
-using nico::math::nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector;
+using nico::math::nico_gp_chol_cov_times_vec;
 
 
 // ---- (3) a SUM of kernels: the marginal log likelihood (stanc calls it as
@@ -2111,15 +2231,18 @@ template <bool propto__, typename T_y, typename T_mu, typename T_x, typename T_s
           typename T_periods, typename T_diagonal, stan::require_eigen_col_vector_t<T_y>* = nullptr,
           stan::require_all_eigen_col_vector_t<T_sigmas, T_length_scales, T_periods>* = nullptr>
 inline stan::return_type_t<T_y, T_mu, T_sigmas, T_length_scales, T_periods, T_diagonal>
-nico_gp_sum_of_kernels_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const std::vector<T_x>& x,
-                                            const std::vector<int>& kernels, const T_sigmas& sigmas,
-                                            const T_length_scales& length_scales, const T_periods& periods,
-                                            const T_diagonal& diagonal, std::ostream* /*pstream__*/) {
+nico_gp_sum_of_kernels_normal_marginal_lpdf(const T_y& y,
+                                            const T_mu& mu,
+                                            const std::vector<T_x>& x,
+                                            const std::vector<int>& kernels,
+                                            const T_sigmas& sigmas,
+                                            const T_length_scales& length_scales,
+                                            const T_periods& periods,
+                                            const T_diagonal& diagonal,
+                                            std::ostream* /*pstream__*/) {
 
     namespace gp    = nico::math::gp_with_a_choice_of_kernel;
     namespace tiles = nico::math::gp_exp_quad_cov_normal_marginal;
-    using stan::math::var;
-    using stan::math::vari;
     using return_t = stan::return_type_t<T_y, T_mu, T_sigmas, T_length_scales, T_periods, T_diagonal>;
     constexpr bool mu_is_a_vector = stan::is_eigen<T_mu>::value;
     constexpr bool y_is_a_parameter = stan::is_var<stan::value_type_t<T_y>>::value;
@@ -2215,12 +2338,12 @@ nico_gp_sum_of_kernels_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const 
             = gp::nodes_of_a_sum_of_kernels(sigmas, length_scales, periods, diagonal);
         double* weights_on_the_diagonal_of_each_point
             = nodes.diagonal_nodes_of_each_point != nullptr ? arena.alloc_array<double>(n) : nullptr;
-        vari* mu_node = nullptr;
+        stan::math::vari* mu_node = nullptr;
         if constexpr (!mu_is_a_vector && stan::is_var<T_mu>::value) mu_node = mu_ref.vi_;
-        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         using mu_on_arena_t = std::conditional_t<mu_is_a_vector_parameter,
-                                                 stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+                                                 stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         y_on_arena_t y_on_arena;
         mu_on_arena_t mu_on_arena;
@@ -2250,7 +2373,7 @@ nico_gp_sum_of_kernels_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const 
             }
             if constexpr (y_is_a_parameter) y_on_arena.adj() -= adjoint * alpha;
             if constexpr (mu_is_a_vector_parameter) mu_on_arena.adj() += adjoint * alpha;
-            if (mu_node != nullptr) mu_node->adj_ += adjoint * alpha.sum();
+            if (mu_node != nullptr) mu_node->adj_ += adjoint * nico::math::sum_in_a_fixed_order(alpha.data(), n);
         });
     }
 
@@ -2272,13 +2395,17 @@ template <typename T_x, typename T_sigmas, typename T_length_scales, typename T_
           stan::require_all_eigen_col_vector_t<T_sigmas, T_length_scales, T_periods>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_sigmas, T_length_scales, T_periods, T_diagonal, T_z>, -1, 1>
 nico_gp_sum_of_kernels_cholesky_factor_of_covariance_plus_diagonal_times_vector(
-        const std::vector<T_x>& x, const std::vector<int>& kernels, const T_sigmas& sigmas,
-        const T_length_scales& length_scales, const T_periods& periods, const T_diagonal& diagonal, const T_z& z,
+        const std::vector<T_x>& x,
+        const std::vector<int>& kernels,
+        const T_sigmas& sigmas,
+        const T_length_scales& length_scales,
+        const T_periods& periods,
+        const T_diagonal& diagonal,
+        const T_z& z,
         std::ostream* /*pstream__*/) {
 
     namespace gp    = nico::math::gp_with_a_choice_of_kernel;
     namespace tiles = nico::math::gp_exp_quad_cov_normal_marginal;
-    using stan::math::var;
     using return_t = stan::return_type_t<T_sigmas, T_length_scales, T_periods, T_diagonal, T_z>;
     constexpr bool z_is_a_parameter = stan::is_var<stan::value_type_t<T_z>>::value;
     constexpr bool covariance_has_a_parameter = stan::is_var<stan::scalar_type_t<T_sigmas>>::value
@@ -2330,13 +2457,13 @@ nico_gp_sum_of_kernels_cholesky_factor_of_covariance_plus_diagonal_times_vector(
         const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_of_the_forward_pass(factor, n, n);
         const Eigen::Matrix<double, -1,
                             1> f_values = L_of_the_forward_pass.triangularView<Eigen::Lower>() * z_values;
-        stan::arena_t<Eigen::Matrix<var, -1, 1>> f_on_arena = f_values;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> f_on_arena = f_values;
 
         const gp::nodes_of_the_parameters_of_a_sum_of_kernels nodes
             = gp::nodes_of_a_sum_of_kernels(sigmas, length_scales, periods, diagonal);
         double* weights_on_the_diagonal_of_each_point
             = nodes.diagonal_nodes_of_each_point != nullptr ? arena.alloc_array<double>(n) : nullptr;
-        using z_on_arena_t = std::conditional_t<z_is_a_parameter, stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+        using z_on_arena_t = std::conditional_t<z_is_a_parameter, stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                 stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         z_on_arena_t z_on_arena;
         if constexpr (z_is_a_parameter) z_on_arena = z_ref;
@@ -2356,7 +2483,7 @@ nico_gp_sum_of_kernels_cholesky_factor_of_covariance_plus_diagonal_times_vector(
                 adjoint_on_the_diagonal.resize(n);
                 gp::adjoint_of_covariance_from_adjoint_of_cholesky_factor_times_vector_in_place(
                         factor, n, v.data(), z_values.data(), adjoint_on_the_diagonal.data());
-                // (the tiles below may run on the other threads of the chain: they read this thread's diagonal
+                //// (the tiles below may run on the other threads of the chain: they read this thread's diagonal
                 //  through a pointer)
                 const double* diagonal_of_the_adjoint_on_this_thread = adjoint_on_the_diagonal.data();
                 const gp::sums_of_the_weights_for_a_sum_of_kernels sums
@@ -2406,7 +2533,7 @@ nico_gp_sum_of_kernels_cholesky_factor_of_covariance_plus_diagonal_times_vector(
 #endif
             }
         });
-        return Eigen::Matrix<var, -1, 1>(f_on_arena);
+        return Eigen::Matrix<stan::math::var, -1, 1>(f_on_arena);
     }
 
 }

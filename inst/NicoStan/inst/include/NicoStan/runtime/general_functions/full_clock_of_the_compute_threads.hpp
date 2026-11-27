@@ -68,9 +68,6 @@ inline void fn_ask_the_clock_governor_for_the_full_clock_of_a_thread(const long 
 //// (the calling thread, once)
 inline void fn_ask_the_clock_governor_for_the_full_clock_whenever_this_thread_runs() {
 
-    static thread_local bool asked = false;
-    if (asked) return;
-    asked = true;
     if (!fn_compute_threads_ask_for_the_full_clock()) return;
     fn_ask_the_clock_governor_for_the_full_clock_of_a_thread(0);
 

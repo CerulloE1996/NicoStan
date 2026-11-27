@@ -2,33 +2,33 @@
 //
 // -| --------- BayesMVP proportional-hazards log likelihood with a piecewise linear baseline hazard on a grid ---
 //
-//     nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid(
+//     nico_prop_hazards_log_lik_w_piecewise_baseline(
 //           event, X, beta, cell, time_into_cell, cell_widths, h)
 //           = sum_i [ event_i (X_i beta + log h_0(t_i)) - exp(X_i beta) H_0(t_i) ]
 //
-// the log likelihood of right-censored survival times under proportional hazards, with the baseline hazard h_0
+//// the log likelihood of right-censored survival times under proportional hazards, with the baseline hazard h_0
 // linear between the M + 1 points of a grid (its values h at the points; the cells of widths cell_widths, any
-// spacing), so that, for a time t in cell c (1-based) at time_into_cell tau from the cell's first point, with
+//// spacing), so that, for a time t in cell c (1-based) at time_into_cell tau from the cell's first point, with
 // f = tau / width_c,
 //     h_0(t) = (1 - f) h_c + f h_(c+1),
 //     H_0(t) = H_c + (tau - tau^2 / (2 width_c)) h_c + (tau^2 / (2 width_c)) h_(c+1),
 // where H_c = sum_(k < c) 0.5 width_k (h_k + h_(k+1)) is the cumulative baseline hazard at the grid point c (the
-// exact integral of the piecewise linear h_0). A general function: any proportional-hazards model whose baseline
-// hazard is given at the points of a grid, e.g. a latent diffusion of the log baseline hazard, a piecewise linear
-// baseline on a grid, the baseline of a spline evaluated at grid points, and the time-to-event part of a joint
-// model.
+//// exact integral of the piecewise linear h_0). A general function: any proportional-hazards model whose baseline
+//// hazard is given at the points of a grid, e.g. a latent diffusion of the log baseline hazard, a piecewise linear
+//// baseline on a grid, the baseline of a spline evaluated at grid points, and the time-to-event part of a joint
+//// model.
 //
 // The subjects must be ordered by their cell (cell nondecreasing; e.g. ordered by time once, in the model's
-// transformed data: the log likelihood is a sum, so the order changes nothing else), so that the subjects of each
-// cell are one contiguous run of every slice of the subjects (each chunk of reduce_sum): within a run the grid
+//// transformed data: the log likelihood is a sum, so the order changes nothing else), so that the subjects of each
+//// cell are one contiguous run of every slice of the subjects (each chunk of reduce_sum): within a run the grid
 // values are the same numbers, used in whole-run vector work, and the gradient into the grid is one sum per run,
-// so there is no gather and no scatter of one subject at a time.
+//// so there is no gather and no scatter of one subject at a time.
 //
-// ONE autodiff node for the whole log likelihood (Stan's version: the nodes of X beta, of exp, of the
-// interpolations of the two grids, of log and of the sums), with BayesMVP's exp and log kernels on whole
+//// ONE autodiff node for the whole log likelihood (Stan's version: the nodes of X beta, of exp, of the
+//// interpolations of the two grids, of log and of the sums), with BayesMVP's exp and log kernels on whole
 // vectors, X beta and X' r as Eigen products, every other step whole-run vector work (one pass per cell present),
-// and the cumulative sums over the grid (H, and its adjoint) as BayesMVP's SIMD scans
-// (stan_external_simd_affine_recurrence_scans.hpp, with the coefficient 1). The partial derivatives are made in
+//// and the cumulative sums over the grid (H, and its adjoint) as BayesMVP's SIMD scans
+//// (stan_external_simd_affine_recurrence_scans.hpp, with the coefficient 1). The partial derivatives are made in
 // the forward pass (the result is one number). With e_i = exp(X_i beta), S_c the sum of e_i over the subjects of
 // cell c (the adjoint of H_c is -S_c), and the adjoint g of the result:
 //     adjoint of beta   += g X' (event - e .* H_0(t))
@@ -40,15 +40,15 @@
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
-//     real nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid(
+//     real nico_prop_hazards_log_lik_w_piecewise_baseline(
 //           data array[] int event, data matrix X, vector beta, data array[] int cell,
 //           data vector time_into_cell, data vector cell_widths, vector h);
 //
 // Checks: the sizes (X: one row per subject, as many columns as beta; cell and time_into_cell one per subject;
-// h one more than cell_widths), event 0 or 1, every cell in 1, ..., M and nondecreasing, time_into_cell in
+//// h one more than cell_widths), event 0 or 1, every cell in 1, ..., M and nondecreasing, time_into_cell in
 // [0, the width of its cell], the widths and every h_c positive and finite.
 //
-// Included at the end of stan_external_functions.hpp.
+//// Included at the end of stan_external_functions.hpp.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -89,7 +89,8 @@ inline Eigen::Matrix<double, -1, 1> cumulative_sums_in_SIMD(const Eigen::Matrix<
 }
 
 //// ---- the end (one past the last subject) of the run of subjects of the cell of subject first
-inline int end_of_the_run_of_one_cell(const std::vector<int>& cell, const int first) {
+inline int end_of_the_run_of_one_cell(const std::vector<int>& cell,
+                                      const int first) {
 
     return static_cast<int>(std::upper_bound(cell.begin() + first, cell.end(), cell[first]) - cell.begin());
 
@@ -109,17 +110,22 @@ template <typename T_X, typename T_beta, typename T_tau, typename T_widths, type
           stan::require_eigen_col_vector_t<T_widths>* = nullptr,
           stan::require_eigen_col_vector_t<T_h>* = nullptr>
 inline stan::return_type_t<T_beta, T_h>
-nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid(
-        const std::vector<int>& event, const T_X& X, const T_beta& beta, const std::vector<int>& cell,
-        const T_tau& time_into_cell, const T_widths& cell_widths, const T_h& h,
-        std::ostream* /*pstream__*/ = nullptr) {
+nico_prop_hazards_log_lik_w_piecewise_baseline(
+        const std::vector<int>& event,
+        const T_X& X,
+        const T_beta& beta,
+        const std::vector<int>& cell,
+        const T_tau& time_into_cell,
+        const T_widths& cell_widths,
+        const T_h& h,
+        std::ostream* /*pstream__*/) {
 
     namespace on_a_grid = nico::math::proportional_hazards_on_a_grid;
     static_assert(std::is_arithmetic<stan::value_type_t<T_X>>::value, "X must be data");
     static_assert(std::is_arithmetic<stan::value_type_t<T_tau>>::value, "time_into_cell must be data");
     static_assert(std::is_arithmetic<stan::value_type_t<T_widths>>::value, "cell_widths must be data");
     static const char* function_name
-        = "nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid";
+        = "nico_prop_hazards_log_lik_w_piecewise_baseline";
     const auto& beta_ref = stan::math::to_ref(beta);
     const auto& h_ref = stan::math::to_ref(h);
     const int n = static_cast<int>(event.size());
@@ -247,7 +253,7 @@ nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard
 
 }  // namespace nico::math
 
-using nico::math::nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid;
+using nico::math::nico_prop_hazards_log_lik_w_piecewise_baseline;
 
 
 

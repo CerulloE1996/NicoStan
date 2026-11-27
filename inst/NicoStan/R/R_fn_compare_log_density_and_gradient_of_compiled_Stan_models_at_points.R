@@ -32,9 +32,9 @@
 fn_log_density_and_gradient_of_compiled_Stan_model_at_points <-  function( model_so_file,
                                                                            JSON_text_of_Stan_data,
                                                                            points,
-                                                                           propto    = FALSE,
-                                                                           jacobian  = TRUE,
-                                                                           seed      = 1
+                                                                           propto = FALSE,
+                                                                           jacobian = TRUE,
+                                                                           seed = 1
 ) {
 
         model_so_file <-  normalizePath(model_so_file, mustWork = TRUE)
@@ -70,7 +70,7 @@ fn_log_density_and_gradient_of_compiled_Stan_model_at_points <-  function( model
         gradient <-  matrix(NA_real_, nrow = length(points), ncol = n_unconstrained_parameters)
         error_message_of_each_point <-  rep("", length(points))
         for (point_index in seq_along(points)) {
-              stopifnot(length(points[[point_index]]) == n_unconstrained_parameters)
+              if (!(length(points[[point_index]]) == n_unconstrained_parameters)) stop("length(points[[point_index]]) == n_unconstrained_parameters is not TRUE")
               ## (a point of a model whose nuisance blocks NicoStan holds, nico_reduce_sum, carries the values
               ##  of those blocks: set before the call, as NicoStan's readers use them outside NicoStan's gradient
               ##  call; without them every log density of such a model fails, "no nuisance values")
@@ -143,17 +143,18 @@ fn_compare_log_density_and_gradient_of_compiled_Stan_models_at_points <-  functi
         JSON_text_of_Stan_data,
         points,
         point_set_of_each_point,
-        propto                                            = FALSE,
-        jacobian                                          = TRUE,
-        evaluate_each_library_in_its_own_fresh_R_process  = TRUE
+        propto = FALSE,
+        jacobian = TRUE,
+        evaluate_each_library_in_its_own_fresh_R_process = TRUE
 ) {
 
-        stopifnot(!is.null(names(other_model_so_files)))
+        if (is.null(names(other_model_so_files))) stop("!is.null(names(other_model_so_files)) is not TRUE")
         ##
         ## ---- each library in its own fresh R process (callr::r()), or (FALSE: the previous behaviour) every
         ##      library in this R process:
         ##
-        fn_evaluate_one_library <-  function(model_so_file, points_of_evaluation) {
+        fn_evaluate_one_library <-  function(model_so_file,
+                                             points_of_evaluation) {
 
               if (!evaluate_each_library_in_its_own_fresh_R_process) {
                     return(fn_log_density_and_gradient_of_compiled_Stan_model_at_points(
@@ -161,7 +162,8 @@ fn_compare_log_density_and_gradient_of_compiled_Stan_models_at_points <-  functi
                                  JSON_text_of_Stan_data  = JSON_text_of_Stan_data,
                                  points                  = points_of_evaluation,
                                  propto                  = propto,
-                                 jacobian                = jacobian))
+                                 jacobian                = jacobian,
+                                                                                        seed = 1))
               }
               return(callr::r(func  = fn_log_density_and_gradient_of_compiled_Stan_model_at_points,
                               args  = list(model_so_file           = model_so_file,
@@ -190,16 +192,18 @@ fn_compare_log_density_and_gradient_of_compiled_Stan_models_at_points <-  functi
         #                     propto                  = propto,
         #                     jacobian                = jacobian)
         points <-  reference$points
-        stopifnot(length(point_set_of_each_point) == length(points))
+        if (!(length(point_set_of_each_point) == length(points))) stop("length(point_set_of_each_point) == length(points) is not TRUE")
         ##
-        fn_largest_absolute_difference <-  function(other_values, reference_values) {
+        fn_largest_absolute_difference <-  function(other_values,
+                                                    reference_values) {
 
               both_finite <-  is.finite(other_values) & is.finite(reference_values)
               if (!any(both_finite)) return(NA_real_)
               return(max(abs(other_values[both_finite] - reference_values[both_finite])))
         }
 
-        fn_largest_relative_difference <-  function(other_values, reference_values) {
+        fn_largest_relative_difference <-  function(other_values,
+                                                    reference_values) {
 
               both_finite_and_reference_not_0 <-  is.finite(other_values) & is.finite(reference_values) &
                                                   (reference_values != 0)
@@ -220,7 +224,7 @@ fn_compare_log_density_and_gradient_of_compiled_Stan_models_at_points <-  functi
               #               points                  = points,
               #               propto                  = propto,
               #               jacobian                = jacobian)
-              stopifnot(other$n_unconstrained_parameters == reference$n_unconstrained_parameters)
+              if (!all(other$n_unconstrained_parameters == reference$n_unconstrained_parameters)) stop("other$n_unconstrained_parameters == reference$n_unconstrained_parameters is not TRUE")
               for (point_set in unique(point_set_of_each_point)) {
                     in_set <-  which(point_set_of_each_point == point_set)
                     rows[[length(rows) + 1]] <-  data.frame(
@@ -360,6 +364,11 @@ fn_points_on_the_unconstrained_scale_from_a_short_fit_of_a_Stan_model <-  functi
                                                 exe_file     = cmdstan_executable_file,
                                                 cpp_options  = list(stan_threads = TRUE),
                                                 compile      = FALSE)
+        if (any(grepl("#include", readLines(Stan_file_of_the_short_fit, warn = FALSE)))) {
+              Stan_model$compile( include_paths  = dirname(Stan_file_of_the_short_fit),
+                                  cpp_options    = list(stan_threads = TRUE),
+                                  quiet          = TRUE)
+        }
         message(paste0("cmdstan executable reused: ", cmdstan_executable_file))
         ## (fixed starting values, never the sampler's random ones: every unconstrained parameter at 0)
         fit <-  Stan_model$sample( data               = Stan_data_list,
@@ -383,7 +392,10 @@ fn_points_on_the_unconstrained_scale_from_a_short_fit_of_a_Stan_model <-  functi
         ## ---- each draw on the library's unconstrained scale (its constrained parameters only, in its order:
 ##
         ##      e.g. "omega.1" for cmdstanr's "omega[1]"), in a fresh R process:
-        fn_unconstrain_the_draws <-  function(model_so_file, JSON_text_of_Stan_data, draws, seed) {
+        fn_unconstrain_the_draws <-  function(model_so_file,
+                                              JSON_text_of_Stan_data,
+                                              draws,
+                                              seed) {
 
               library_name <-  tools::file_path_sans_ext(basename(model_so_file))
               dyn.load(model_so_file)
@@ -411,7 +423,7 @@ fn_points_on_the_unconstrained_scale_from_a_short_fit_of_a_Stan_model <-  functi
                                  theta_unc = double(n_unconstrained), return_code = as.integer(0),
                                  err_msg = as.character(""), err_ptr = raw(8), PACKAGE = library_name)
                     if (call$return_code != 0) stop(paste0("BridgeStan param_unconstrain: ", call$err_msg))
-                    call$theta_unc
+                    return(call$theta_unc)
               })
 
               .C("bs_model_destruct_R", as.raw(model_pointer), PACKAGE = library_name)
@@ -443,7 +455,7 @@ fn_points_on_the_unconstrained_scale_from_a_short_fit_of_a_Stan_model <-  functi
               names_of_the_draws <-  colnames(draws)
               columns_of_the_nuisance_values <-  integer(0)
               for (block in nuisance_params_held_by_NicoStan) {
-                    columns_of_the_block <-  which(startsWith(names_of_the_draws, paste0(block, "[")))
+                    columns_of_the_block <-  which(substr(names_of_the_draws, 1, nchar(paste0(block, "["))) == paste0(block, "["))
                     ## (a block declared in the Stan file of the short fit but of size 0 in these data, e.g. the
                     ##  network meta-analysis's beta_z_of_the_studies_with_4_index_tests when no study has 4 index
                     ## tests, has no columns in the draws and gives NicoStan no values: it is passed over; a block

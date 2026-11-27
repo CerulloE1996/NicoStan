@@ -31,7 +31,6 @@
 #define CYAN    "\033[36m"
 
  
-using namespace Rcpp;
  
  
  
@@ -102,11 +101,11 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
         std::vector<HMCResult> HMC_inputs;
         ////
         std::vector<LC_MVP_workspace_struct> LC_MVP_ws_struct;
-        // Reserve space:
+        //// Reserve space:
         HMC_outputs.reserve(n_threads);
         HMC_inputs.reserve(n_threads);
-        // Construct the structs:
-        for (int i = 0; i < n_threads; ++i) {
+        //// Construct the structs:
+        for (int i = 0; i < n_threads; i++) {
           HMC_outputs.emplace_back(n_iter,
                                    n_nuisance_to_track,
                                    n_params_main,
@@ -122,7 +121,7 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
         std::vector<std::vector<LC_MVP_workspace_struct>> LC_MVP_ws_structs_double_vec;
         LC_MVP_ws_structs_double_vec.resize(n_threads);
         
-        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+        if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
                 
                 const int n_tests = y_copies[0].cols();
                 const int n_class = Model_args_as_cpp_struct_copies[0].Model_args_ints(1);
@@ -132,7 +131,8 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                 
                 const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                 
-                int n_covariates_total, n_covariates_max;
+                int n_covariates_total;
+                int n_covariates_max;
                 if (n_class > 1) {
                   const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                   const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -153,11 +153,11 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                 
                 ChunkSizeInfo chunk_info = calculate_chunk_sizes(N, vec_size, n_chunks);
                 
-                for (int i = 0; i < n_threads; ++i) {
+                for (int i = 0; i < n_threads; i++) {
                   
                     LC_MVP_ws_structs_double_vec[i].reserve(n_threads_WCP);
                     
-                    for (int t = 0; t < n_threads_WCP; ++t) {
+                    for (int t = 0; t < n_threads_WCP; t++) {
                       
                       LC_MVP_ws_structs_double_vec[i].emplace_back(  chunk_info.normal_chunk_size,
                                                                      n_tests,
@@ -204,13 +204,13 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
         //// on the calling thread after the region (Rcpp then returns it to R as an error).
         std::vector<std::exception_ptr> exception_thrown_in_chain(n_threads);
         #pragma omp parallel for shared(HMC_outputs, HMC_inputs, y_copies, Model_args_as_cpp_struct_copies, EHMC_args_as_cpp_struct_copies, EHMC_Metric_as_cpp_struct_copies, theta_main_vectors_all_chains_input_from_R_RcppPar, theta_us_vectors_all_chains_input_from_R_RcppPar)
-        for (int i = 0; i < n_threads; ++i) {  
+        for (int i = 0; i < n_threads; i++) {  
                 try {
                 
                 const int chain_id_int = static_cast<int>(i);
                 // const int seed_main_int_i =     global_seed_main_int +     n_iter*(1 + chain_id_int);
                 // const int seed_nuisance_int_i = global_seed_nuisance_int + n_iter*(1 + chain_id_int);
-                // One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
+                //// One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
                 const int seed_main_int_i =     fn_chain_seed_int(static_cast<std::uint64_t>(global_seed),
                                                                   chain_id_int,
                                                                   0);
@@ -277,28 +277,32 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                         
                         
                         //////////////////////////////// perform iterations for chain i:
-                        fn_sample_HMC_multi_iter_single_thread(  HMC_outputs[i],   
-                                                                 HMC_inputs[i], 
-                                                                 burnin_indicator, 
-                                                                 chain_id_int, 
-                                                                 current_iter,
-                                                                 seed_main_int_i, 
-                                                                 seed_nuisance_int_i,
-                                                                 rng_main_i,
-                                                                 rng_nuisance_i,
-                                                                 n_iter,
-                                                                 partitioned_HMC,
-                                                                 diffusion_HMC,
-                                                                 Model_type,  sample_nuisance, 
-                                                                 force_autodiff, force_PartialLog,  multi_attempts,  
-                                                                 n_nuisance_to_track, 
-                                                                 y_copies[i],
-                                                                 Model_args_as_cpp_struct_copies[i],
-                                                                 EHMC_args_as_cpp_struct_copies[i], 
-                                                                 EHMC_Metric_as_cpp_struct_copies[i],
-                                                                 Stan_model_as_cpp_struct, 
-                                                                 LC_MVP_ws_structs_double_vec[i],
-                                                                 n_threads_WCP);
+                        fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                                HMC_inputs[i],
+                                                                burnin_indicator,
+                                                                chain_id_int,
+                                                                current_iter,
+                                                                seed_main_int_i,
+                                                                seed_nuisance_int_i,
+                                                                rng_main_i,
+                                                                rng_nuisance_i,
+                                                                n_iter,
+                                                                partitioned_HMC,
+                                                                diffusion_HMC,
+                                                                Model_type,
+                                                                sample_nuisance,
+                                                                force_autodiff,
+                                                                force_PartialLog,
+                                                                multi_attempts,
+                                                                n_nuisance_to_track,
+                                                                y_copies[i],
+                                                                Model_args_as_cpp_struct_copies[i],
+                                                                EHMC_args_as_cpp_struct_copies[i],
+                                                                EHMC_Metric_as_cpp_struct_copies[i],
+                                                                Stan_model_as_cpp_struct,
+                                                                LC_MVP_ws_structs_double_vec[i],
+                                                                n_threads_WCP,
+                                                                nullptr);
                         
                         
                         ////////////////////////////// end of iteration(s)
@@ -311,28 +315,32 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                         Stan_model_struct Stan_model_as_cpp_struct; ///  dummy struct
                         
                         //////////////////////////////// perform iterations for chain i:
-                        fn_sample_HMC_multi_iter_single_thread(  HMC_outputs[i],
-                                                                 HMC_inputs[i],
-                                                                 burnin_indicator,
-                                                                 chain_id_int,
-                                                                 current_iter,
-                                                                 seed_main_int_i,
-                                                                 seed_nuisance_int_i,
-                                                                 rng_main_i,
-                                                                 rng_nuisance_i,
-                                                                 n_iter,
-                                                                 partitioned_HMC,
-                                                                 diffusion_HMC,
-                                                                 Model_type,  sample_nuisance,
-                                                                 force_autodiff, force_PartialLog,  multi_attempts,
-                                                                 n_nuisance_to_track, 
-                                                                 y_copies[i],
-                                                                 Model_args_as_cpp_struct_copies[i],
-                                                                 EHMC_args_as_cpp_struct_copies[i],
-                                                                 EHMC_Metric_as_cpp_struct_copies[i],
-                                                                 Stan_model_as_cpp_struct,
-                                                                 LC_MVP_ws_structs_double_vec[i],
-                                                                 n_threads_WCP);
+                        fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
+                                                                HMC_inputs[i],
+                                                                burnin_indicator,
+                                                                chain_id_int,
+                                                                current_iter,
+                                                                seed_main_int_i,
+                                                                seed_nuisance_int_i,
+                                                                rng_main_i,
+                                                                rng_nuisance_i,
+                                                                n_iter,
+                                                                partitioned_HMC,
+                                                                diffusion_HMC,
+                                                                Model_type,
+                                                                sample_nuisance,
+                                                                force_autodiff,
+                                                                force_PartialLog,
+                                                                multi_attempts,
+                                                                n_nuisance_to_track,
+                                                                y_copies[i],
+                                                                Model_args_as_cpp_struct_copies[i],
+                                                                EHMC_args_as_cpp_struct_copies[i],
+                                                                EHMC_Metric_as_cpp_struct_copies[i],
+                                                                Stan_model_as_cpp_struct,
+                                                                LC_MVP_ws_structs_double_vec[i],
+                                                                n_threads_WCP,
+                                                                nullptr);
                         ////////////////////////////// end of iteration(s)
                   
                 }
@@ -341,7 +349,7 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                       exception_thrown_in_chain[i] = std::current_exception();
                 }
         }  //// end of parallel OpenMP loop
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
           if (exception_thrown_in_chain[i]) std::rethrow_exception(exception_thrown_in_chain[i]);
         }
         
@@ -351,7 +359,7 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
         p_jump_main_output.resize(n_iter, n_threads);
         p_jump_nuisance_output.resize(n_iter, sample_nuisance ? n_threads : 0);
         
-        for (int i = 0; i < n_threads; ++i) {
+        for (int i = 0; i < n_threads; i++) {
               p_jump_main_output.col(i) = HMC_outputs[i].diagnostics_p_jump_main();
               if (sample_nuisance) {
                   p_jump_nuisance_output.col(i) = HMC_outputs[i].diagnostics_p_jump_us();
@@ -368,7 +376,7 @@ void EHMC_sampling_OpenMP(    const int  &n_threads,
                   proposal_main_output[i] = HMC_outputs[i].diagnostics_proposal_main();
               }
           
-              for (int ii = 0; ii < n_iter; ++ii) {
+              for (int ii = 0; ii < n_iter; ii++) {
                 
                       trace_output[i].col(ii) = HMC_outputs[i].trace_main().col(ii);
                       trace_output_divs[i].col(ii) =  HMC_outputs[i].trace_div().col(ii);

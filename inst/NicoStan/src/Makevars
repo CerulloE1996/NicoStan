@@ -169,14 +169,14 @@ endif
 ##
 ####### ----- OpenMP flags  ---------------------------------------------------------------------------------------------------------
 ##
-override OMP_LIB_FLAGS=$(shell "$(R_HOME)/bin/Rscript" "$(PWD)/R_script_load_OMP_Linux.R")
+override OMP_LIB_FLAGS=$(subst ",,$(filter-out [%] 0,$(shell "$(R_HOME)/bin/Rscript" "$(PWD)/R_script_load_OMP_Linux.R")))   ## the libgomp path or -fopenmp; any R printout ("[1]", quotes) or a bare 0 is dropped, so only a path or a flag reaches PKG_LIBS on any machine
 override LD_LIBRARY_PATH+="$(OMP_LIB_FLAGS)"
 override OMP_SO=$(OMP_LIB_FLAGS)
 ##
 ## Initialize empty flags:
 override OMP_FLAGS=
 ##
-ifneq ($(OMP_LIB_FLAGS),0)
+ifneq ($(OMP_LIB_FLAGS),)
   override OMP_FLAGS+=-fopenmp
 endif
 ##
@@ -257,6 +257,8 @@ $(info MATH_FLAGS: $(MATH_FLAGS))
 ##
 # override UNIX_FLAGS = -ftls-model=global-dynamic ## Need this? ---- BOOKMARK
 # $(info UNIX_FLAGS: $(UNIX_FLAGS))
+override UNIX_FLAGS = -ftls-model=initial-exec
+$(info UNIX_FLAGS: $(UNIX_FLAGS))
 ##
 ####### ----- set BASE_FLAGS -----------------------------------------------------------------------------------------------------
 ##
@@ -291,38 +293,28 @@ override BASE_FLAGS =   $(CPU_FLAGS) \
 #### -fno-math-errno    -fno-signed-zeros  -fno-trapping-math  ### oordered from safest ( -fno-math-errno ) tto least-safe ( -fno-trapping-math)
 ## BASE_FLAGS += -DEIGEN_VECTORIZE
 ## BASE_FLAGS += -fopenmp
-####### ----- CmdStan path(s) ----------------------------------------------------------------------------------------------------
-override CMDSTAN_PATH := $(shell "${R_HOME}/bin/Rscript" R_script_find_cmdstan_path.R)
-##
-## Define base directories
-override STAN_ROOT = $(CMDSTAN_PATH)/stan
-override STAN_SRC = $(CMDSTAN_PATH)/stan/src
-override STAN_BASE = $(CMDSTAN_PATH)/stan/src/stan
-override STAN_LIB = $(CMDSTAN_PATH)/stan/lib
-override STAN_MATH = $(CMDSTAN_PATH)/stan/lib/stan_math
-override STAN_MATH_LIB = $(CMDSTAN_PATH)/stan/lib/stan_math/lib
-override TBB_PATH = $(STAN_MATH_LIB)/tbb
+####### ----- Bundled BridgeStan and Stan paths (zero external ~/.cmdstan or ~/.bridgestan lookup) ----------------------------
+override BRIDGESTAN_PATH := $(shell "${R_HOME}/bin/Rscript" R_script_find_bridgestan_path.R)
+override BRIDGESTAN_SRC = $(BRIDGESTAN_PATH)/src
+override CMDSTAN_PATH = $(BRIDGESTAN_PATH)
+override STAN_ROOT = $(BRIDGESTAN_PATH)/stan
+override STAN_SRC = $(BRIDGESTAN_PATH)/stan/src
+override STAN_BASE = $(BRIDGESTAN_PATH)/stan/src/stan
+override STAN_LIB = $(BRIDGESTAN_PATH)/stan/lib
+override STAN_MATH = $(BRIDGESTAN_PATH)/stan/lib/stan_math
+override STAN_MATH_LIB = $(BRIDGESTAN_PATH)/stan/lib/stan_math/lib
+override TBB_INCLUDE_PATH = $(STAN_MATH_LIB)/tbb_2020.3/include
+override TBB_PATH := $(shell "${R_HOME}/bin/Rscript" --vanilla -e 'cat(system.file("lib", package = "RcppParallel"))')
 
-##
-## Print CmDStan paths:
-$(info CMDSTAN_PATH found: $(CMDSTAN_PATH))
+$(info BRIDGESTAN_PATH is: $(BRIDGESTAN_PATH))
+$(info BRIDGESTAN_SRC is: $(BRIDGESTAN_SRC))
 $(info STAN_ROOT is: $(STAN_ROOT))
 $(info STAN_SRC is: $(STAN_SRC))
 $(info STAN_BASE is: $(STAN_BASE))
 $(info STAN_LIB is: $(STAN_LIB))
 $(info STAN_MATH is: $(STAN_MATH))
 $(info STAN_MATH_LIB is: $(STAN_MATH_LIB))
-##
-####### ----- BridgeStan path(s) -------------------------------------------------------------------------------------------------
-## Find BridgeStan path:
-override BRIDGESTAN_PATH := $(shell "${R_HOME}/bin/Rscript" R_script_find_bridgestan_path.R)
-## Set other BridgeStan paths:
-override BRIDGESTAN_SRC = $(BRIDGESTAN_PATH)/src
-##
-## Print BridgeStan paths:
-$(info BRIDGESTAN_PATH is: $(BRIDGESTAN_PATH))
-$(info BRIDGESTAN_PATH is: $(BRIDGESTAN_PATH))
-$(info BRIDGESTAN_SRC is: $(BRIDGESTAN_SRC))
+$(info TBB_PATH is: $(TBB_PATH))
 ##
 ##### RNG paths: ---------------------------------------------------------------------------------------------------------------
 #### ## BOOKMARK:
@@ -333,6 +325,7 @@ override PKG_CPPFLAGS = $(BASE_FLAGS) \
     -I"$(STAN_MATH_LIB)/boost_1.84.0" \
     -I"$(STAN_MATH_LIB)/sundials_6.1.1/include" \
     -I"$(STAN_MATH_LIB)/sundials_6.1.1/src/sundials" \
+    -I"$(TBB_INCLUDE_PATH)" \
     -I"$(TBB_PATH)" \
     -I"$(STAN_LIB)/rapidjson_1.1.0" \
     -I"$(STAN_LIB)/rapidjson_1.1.0/rapidjson" \
@@ -445,9 +438,13 @@ override COPY_DIR_PATH=$(HOME)/NicoStan
 $(info COPY_DIR_PATH is: $(COPY_DIR_PATH))
 $(shell mkdir -p $(COPY_DIR_PATH))
 ##
-$(shell cp -f $(DUMMY_MODEL_SO) $(COPY_DIR_PATH) 2>/dev/null || true)
-##
 override USER_HOME_DUMMY_MODEL_SO=$(COPY_DIR_PATH)/dummy_stan_model_model.so
+## (copied to a new name, then renamed over the old file, so that running jobs keep the file they mapped;
+##  nothing is copied when the two files are the same)
+$(shell cmp -s $(DUMMY_MODEL_SO) $(USER_HOME_DUMMY_MODEL_SO) || \
+        { cp -f $(DUMMY_MODEL_SO) $(USER_HOME_DUMMY_MODEL_SO).new && \
+          mv -f $(USER_HOME_DUMMY_MODEL_SO).new $(USER_HOME_DUMMY_MODEL_SO); } 2>/dev/null || true)
+##
 $(info DUMMY_MODEL_SO is: $(USER_HOME_DUMMY_MODEL_SO))
 override PKG_LIBS+=$(USER_HOME_DUMMY_MODEL_SO)
 ##

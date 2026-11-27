@@ -9,7 +9,9 @@
 namespace nico::math::log_cumulative_sum_exp {
 
 //// Masked packet transfers never read or write past a partial final register.
-inline simd_t nico_load_prefix_packet(const double* source, const int count, const double padding) {
+inline simd_t nico_load_prefix_packet(const double* source,
+                                      const int count,
+                                      const double padding) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return (count > 0) ? source[0] : padding;
@@ -23,7 +25,9 @@ inline simd_t nico_load_prefix_packet(const double* source, const int count, con
 
 }
 
-inline void nico_store_prefix_packet(double* target, const int count, const simd_t value) {
+inline void nico_store_prefix_packet(double* target,
+                                     const int count,
+                                     const simd_t value) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     if (count > 0) target[0] = value;
@@ -67,7 +71,8 @@ inline simd_t nico_exp_of_nonpositive_prefix_argument(const simd_t argument) {
 
 }
 
-inline void nico_exp_of_nonpositive_prefix_arguments(double* values, const int count) {
+inline void nico_exp_of_nonpositive_prefix_arguments(double* values,
+                                                     const int count) {
 
     for (int first = 0; first < count; first += BMVP_LANES) {
         const int lanes = std::min(BMVP_LANES, count - first);
@@ -78,7 +83,8 @@ inline void nico_exp_of_nonpositive_prefix_arguments(double* values, const int c
 }
 
 //// Positive normal inputs are proved by the shifted-prefix path (at least 1e-280).
-inline void nico_log_of_positive_prefix_sums(double* values, const int count) {
+inline void nico_log_of_positive_prefix_sums(double* values,
+                                             const int count) {
 
     for (int first = 0; first < count; first += BMVP_LANES) {
         const int lanes = std::min(BMVP_LANES, count - first);
@@ -94,7 +100,8 @@ inline void nico_log_of_positive_prefix_sums(double* values, const int count) {
 }
 
 //// exp(component_maximum - combined_maximum), with the empty (-infinity, zero) identity.
-inline simd_t nico_scale_log_prefix_packet(const simd_t component, const simd_t combined) {
+inline simd_t nico_scale_log_prefix_packet(const simd_t component,
+                                           const simd_t combined) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     simd_t difference = component - combined;
@@ -115,8 +122,10 @@ inline simd_t nico_scale_log_prefix_packet(const simd_t component, const simd_t 
 
 //// A prefix is (maximum, scaled sum), not just a rounded log value. Retaining both is necessary for
 //// gradients when two large log prefixes round to the same double even though their sums differ.
-inline void nico_compose_log_prefix_packets(simd_t& maximum, simd_t& sum,
-                                           const simd_t other_maximum, const simd_t other_sum) {
+inline void nico_compose_log_prefix_packets(simd_t& maximum,
+                                            simd_t& sum,
+                                            const simd_t other_maximum,
+                                            const simd_t other_sum) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     const simd_t combined = (maximum > other_maximum) ? maximum : other_maximum;
@@ -146,8 +155,11 @@ inline simd_t nico_shift_log_prefix_packet(const simd_t value) {
 
 }
 
-inline void nico_log_prefix_pairs(const double* input, const int count, const double offset,
-                                  double* maxima_or_logs, double* scaled_sums) {
+inline void nico_log_prefix_pairs(const double* input,
+                                  const int count,
+                                  const double offset,
+                                  double* maxima_or_logs,
+                                  double* scaled_sums) {
 
     simd_t carry_maximum = scan_set1(offset);
     simd_t carry_sum = scan_set1(offset == -std::numeric_limits<double>::infinity() ? 0.0 : 1.0);
@@ -194,7 +206,10 @@ inline void nico_log_prefix_pairs(const double* input, const int count, const do
 
 }
 
-inline void nico_log_prefix_scan(const double* input, const int count, const double offset, double* output) {
+inline void nico_log_prefix_scan(const double* input,
+                                 const int count,
+                                 const double offset,
+                                 double* output) {
 
     nico_log_prefix_pairs(input, count, offset, output, nullptr);
 
@@ -207,29 +222,29 @@ inline void nico_add_prefix_adjoint_packet(double* const* targets, const int cou
 
     bool repeated = false;
     alignas(64) double adjoints[BMVP_LANES] = {};
-    for (int lane = 0; lane < count; ++lane) {
+    for (int lane = 0; lane < count; lane++) {
         adjoints[lane] = *targets[lane];
-        for (int previous = 0; previous < lane; ++previous) {
+        for (int previous = 0; previous < lane; previous++) {
             repeated = repeated || targets[previous] == targets[lane];
         }
     }
     if (!repeated) {
         simd_store(adjoints, scan_fmadd(share, running, simd_load(adjoints)));
-        for (int lane = 0; lane < count; ++lane) *targets[lane] = adjoints[lane];
+        for (int lane = 0; lane < count; lane++) *targets[lane] = adjoints[lane];
         return;
     }
     alignas(64) double contributions[BMVP_LANES] = {};
     simd_store(contributions, scan_mul(share, running));
     const simd_t one = scan_set1(1.0);
     const affine_scan_coefficients_t coefficients{one, one, one, one, one};
-    for (int lane = 0; lane < count; ++lane) {
+    for (int lane = 0; lane < count; lane++) {
         bool already_written = false;
-        for (int previous = 0; previous < lane; ++previous) {
+        for (int previous = 0; previous < lane; previous++) {
             already_written = already_written || targets[previous] == targets[lane];
         }
         if (already_written) continue;
         alignas(64) double members[BMVP_LANES] = {};
-        for (int member = 0; member < count; ++member) {
+        for (int member = 0; member < count; member++) {
             if (targets[member] == targets[lane]) members[member] = contributions[member];
         }
         const simd_t sums = forward_scan_in_register(simd_load(members), coefficients);
@@ -242,7 +257,9 @@ inline void nico_add_prefix_adjoint_packet(double* const* targets, const int cou
 }
 
 //// Reuse the existing constant-coefficient SIMD scan; only the final packet needs masking.
-inline void nico_sum_prefix_scan(double* values, const int count, const double offset) {
+inline void nico_sum_prefix_scan(double* values,
+                                 const int count,
+                                 const double offset) {
 
     const int full = (count / BMVP_LANES) * BMVP_LANES;
     const simd_t one = scan_set1(1.0);
@@ -261,7 +278,8 @@ inline void nico_sum_prefix_scan(double* values, const int count, const double o
 
 //// Compose (a, b) pairs for r[i] = b[i] + a[i] r[i + 1]. Coefficients vary by lane.
 template <int distance>
-inline void nico_compose_backward_prefix_packets(simd_t& coefficient, simd_t& value) {
+inline void nico_compose_backward_prefix_packets(simd_t& coefficient,
+                                                 simd_t& value) {
 
     value = scan_fmadd(coefficient, shift_down<distance>(value), value);
     simd_t shifted = shift_down<distance>(coefficient);
@@ -278,7 +296,9 @@ inline void nico_compose_backward_prefix_packets(simd_t& coefficient, simd_t& va
 }
 
 //// ratio has count - 1 entries; its final implicit coefficient is zero. In-place weights/output is safe.
-inline double nico_backward_prefix_scan(const double* weights, const double* ratio, const int count,
+inline double nico_backward_prefix_scan(const double* weights,
+                                        const double* ratio,
+                                        const int count,
                                         double* output) {
 
     if (count == 0) return 0.0;

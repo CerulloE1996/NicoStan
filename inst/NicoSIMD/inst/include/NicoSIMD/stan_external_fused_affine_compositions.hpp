@@ -2,8 +2,8 @@
 
 // General affine compositions. The matrix is data; every other operand may be a parameter.
 // eta = X * beta + scale * z; L[i] = log(exp(offset) + sum(exp(eta[1:i]))).
-// The scalar result is dot_product(linear_weights, eta) + dot_product(prefix_weights, L).
-// Neither weights nor observations have a model-specific interpretation here.
+//// The scalar result is dot_product(linear_weights, eta) + dot_product(prefix_weights, L).
+//// Neither weights nor observations have a model-specific interpretation here.
 
 #include "stan_external_functions.hpp"
 #include "stan_external_log_cumulative_sum_exp.hpp"
@@ -24,13 +24,18 @@ namespace nico::math {
 template <typename T_linear_weights, typename T_prefix_weights, typename T_x, typename T_beta,
           typename T_scale, typename T_z, typename T_offset>
 inline stan::return_type_t<T_linear_weights, T_prefix_weights, T_beta, T_scale, T_z, T_offset>
-nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(
-        const T_linear_weights& linear_weights, const T_prefix_weights& prefix_weights,
-        const T_x& x, const T_beta& beta, const T_scale& scale, const T_z& z,
-        const T_offset& offset, std::ostream* /*pstream__*/ = nullptr) {
+nico_dot_prods_affine_log_cumul_sum_exp(
+        const T_linear_weights& linear_weights,
+        const T_prefix_weights& prefix_weights,
+        const T_x& x,
+        const T_beta& beta,
+        const T_scale& scale,
+        const T_z& z,
+        const T_offset& offset,
+        std::ostream* /*pstream__*/) {
 
     static_assert(stan::is_constant_all<T_x>::value, "The predictor matrix must be data.");
-    static const char* function = "nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp";
+    static const char* function = "nico_dot_prods_affine_log_cumul_sum_exp";
     const auto& x_ref = stan::math::to_ref(x);
     const auto& beta_ref = stan::math::to_ref(beta);
     const auto& z_ref = stan::math::to_ref(z);
@@ -109,20 +114,24 @@ nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(
 
 }  // namespace nico::math
 
-using nico::math::nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp;
+using nico::math::nico_dot_prods_affine_log_cumul_sum_exp;
 
 
 
-// Normal density with log(sigma[i]) = intercept + slope * predictor[i].
-// This fuses an affine log-scale transformation, not a state-space or volatility model.
+//// Normal density with log(sigma[i]) = intercept + slope * predictor[i].
+//// This fuses an affine log-scale transformation, not a state-space or volatility model.
 namespace nico::math {
 
 template <bool propto = false, typename T_y, typename T_mu, typename T_intercept,
           typename T_slope, typename T_predictor>
 inline stan::return_type_t<T_y, T_mu, T_intercept, T_slope, T_predictor>
 nico_normal_affine_log_scale_lpdf(
-        const T_y& y, const T_mu& mu, const T_intercept& intercept,
-        const T_slope& slope, const T_predictor& predictor, std::ostream* /*pstream__*/ = nullptr) {
+        const T_y& y,
+        const T_mu& mu,
+        const T_intercept& intercept,
+        const T_slope& slope,
+        const T_predictor& predictor,
+        std::ostream* /*pstream__*/) {
 
     static const char* function = "nico_normal_affine_log_scale_lpdf";
     const auto& y_ref = stan::math::to_ref(y);
@@ -202,7 +211,7 @@ nico_normal_affine_log_scale_lpdf(
                 }
             }
             alignas(64) double packet_values[BMVP_LANES] = {};
-            for (int lane = 0; lane < lanes; ++lane) packet_values[lane] = values.coeff(first + lane);
+            for (int lane = 0; lane < lanes; lane++) packet_values[lane] = values.coeff(first + lane);
             return simd_load(packet_values);
         }
 
@@ -286,10 +295,10 @@ nico_normal_affine_log_scale_lpdf(
                     const int count = static_cast<int>(stan::math::size(operand));
                     double** targets = arena.template alloc_array<double*>(count);
                     if constexpr (stan::is_var_matrix<operand_type>::value) {
-                        for (int i = 0; i < count; ++i) targets[i] = &operand.adj().coeffRef(i);
+                        for (int i = 0; i < count; i++) targets[i] = &operand.adj().coeffRef(i);
                     } else {
                         stan::scalar_seq_view<operand_type> elements(operand);
-                        for (int i = 0; i < count; ++i) targets[i] = &elements[i].adj();
+                        for (int i = 0; i < count; i++) targets[i] = &elements[i].adj();
                     }
                     return targets;
                 }

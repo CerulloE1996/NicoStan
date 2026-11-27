@@ -65,7 +65,9 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
                                                              jacobian,
                                                              free_heap_release_package_name,
                                                              free_heap_release_function_name,
-                                                             n_nuisance_owned_by_NicoStan = 0) {
+                                                             n_nuisance_owned_by_NicoStan,
+                                                             n_nuisance_of_a_regular_library,
+                                                             N_and_N_chunks_of_auto_chunking) {
 
         ##
         ## ---- one field of /proc/self/status or /proc/self/smaps_rollup (reported in kB = 1024 bytes), in bytes:
@@ -74,13 +76,13 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
                                                     field_name) {
 
               proc_file_lines <-  readLines(con = proc_file_path, warn = FALSE)
-              field_line <-  proc_file_lines[startsWith(x = proc_file_lines, prefix = paste0(field_name, ":"))]
+              field_line <-  proc_file_lines[substr(proc_file_lines, 1, nchar(paste0(field_name, ":"))) == paste0(field_name, ":")]
               ##
               if (length(x = field_line) < 1) {
                     stop(paste0("field ", field_name, " not found in ", proc_file_path))
               }
               ##
-              field_value_text <-  trimws(x = sub( pattern = paste0("^", field_name, ":"),
+              field_value_text <-  gsub("^\\s+|\\s+$", "", sub( pattern = paste0("^", field_name, ":"),
                                                    replacement = "",
                                                    x = field_line[1]))
               field_value_kB <-  as.numeric(strsplit(x = field_value_text, split = "[[:space:]]+")[[1]][1])
@@ -97,11 +99,11 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
               ##
               fn_field_bytes <-  function(field_name) {
 
-                    field_line <-  status_lines[startsWith(x = status_lines, prefix = paste0(field_name, ":"))]
+                    field_line <-  status_lines[substr(status_lines, 1, nchar(paste0(field_name, ":"))) == paste0(field_name, ":")]
                     if (length(x = field_line) != 1) stop(paste0( "field ",
                                                                   field_name,
                                                                   " not found in /proc/self/status"))
-                    field_value_text <-  trimws(x = sub( pattern = paste0("^", field_name, ":"),
+                    field_value_text <-  gsub("^\\s+|\\s+$", "", sub( pattern = paste0("^", field_name, ":"),
                                                          replacement = "",
                                                          x = field_line))
                     return(1024 * as.numeric(strsplit(x = field_value_text, split = "[[:space:]]+")[[1]][1]))
@@ -165,17 +167,20 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         ##
         if (!is.null(x = free_heap_release_package_name)) {
 
-              free_heap_release_function <-  tryCatch( expr  = get(x        = free_heap_release_function_name,
-                                                                   envir    = loadNamespace(package = free_heap_release_package_name),
-                                                                   inherits = FALSE),
-                                                       error = function(condition) {
+              free_heap_release_lookup <-  tryCatch( expr  = list( release_function  = get(x        = free_heap_release_function_name,
+                                                                                         envir    = loadNamespace(package = free_heap_release_package_name),
+                                                                                         inherits = FALSE),
+                                                                 note              = free_heap_release_note),
+                                                     error = function(condition) {
 
-                                                             load_error_message <-  substr(x = conditionMessage(condition), start = 1, stop = 300)
-                                                             free_heap_release_note <<-  paste0("free heap memory not released (",
-                                                                                                free_heap_release_package_name,
-                                                                                                " could not be loaded: ", load_error_message, ")")
-                                                             NULL
-                                                       })
+                                                           load_error_message <-  substr(x = conditionMessage(condition), start = 1, stop = 300)
+                                                           return(list( release_function  = NULL,
+                                                                        note              = paste0("free heap memory not released (",
+                                                                                                   free_heap_release_package_name,
+                                                                                                   " could not be loaded: ", load_error_message, ")")))
+                                                     })
+              free_heap_release_function <-  free_heap_release_lookup$release_function
+              free_heap_release_note <-  free_heap_release_lookup$note
 
 
         }
@@ -185,6 +190,16 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         bridgestan_model <-  bridgestan::StanModel$new( lib  = model_so_file,
                                                         data = json_file_path,
                                                         seed = initial_values_seed)
+        ##
+        ## ---- a library built with auto_chunking = TRUE: N and N_chunks set in this process (a setting of the
+        ##      parent process is not seen here), the same chunks as the data's chunk_size, before the gradient
+        ##
+        if (!is.null(N_and_N_chunks_of_auto_chunking)) {
+              do.call(".C", list( "nico_chunked_var_set",
+                                  as.integer(N_and_N_chunks_of_auto_chunking[1]),
+                                  as.integer(N_and_N_chunks_of_auto_chunking[2]),
+                                  PACKAGE = tools::file_path_sans_ext(basename(model_so_file))))
+        }
         ##
         ## ---- a library in NicoStan's nuisance-block form (n_nuisance_owned_by_NicoStan > 0): its nuisance
         ##      values are not BridgeStan parameters, all 0 here; the log densities without the gradient (the
@@ -208,8 +223,31 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         ## ---- one log density and gradient, through NicoStan's own gradient call for a nuisance-block library
         ##      (the .C copies of its two nuisance-sized vectors, 16 bytes per nuisance value, are in the measurement)
         ##
-        fn_log_density_gradient_of_the_measurement <-  function(theta_unconstrained) {
+        fn_log_density_gradient_of_the_M_bytes_run <-  function(theta_unconstrained) {
 
+              if (n_nuisance_of_a_regular_library > 0) {
+                    ## (an auto-chunked library: the FULL theta goes in, its nuisance coordinates first, and the
+                    ##  library adds the nuisance block's gradient into the first n_nuisance positions itself)
+                    private_fields <-  bridgestan_model$.__enclos_env__$private
+                    out <-  do.call(".C", list( "nicostan_bs_log_density_gradient_with_the_nuisance_block_first_R",
+                                                as.raw(private_fields$model),
+                                                as.logical(propto),
+                                                as.logical(jacobian),
+                                                as.double(theta_unconstrained),
+                                                as.integer(n_nuisance_of_a_regular_library),
+                                                val = double(1),
+                                                gradient = double(length(theta_unconstrained)),
+                                                return_code = as.integer(0),
+                                                err_msg = as.character(""),
+                                                err_ptr = raw(8),
+                                                NAOK = TRUE,
+                                                PACKAGE = private_fields$lib_name))
+                    if (out$return_code != 0) {
+                          stop(paste0("fn_estimate_initial_M_bytes_per_chain: NicoStan's gradient call of the auto-",
+                                      "chunked library with the nuisance block failed: ", out$err_msg))
+                    }
+                    return(list(val = out$val, gradient = out$gradient))
+              }
               if (n_nuisance_owned_by_NicoStan == 0) {
 
                     return(bridgestan_model$log_density_gradient( theta_unc = theta_unconstrained,
@@ -396,7 +434,7 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         ##
         ## ---- settle R's own allocations and return the free heap memory to the kernel:
         ##
-        invisible(x = gc(verbose = FALSE, full = TRUE))
+        gc(verbose = FALSE, full = TRUE)
         ##
         free_heap_release_result <-  NA_real_
         ##
@@ -449,7 +487,7 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         ##
         ## ---- ONE log density and gradient:
         ##
-        log_density_and_gradient <-  fn_log_density_gradient_of_the_measurement(theta_unconstrained)
+        log_density_and_gradient <-  fn_log_density_gradient_of_the_M_bytes_run(theta_unconstrained)
         ##
         VmHWM_and_VmRSS_after_gradient <-  fn_read_VmHWM_and_VmRSS_bytes()
         VmHWM_after_gradient_bytes <-  VmHWM_and_VmRSS_after_gradient[["VmHWM"]]
@@ -478,7 +516,69 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
                                             "so temporaries freed before the gradient returns are missed")
         }
         ##
+        ## ---- the same, a second time, after the seal of the chain's workspace (a library that exports the seal): the memory
+        ##      of one gradient of sampling, whose chunk pieces are in the workspace made once. Kept beside the first value,
+        ##      never in its place (the first stays the input of the N_chunks calculator); NA for a library with no seal.
+        ##      It is the gradient's own memory only when the seal gives the setup gradient's arena back.
+        ##
+        sealed_gradient_memory_bytes <-  NA_real_
+        bytes_of_the_workspace_and_the_arena <-  rep(NA_real_, 6)
+        bytes_asked_after_each_sizing_gradient <-  rep(NA_real_, 4)
+        name_of_the_library <-  tools::file_path_sans_ext(basename(model_so_file))
+        if (is.loaded("nicostan_bs_seal_the_workspace_of_the_chain", PACKAGE = name_of_the_library) &&
+            is.loaded("nicostan_bs_allocate_the_workspace_of_the_chain", PACKAGE = name_of_the_library)) {
+              ## the sampler's order (EHMC_pb_multi_thread_samp_fns_RCPP.hpp:803-814): 8 sizing gradients, the workspace
+              ## allocated before the 5th, then the seal
+              ## (the bytes asked before the allocation, read after each of the 4 sizing gradients that run before it: whether
+              ##  each gradient asks again for the same stores, which the allocation then counts 4 times)
+              bytes_asked_after_each_sizing_gradient <-  rep(NA_real_, 4)
+              for (sizing in 0:7) {
+                    if ((sizing == 4) || (sizing == 6)) {
+                          do.call(".C", list("nicostan_bs_allocate_the_workspace_of_the_chain", PACKAGE = name_of_the_library))
+                    }
+                    log_density_and_gradient_of_the_sizing <-  fn_log_density_gradient_of_the_M_bytes_run(theta_unconstrained)
+                    if (sizing < 4 && is.loaded("nicostan_bs_bytes_of_the_workspace_and_the_arena_of_the_chain",
+                                                PACKAGE = name_of_the_library)) {
+                          bytes_asked_after_each_sizing_gradient[sizing + 1] <-
+                                do.call(".C", list("nicostan_bs_bytes_of_the_workspace_and_the_arena_of_the_chain",
+                                                   bytes = numeric(6),
+                                                   PACKAGE = name_of_the_library))$bytes[3]
+                    }
+              }
+              do.call(".C", list("nicostan_bs_seal_the_workspace_of_the_chain", PACKAGE = name_of_the_library))
+              gc(verbose = FALSE, full = TRUE)
+              if (!is.null(x = free_heap_release_function)) {
+                    free_heap_release_after_the_seal <-  tryCatch(expr  = as.numeric(free_heap_release_function()),
+                                                                  error = function(condition) NA_real_)
+              }
+              tryCatch(expr    = cat("5", file = "/proc/self/clear_refs"),
+                       warning = function(condition) NULL,
+                       error   = function(condition) NULL)
+              resident_memory_before_the_sealed_gradient_bytes <-  fn_read_exact_resident_memory_bytes()
+              sealed_log_density_and_gradient <-  fn_log_density_gradient_of_the_M_bytes_run(theta_unconstrained)
+              VmHWM_and_VmRSS_after_the_sealed_gradient <-  fn_read_VmHWM_and_VmRSS_bytes()
+              resident_memory_after_the_sealed_gradient_bytes <-  fn_read_exact_resident_memory_bytes()
+              ## the workspace allocated once, the part of it carved, what was asked before it was allocated, and the
+              ## blocks of Stan's arena, after the sealed gradient (bridgestan.cpp:358-371)
+              if (is.loaded("nicostan_bs_bytes_of_the_workspace_and_the_arena_of_the_chain", PACKAGE = name_of_the_library)) {
+                    bytes_of_the_workspace_and_the_arena <-  do.call(".C", list("nicostan_bs_bytes_of_the_workspace_and_the_arena_of_the_chain",
+                                                                                 bytes = numeric(6),
+                                                                                 PACKAGE = name_of_the_library))$bytes
+                    names(bytes_of_the_workspace_and_the_arena) <-  c("workspace_allocated", "workspace_used",
+                                                                      "asked_before_the_workspace_was_allocated",
+                                                                      "Stan_arena",
+                                                                      "blocks_carved", "blocks_given_back")
+              }
+              sealed_gradient_memory_bytes <-  resident_memory_after_the_sealed_gradient_bytes -
+                                               resident_memory_before_the_sealed_gradient_bytes +
+                                               max(0, VmHWM_and_VmRSS_after_the_sealed_gradient[["VmHWM"]] -
+                                                      VmHWM_and_VmRSS_after_the_sealed_gradient[["VmRSS"]])
+        }
+        ##
         return(list( gradient_memory_bytes                      = gradient_memory_bytes,
+                     sealed_gradient_memory_bytes               = sealed_gradient_memory_bytes,
+                     bytes_of_the_workspace_and_the_arena       = bytes_of_the_workspace_and_the_arena,
+                     bytes_asked_after_each_sizing_gradient     = bytes_asked_after_each_sizing_gradient,
                      measurement_method_code                    = measurement_method_code,
                      measurement_method                         = measurement_method,
                      resident_memory_growth_bytes               = resident_memory_growth_bytes,
@@ -542,13 +642,13 @@ fn_measure_one_gradient_memory_of_built_in_model_in_this_process <-  function( M
                                                     field_name) {
 
               proc_file_lines <-  readLines(con = proc_file_path, warn = FALSE)
-              field_line <-  proc_file_lines[startsWith(x = proc_file_lines, prefix = paste0(field_name, ":"))]
+              field_line <-  proc_file_lines[substr(proc_file_lines, 1, nchar(paste0(field_name, ":"))) == paste0(field_name, ":")]
               ##
               if (length(x = field_line) < 1) {
                     stop(paste0("field ", field_name, " not found in ", proc_file_path))
               }
               ##
-              field_value_text <-  trimws(x = sub(pattern = paste0("^", field_name, ":"), replacement = "",
+              field_value_text <-  gsub("^\\s+|\\s+$", "", sub(pattern = paste0("^", field_name, ":"), replacement = "",
                                                   x = field_line[1]))
               field_value_kB <-  as.numeric(strsplit(x = field_value_text, split = "[[:space:]]+")[[1]][1])
               ##
@@ -565,11 +665,11 @@ fn_measure_one_gradient_memory_of_built_in_model_in_this_process <-  function( M
               ##
               fn_field_bytes <-  function(field_name) {
 
-                    field_line <-  status_lines[startsWith(x = status_lines, prefix = paste0(field_name, ":"))]
+                    field_line <-  status_lines[substr(status_lines, 1, nchar(paste0(field_name, ":"))) == paste0(field_name, ":")]
                     if (length(x = field_line) != 1) {
                           stop(paste0("field ", field_name, " not found in /proc/self/status"))
                     }
-                    field_value_text <-  trimws(x = sub(pattern = paste0("^", field_name, ":"), replacement = "",
+                    field_value_text <-  gsub("^\\s+|\\s+$", "", sub(pattern = paste0("^", field_name, ":"), replacement = "",
                                                         x = field_line))
                     return(1024 * as.numeric(strsplit(x = field_value_text, split = "[[:space:]]+")[[1]][1]))
               }
@@ -639,18 +739,21 @@ fn_measure_one_gradient_memory_of_built_in_model_in_this_process <-  function( M
         ##
         if (!is.null(x = free_heap_release_package_name)) {
 
-              free_heap_release_function <-  tryCatch(
-                    expr  = get(x        = free_heap_release_function_name,
-                                envir    = loadNamespace(package = free_heap_release_package_name),
-                                inherits = FALSE),
+              free_heap_release_lookup <-  tryCatch(
+                    expr  = list( release_function  = get(x        = free_heap_release_function_name,
+                                                          envir    = loadNamespace(package = free_heap_release_package_name),
+                                                          inherits = FALSE),
+                                  note              = free_heap_release_note),
                     error = function(condition) {
 
                           load_error_message <-  substr(x = conditionMessage(condition), start = 1, stop = 300)
-                          free_heap_release_note <<-  paste0("free heap memory not released (",
-                                                             free_heap_release_package_name,
-                                                             " could not be loaded: ", load_error_message, ")")
-                          NULL
+                          return(list( release_function  = NULL,
+                                       note              = paste0("free heap memory not released (",
+                                                                  free_heap_release_package_name,
+                                                                  " could not be loaded: ", load_error_message, ")")))
                     })
+              free_heap_release_function <-  free_heap_release_lookup$release_function
+              free_heap_release_note <-  free_heap_release_lookup$note
 
 
         }
@@ -689,7 +792,7 @@ fn_measure_one_gradient_memory_of_built_in_model_in_this_process <-  function( M
         ##
         ## ---- settle R's own allocations and return the free heap memory to the kernel:
         ##
-        invisible(x = gc(verbose = FALSE, full = TRUE))
+        gc(verbose = FALSE, full = TRUE)
         ##
         free_heap_release_result <-  NA_real_
         ##
@@ -823,7 +926,7 @@ fn_locate_free_heap_release_function <-  function() {
 
         NicoStan_provides_release <-  requireNamespace(package = "NicoStan", quietly = TRUE) &&
                                       exists( x = "Rcpp_fn_release_free_heap_memory",
-                                              envir = asNamespace(ns = "NicoStan"),
+                                              envir = getNamespace(name = "NicoStan"),
                                               inherits = FALSE)
         ##
         if (!NicoStan_provides_release) {
@@ -943,21 +1046,23 @@ fn_locate_free_heap_release_function <-  function() {
 #'                              N_chains          = 64)
 #' }
 #' @export
-fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file                        = NULL,
-                                                    json_file_path                       = NULL,
-                                                    Stan_data_list                       = NULL,
-                                                    model_object                         = NULL,
-                                                    init_list                            = NULL,
-                                                    unconstrained_parameter_vector       = NULL,
-                                                    default_evaluation_point             = "zero",
-                                                    initial_values_seed                  = 123,
+fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file,
+                                                    json_file_path = NULL,
+                                                    Stan_data_list = NULL,
+                                                    model_object = NULL,
+                                                    init_list = NULL,
+                                                    unconstrained_parameter_vector = NULL,
+                                                    default_evaluation_point = "zero",
+                                                    initial_values_seed = 123,
                                                     initial_values_range_unconstrained   = c(-2, 2),
-                                                    max_attempts_for_finite_log_density  = 10,
-                                                    n_repeats                            = 3,
-                                                    N_observations                       = NULL,
-                                                    propto                               = TRUE,
-                                                    jacobian                             = TRUE,
-                                                    n_nuisance_owned_by_NicoStan         = 0
+                                                    max_attempts_for_finite_log_density = 10,
+                                                    n_repeats = 3,
+                                                    N_observations = NULL,
+                                                    propto = TRUE,
+                                                    jacobian = TRUE,
+                                                    n_nuisance_owned_by_NicoStan = 0,
+                                                    n_nuisance_of_a_regular_library = 0,
+                                                    N_and_N_chunks_of_auto_chunking = NULL
 ) {
 
         ##
@@ -1006,7 +1111,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
               stop("fn_estimate_initial_M_bytes_per_chain: give exactly one of json_file_path and Stan_data_list (the full data of the real run).")
         }
         ##
-        fn_is_single_whole_number <-  function(value, minimum_value) {
+        fn_is_single_whole_number <-  function(value,
+                                               minimum_value) {
 
               return(is.numeric(value) && length(x = value) == 1 && is.finite(x = value) && value >= minimum_value && value == round(x = value))
         }
@@ -1039,7 +1145,7 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
         }
         ##
         if (!is.null(x = init_list) &&
-            (!is.list(x = init_list) || length(x = init_list) == 0 || is.null(x = names(x = init_list)) || any(!nzchar(x = names(x = init_list))))) {
+            (!is.list(x = init_list) || length(x = init_list) == 0 || is.null(x = names(x = init_list)) || any(names(x = init_list) == ""))) {
               stop("fn_estimate_initial_M_bytes_per_chain: init_list must be a named list of initial values for one chain.")
         }
         ##
@@ -1105,9 +1211,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
         }
         chunk_size_of_the_data <-  fn_integer_of_the_data(name = "chunk_size")
         N_blocks_of_the_data <-  fn_integer_of_the_data(name = "N_blocks")
-        if (is.na(N_blocks_of_the_data) && !is.na(chunk_size_of_the_data)) {
-              N_blocks_of_the_data <-  ceiling(fn_integer_of_the_data(name = "N") / chunk_size_of_the_data)
-        }
+        ## (no variable of the data is read by the name N: without N_blocks in the data, chunk_size alone names the
+        ##  chunking of data of one size)
         ## (an AUTO-CHUNKING library's number of chunks, read from its data: part of the case, so that two numbers
         ##  of chunks whose data files have the same size are never one measurement)
         N_chunks_of_auto_chunking_of_the_data <-  fn_integer_of_the_data(name = "N_chunks_of_auto_chunking")
@@ -1138,7 +1243,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
                                                format = "f", digits = 0, big.mark = ","),
                                        " bytes, kept from the earlier measurement of ",
                                        basename(path = model_so_file), " on data of the same size (",
-                                       file_of_the_kept_measurements, ")"), "cyan"))
+                                       file_of_the_kept_measurements, ")"), "cyan",
+                                bg = NULL))
               return(kept_measurements[[name_of_this_case]])
         }
 
@@ -1154,7 +1260,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
         free_heap_release_location <-  fn_locate_free_heap_release_function()
         ##
         message(colourise(paste0("M_bytes/chain: ", n_repeats, " fresh-process repeat(s) of one log density and gradient of ",
-                                 basename(path = model_so_file), " on ", basename(path = json_file_path)), "cyan"))
+                                 basename(path = model_so_file), " on ", basename(path = json_file_path)), "cyan",
+                          bg = NULL))
         ##
         repeat_results <-  vector(mode = "list", length = n_repeats)
         ##
@@ -1175,7 +1282,11 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
                                                              free_heap_release_package_name       = free_heap_release_location$package_name,
                                                              free_heap_release_function_name      = free_heap_release_location$function_name,
                                                              n_nuisance_owned_by_NicoStan         =
-                                                                   n_nuisance_owned_by_NicoStan),
+                                                                   n_nuisance_owned_by_NicoStan,
+                                                             n_nuisance_of_a_regular_library      =
+                                                                   n_nuisance_of_a_regular_library,
+                                                             N_and_N_chunks_of_auto_chunking      =
+                                                                   N_and_N_chunks_of_auto_chunking),
                                       libpath        = .libPaths(),
                                       env            = child_process_environment,
                                       system_profile = FALSE,
@@ -1202,7 +1313,28 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
                                                 format = "f",
                                                 digits = 0,
                                                 big.mark = ","),
-                                       " bytes (", repeat_results[[repeat_index]]$measurement_method_code, ")"), "cyan"))
+                                       " bytes (", repeat_results[[repeat_index]]$measurement_method_code, ")"), "cyan",
+                                bg = NULL))
+              ## (the sealed gradient's own memory, and the chain's workspace and Stan's arena after it, beside M; M is
+              ##  unchanged and stays the input of the N_chunks calculator)
+              if (!is.null(x = repeat_results[[repeat_index]]$sealed_gradient_memory_bytes) &&
+                  is.finite(repeat_results[[repeat_index]]$sealed_gradient_memory_bytes)) {
+                    bytes_after_the_seal <-  repeat_results[[repeat_index]]$bytes_of_the_workspace_and_the_arena
+                    message(colourise(paste0("  repeat ", repeat_index, ", sealed gradient: ",
+                                             round(repeat_results[[repeat_index]]$sealed_gradient_memory_bytes / 1e6, 2),
+                                             " MB; workspace allocated ", round(bytes_after_the_seal[1] / 1e6, 2),
+                                             " MB, used ", round(bytes_after_the_seal[2] / 1e6, 2),
+                                             " MB, asked before it was allocated ", round(bytes_after_the_seal[3] / 1e6, 2),
+                                             " MB; Stan's arena ", round(bytes_after_the_seal[4] / 1e6, 2),
+                                             " MB; operator-new blocks carved ", bytes_after_the_seal[5],
+                                             ", given back ", bytes_after_the_seal[6], "; asked ",
+                                             "before the allocation, after each of sizing gradients 1-4: ",
+                                             paste(round(repeat_results[[repeat_index]]$bytes_asked_after_each_sizing_gradient
+                                                         / 1e6, 2), collapse = ", "),
+                                             " MB"),
+                                      "cyan",
+                                      bg = NULL))
+              }
 
         }
         ##
@@ -1275,9 +1407,11 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
                                                       format = "f",
                                                       digits = 2), " MB; median of ",
                                  length(x = repeats_used_for_median), " fresh-process repeat(s), ", M_range_description, ")",
-                                 bytes_per_observation_description), "cyan"))
+                                 bytes_per_observation_description), "cyan",
+                          bg = NULL))
         ##
-        message(colourise(paste0("  ", free_heap_release_note, if (nzchar(x = median_note)) paste0("; ", median_note) else ""), "cyan"))
+        message(colourise(paste0("  ", free_heap_release_note, if (median_note != "") paste0("; ", median_note) else ""), "cyan",
+                          bg = NULL))
         ##
         # return(list( M_bytes_per_chain                                 = M_bytes_per_chain,
         measurement <-  list( M_bytes_per_chain                                 = M_bytes_per_chain,
@@ -1323,7 +1457,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
         if (!isTRUE(kept)) {
 
               message(colourise(paste0("M_bytes/chain: the measurement could not be kept in ",
-                                       file_of_the_kept_measurements), "cyan"))
+                                       file_of_the_kept_measurements), "cyan",
+                                bg = NULL))
         }
 
         return(measurement)
@@ -1381,8 +1516,8 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file               
 #' @export
 fn_estimate_initial_M_bytes_per_chain_of_built_in_model <-  function( Model_type,
                                                                       init_object,
-                                                                      y          = NULL,
-                                                                      n_repeats  = 3
+                                                                      y,
+                                                                      n_repeats
 ) {
 
         ##
@@ -1394,7 +1529,7 @@ fn_estimate_initial_M_bytes_per_chain_of_built_in_model <-  function( Model_type
                           "system: ", Sys.info()[["sysname"]], ")."))
         }
         ##
-        built_in_model_types <-  c("MVP", "MVOP", "LC_MVP", "LC_MVOP")
+        built_in_model_types <-  c("MVP", "MVOP", "LC_MVP", "LC_MVOP", "CLC_MVOP", "CLC-MVOP")
         if (!is.character(Model_type) || (length(x = Model_type) != 1) ||
             !(Model_type %in% built_in_model_types)) {
               stop(paste0("fn_estimate_initial_M_bytes_per_chain_of_built_in_model: Model_type must be one of ",
@@ -1447,7 +1582,8 @@ fn_estimate_initial_M_bytes_per_chain_of_built_in_model <-  function( Model_type
         ##
         message(colourise(paste0("M_bytes/chain: ", n_repeats, " fresh-process repeat(s) of one log density and ",
                                  "manual gradient of the built-in ", Model_type, " model (N = ", N_observations,
-                                 ", ", n_tests, " tests, one chunk)"), "cyan"))
+                                 ", ", n_tests, " tests, one chunk)"), "cyan",
+                          bg = NULL))
         ##
         repeat_results <-  vector(mode = "list", length = n_repeats)
         ##
@@ -1492,7 +1628,8 @@ fn_estimate_initial_M_bytes_per_chain_of_built_in_model <-  function( Model_type
                                        formatC(x = repeat_results[[repeat_index]]$gradient_memory_bytes,
                                                format = "f", digits = 0, big.mark = ","),
                                        " bytes (", repeat_results[[repeat_index]]$measurement_method_code, ")"),
-                                "cyan"))
+                                "cyan",
+                                bg = NULL))
 
         }
         ##
@@ -1547,9 +1684,11 @@ fn_estimate_initial_M_bytes_per_chain_of_built_in_model <-  function( Model_type
                                  " MB; median of ", length(x = repeats_used_for_median), " fresh-process ",
                                  "repeat(s); ", formatC(x = bytes_per_observation, format = "f", digits = 0,
                                                         big.mark = ","),
-                                 " bytes per observation)"), "cyan"))
+                                 " bytes per observation)"), "cyan",
+                          bg = NULL))
         message(colourise(paste0("  ", free_heap_release_note,
-                                 if (nzchar(x = median_note)) paste0("; ", median_note) else ""), "cyan"))
+                                 if (median_note != "") paste0("; ", median_note) else ""), "cyan",
+                          bg = NULL))
         ##
         return(list( M_bytes_per_chain                                 = M_bytes_per_chain,
                      M_bytes_per_chain_each_repeat                     = M_bytes_per_chain_each_repeat,
@@ -1622,17 +1761,20 @@ fn_M_bytes_per_chain_counted_from_workspace_of_built_in_model <-  function( Mode
 ) {
 
         if (!is.character(Model_type) || (length(Model_type) != 1) ||
-            !(Model_type %in% c("MVP", "MVOP", "LC_MVP", "LC_MVOP"))) {
+            !(Model_type %in% c("MVP", "MVOP", "LC_MVP", "LC_MVOP", "CLC_MVOP", "CLC-MVOP"))) {
               stop(paste0("fn_M_bytes_per_chain_counted_from_workspace_of_built_in_model: Model_type must be ",
-                          "\"MVP\", \"MVOP\", \"LC_MVP\" or \"LC_MVOP\"; got: ",
+                          "\"MVP\", \"MVOP\", \"LC_MVP\", \"LC_MVOP\" or \"CLC_MVOP\"; got: ",
                           paste(as.character(Model_type), collapse = ", ")))
         }
-        n_class <-  if (Model_type %in% c("LC_MVP", "LC_MVOP")) 2 else 1
+        n_class <-  if (Model_type %in% c("LC_MVP", "LC_MVOP")) 2 else if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) 4 else 1
         ##
         ## ---- the doubles of the workspace per individual (as counted from the C++ above):
         ##
         if (Model_type %in% c("MVP", "LC_MVP")) {
               doubles_per_individual <-  31 * n_tests + 13 + n_class
+        } else if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+              ## fn_MVOP_resize_ws_for_chunk() with n_ws_class = 4: (28 + 6 n_ws_class) T + 15 + n_ws_class
+              doubles_per_individual <-  (28 + 6 * n_class) * n_tests + 15 + n_class
         } else {
               doubles_per_individual <-  (36 + n_class) * n_tests + 15 + n_class
         }

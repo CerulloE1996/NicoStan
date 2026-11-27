@@ -55,25 +55,25 @@ fn_write_file_atomically <-  function( target_file_path,
                                          tmpdir  = target_directory_path,
                                          fileext = target_file_extension)
         ##
-        on.exit(expr = if (file.exists(temporary_file_path)) unlink(temporary_file_path), add = TRUE)
-        ##
-        fn_write_to_temporary_file_path(temporary_file_path)
-        ##
-        if (!file.exists(temporary_file_path)) {
-              stop(paste0("fn_write_file_atomically: the writer did not create the temporary file for ",
-                          target_file_path, "."))
-        }
-        ##
-        rename_succeeded <-  file.rename( from = temporary_file_path,
-                                         to   = target_file_path)
-        ##
-        if (!isTRUE(rename_succeeded)) {
-              stop(paste0("fn_write_file_atomically: could not rename the temporary file ", temporary_file_path,
-                          " to ", target_file_path, "."))
-        }
-        ##
-        return(invisible(target_file_path))
-
+        tryCatch({
+            ##
+            fn_write_to_temporary_file_path(temporary_file_path)
+            ##
+            if (!file.exists(temporary_file_path)) {
+                  stop(paste0("fn_write_file_atomically: the writer did not create the temporary file for ",
+                              target_file_path, "."))
+            }
+            ##
+            rename_succeeded <-  file.rename( from = temporary_file_path,
+                                             to   = target_file_path)
+            ##
+            if (!isTRUE(rename_succeeded)) {
+                  stop(paste0("fn_write_file_atomically: could not rename the temporary file ", temporary_file_path,
+                              " to ", target_file_path, "."))
+            }
+            ##
+            return(value_not_printed <- target_file_path)
+        }, finally = if (file.exists(temporary_file_path)) unlink(temporary_file_path))
 }
 
 

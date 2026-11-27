@@ -3,29 +3,29 @@
 // -| --------- NicoSIMD dot products of an affine predictor with indexed effects and its log cumulative sum of
 // -| --------- exponentials, with no vector of N values per chain at large N (Stan external function) ----------
 //
-//     nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_
+//     nico_dot_prods_w_effects_log_cumul_sum_exp_with_one_vector_of_
 //     N_values(linear_weights, prefix_weights, X, beta, scale, z, index, rows_in_order_of_index,
 //              last_position_of_each_index, offset, rows_per_block_run_in_parallel)
 //       = sum_i linear_weights[i] eta[i] + sum_i prefix_weights[i] L[i],
 //
 //     eta[i] = X[i] beta + scale z[index[i]],     L[i] = log(exp(offset) + sum_{j <= i} exp(eta[j])),
 //
-// the same value and gradient (up to floating-point rounding) as
-// nico_dot_prod_log_cumul_sum_exp with the same arguments
-// (stan_external_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp.hpp and its
-// overload whose blocks of rows run in parallel, ..._in_parallel_blocks_of_rows.hpp): the partial likelihood of
-// any proportional-hazards model with group effects, and any running total on the log scale of an affine
-// predictor with group effects.
+//// the same value and gradient (up to floating-point rounding) as
+//// nico_dot_prod_log_cumul_sum_exp with the same arguments
+//// (stan_external_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp.hpp and its
+//// overload whose blocks of rows run in parallel, ..._in_parallel_blocks_of_rows.hpp): the partial likelihood of
+//// any proportional-hazards model with group effects, and any running total on the log scale of an affine
+//// predictor with group effects.
 //
-// Up to rows_up_to_which_the_vectors_of_N_values_are_kept rows: one vector holds eta, then running sums C, then
-// the row derivatives, and two more thread-local vectors retain exp(eta - s) and prefix_weights / C for the
-// backward pass, which reuses them without another predictor, indexed-effect gather, exponential or division.
-// The sums of the row derivatives over each group: with one block, and in the rare case, each derivative is
+//// Up to rows_up_to_which_the_vectors_of_N_values_are_kept rows: one vector holds eta, then running sums C, then
+//// the row derivatives, and two more thread-local vectors retain exp(eta - s) and prefix_weights / C for the
+//// backward pass, which reuses them without another predictor, indexed-effect gather, exponential or division.
+//// The sums of the row derivatives over each group: with one block, and in the rare case, each derivative is
 // added to the sum of its group where it is made (on the calling thread); with more blocks, the existing
-// blockwise gather and scan.
-// Above that many rows, no vector of N values per chain: each pass reads only the data (X, the weights and the
-// indices, shared by the chains of a fit) and makes every value of a row again from it, one block of 1024 rows
-// at a time, where the pass needs it, so that each chain's own values stay in its cache at any N:
+//// blockwise gather and scan.
+//// Above that many rows, no vector of N values per chain: each pass reads only the data (X, the weights and the
+//// indices, shared by the chains of a fit) and makes every value of a row again from it, one block of 1024 rows
+//// at a time, where the pass needs it, so that each chain's own values stay in its cache at any N:
 //   - one block (e.g. N_chunks = 1): one forward pass over the blocks of 1024 rows, in order, each in units of
 //     its own s_c = max(its largest eta, o_c) (o_c: the log of exp(offset) plus the sum of exp(eta) over every
 //     row before the block, carried from block to block), keeping only o_c and s_c; then one backward pass from
@@ -35,35 +35,34 @@
 //   - more blocks, run in parallel: the passes (1), (3) and (5) below, eta and exp(eta - s_b) made again in each,
 //     the first C of each 1024 rows kept from (3) for (5), and only the row derivatives kept in the one vector,
 //     for the sums over the groups (6).
-// There, an eta that is not finite or a first running sum under 1e-280 runs the passes up to that many rows
+//// There, an eta that is not finite or a first running sum under 1e-280 runs the passes up to that many rows
 // instead (with their check and their rare case).
 // Every per-element operation (whole-vector Eigen operations, NicoSIMD's exp and log kernels and SIMD scans,
 // coefficient 1) is that of the function without _with_one_vector_of_N_values; the loops are over the blocks,
-// never over the rows or the groups, but for the additions of the derivatives to the sums of their groups (one
-// per row, with one block and in the rare case). The rare case of a first running sum under 1e-280 uses the
-// shared SIMD prefix and reverse scans, retaining each prefix maximum and its scaled sum.
+//// never over the rows or the groups, but for the additions of the derivatives to the sums of their groups (one
+//// per row, with one block and in the rare case). The rare case of a first running sum under 1e-280 uses the
+//// shared SIMD prefix and reverse scans, retaining each prefix maximum and its scaled sum.
 // The ranges of the indices are checked at each call with the three arrays of indices; the overload with
 // checked_indices_of_affine_predictor_with_one_vector (made once per dataset, its constructor checking the same
-// ranges) checks them no more.
+//// ranges) checks them no more.
 //
 // ONE autodiff node, its partial derivatives made in the forward pass; nothing on the tape but the node.
 // With rows_per_block_run_in_parallel at least N (one block, e.g. N_chunks = 1), every pass runs on the calling
 // thread; otherwise the blocks of rows_per_block_run_in_parallel rows (rounded up to a multiple of 8) run in
-// parallel on the threads of the calling chain, one TBB task per block, in an isolated region of the calling
-// arena, as in the overload ..._in_parallel_blocks_of_rows.hpp.
+//// parallel on the threads of the calling chain, one TBB task per block, in an isolated region of the calling
+//// arena, as in the overload ..._in_parallel_blocks_of_rows.hpp.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
-//     real nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_
+//     real nico_dot_prods_w_effects_log_cumul_sum_exp_with_one_vector_
 //          of_N_values(data vector linear_weights, data vector prefix_weights, data matrix X, vector beta,
 //                      real scale, array[] real z, data array[] int index,
 //                      data array[] int rows_in_order_of_index, data array[] int last_position_of_each_index,
 //                      real log_offset, data int rows_per_block_run_in_parallel);
 //
-// nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_log_cumulative_sum_exp_with_
-// one_vector_of_N_values, with the same arguments: the same value plus sum_g -z[g]^2 / 2, the standard normal
-// log density of the effects without its constant (as normal_lupdf(z | 0, 1)), its derivatives -z added to the
-// partials of z, from the same read of z: one pass over z for both terms instead of two.
+//// nico_dot_prods_w_std_normal_effects_log_cumul_sum_exp_one_vec, with the same arguments: the same value plus sum_g -z[g]^2 / 2, the standard normal
+//// log density of the effects without its constant (as normal_lupdf(z | 0, 1)), its derivatives -z added to the
+//// partials of z, from the same read of z: one pass over z for both terms instead of two.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -100,7 +99,7 @@ class checked_indices_of_affine_predictor_with_one_vector {
             const Eigen::Index J) {
 
         static const char* function =
-              "nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_"
+              "nico_dot_prods_w_effects_log_cumul_sum_exp_"
               "with_one_vector_of_N_values";
         stan::math::check_size_match(function, "rows of x", n, "size of index", index.size());
         stan::math::check_size_match(function, "rows of x", n, "rows in order of index", rows.size());
@@ -212,7 +211,8 @@ struct one_vector_of_N_values_of_affine_predictor_with_indexed_effects_t {
     Eigen::Matrix<double, -1, 1> exponentials_of_the_rows;
     Eigen::Matrix<double, -1, 1> prefix_weights_over_running_sums_of_the_rows;
     Eigen::Matrix<double, -1, 1> effects_with_a_leading_zero;    // 0, then z[1], ..., z[J]
-    void ensure(const Eigen::Index n_padded, const Eigen::Index J) {
+    void ensure(const Eigen::Index n_padded,
+                const Eigen::Index J) {
 
         if (values_of_the_rows.size() < n_padded + 1) values_of_the_rows.resize(n_padded + 1);
         if (effects_with_a_leading_zero.size() < J + 1) effects_with_a_leading_zero.resize(J + 1);
@@ -304,10 +304,14 @@ inline vectors_of_one_block_with_no_vector_of_N_values_t& vectors_of_one_block_w
 //// positions at a time, the running sum carried from one block to the next (a group whose last position is
 //// first_position: 0); the loop is over the blocks of positions
 inline void running_sums_of_derivatives_at_the_last_positions_one_block_of_positions_at_a_time(
-        const double* derivatives_with_a_leading_zero, const Eigen::Index n,
+        const double* derivatives_with_a_leading_zero,
+        const Eigen::Index n,
         const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& rows_in_order,
-        const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& last_positions, const Eigen::Index first_group,
-        const Eigen::Index n_groups, const Eigen::Index first_position, const Eigen::Index end_position,
+        const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& last_positions,
+        const Eigen::Index first_group,
+        const Eigen::Index n_groups,
+        const Eigen::Index first_position,
+        const Eigen::Index end_position,
         Eigen::Matrix<double, -1, 1>& running_sums_at_the_last_positions) {
 
     const Eigen::Index block_size = rows_per_block_of_affine_predictor_with_indexed_effects;
@@ -348,10 +352,13 @@ inline void running_sums_of_derivatives_at_the_last_positions_one_block_of_posit
 //// their running sums at the last positions of the groups, from the function above, over the positions of these
 //// groups)
 inline void sums_of_derivatives_over_the_groups_of_one_range(
-        const double* derivatives_with_a_leading_zero, const Eigen::Index n,
+        const double* derivatives_with_a_leading_zero,
+        const Eigen::Index n,
         const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& rows_in_order,
-        const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& last_positions, const Eigen::Index first_group,
-        const Eigen::Index n_groups, Eigen::Matrix<double, -1, 1>& sums_of_each_group) {
+        const Eigen::Map<const Eigen::Matrix<int, -1, 1>>& last_positions,
+        const Eigen::Index first_group,
+        const Eigen::Index n_groups,
+        Eigen::Matrix<double, -1, 1>& sums_of_each_group) {
 
     const Eigen::Index first_position = (first_group == 0) ? 0 : last_positions[first_group - 1];
     const Eigen::Index end_position = last_positions[first_group + n_groups - 1];
@@ -376,16 +383,23 @@ template <bool check_index_ranges, bool with_standard_normal_effects, typename T
           typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
 affine_prefix_with_checked_indices::evaluate_impl(
-        const T_linear_weights& linear_weights, const T_prefix_weights& prefix_weights, const T_x& x,
-        const T_beta& beta, const T_scale& scale, const std::vector<T_z>& z, const std::vector<int>& index,
-        const std::vector<int>& rows_in_order_of_index, const std::vector<int>& last_position_of_each_index,
-        const T_offset& offset, const int& rows_per_block_run_in_parallel,
+        const T_linear_weights& linear_weights,
+        const T_prefix_weights& prefix_weights,
+        const T_x& x,
+        const T_beta& beta,
+        const T_scale& scale,
+        const std::vector<T_z>& z,
+        const std::vector<int>& index,
+        const std::vector<int>& rows_in_order_of_index,
+        const std::vector<int>& last_position_of_each_index,
+        const T_offset& offset,
+        const int& rows_per_block_run_in_parallel,
         std::ostream* /*pstream__*/) {
 
     static_assert(stan::is_constant_all<T_linear_weights, T_prefix_weights, T_x>::value,
                   "The weights and the predictor matrix must be data.");
     static const char* function =
-          "nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_"
+          "nico_dot_prods_w_effects_log_cumul_sum_exp_with_one_vector_"
           "of_N_values";
     namespace lcse = nico::math::log_cumulative_sum_exp;
     const auto& x_ref = stan::math::to_ref(x);
@@ -509,7 +523,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                 std::vector<double> offset_of_cache_block(n_cache_blocks);
                 std::vector<double> shift_of_cache_block(n_cache_blocks);
                 double log_total_before_the_rows = offset_value;
-                for (Eigen::Index c = 0; c < n_cache_blocks; ++c) {
+                for (Eigen::Index c = 0; c < n_cache_blocks; c++) {
 
                       const Eigen::Index first_row = c * cache_block_size;
                       const Eigen::Index m = std::min(cache_block_size, n - first_row);
@@ -583,7 +597,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                                                   sweep.exponentials.head(m).array() *
                                                   sweep.backward_running_sums.head(m).array();
                             if constexpr (!stan::is_constant_all<T_scale, T_z>::value) {
-                                  for (Eigen::Index j = 0; j < m; ++j) {
+                                  for (Eigen::Index j = 0; j < m; j++) {
                                         sums_of_each_group[index_of_each_row[first_row + j] - 1] +=
                                               derivatives[j];
                                   }
@@ -659,7 +673,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                 std::vector<double> offset_of_block(n_blocks);
                 std::vector<double> shift_of_block(n_blocks);
                 double log_total_before_the_block = offset_value;
-                for (Eigen::Index b = 0; b < n_blocks && swept; ++b) {
+                for (Eigen::Index b = 0; b < n_blocks && swept; b++) {
 
                       offset_of_block[b] = log_total_before_the_block;
                       shift_of_block[b] = std::max(largest_eta_of_block[b], log_total_before_the_block);
@@ -673,7 +687,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                 }
                 if (swept) {
 
-                      for (Eigen::Index b = 0; b < n_blocks; ++b) value += linear_part_of_block[b];
+                      for (Eigen::Index b = 0; b < n_blocks; b++) value += linear_part_of_block[b];
                       //// ---- (3) each block in units of exp(s_b), one block of 1024 rows at a time: eta and
                       ////      exp(eta - s_b) made again, its running sums C from exp(o_b - s_b) (the C before
                       ////      each 1024 rows kept for (5)), the dot product of the prefix weights with log C,
@@ -728,7 +742,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                                   sum_of_prefix_weights_over_running_sums;
 
                       });
-                      for (Eigen::Index b = 0; b < n_blocks; ++b) value += prefix_part_of_block[b];
+                      for (Eigen::Index b = 0; b < n_blocks; b++) value += prefix_part_of_block[b];
                       if constexpr (stan::is_constant_all<T_beta, T_scale, T_z, T_offset>::value) {
                             return value + log_density_of_the_effects;
                       }
@@ -797,7 +811,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                             if (b == 0) running_derivative_of_the_first_row = backward_running_sum_after_the_rows;
 
                       });
-                      for (Eigen::Index b = 0; b < n_blocks; ++b) {
+                      for (Eigen::Index b = 0; b < n_blocks; b++) {
                             partials_of_beta += partials_of_beta_of_block.col(b);
                       }
                       factor_of_offset = std::exp(offset_value - shift_of_block[0]);
@@ -920,7 +934,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                                                       std::exp(offset_value - shift_of_block[0]) >= 1e-280);
     } else {
           double log_total_before_the_block = offset_value;
-          for (Eigen::Index b = 0; b < n_blocks; ++b) {
+          for (Eigen::Index b = 0; b < n_blocks; b++) {
                 offset_of_block[b] = log_total_before_the_block;
                 shift_of_block[b] = std::max(largest_eta_of_block[b], log_total_before_the_block);
                 const double first_running_sum = std::exp(log_total_before_the_block - shift_of_block[b]) +
@@ -933,7 +947,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
           }
     }
     double value = 0.0;
-    for (Eigen::Index b = 0; b < n_blocks; ++b) value += linear_part_of_block[b];
+    for (Eigen::Index b = 0; b < n_blocks; b++) value += linear_part_of_block[b];
     Eigen::Matrix<double, -1, 1> partials_of_beta = Eigen::Matrix<double, -1, 1>::Zero(K);
     double running_derivative_of_the_first_row = 0.0;
     double factor_of_offset = std::exp(offset_value - shift_of_block[0]);
@@ -959,7 +973,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
           Eigen::Map<Eigen::Matrix<double, -1, 1>> derivatives(values, n);
           derivatives.array() = linear_values.array() + shares_of_the_recursion.array() * derivatives.array();
           if constexpr (!stan::is_constant_all<T_scale, T_z>::value) {
-                for (Eigen::Index i = 0; i < n; ++i) sums_of_each_group[index_of_each_row[i] - 1] += values[i];
+                for (Eigen::Index i = 0; i < n; i++) sums_of_each_group[index_of_each_row[i] - 1] += values[i];
           }
           sums_of_each_group_are_added_where_the_derivatives_are_made = true;
           if constexpr (!stan::is_constant_all<T_beta>::value) {
@@ -1029,7 +1043,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                 sum_of_prefix_weights_over_running_sums_of_block[b] = sum_of_prefix_weights_over_running_sums;
 
           });
-          for (Eigen::Index b = 0; b < n_blocks; ++b) value += prefix_part_of_block[b];
+          for (Eigen::Index b = 0; b < n_blocks; b++) value += prefix_part_of_block[b];
           if constexpr (stan::is_constant_all<T_beta, T_scale, T_z, T_offset>::value) {
                 return value + log_density_of_the_effects;
           }
@@ -1075,7 +1089,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                       //// (one block, run on the calling thread: each derivative added to the sum of its group)
                       if constexpr (!stan::is_constant_all<T_scale, T_z>::value) {
                             if (n_blocks == 1) {
-                                  for (Eigen::Index j = 0; j < m; ++j) {
+                                  for (Eigen::Index j = 0; j < m; j++) {
                                         sums_of_each_group[index_of_each_row[first_row + j] - 1] +=
                                               values_of_these_rows[j];
                                   }
@@ -1090,7 +1104,7 @@ affine_prefix_with_checked_indices::evaluate_impl(
                 if (b == 0) running_derivative_of_the_first_row = backward_running_sum_after_the_rows;
 
           });
-          for (Eigen::Index b = 0; b < n_blocks; ++b) partials_of_beta += partials_of_beta_of_block.col(b);
+          for (Eigen::Index b = 0; b < n_blocks; b++) partials_of_beta += partials_of_beta_of_block.col(b);
     }
     //// ---- (6) with more than one block: the sums of the derivatives over the rows of each group, one block of
     ////      1024 positions at a time (over ranges of the groups in parallel)
@@ -1195,7 +1209,7 @@ affine_prefix_with_checked_indices::checked(
 template <typename T_linear_weights, typename T_prefix_weights, typename T_x, typename T_beta, typename T_scale,
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
-nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values(
+nico_dot_prods_w_effects_log_cumul_sum_exp_one_vec(
         const T_linear_weights& linear_weights,
         const T_prefix_weights& prefix_weights,
         const T_x& x,
@@ -1207,7 +1221,7 @@ nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_su
         const std::vector<int>& last_position_of_each_index,
         const T_offset& offset,
         const int& rows_per_block_run_in_parallel,
-        std::ostream* pstream__ = nullptr) {
+        std::ostream* pstream__) {
 
     return affine_prefix_with_checked_indices::raw<false>(
           linear_weights, prefix_weights, x, beta, scale, z, index, rows_in_order_of_index,
@@ -1219,7 +1233,7 @@ nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_su
 template <typename T_linear_weights, typename T_prefix_weights, typename T_x, typename T_beta, typename T_scale,
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
-nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values(
+nico_dot_prods_w_effects_log_cumul_sum_exp_one_vec(
         const T_linear_weights& linear_weights,
         const T_prefix_weights& prefix_weights,
         const T_x& x,
@@ -1242,7 +1256,7 @@ nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_su
 template <typename T_linear_weights, typename T_prefix_weights, typename T_x, typename T_beta, typename T_scale,
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
-nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values(
+nico_dot_prods_w_std_normal_effects_log_cumul_sum_exp_one_vec(
         const T_linear_weights& linear_weights,
         const T_prefix_weights& prefix_weights,
         const T_x& x,
@@ -1254,7 +1268,7 @@ nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_l
         const std::vector<int>& last_position_of_each_index,
         const T_offset& offset,
         const int& rows_per_block_run_in_parallel,
-        std::ostream* pstream__ = nullptr) {
+        std::ostream* pstream__) {
 
     return affine_prefix_with_checked_indices::raw<true>(
           linear_weights, prefix_weights, x, beta, scale, z, index, rows_in_order_of_index,
@@ -1266,7 +1280,7 @@ nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_l
 template <typename T_linear_weights, typename T_prefix_weights, typename T_x, typename T_beta, typename T_scale,
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
-nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values(
+nico_dot_prods_w_std_normal_effects_log_cumul_sum_exp_one_vec(
         const T_linear_weights& linear_weights,
         const T_prefix_weights& prefix_weights,
         const T_x& x,
@@ -1286,5 +1300,5 @@ nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_l
 
 }  // namespace nico::math
 
-using nico::math::nico_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values;
-using nico::math::nico_dot_products_of_affine_predictor_with_standard_normal_indexed_effects_and_log_cumulative_sum_exp_with_one_vector_of_N_values;
+using nico::math::nico_dot_prods_w_effects_log_cumul_sum_exp_one_vec;
+using nico::math::nico_dot_prods_w_std_normal_effects_log_cumul_sum_exp_one_vec;

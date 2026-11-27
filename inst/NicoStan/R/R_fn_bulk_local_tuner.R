@@ -7,7 +7,7 @@
 ## The estimator does not assert exact equivalence to native finite-window bulk ESS.
 ##
 
-fn_bulk_local_tuner_settings <-  function( options = NULL ) {
+fn_bulk_local_tuner_settings <-  function( options ) {
 
         if (is.null(options)) return(NULL)
         if (!is.list(options) || is.null(names(options)) && length(options) > 0) {
@@ -57,7 +57,7 @@ fn_bulk_local_tuner_settings <-  function( options = NULL ) {
         defaults$candidate_scales <-  unique(scales)
         families <-  defaults$parameter_families
         if (!is.null(families) && (!is.character(families) || !length(families) ||
-                                  anyNA(families) || any(!nzchar(families)))) {
+                                  anyNA(families) || any(families == ""))) {
                 stop("parameter_families must be NULL or a non-empty character vector.")
         }
         freeze <-  defaults$freeze_start_iter
@@ -70,7 +70,10 @@ fn_bulk_local_tuner_settings <-  function( options = NULL ) {
 }
 
 
-fn_bulk_local_tuner_chain_vector <-  function( value, n_chains, name, positive = TRUE ) {
+fn_bulk_local_tuner_chain_vector <-  function( value,
+                                               n_chains,
+                                               name,
+                                               positive) {
 
         if (!is.numeric(value) || !length(value) || !length(value) %in% c(1, n_chains) ||
             any(!is.finite(value)) || any(value < 0) || positive && any(value == 0)) {
@@ -88,7 +91,7 @@ fn_bulk_local_tuner_init <-  function( settings,
 
         settings <-  fn_bulk_local_tuner_settings(settings)
         if (!is.character(parameter_names) || !length(parameter_names) || anyNA(parameter_names) ||
-            anyDuplicated(parameter_names) || any(!nzchar(parameter_names))) {
+            anyDuplicated(parameter_names) || any(parameter_names == "")) {
                 stop("parameter_names must contain distinct main-parameter names.")
         }
         if (!is.numeric(n_chains) || length(n_chains) != 1 || !is.finite(n_chains) ||
@@ -132,7 +135,8 @@ fn_bulk_local_tuner_init <-  function( settings,
 }
 
 
-fn_bulk_local_tuner_reset <-  function( state, reason ) {
+fn_bulk_local_tuner_reset <-  function( state,
+                                        reason) {
 
         state$draws <-  NULL
         state$leapfrog_steps <-  matrix(numeric(0), nrow = 0, ncol = state$n_chains)
@@ -145,7 +149,9 @@ fn_bulk_local_tuner_reset <-  function( state, reason ) {
 }
 
 
-fn_bulk_local_tuner_length_probability <-  function( leapfrog_steps, nominal_tau, eps ) {
+fn_bulk_local_tuner_length_probability <-  function( leapfrog_steps,
+                                                     nominal_tau,
+                                                     eps) {
 
         upper <-  2 * pmax(nominal_tau, eps)
         lower_edge <-  pmax(0, (leapfrog_steps - 1) * eps)
@@ -157,7 +163,8 @@ fn_bulk_local_tuner_length_probability <-  function( leapfrog_steps, nominal_tau
 }
 
 
-fn_bulk_local_tuner_expected_length <-  function( nominal_tau, eps ) {
+fn_bulk_local_tuner_expected_length <-  function( nominal_tau,
+                                                  eps) {
 
         width <-  2 * pmax(nominal_tau, eps) / eps
         full_bins <-  floor(width)
@@ -174,8 +181,8 @@ fn_bulk_local_tuner_append <-  function( state,
                                          nominal_tau,
                                          eps,
                                          kernel_signature,
-                                         divergences = NULL,
-                                         shared_jitter = FALSE ) {
+                                         divergences,
+                                         shared_jitter ) {
 
         if (!state$enabled) return(state)
         state$iteration_count <-  state$iteration_count + 1
@@ -187,40 +194,55 @@ fn_bulk_local_tuner_append <-  function( state,
         }
 
         if (!valid_matrix(theta_initial) || !valid_matrix(theta_accepted)) {
-                return(fn_bulk_local_tuner_reset(state, "invalid_or_nonfinite_accepted_state"))
+                return(fn_bulk_local_tuner_reset(state,
+                                                 "invalid_or_nonfinite_accepted_state"))
         }
         if (!is.null(divergences) && (!is.numeric(divergences) && !is.logical(divergences) ||
                                     anyNA(divergences) || any(divergences != 0))) {
-                return(fn_bulk_local_tuner_reset(state, "divergent_or_invalid_transition"))
+                return(fn_bulk_local_tuner_reset(state,
+                                                 "divergent_or_invalid_transition"))
         }
         trajectory <-  tryCatch(list(
-                nominal_tau = fn_bulk_local_tuner_chain_vector(nominal_tau, state$n_chains, "nominal_tau"),
-                eps = fn_bulk_local_tuner_chain_vector(eps, state$n_chains, "eps"),
-                steps = fn_bulk_local_tuner_chain_vector(leapfrog_steps, state$n_chains, "leapfrog_steps")),
+                nominal_tau = fn_bulk_local_tuner_chain_vector( nominal_tau,
+                                                                state$n_chains,
+                                                                "nominal_tau",
+                                                                positive = TRUE),
+                eps = fn_bulk_local_tuner_chain_vector(eps,
+                                                       state$n_chains,
+                                                       "eps",
+                                                       positive = TRUE),
+                steps = fn_bulk_local_tuner_chain_vector( leapfrog_steps,
+                                                          state$n_chains,
+                                                          "leapfrog_steps",
+                                                          positive = TRUE)),
                 error = function(error) NULL)
         if (is.null(trajectory) || any(trajectory$steps != floor(trajectory$steps)) ||
             !is.logical(shared_jitter) || length(shared_jitter) != 1 || is.na(shared_jitter) ||
             is.null(kernel_signature) || !length(kernel_signature) || anyNA(kernel_signature, recursive = TRUE)) {
 
-                return(fn_bulk_local_tuner_reset(state, "invalid_trajectory_metadata"))
+                return(fn_bulk_local_tuner_reset(state,
+                                                 "invalid_trajectory_metadata"))
         }
 
         probability <-  fn_bulk_local_tuner_length_probability(trajectory$steps,
                                                                trajectory$nominal_tau,
                                                                trajectory$eps)
         if (any(!is.finite(probability) | probability <= 0)) {
-                return(fn_bulk_local_tuner_reset(state, "length_outside_exact_jitter_support"))
+                return(fn_bulk_local_tuner_reset(state,
+                                                 "length_outside_exact_jitter_support"))
         }
         geometry_changed <-  !identical(state$nominal_tau, trajectory$nominal_tau) ||
                              !identical(state$eps, trajectory$eps) ||
                              !identical(state$kernel_signature, kernel_signature) ||
                              !identical(state$shared_jitter, shared_jitter)
-        if (geometry_changed) state <-  fn_bulk_local_tuner_reset(state, "geometry_or_nominal_law_changed")
+        if (geometry_changed) state <-  fn_bulk_local_tuner_reset(state,
+                                                                  "geometry_or_nominal_law_changed")
         if (!is.null(state$draws)) {
                 last <-  matrix(state$draws[, , dim(state$draws)[3]],
                                 nrow = length(state$parameter_names), ncol = state$n_chains)
                 if (!isTRUE(all.equal(last, theta_initial, tolerance = 0, check.attributes = FALSE))) {
-                        state <-  fn_bulk_local_tuner_reset(state, "accepted_state_discontinuity")
+                        state <-  fn_bulk_local_tuner_reset(state,
+                                                            "accepted_state_discontinuity")
                 }
         }
         state$nominal_tau <-  trajectory$nominal_tau
@@ -323,7 +345,8 @@ fn_bulk_local_tuner_observables <-  function( state ) {
 }
 
 
-fn_bulk_local_tuner_support <-  function( weights, shared_jitter ) {
+fn_bulk_local_tuner_support <-  function( weights,
+                                          shared_jitter) {
 
         weights <-  as.matrix(weights)
         path_weights <-  if (shared_jitter) weights[, 1] else as.vector(weights)
@@ -341,7 +364,10 @@ fn_bulk_local_tuner_support <-  function( weights, shared_jitter ) {
 }
 
 
-fn_bulk_local_tuner_score <-  function( state, observables, scale, deleted_draws = integer(0) ) {
+fn_bulk_local_tuner_score <-  function( state,
+                                        observables,
+                                        scale,
+                                        deleted_draws) {
 
         n_steps <-  state$buffer_count
         n_draws <-  n_steps + 1
@@ -366,10 +392,10 @@ fn_bulk_local_tuner_score <-  function( state, observables, scale, deleted_draws
         for (lag in seq_len(max_lag)) {
                 starts <-  seq_len(n_draws - lag)
                 if (length(deleted_draws)) {
-                        keep <-  vapply(starts, function(start) {
+                        keep <-  unlist(sapply(starts, function(start) {
 
-                                return(!any(seq.int(start, start + lag) %in% deleted_draws))
-                        }, logical(1))
+                                       return(!any(seq.int(start, start + lag) %in% deleted_draws))
+                               }))
 
                         starts <-  starts[keep]
                 }
@@ -378,7 +404,8 @@ fn_bulk_local_tuner_score <-  function( state, observables, scale, deleted_draws
                 for (offset in seq_len(lag)) {
                         path_weights <-  path_weights * step_weights[starts + offset - 1, , drop = FALSE]
                 }
-                supports[lag, ] <-  fn_bulk_local_tuner_support(path_weights, state$shared_jitter)
+                supports[lag, ] <-  fn_bulk_local_tuner_support(path_weights,
+                                                                state$shared_jitter)
                 for (position in seq_len(n_parameters)) {
                         initial <-  t(matrix(observables[position, , starts], nrow = state$n_chains))
                         final <-  t(matrix(observables[position, , starts + lag], nrow = state$n_chains))
@@ -431,7 +458,8 @@ fn_bulk_local_tuner_score <-  function( state, observables, scale, deleted_draws
                 integrated <-  max(1 / log10(sample_size), integrated)
                 ess[position] <-  sample_size / integrated
         }
-        costs <-  fn_bulk_local_tuner_expected_length(state$nominal_tau * scale, state$eps) +
+        costs <-  fn_bulk_local_tuner_expected_length(state$nominal_tau * scale,
+                                                      state$eps) +
                   state$cost_contract$endpoint_evaluations_per_iteration +
                   state$cost_contract$start_of_call_evaluations_per_chain / state$cost_contract$n_iter_sampling
         names(ess) <-  state$parameter_names[state$selected_indices]
@@ -501,7 +529,10 @@ fn_bulk_local_tuner_decide <-  function( state ) {
                 return(result)
         }
         observables <-  fn_bulk_local_tuner_observables(state)
-        baseline <-  fn_bulk_local_tuner_score(state, observables, 1)
+        baseline <-  fn_bulk_local_tuner_score(state,
+                                               observables,
+                                               1,
+                                               deleted_draws = integer(0))
         result$candidates[["1"]] <-  c(list(scale = 1, tau = state$nominal_tau), baseline)
         result$support <-  baseline$support
         if (!baseline$defined) {
@@ -516,7 +547,10 @@ fn_bulk_local_tuner_decide <-  function( state ) {
         }
         block_labels <-  pmin(n_blocks, ceiling(seq_len(n_draws) / floor(n_draws / n_blocks)))
         blocks <-  lapply(seq_len(n_blocks), function(block) which(block_labels == block))
-        jack_baseline <-  lapply(blocks, function(block) fn_bulk_local_tuner_score(state, observables, 1, block))
+        jack_baseline <-  lapply(blocks, function(block) fn_bulk_local_tuner_score(state,
+                                                                                   observables,
+                                                                                   1,
+                                                                                   block))
         best_gain <-  log1p(state$settings$min_gain)
         result$reason <-  "no_supported_conservative_improvement"
         for (scale in state$settings$candidate_scales[state$settings$candidate_scales < 1]) {
@@ -527,7 +561,10 @@ fn_bulk_local_tuner_decide <-  function( state ) {
                                 defined = FALSE, accepted = FALSE, reason = "candidate_below_step_size")
                         next
                 }
-                candidate <-  fn_bulk_local_tuner_score(state, observables, scale)
+                candidate <-  fn_bulk_local_tuner_score(state,
+                                                        observables,
+                                                        scale,
+                                                        deleted_draws = integer(0))
                 candidate$scale <-  scale
                 candidate$tau <-  state$nominal_tau * scale
                 candidate$accepted <-  FALSE
@@ -539,27 +576,30 @@ fn_bulk_local_tuner_decide <-  function( state ) {
                 } else if (candidate$defined) {
                         jack_candidate <-  lapply(blocks, function(block) {
 
-                                return(fn_bulk_local_tuner_score(state, observables, scale, block))
+                                return(fn_bulk_local_tuner_score(state,
+                                                                 observables,
+                                                                 scale,
+                                                                 block))
                         })
 
-                        valid <-  vapply(seq_len(n_blocks), function(index) {
+                        valid <-  unlist(sapply(seq_len(n_blocks), function(index) {
 
-                                defined <-  isTRUE(jack_baseline[[index]]$defined) &&
-                                            isTRUE(jack_candidate[[index]]$defined)
-                                if (!defined) return(FALSE)
-                                support <-  jack_candidate[[index]]$support
-                                return(support["effective_paths"] >= state$settings$min_effective_paths &&
-                                       support["effective_time_clusters"] >= state$settings$min_time_clusters)
-                        }, logical(1))
+                                       defined <-  isTRUE(jack_baseline[[index]]$defined) &&
+                                                   isTRUE(jack_candidate[[index]]$defined)
+                                       if (!defined) return(FALSE)
+                                       support <-  jack_candidate[[index]]$support
+                                       return(support["effective_paths"] >= state$settings$min_effective_paths &&
+                                              support["effective_time_clusters"] >= state$settings$min_time_clusters)
+                               }))
 
                         if (!all(valid)) {
                                 candidate$reason <-  "undefined_or_unsupported_delete_block_comparison"
                         } else {
-                                log_ratios <-  vapply(seq_len(n_blocks), function(index) {
+                                log_ratios <-  unlist(sapply(seq_len(n_blocks), function(index) {
 
-                                        return(log(jack_candidate[[index]]$efficiency /
-                                                   jack_baseline[[index]]$efficiency))
-                                }, numeric(1))
+                                               return(log(jack_candidate[[index]]$efficiency /
+                                                          jack_baseline[[index]]$efficiency))
+                                       }))
 
                                 se <-  sqrt((n_blocks - 1) / n_blocks *
                                             sum((log_ratios - mean(log_ratios))^2))

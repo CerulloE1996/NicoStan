@@ -3,7 +3,7 @@
 ##
 ## ---- The Stan::math-fused version of a Stan model, written from its nico::math-fused (AVX) version: every
 ##      nico_ copy of a Stan function goes back to the Stan function; every fused node with no Stan function
-##      (e.g. nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lpmf) stays, and its library is
+##      (e.g. nico_binomial_counts_above_cuts_cumul_link_lpmf) stays, and its library is
 ##      built with NICO_SIMD_SCALAR_KERNELS so that the node runs Stan::math's scalar functions.
 ##
 
@@ -18,13 +18,13 @@
 fn_names_of_Stan_math_functions <-  function( stanc_path
 ) {
 
-      stopifnot(file.exists(stanc_path))
+      if (!all(file.exists(stanc_path))) stop("file.exists(stanc_path) is not TRUE")
       signatures <-  system2(stanc_path,
                              "--dump-stan-math-signatures",
                              stdout = TRUE)
       lines_of_functions <-  signatures[grepl("^[A-Za-z_][A-Za-z0-9_]*\\(", signatures)]
       names_of_functions <-  unique(sub("\\(.*$", "", lines_of_functions))
-      stopifnot(length(names_of_functions) > 100)
+      if (!(length(names_of_functions) > 100)) stop("length(names_of_functions) > 100 is not TRUE")
       return(names_of_functions)
 
 }
@@ -44,8 +44,8 @@ fn_write_Stan_math_fused_version_of_Stan_model <-  function( AVX_fused_Stan_file
                                                              names_of_Stan_math_functions
 ) {
 
-      stopifnot(file.exists(AVX_fused_Stan_file_path),
-                AVX_fused_Stan_file_path != Stan_math_fused_Stan_file_path)
+      if (!all(file.exists(AVX_fused_Stan_file_path))) stop("file.exists(AVX_fused_Stan_file_path) is not TRUE")
+      if (!all(AVX_fused_Stan_file_path != Stan_math_fused_Stan_file_path)) stop("AVX_fused_Stan_file_path != Stan_math_fused_Stan_file_path is not TRUE")
       lines <-  readLines(AVX_fused_Stan_file_path, warn = FALSE)
       ##
       ## ---- the nico_ names of the code (comments left out):

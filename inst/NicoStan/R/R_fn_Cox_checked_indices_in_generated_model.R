@@ -90,19 +90,20 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
             ),
             function(values) {
 
-                  return(vapply(
-                              values,
-                              fn_spaces,
-                              character(1)
-                  ))
+                  return(unlist(sapply(
+                                     values,
+                                     fn_spaces
+                         )))
 
             }
       )
 
-      target <-  paste0(
-            "nico_dot_products_of_affine_predictor_with_indexed_effects_and_",
-            "log_cumulative_sum_exp_with_one_vector_of_N_values"
-      )
+      ## (16 Nov: the long name, in two pieces, made short)
+      ## target <-  paste0(
+      ##       "nico_dot_products_of_affine_predictor_with_indexed_effects_and_",
+      ##       "log_cumulative_sum_exp_with_one_vector_of_N_values"
+      ## )
+      target <-  "nico_dot_prods_w_effects_log_cumul_sum_exp_one_vec"
       occurrences <-  gregexpr(
             pattern = paste0(
                   "\\b",
@@ -238,7 +239,7 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
                   boundaries,
                   -1L
             ) - 1L
-            values <-  trimws(substring(
+            values <-  gsub("^\\s+|\\s+$", "", substring(
                         code,
                         first,
                         last
@@ -500,13 +501,13 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
                   "",
                   private_fields
             )
-            if (!startsWith(
-                        normalized_fields,
-                        paste0(
+            if (substr(normalized_fields, 1, nchar(paste0(
                               "private:",
                               expected_field
-                        )
-                  ) ||
+                        ))) != paste0(
+                              "private:",
+                              expected_field
+                        ) ||
                   !endsWith(
                         normalized_constructor,
                         expected_construction
@@ -540,21 +541,20 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
             ##
             ## ---- Require an outer constructor statement ----------------------------------------------------------------------------
             ##
-            balance <-  vapply(
-                  delimiters,
-                  function(symbol) {
+            balance <-  unlist(sapply(
+                         delimiters,
+                         function(symbol) {
 
-                        matches <-  gregexpr(
-                              pattern = symbol,
-                              text = before_assignment,
-                              fixed = TRUE
-                        )[[1]]
-                        if (matches[1] < 0L) return(0L)
-                        return(length(matches))
+                               matches <-  gregexpr(
+                                     pattern = symbol,
+                                     text = before_assignment,
+                                     fixed = TRUE
+                               )[[1]]
+                               if (matches[1] < 0L) return(0L)
+                               return(length(matches))
 
-                  },
-                  integer(1)
-            )
+                         }
+                   ))
             if (any(
                   balance[c(
                         1L,
@@ -568,8 +568,8 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
             ))
                   stop("The checked Cox context is nested inside another expression or block.")
 
-            prefix <-  trimws(before_assignment)
-            if (nzchar(prefix) &&
+            prefix <-  gsub("^\\s+|\\s+$", "", before_assignment)
+            if (prefix != "" &&
                   !substr(
                         prefix,
                         nchar(prefix),
@@ -738,27 +738,25 @@ R_fn_Cox_checked_indices_in_generated_model <-  function(
       ##
       ## ---- Apply disjoint edits in reverse source order ----------------------------------------------------------------------------
       ##
-      first <-  vapply(
-            edits,
-            function(edit) {
+      first <-  unlist(sapply(
+                   edits,
+                   function(edit) {
 
-                  return(edit$first)
+                         return(edit$first)
 
-            },
-            integer(1)
-      )
+                   }
+             ))
       ##
       ## ---- Read the end of each edit -----------------------------------------------------------------------------------------------
       ##
-      last <-  vapply(
-            edits,
-            function(edit) {
+      last <-  unlist(sapply(
+                   edits,
+                   function(edit) {
 
-                  return(edit$last)
+                         return(edit$last)
 
-            },
-            integer(1)
-      )
+                   }
+             ))
       order <-  order(
             first,
             decreasing = TRUE

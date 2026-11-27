@@ -15,7 +15,8 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
                   substr(visible, first, last) <-  strrep(" ", lengths[index])
             }
       }
-      fn_closing_bracket <-  function(text, position) {
+      fn_closing_bracket <-  function(text,
+                                      position) {
             opening <-  substr(text, position, position)
             closing <-  c("(" = ")", "[" = "]", "{" = "}", "<" = ">")[[opening]]
             characters <-  strsplit(substring(text, position), "", fixed = TRUE)[[1]]
@@ -27,7 +28,8 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
             }
             stop("No closing bracket in the Stan map type arguments.")
       }
-      fn_split <-  function(text, separator) {
+      fn_split <-  function(text,
+                            separator) {
             characters <-  strsplit(text, "", fixed = TRUE)[[1]]
             depth <-  0
             start <-  1
@@ -52,7 +54,7 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
             if (match[1] < 0) break
             matched <-  regmatches(substring(visible, position), match)
             name <-  gsub(pattern = "\\s+", replacement = " ",
-                           x = trimws(sub(pattern = "\\{$", replacement = "", x = matched)))
+                           x = gsub("^\\s+|\\s+$", "", sub(pattern = "\\{$", replacement = "", x = matched)))
             opening <-  position + attr(match, "match.length") - 1
             closing <-  fn_closing_bracket(visible, opening)
             blocks[[name]] <-  c(opening = opening, closing = closing)
@@ -80,10 +82,10 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
                   position <-  closing + 1
                   next
             }
-            name <-  trimws(substr(visible, first, opening - 1))
+            name <-  gsub("^\\s+|\\s+$", "", substr(visible, first, opening - 1))
             end <-  if (following == "{") fn_closing_bracket(visible, after) else after
             body <-  if (following == "{") substr(visible, after + 1, end - 1) else ""
-            arguments <-  trimws(fn_split(substr(visible, opening + 1, closing - 1), ","))
+            arguments <-  gsub("^\\s+|\\s+$", "", fn_split(substr(visible, opening + 1, closing - 1), ","))
             functions[[length(functions) + 1]] <-  list(name = name, first = first,
                   closing_arguments = closing, opening_body = after, closing_body = end,
                   body = body, arguments = arguments)
@@ -102,10 +104,10 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
             "nicostan_nuisance_array_of_row_vectors", "nicostan_nuisance_array_of_matrices",
             "nicostan_nuisance_matrix_of_terms", "nicostan_nuisance_matrix_block")
       reader_pattern <-  paste0("\\b(", paste(readers, collapse = "|"), ")\\s*\\(")
-      helpers <-  unique(vapply(Filter(function(entry) {
-            grepl(pattern = "\\bmap_rect\\s*\\(", x = entry$body, perl = TRUE) ||
-                  grepl(pattern = reader_pattern, x = entry$body, perl = TRUE)
-      }, functions), function(entry) entry$name, character(1)))
+      helpers <-  unique(unlist(sapply(Filter(function(entry) {
+                   return(grepl(pattern = "\\bmap_rect\\s*\\(", x = entry$body, perl = TRUE) ||
+                         grepl(pattern = reader_pattern, x = entry$body, perl = TRUE))
+             }, functions), function(entry) entry$name)))
       helpers <-  setdiff(helpers, map_jobs)
       repeat {
             previous <-  helpers
@@ -137,7 +139,7 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
       insertions <-  list()
       for (entry in functions) {
             if (!(entry$name %in% helpers)) next
-            separator <-  if (any(nzchar(entry$arguments))) ", " else ""
+            separator <-  if (any(entry$arguments != "")) ", " else ""
             insertions[[length(insertions) + 1]] <-  list(position = entry$closing_arguments,
                   text = paste0(separator, "real ", type_name))
       }
@@ -162,7 +164,7 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
             calls <-  sort(unique(c(calls[calls > 0], callback_calls[callback_calls > 0])))
       }
       for (first in calls[calls > 0]) {
-            if (any(vapply(functions, function(entry) entry$first == first, logical(1)))) next
+            if (any(unlist(sapply(functions, function(entry) entry$first == first)))) next
             opening <-  first + regexpr("\\(", substring(visible, first))[1] - 1
             closing <-  fn_closing_bracket(visible, opening)
             owner <-  Filter(function(entry) first > entry$opening_body && first < entry$closing_body, functions)
@@ -176,19 +178,19 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
                         marker <-  paste0("sum(", argument, ")")
                   } else stop("No scalar type is available in a caller of a map helper.")
             } else {
-                  in_value_block <-  any(vapply(blocks[intersect(names(blocks),
-                        c("data", "transformed data", "generated quantities"))], function(block) {
-                              first > block[["opening"]] && first < block[["closing"]]
-                        }, logical(1)))
+                  in_value_block <-  any(unlist(sapply(blocks[intersect(names(blocks),
+                               c("data", "transformed data", "generated quantities"))], function(block) {
+                                     return(first > block[["opening"]] && first < block[["closing"]])
+                               })))
                   marker <-  if (in_value_block) "0.0" else model_type
             }
-            separator <-  if (nzchar(trimws(substr(visible, opening + 1, closing - 1)))) ", " else ""
+            separator <-  if (gsub("^\\s+|\\s+$", "", substr(visible, opening + 1, closing - 1)) != "") ", " else ""
             insertions[[length(insertions) + 1]] <-  list(position = closing,
                   text = paste0(separator, marker))
       }
       reader_calls <-  gregexpr(pattern = reader_pattern, text = visible, perl = TRUE)[[1]]
       for (first in reader_calls[reader_calls > 0]) {
-            if (any(vapply(functions, function(entry) entry$first == first, logical(1)))) next
+            if (any(unlist(sapply(functions, function(entry) entry$first == first)))) next
             opening <-  first + regexpr("\\(", substring(visible, first))[1] - 1
             closing <-  fn_closing_bracket(visible, opening)
             owner <-  Filter(function(entry) first > entry$opening_body && first < entry$closing_body, functions)
@@ -202,10 +204,10 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
                         marker <-  paste0("sum(", argument, ")")
                   } else stop("No scalar type is available in a caller of a nuisance reader.")
             } else {
-                  in_value_block <-  any(vapply(blocks[intersect(names(blocks),
-                        c("data", "transformed data", "generated quantities"))], function(block) {
-                              first > block[["opening"]] && first < block[["closing"]]
-                        }, logical(1)))
+                  in_value_block <-  any(unlist(sapply(blocks[intersect(names(blocks),
+                               c("data", "transformed data", "generated quantities"))], function(block) {
+                                     return(first > block[["opening"]] && first < block[["closing"]])
+                               })))
                   marker <-  if (in_value_block) "0.0" else model_type
             }
             arguments <-  fn_split(substr(visible, opening + 1, closing - 1), ",")
@@ -223,11 +225,11 @@ R_fn_Stan_map_type_in_helper_functions <-  function(code) {
       }
       replacements <-  Filter(function(entry) !is.null(entry$last), insertions)
       insertions <-  Filter(function(entry) {
-            !any(vapply(replacements, function(replacement) {
-                  entry$position > replacement$position && entry$position <= replacement$last
-            }, logical(1)))
+            return(!any(unlist(sapply(replacements, function(replacement) {
+                         return(entry$position > replacement$position && entry$position <= replacement$last)
+                   }))))
       }, insertions)
-      order_of_insertions <-  order(vapply(insertions, function(entry) entry$position, numeric(1)),
+      order_of_insertions <-  order(unlist(sapply(insertions, function(entry) entry$position)),
                                     decreasing = TRUE)
       for (index in order_of_insertions) {
             insertion <-  insertions[[index]]

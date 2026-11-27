@@ -78,10 +78,10 @@ inline void fn_exact_R_rowMeans_of_columns(   const double * const *columns,
 
         const long double n_columns_ld = static_cast<long double>(n_columns);
 
-        for (std::size_t i = 0; i < n_rows; ++i) {
+        for (std::size_t i = 0; i < n_rows; i++) {
 
               long double row_sum = 0.0L;
-              for (int j = 0; j < n_columns; ++j) {
+              for (int j = 0; j < n_columns; j++) {
                     row_sum += columns[j][i];
               }
               row_sum /= n_columns_ld;
@@ -132,11 +132,11 @@ inline double fn_exact_R_pooled_Welford_rows(   const double * const *columns,
         const double M2_cross_factor = (wf_n * K_dbl) / n_new;   //// wf_n * K / n_new
         const double mean_step_factor = K_dbl / n_new;           //// K / n_new
 
-        for (std::size_t i = 0; i < n_rows; ++i) {
+        for (std::size_t i = 0; i < n_rows; i++) {
 
               //// m_b = rowMeans(X_all):
               long double row_sum = 0.0L;
-              for (int j = 0; j < n_columns; ++j) {
+              for (int j = 0; j < n_columns; j++) {
                     row_sum += columns[j][i];
               }
               row_sum /= K_ld;
@@ -144,7 +144,7 @@ inline double fn_exact_R_pooled_Welford_rows(   const double * const *columns,
 
               //// rowSums(D_b^2), with D_b = X_all - m_b and D_b^2 = D_b * D_b:
               long double row_sum_sq = 0.0L;
-              for (int j = 0; j < n_columns; ++j) {
+              for (int j = 0; j < n_columns; j++) {
                     const double D_b = columns[j][i] - m_b;
                     const double D_b_sq = D_b * D_b;
                     row_sum_sq += D_b_sq;
@@ -167,7 +167,7 @@ inline double fn_exact_R_pooled_Welford_rows(   const double * const *columns,
 
         if (n_new >= wf_min_draws) {
               const double n_new_minus_one = n_new - 1.0;
-              for (std::size_t i = 0; i < n_rows; ++i) {
+              for (std::size_t i = 0; i < n_rows; i++) {
                     var_draws[i] = wf_M2[i] / n_new_minus_one;
               }
         }
@@ -202,12 +202,12 @@ inline void fn_exact_R_update_snaper_mean(   const double *snaper_mean,
         const double eta_mean = 1.0 / (std::ceil(ii / kappa) + 1.0);
 
         if (ii < 2.0) {
-              for (std::size_t i = 0; i < n; ++i) updated_mean[i] = theta_mean[i];
+              for (std::size_t i = 0; i < n; i++) updated_mean[i] = theta_mean[i];
               return;
         }
 
         const double weight_previous = 1.0 - eta_mean;
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; i++) {
               const double previous_term = weight_previous * snaper_mean[i];
               const double theta_term = eta_mean * theta_mean[i];
               updated_mean[i] = previous_term + theta_term;
@@ -226,7 +226,7 @@ inline double fn_exact_R_sum(   const double *x,
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
         long double s = 0.0L;
-        for (std::size_t i = 0; i < n; ++i) s += x[i];
+        for (std::size_t i = 0; i < n; i++) s += x[i];
 
         if (s > DBL_MAX)       return R_PosInf;
         else if (s < -DBL_MAX) return R_NegInf;
@@ -302,20 +302,20 @@ inline int fn_exact_R_weighted_proposal_mean(   const std::vector<const double *
         //// ---- which chains are valid (the colSums(!is.finite(proposals)) == 0 term scans every row):
         std::vector<int> valid_chains;
         valid_chains.reserve(static_cast<std::size_t>(n_chains));
-        for (int k = 0; k < n_chains; ++k) {
+        for (int k = 0; k < n_chains; k++) {
 
               const double p_k = acceptance_probabilities[k];
               const double d_k = divergences[k];
               bool is_valid = std::isfinite(p_k) && (p_k > 0.0) && std::isfinite(d_k) && (d_k == 0.0);
               if (is_valid) {
                     const double *column_nuisance = proposal_columns_nuisance[k];
-                    for (std::size_t i = 0; i < n_rows_nuisance; ++i) {
+                    for (std::size_t i = 0; i < n_rows_nuisance; i++) {
                           if (!std::isfinite(column_nuisance[i])) { is_valid = false; break; }
                     }
               }
               if (is_valid) {
                     const double *column_main = proposal_columns_main[k];
-                    for (std::size_t i = 0; i < n_rows_main; ++i) {
+                    for (std::size_t i = 0; i < n_rows_main; i++) {
                           if (!std::isfinite(column_main[i])) { is_valid = false; break; }
                     }
               }
@@ -324,30 +324,33 @@ inline int fn_exact_R_weighted_proposal_mean(   const std::vector<const double *
         }
 
         if (valid_chains.empty()) {
-              for (std::size_t i = 0; i < n_rows; ++i) weighted_mean_out[i] = previous_mean[i];
+              for (std::size_t i = 0; i < n_rows; i++) weighted_mean_out[i] = previous_mean[i];
               return 1;
         }
 
         //// ---- weights <- p[valid]; weights <- weights / sum(weights):
         const int n_valid = static_cast<int>(valid_chains.size());
         staging_weights.resize(static_cast<std::size_t>(n_valid));
-        for (int v = 0; v < n_valid; ++v) staging_weights[v] = acceptance_probabilities[valid_chains[v]];
-        const double sum_of_weights = fn_exact_R_sum(staging_weights.data(), static_cast<std::size_t>(n_valid));
-        for (int v = 0; v < n_valid; ++v) staging_weights[v] = staging_weights[v] / sum_of_weights;
+        for (int v = 0; v < n_valid; v++) staging_weights[v] = acceptance_probabilities[valid_chains[v]];
+        const double sum_of_weights = fn_exact_R_sum( staging_weights.data(),
+                                                      static_cast<std::size_t>(n_valid));
+        for (int v = 0; v < n_valid; v++) staging_weights[v] = staging_weights[v] / sum_of_weights;
 
         //// ---- proposals[, valid, drop = FALSE]: one contiguous n_rows x n_valid column-major matrix, as R builds it:
         staging_matrix.resize(n_rows * static_cast<std::size_t>(n_valid));
-        for (int v = 0; v < n_valid; ++v) {
+        for (int v = 0; v < n_valid; v++) {
               double *destination = staging_matrix.data() + static_cast<std::size_t>(v) * n_rows;
               const double *column_nuisance = proposal_columns_nuisance[valid_chains[v]];
               const double *column_main = proposal_columns_main[valid_chains[v]];
-              for (std::size_t i = 0; i < n_rows_nuisance; ++i) destination[i] = column_nuisance[i];
-              for (std::size_t i = 0; i < n_rows_main; ++i)     destination[n_rows_nuisance + i] = column_main[i];
+              for (std::size_t i = 0; i < n_rows_nuisance; i++) destination[i] = column_nuisance[i];
+              for (std::size_t i = 0; i < n_rows_main; i++)     destination[n_rows_nuisance + i] = column_main[i];
         }
 
         //// ---- %*%: R's default matprod checks both operands before trusting the BLAS:
-        if (fn_exact_R_matprod_may_have_NaN_or_Inf(staging_matrix.data(), staging_matrix.size()) ||
-            fn_exact_R_matprod_may_have_NaN_or_Inf(staging_weights.data(), staging_weights.size())) {
+        if (fn_exact_R_matprod_may_have_NaN_or_Inf( staging_matrix.data(),
+                                                    staging_matrix.size()) ||
+            fn_exact_R_matprod_may_have_NaN_or_Inf( staging_weights.data(),
+                                                    staging_weights.size())) {
 
               return 2;
 
@@ -396,7 +399,7 @@ inline double fn_exact_R_sum_of_squares(   const double *x,
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
         long double s = 0.0L;
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; i++) {
               const double x_sq = x[i] * x[i];
               s += x_sq;
         }
@@ -423,7 +426,7 @@ inline double fn_exact_R_sum_of_squares_times_mass(   const double *velocity,
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
         long double s = 0.0L;
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < n; i++) {
               const double velocity_sq = velocity[i] * velocity[i];
               const double term = velocity_sq * mass[i];
               s += term;
@@ -453,9 +456,9 @@ inline void fn_exact_R_nuisance_rows_in_metric_coordinates(   const double *x,
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
         if (centre == nullptr) {
-              for (std::size_t i = 0; i < n_us; ++i) out[i] = factor_us[i] * x[i];
+              for (std::size_t i = 0; i < n_us; i++) out[i] = factor_us[i] * x[i];
         } else {
-              for (std::size_t i = 0; i < n_us; ++i) {
+              for (std::size_t i = 0; i < n_us; i++) {
                     const double difference = x[i] - centre[i];
                     out[i] = factor_us[i] * difference;
               }
@@ -498,7 +501,7 @@ inline void fn_exact_R_joint_position_column_sums(   const double *initial_main,
 
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
-        for (int k = 0; k < n_columns; ++k) {
+        for (int k = 0; k < n_columns; k++) {
 
               const std::size_t offset_main = static_cast<std::size_t>(k) * n_main;
               const double *theta_initial_us = theta_initial_us_columns[k];
@@ -509,7 +512,7 @@ inline void fn_exact_R_joint_position_column_sums(   const double *initial_main,
               long double sum_initial_sq = 0.0L;
               long double sum_proposed_velocity = 0.0L;
 
-              for (std::size_t i = 0; i < n_main; ++i) {
+              for (std::size_t i = 0; i < n_main; i++) {
                     const double proposed = proposed_main[offset_main + i];
                     const double initial = initial_main[offset_main + i];
                     const double velocity = velocity_main[offset_main + i];
@@ -521,7 +524,7 @@ inline void fn_exact_R_joint_position_column_sums(   const double *initial_main,
                     sum_proposed_velocity += proposed_velocity;
               }
 
-              for (std::size_t i = 0; i < n_us; ++i) {
+              for (std::size_t i = 0; i < n_us; i++) {
                     const double proposed_difference = theta_proposed_us[i] - mean_proposed_us[i];
                     const double proposed = factor_us[i] * proposed_difference;
                     const double initial_difference = theta_initial_us[i] - mean_initial_us[i];
@@ -564,8 +567,10 @@ inline int fn_exact_R_crossprod_vector_matrix(   const double *v,
 
         NICOSTAN_EXACT_R_ARITHMETIC_SCOPE
 
-        if (fn_exact_R_matprod_may_have_NaN_or_Inf(v, n_rows) ||
-            fn_exact_R_matprod_may_have_NaN_or_Inf(Y, n_rows * static_cast<std::size_t>(n_columns))) {
+        if (fn_exact_R_matprod_may_have_NaN_or_Inf( v,
+                                                    n_rows) ||
+            fn_exact_R_matprod_may_have_NaN_or_Inf( Y,
+                                                    n_rows * static_cast<std::size_t>(n_columns))) {
 
               return 2;
 
@@ -632,17 +637,20 @@ inline int fn_exact_R_update_snaper_w_minibatch(   const double *X,
         //// direction <- c(snaper_w_vec); norm <- sqrt(sum(direction^2)):
         work_direction.resize(n_rows);
         double *direction = work_direction.data();
-        const double norm_initial = std::sqrt(fn_exact_R_sum_of_squares(snaper_w_vec, n_rows));
+        const double norm_initial = std::sqrt(fn_exact_R_sum_of_squares( snaper_w_vec,
+                                                                         n_rows));
         if (!std::isfinite(norm_initial) || norm_initial == 0.0) {
               const double initial_entry = 1.0 / std::sqrt(static_cast<double>(n_rows));
-              for (std::size_t i = 0; i < n_rows; ++i) direction[i] = initial_entry;
+              for (std::size_t i = 0; i < n_rows; i++) direction[i] = initial_entry;
         } else {
-              for (std::size_t i = 0; i < n_rows; ++i) direction[i] = snaper_w_vec[i] / norm_initial;
+              for (std::size_t i = 0; i < n_rows; i++) direction[i] = snaper_w_vec[i] / norm_initial;
         }
 
         //// crossprod(X, direction):
-        if (fn_exact_R_matprod_may_have_NaN_or_Inf(X, n_rows * n_columns_size) ||
-            fn_exact_R_matprod_may_have_NaN_or_Inf(direction, n_rows)) {
+        if (fn_exact_R_matprod_may_have_NaN_or_Inf( X,
+                                                    n_rows * n_columns_size) ||
+            fn_exact_R_matprod_may_have_NaN_or_Inf( direction,
+                                                    n_rows)) {
 
               return 2;
 
@@ -660,7 +668,8 @@ inline int fn_exact_R_update_snaper_w_minibatch(   const double *X,
         }
 
         //// X %*% (crossprod result, an n_columns x 1 matrix):
-        if (fn_exact_R_matprod_may_have_NaN_or_Inf(projection.data(), n_columns_size)) {
+        if (fn_exact_R_matprod_may_have_NaN_or_Inf( projection.data(),
+                                                    n_columns_size)) {
               return 2;
         }
         work_candidate.resize(n_rows);
@@ -676,19 +685,20 @@ inline int fn_exact_R_update_snaper_w_minibatch(   const double *X,
         }
         const double *candidate = work_candidate.data();
 
-        double magnitude = std::sqrt(fn_exact_R_sum_of_squares(candidate, n_rows));
+        double magnitude = std::sqrt(fn_exact_R_sum_of_squares( candidate,
+                                                                n_rows));
         if (!std::isfinite(magnitude)) {
-              for (std::size_t i = 0; i < n_rows; ++i) direction_out[i] = direction[i];
+              for (std::size_t i = 0; i < n_rows; i++) direction_out[i] = direction[i];
               return 0;
         }
         if (magnitude == 0.0) {
               //// column_norms <- colSums(X^2); max(); which.max() (the first maximum):
               double max_column_norm = 0.0;
               int which_max_column = -1;
-              for (int k = 0; k < n_columns; ++k) {
+              for (int k = 0; k < n_columns; k++) {
                     long double column_sum = 0.0L;
                     const double *column = X + static_cast<std::size_t>(k) * n_rows;
-                    for (std::size_t i = 0; i < n_rows; ++i) {
+                    for (std::size_t i = 0; i < n_rows; i++) {
                           const double x_sq = column[i] * column[i];
                           column_sum += x_sq;
                     }
@@ -699,26 +709,28 @@ inline int fn_exact_R_update_snaper_w_minibatch(   const double *X,
                     }
               }
               if ((which_max_column < 0) || (max_column_norm == 0.0)) {
-                    for (std::size_t i = 0; i < n_rows; ++i) direction_out[i] = direction[i];
+                    for (std::size_t i = 0; i < n_rows; i++) direction_out[i] = direction[i];
                     return 0;
               }
               candidate = X + static_cast<std::size_t>(which_max_column) * n_rows;
-              magnitude = std::sqrt(fn_exact_R_sum_of_squares(candidate, n_rows));
+              magnitude = std::sqrt(fn_exact_R_sum_of_squares( candidate,
+                                                               n_rows));
         }
 
         //// updated <- direction + ((eta_w * candidate) / magnitude) (candidate may point into X):
         std::vector<double> updated(n_rows);
-        for (std::size_t i = 0; i < n_rows; ++i) {
+        for (std::size_t i = 0; i < n_rows; i++) {
               const double scaled = eta_w * candidate[i];
               const double step = scaled / magnitude;
               updated[i] = direction[i] + step;
         }
-        const double norm_updated = std::sqrt(fn_exact_R_sum_of_squares(updated.data(), n_rows));
+        const double norm_updated = std::sqrt(fn_exact_R_sum_of_squares( updated.data(),
+                                                                         n_rows));
         if (!std::isfinite(norm_updated) || norm_updated == 0.0) {
-              for (std::size_t i = 0; i < n_rows; ++i) direction_out[i] = direction[i];
+              for (std::size_t i = 0; i < n_rows; i++) direction_out[i] = direction[i];
               return 0;
         }
-        for (std::size_t i = 0; i < n_rows; ++i) direction_out[i] = updated[i] / norm_updated;
+        for (std::size_t i = 0; i < n_rows; i++) direction_out[i] = updated[i] / norm_updated;
         return 0;
 
 }
@@ -764,38 +776,41 @@ inline void fn_exact_R_transport_joint_snaper_direction(   const double *directi
 
         const std::size_t n_all = n_main + n_us;
         work.resize(n_all);
-        for (std::size_t i = 0; i < n_main; ++i) work[i] = transported_main[i];
+        for (std::size_t i = 0; i < n_main; i++) work[i] = transported_main[i];
 
         const double *direction_us = direction + n_main;
         double *transported_us = work.data() + n_main;
 
         //// the nuisance call:
         if (us_factor_unchanged) {
-              for (std::size_t i = 0; i < n_us; ++i) transported_us[i] = direction_us[i];
+              for (std::size_t i = 0; i < n_us; i++) transported_us[i] = direction_us[i];
         } else {
-              for (std::size_t i = 0; i < n_us; ++i) {
+              for (std::size_t i = 0; i < n_us; i++) {
                     const double theta_space_direction = direction_us[i] / previous_factor_us[i];
                     transported_us[i] = new_factor_us[i] * theta_space_direction;
               }
-              const double magnitude_us = std::sqrt(fn_exact_R_sum_of_squares(transported_us, n_us));
+              const double magnitude_us = std::sqrt(fn_exact_R_sum_of_squares( transported_us,
+                                                                               n_us));
               if (!std::isfinite(magnitude_us) || magnitude_us == 0.0) {
                     const double initial_entry = 1.0 / std::sqrt(static_cast<double>(n_us));
-                    for (std::size_t i = 0; i < n_us; ++i) transported_us[i] = initial_entry;
+                    for (std::size_t i = 0; i < n_us; i++) transported_us[i] = initial_entry;
               } else {
-                    for (std::size_t i = 0; i < n_us; ++i) transported_us[i] = transported_us[i] / magnitude_us;
+                    for (std::size_t i = 0; i < n_us; i++) transported_us[i] = transported_us[i] / magnitude_us;
               }
         }
         //// ... * sqrt(sum(direction[-main_rows]^2)):
-        const double scale_us = std::sqrt(fn_exact_R_sum_of_squares(direction_us, n_us));
-        for (std::size_t i = 0; i < n_us; ++i) transported_us[i] = transported_us[i] * scale_us;
+        const double scale_us = std::sqrt(fn_exact_R_sum_of_squares( direction_us,
+                                                                     n_us));
+        for (std::size_t i = 0; i < n_us; i++) transported_us[i] = transported_us[i] * scale_us;
 
         //// the joint normalisation:
-        const double magnitude = std::sqrt(fn_exact_R_sum_of_squares(work.data(), n_all));
+        const double magnitude = std::sqrt(fn_exact_R_sum_of_squares( work.data(),
+                                                                      n_all));
         if (!std::isfinite(magnitude) || magnitude == 0.0) {
               const double initial_entry = 1.0 / std::sqrt(static_cast<double>(n_all));
-              for (std::size_t i = 0; i < n_all; ++i) direction_out[i] = initial_entry;
+              for (std::size_t i = 0; i < n_all; i++) direction_out[i] = initial_entry;
         } else {
-              for (std::size_t i = 0; i < n_all; ++i) direction_out[i] = work[i] / magnitude;
+              for (std::size_t i = 0; i < n_all; i++) direction_out[i] = work[i] / magnitude;
         }
 
 }

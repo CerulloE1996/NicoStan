@@ -59,7 +59,6 @@ nico_beta_lpdf(const T_y& y,
                const T_beta& beta,
                std::ostream* pstream__) {
 
-    using stan::math::include_summand;
     static constexpr const char* function = "beta_lpdf";
     const auto& y_ref = stan::math::to_ref(y);
     const auto& alpha_ref = stan::math::to_ref(alpha);
@@ -69,20 +68,20 @@ nico_beta_lpdf(const T_y& y,
     const int N = static_cast<int>(y_ref.size());
     const int N_8 = ((N + 7) / 8) * 8;
     const int N3_8 = ((3 * N + 7) / 8) * 8;
-    constexpr bool lgamma_or_digamma_needed = include_summand<propto__, T_alpha>::value
-                                              || include_summand<propto__, T_beta>::value
-                                              || include_summand<propto__, T_alpha, T_beta>::value
+    constexpr bool lgamma_or_digamma_needed = stan::math::include_summand<propto__, T_alpha>::value
+                                              || stan::math::include_summand<propto__, T_beta>::value
+                                              || stan::math::include_summand<propto__, T_alpha, T_beta>::value
                                               || !stan::is_constant_all<T_alpha, T_beta>::value;
     double* scratch = nico_scratch_of_doubles(3 * static_cast<std::size_t>(N_8)
                                               + (lgamma_or_digamma_needed ? 3 : 1)
                                                 * static_cast<std::size_t>(N3_8));
-    Eigen::Map<Eigen::VectorXd> y_values(scratch, N);
-    Eigen::Map<Eigen::VectorXd> log_y(scratch + N_8, N);
-    Eigen::Map<Eigen::VectorXd> log1m_y(scratch + 2 * N_8, N);
-    Eigen::Map<Eigen::VectorXd> shapes_and_sum(scratch + 3 * N_8, 3 * N);
-    Eigen::Map<Eigen::VectorXd> lgamma_of_shapes(lgamma_or_digamma_needed ? scratch + 3 * N_8 + N3_8 : nullptr,
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> y_values(scratch, N);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> log_y(scratch + N_8, N);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> log1m_y(scratch + 2 * N_8, N);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> shapes_and_sum(scratch + 3 * N_8, 3 * N);
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> lgamma_of_shapes(lgamma_or_digamma_needed ? scratch + 3 * N_8 + N3_8 : nullptr,
                                                  lgamma_or_digamma_needed ? 3 * N : 0);
-    Eigen::Map<Eigen::VectorXd> digamma_of_shapes(lgamma_or_digamma_needed ? scratch + 3 * N_8 + 2 * N3_8
+    Eigen::Map<Eigen::Matrix<double, -1, 1>> digamma_of_shapes(lgamma_or_digamma_needed ? scratch + 3 * N_8 + 2 * N3_8
                                                                            : nullptr,
                                                   lgamma_or_digamma_needed ? 3 * N : 0);
     auto alpha_values = shapes_and_sum.segment(0, N);
@@ -93,15 +92,15 @@ nico_beta_lpdf(const T_y& y,
     stan::math::check_positive_finite(function, "First shape parameter", alpha_values);
     stan::math::check_positive_finite(function, "Second shape parameter", beta_values);
     stan::math::check_bounded(function, "Random variable", y_values, 0.0, 1.0);
-    if (N == 0 || !include_summand<propto__, T_y, T_alpha, T_beta>::value) {
+    if (N == 0 || !stan::math::include_summand<propto__, T_y, T_alpha, T_beta>::value) {
         return 0.0;
     }
 
     k_log_into(y_values.data(), N, log_y.data());
     k_log1m_into(y_values.data(), N, log1m_y.data());
-    constexpr bool lgamma_needed = include_summand<propto__, T_alpha>::value
-                                   || include_summand<propto__, T_beta>::value
-                                   || include_summand<propto__, T_alpha, T_beta>::value;
+    constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value
+                                   || stan::math::include_summand<propto__, T_beta>::value
+                                   || stan::math::include_summand<propto__, T_alpha, T_beta>::value;
     constexpr bool digamma_needed = !stan::is_constant_all<T_alpha, T_beta>::value;
     if constexpr (lgamma_needed || digamma_needed) {
         shapes_and_sum.segment(2 * N, N) = alpha_values + beta_values;
@@ -109,19 +108,19 @@ nico_beta_lpdf(const T_y& y,
                                              digamma_of_shapes.data());
     }
     double log_prob = 0.0;
-    if constexpr (include_summand<propto__, T_alpha>::value) {
+    if constexpr (stan::math::include_summand<propto__, T_alpha>::value) {
         log_prob -= lgamma_of_shapes.segment(0, N).sum();
     }
-    if constexpr (include_summand<propto__, T_beta>::value) {
+    if constexpr (stan::math::include_summand<propto__, T_beta>::value) {
         log_prob -= lgamma_of_shapes.segment(N, N).sum();
     }
-    if constexpr (include_summand<propto__, T_y, T_alpha>::value) {
+    if constexpr (stan::math::include_summand<propto__, T_y, T_alpha>::value) {
         log_prob += ((alpha_values.array() - 1.0) * log_y.array()).sum();
     }
-    if constexpr (include_summand<propto__, T_y, T_beta>::value) {
+    if constexpr (stan::math::include_summand<propto__, T_y, T_beta>::value) {
         log_prob += ((beta_values.array() - 1.0) * log1m_y.array()).sum();
     }
-    if constexpr (include_summand<propto__, T_alpha, T_beta>::value) {
+    if constexpr (stan::math::include_summand<propto__, T_alpha, T_beta>::value) {
         log_prob += lgamma_of_shapes.segment(2 * N, N).sum();
     }
 

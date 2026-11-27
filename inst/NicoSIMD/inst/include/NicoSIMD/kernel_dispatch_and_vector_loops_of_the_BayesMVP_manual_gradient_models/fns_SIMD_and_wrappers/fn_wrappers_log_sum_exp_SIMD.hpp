@@ -21,7 +21,7 @@
 
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)   //// (x86-64 only: ARM CPUs have no AVX)
-#include <immintrin.h>
+#include "../../nico_simd_intrinsics.hpp"
 #endif
 
 #include <string>
@@ -107,8 +107,8 @@ using nico::math::nico_log_sum_exp_2d_AVX512_double;
 namespace nico::math {
 
 ALWAYS_INLINE  Eigen::Matrix<double, -1, 1> fn_log_sum_exp_2d_double(      Eigen::Ref<Eigen::Matrix<double, -1, -1>>  x,    // Eigen::Matrix<double, -1, 2> &x,
-                                                                           const std::string &vect_type = "Stan",
-                                                                           const bool &skip_checks = false) {
+                                                                           const std::string &vect_type,
+                                                                           const bool &skip_checks) {
     
     {
       if (vect_type == "Eigen") {

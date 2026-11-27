@@ -10,8 +10,8 @@
 #' @export
 filtered_param_names_string <-   function( all_param_names_vec, 
                                            param_string, 
-                                           condition = "exact_match",
-                                           debugging = FALSE) {
+                                           condition,
+                                           debugging) {
 
         if (condition == "exact_match") { 
           
@@ -50,7 +50,7 @@ filtered_param_names_string <-   function( all_param_names_vec,
 filter_param_names_string_batched <- function(  all_param_names_vec, 
                                                 param_string_vec,
                                                 condition,
-                                                debugging = FALSE) {
+                                                debugging) {
   
   
         # Convert single string to list if needed
@@ -176,7 +176,7 @@ filter_param_draws_string_batched <- function(    named_draws_array,
                                                   param_strings_vec,
                                                   condition,
                                                   exclude_NA,## = FALSE,
-                                                  debugging = FALSE) {
+                                                  debugging) {
         
         param_draws_filtered_list <- list()
         

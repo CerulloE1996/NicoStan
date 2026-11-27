@@ -67,28 +67,28 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'diverged). 
                                     get_divergences = function() {
 
-                                         self$summary_object$summaries$divergences
+                                         return(self$summary_object$summaries$divergences)
                                     },
 
                                     
                                     #'@return Returns main parameter summaries as a tibble.
                                     get_summary_main = function() {
 
-                                         self$summary_object$summaries$summary_tibbles$summary_tibble_main_params
+                                         return(self$summary_object$summaries$summary_tibbles$summary_tibble_main_params)
                                     },
 
                                     
                                     #'@return Returns transformed parameter summaries as a tibble.
                                     get_summary_transformed = function() {
 
-                                         self$summary_object$summaries$summary_tibbles$summary_tibble_transformed_parameters
+                                         return(self$summary_object$summaries$summary_tibbles$summary_tibble_transformed_parameters)
                                     },
 
                                     
                                     #'@return Returns generated quantities as a tibble.
                                     get_summary_generated_quantities = function() {
 
-                                         self$summary_object$summaries$summary_tibbles$summary_tibble_generated_quantities
+                                         return(self$summary_object$summaries$summary_tibbles$summary_tibble_generated_quantities)
                                     },
 
                                   
@@ -96,7 +96,7 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'@return Returns posterior draws as a 3D array (iterations, chains, parameters). 
                                     get_posterior_draws = function() {
 
-                                      self$summary_object$traces$traces_as_arrays$draws_array
+                                      return(self$summary_object$traces$traces_as_arrays$draws_array)
                                     },
 
                                     
@@ -104,7 +104,7 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'@return Returns posterior traces as a 3D arrays (iterations, chains, parameters). 
                                     get_all_traces = function() {
 
-                                      self$summary_object$traces
+                                      return(self$summary_object$traces)
                                     },
 
                                     
@@ -112,7 +112,7 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'@return Returns posterior draws for log_lik as a 3D array (iterations, chains, parameters). 
                                     get_log_lik_trace = function() {
 
-                                      self$summary_object$traces$log_lik_trace
+                                      return(self$summary_object$traces$log_lik_trace)
                                     },
 
                                     
@@ -120,7 +120,7 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'@return Returns posterior draws for nuisance as a 3D array (iterations, chains, parameters). 
                                     get_nuisance_trace = function() {
 
-                                      self$summary_object$traces$nuisance_trace
+                                      return(self$summary_object$traces$nuisance_trace)
                                     },
 
                                     

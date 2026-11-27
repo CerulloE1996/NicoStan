@@ -85,7 +85,7 @@ std::string normalize_windows_path(const std::string &path) {
    
    std::string normalized = path;
    
-   // Remove any leading forward slashes
+   //// Remove any leading forward slashes
    while (normalized.size() >= 2 && normalized[0] == '/' && normalized[1] == '/') {
      normalized = normalized.substr(1);
    }
@@ -93,7 +93,7 @@ std::string normalize_windows_path(const std::string &path) {
      normalized = normalized.substr(1);
    }
    
-   // Replace forward slashes with double backslashes
+   //// Replace forward slashes with double backslashes
    std::string result;
    for (char c : normalized) {
      if (c == '/') {
@@ -158,7 +158,23 @@ struct Stan_model_struct {
    int (*nicostan_bs_log_density_gradient_with_the_nuisance_block_and_the_chunk_local_leapfrog_step)(
          bs_model*, bool, bool, const double*, const double*, double*, int, double*, double*,
          nicostan_chunk_local_leapfrog_step_t*, char**) = nullptr;
-   
+   //// (optional: an auto-chunked library with NicoStan's nuisance block: its gradient takes the FULL theta,
+   ////  the nuisance coordinates first, and adds the nuisance block's gradient into grad's first n_nuisance
+   ////  positions after the call; null otherwise)
+   int (*nicostan_bs_log_density_gradient_with_the_nuisance_block_first)(const bs_model*, bool, bool,
+                                                                         const double*, int, double*, double*,
+                                                                         char**) = nullptr;
+   //// (the nuisance-block form an auto-chunked library states it was built in: 1 = NicoStan's nuisance-block
+   ////  form, 0 = no block held, 2 = the blocks first in the whole theta; -1 = not stated)
+   int nicostan_form_of_the_nuisance_block = -1;
+   //// (optional: an auto-chunked library's one workspace of the chain, each call made on the chain's own thread:
+   ////  allocated after the sizing gradients, sealed before the first iteration, its memory recovered when the
+   ////  chain's sampling call ends; null for every other library)
+   int (*nicostan_bs_allocate_the_workspace_of_the_chain)() = nullptr;
+   int (*nicostan_bs_seal_the_workspace_of_the_chain)() = nullptr;
+   int (*nicostan_bs_recover_the_memory_of_the_chain)() = nullptr;
+   int (*nicostan_bs_the_workspace_of_the_chain_is_sealed)() = nullptr;
+
 };
  
  
@@ -175,11 +191,11 @@ bs_model* fn_convert_JSON_data_to_BridgeStan(ModelHandle_struct &model_handle,
   
          //// std::cout << "Converting JSON data from: " << json_file << std::endl;
      
-         // Load the Stan model from the .so or .dll file using BridgeStan
+         //// Load the Stan model from the .so or .dll file using BridgeStan
          char* error_msg = nullptr;
          //  unsigned int seed = seed;
          
-         // Use the user-provided JSON file path and construct the bs_model_ptr
+         //// Use the user-provided JSON file path and construct the bs_model_ptr
          #ifdef _WIN32
              const std::string json_file_normalised = normalize_windows_path(json_file);
              bs_model* bs_model_ptr = model_handle.bs_model_construct(json_file_normalised.c_str(),
@@ -192,7 +208,7 @@ bs_model* fn_convert_JSON_data_to_BridgeStan(ModelHandle_struct &model_handle,
          
          if (bs_model_ptr) {
             //// std::cout << "Model constructed successfully. Pointer: " << bs_model_ptr << std::endl;
-           // Add any model info/dimension queries that bridgestan provides
+           //// Add any model info/dimension queries that bridgestan provides
          } else {
             std::cout << "Model construction failed: " << (error_msg ? error_msg : "Unknown error") << std::endl;
          }
@@ -222,14 +238,14 @@ bs_model* fn_convert_JSON_data_to_BridgeStan(ModelHandle_struct &model_handle,
 
  
  
-// fn to dynamically load the user-provided .so file and resolve symbols
+//// fn to dynamically load the user-provided .so file and resolve symbols
 Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file, 
                                                const std::string &json_file,
                                                unsigned int seed) {
   
            //// std::cout << "Loading model from: " << model_so_file << std::endl;
    
-           // Load the .so or .dll file
+           //// Load the .so or .dll file
            #ifdef _WIN32
                std::string normalized_path = normalize_windows_path(model_so_file);
                //// std::cout << "Attempting to load from normalized path: " << normalized_path << std::endl;
@@ -260,7 +276,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
            #endif
            
            
-           // Resolve the bs_model_construct symbol
+           //// Resolve the bs_model_construct symbol
            typedef bs_model* (*bs_model_construct_func)(const char*, unsigned int, char**);
            bs_model_construct_func bs_model_construct = (bs_model_construct_func)dlsym(bs_handle,
                                                          "bs_model_construct");
@@ -269,7 +285,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_model_construct': " + std::string(dlerror()));
            }  
            
-           // Resolve the bs_log_density_gradient symbol 
+           //// Resolve the bs_log_density_gradient symbol 
            typedef int (*bs_log_density_gradient_func)(bs_model*,
                         bool,
                         bool,
@@ -284,7 +300,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_log_density_gradient': " + std::string(dlerror()));
            }  
            
-           // Resolve the bs_param_constrain symbol 
+           //// Resolve the bs_param_constrain symbol 
            typedef int (*bs_param_constrain_func)(bs_model*, bool, bool, const double*, double*, bs_rng*, char**);
            bs_param_constrain_func bs_param_constrain = (bs_param_constrain_func)dlsym(bs_handle,
                                                          "bs_param_constrain");
@@ -293,9 +309,9 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_param_constrain': " + std::string(dlerror()));
            } 
            
-           // Resolve the bs_param_unc_num symbol (number of UNCONSTRAINED parameters -
-           // used to validate that the nuisance + main blocks cover every declared
-           // coordinate before constraining draws or evaluating gradients).
+           //// Resolve the bs_param_unc_num symbol (number of UNCONSTRAINED parameters -
+           //// used to validate that the nuisance + main blocks cover every declared
+           //// coordinate before constraining draws or evaluating gradients).
            typedef int (*bs_param_unc_num_func)(const bs_model*);
            bs_param_unc_num_func bs_param_unc_num = (bs_param_unc_num_func)dlsym(bs_handle, "bs_param_unc_num");
            if (!bs_param_unc_num) { 
@@ -303,7 +319,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_param_unc_num': " + std::string(dlerror()));
            } 
            
-           // Resolve the bs_rng_construct symbol
+           //// Resolve the bs_rng_construct symbol
            typedef bs_rng* (*bs_rng_construct_func)(unsigned int, char**);
            bs_rng_construct_func bs_rng_construct = (bs_rng_construct_func)dlsym(bs_handle, "bs_rng_construct"); 
            if (!bs_rng_construct) {
@@ -311,7 +327,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_rng_construct': " + std::string(dlerror()));
            }   
            
-           // Resolve the bs_model_destruct symbol
+           //// Resolve the bs_model_destruct symbol
            typedef void (*bs_model_destruct_func)(bs_model*);
            bs_model_destruct_func bs_model_destruct = (bs_model_destruct_func)dlsym(bs_handle,
                                                        "bs_model_destruct");
@@ -320,7 +336,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_model_destruct': " + std::string(dlerror()));
            }    
            
-           // Resolve the bs_rng_destruct symbol
+           //// Resolve the bs_rng_destruct symbol
            typedef void (*bs_rng_destruct_func)(bs_rng*);
            bs_rng_destruct_func bs_rng_destruct = (bs_rng_destruct_func)dlsym(bs_handle, "bs_rng_destruct"); 
            if (!bs_rng_destruct) {
@@ -328,7 +344,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
              throw std::runtime_error("Error loading symbol 'bs_rng_destruct': " + std::string(dlerror()));
            }     
            
-           // Optional extension: a model in NicoStan's nuisance-block form (null for every other model).
+           //// Optional extension: a model in NicoStan's nuisance-block form (null for every other model).
            using gradient_with_the_nuisance_block_func = int (*)(bs_model*, bool, bool, const double*,
                                                                 const double*, double*, int, double*, double*,
                                                                 char**);
@@ -339,7 +355,7 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
                if (!nicostan_bs_log_density_gradient_with_the_nuisance_block) dlerror();
            #endif
            
-           // Optional extension: the gradient call of a leapfrog step with the chunk-local leapfrog step (null
+           //// Optional extension: the gradient call of a leapfrog step with the chunk-local leapfrog step (null
            // for every model library built without it).
            using gradient_with_the_chunk_local_leapfrog_step_func = int (*)(bs_model*, bool, bool, const double*,
                                                                            const double*, double*, int, double*,
@@ -355,13 +371,70 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
                      dlerror();
                }
            #endif
-           
-           // Optional extension: old model libraries remain ABI-compatible.
+
+           //// Optional extension: an auto-chunked library with NicoStan's nuisance block (null otherwise): the
+           //// whole-theta gradient whose nuisance coordinates come first.
+           using gradient_with_the_nuisance_block_first_func = int (*)(const bs_model*, bool, bool, const double*,
+                                                                       int, double*, double*, char**);
+           auto nicostan_bs_log_density_gradient_with_the_nuisance_block_first =
+                 reinterpret_cast<gradient_with_the_nuisance_block_first_func>(
+                       dlsym(bs_handle, "nicostan_bs_log_density_gradient_with_the_nuisance_block_first"));
+           #ifndef _WIN32
+               if (!nicostan_bs_log_density_gradient_with_the_nuisance_block_first) {
+                     dlerror();
+               }
+           #endif
+           //// (a library that holds no nuisance block has its nuisance values as ordinary nodes: it is never
+           ////  given the call with the nuisance block first, and gets the gradient call of the whole theta)
+           const bool library_holds_no_nuisance_block =
+                 (dlsym(bs_handle, "nicostan_the_library_holds_no_nuisance_block") != nullptr);
+           #ifndef _WIN32
+               if (!library_holds_no_nuisance_block) dlerror();
+           #endif
+           if (library_holds_no_nuisance_block) {
+                 nicostan_bs_log_density_gradient_with_the_nuisance_block_first = nullptr;
+           }
+           //// (the nuisance-block form the library states it was built in, -1 when it states none)
+           using form_of_the_nuisance_block_func = int (*)();
+           auto form_of_the_nuisance_block_of_the_library = reinterpret_cast<form_of_the_nuisance_block_func>(
+                 dlsym(bs_handle, "nicostan_form_of_the_nuisance_block"));
+           #ifndef _WIN32
+               if (!form_of_the_nuisance_block_of_the_library) dlerror();
+           #endif
+           const int nicostan_form_of_the_nuisance_block =
+                 (form_of_the_nuisance_block_of_the_library != nullptr) ?
+                       form_of_the_nuisance_block_of_the_library() : -1;
+
+           //// Optional extension: the one workspace of the chain of an auto-chunked library (null otherwise).
+           int (*nicostan_bs_allocate_the_workspace_of_the_chain)() = reinterpret_cast<int (*)()>(dlsym(bs_handle,
+                                                                                                         "nicostan_bs_allocate_the_workspace_of_the_chain"));
+           int (*nicostan_bs_seal_the_workspace_of_the_chain)() = reinterpret_cast<int (*)()>(dlsym(bs_handle,
+                                                                                                     "nicostan_bs_seal_the_workspace_of_the_chain"));
+           int (*nicostan_bs_recover_the_memory_of_the_chain)() = reinterpret_cast<int (*)()>(dlsym(bs_handle,
+                                                                                                     "nicostan_bs_recover_the_memory_of_the_chain"));
+           int (*nicostan_bs_the_workspace_of_the_chain_is_sealed)() = reinterpret_cast<int (*)()>(dlsym(bs_handle,
+                                                                                                          "nicostan_bs_the_workspace_of_the_chain_is_sealed"));
+           #ifndef _WIN32
+               if (!nicostan_bs_allocate_the_workspace_of_the_chain
+                   || !nicostan_bs_seal_the_workspace_of_the_chain
+                   || !nicostan_bs_recover_the_memory_of_the_chain
+                   || !nicostan_bs_the_workspace_of_the_chain_is_sealed) {
+                     dlerror();
+               }
+           #endif
+           //// (the workspace is used only when the library has all four of its calls)
+           if (!nicostan_bs_seal_the_workspace_of_the_chain
+               || !nicostan_bs_recover_the_memory_of_the_chain
+               || !nicostan_bs_the_workspace_of_the_chain_is_sealed) {
+                 nicostan_bs_allocate_the_workspace_of_the_chain = nullptr;
+           }
+
+           //// Optional extension: old model libraries remain ABI-compatible.
            using release_thread_memory_func = int (*)();
            auto bs_release_thread_memory = reinterpret_cast<release_thread_memory_func>(
                dlsym(bs_handle, "nicostan_bs_release_thread_memory_v1"));
            #ifndef _WIN32
-               // Missing optional symbols must not leave a stale loader error.
+               //// Missing optional symbols must not leave a stale loader error.
                if (!bs_release_thread_memory) dlerror();
            #endif
 
@@ -393,7 +466,13 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
                    bs_rng_destruct,
                    bs_release_thread_memory,
                    nicostan_bs_log_density_gradient_with_the_nuisance_block,
-                   nicostan_bs_log_density_gradient_with_the_nuisance_block_and_the_chunk_local_leapfrog_step};   
+                   nicostan_bs_log_density_gradient_with_the_nuisance_block_and_the_chunk_local_leapfrog_step,
+                   nicostan_bs_log_density_gradient_with_the_nuisance_block_first,
+                   nicostan_form_of_the_nuisance_block,
+                   nicostan_bs_allocate_the_workspace_of_the_chain,
+                   nicostan_bs_seal_the_workspace_of_the_chain,
+                   nicostan_bs_recover_the_memory_of_the_chain,
+                   nicostan_bs_the_workspace_of_the_chain_is_sealed};
            
    
  }
@@ -524,7 +603,7 @@ void fn_bs_destroy_Stan_model(Stan_model_struct &Stan_model_as_cpp_struct) {
 
 
 
-// Call only on the sampling worker after the complete chain has returned.
+//// Call only on the sampling worker after the complete chain has returned.
 // Cleanup remains inside the model DSO; NicoStan owns a different hidden stack.
 //// The memory of this thread only (its autodiff arena), for a chain whose Stan model is shared by the chains and
 //// destroyed by its owner: as fn_bs_destroy_Stan_model_after_sampling(), without destroying the model.

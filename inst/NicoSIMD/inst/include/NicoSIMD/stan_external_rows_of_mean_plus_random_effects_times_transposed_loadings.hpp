@@ -2,26 +2,26 @@
 //
 // -| --------- NicoSIMD rows of a mean plus random effects times transposed loadings, exponentiated if asked ----
 //
-//     nico_rows_of_mean_plus_random_effects_times_transposed_loadings(z, mean, transposed_loadings,
+//     nico_rows_mean_plus_effects_times_loadings_t(z, mean, transposed_loadings,
 //                                                                     exponentiate)
 //
 // z: an n x K matrix, one row per unit (e.g. patient, subject, group), of random effects (e.g. standard normal);
 // mean: a row vector of size K; transposed_loadings: a K x K matrix, the transpose of the loadings L (e.g.
 // L = diag(omega) L_Omega for correlated random effects with standard deviations omega and the Cholesky factor
-// L_Omega of their correlation matrix, or any K x K linear map, e.g. one that also turns the K parameters into
+//// L_Omega of their correlation matrix, or any K x K linear map, e.g. one that also turns the K parameters into
 // other K quantities); exponentiate: 1 or 0 (data). The result is the n x K matrix
 //
 //     row i = exp(mean + z[i, ] transposed_loadings)    (exponentiate = 1: lognormal unit-level parameters)
 //     row i =     mean + z[i, ] transposed_loadings     (exponentiate = 0: normal unit-level parameters)
 //
-// i.e. exp(mu + L z_i) (or mu + L z_i) for every unit i, as column vectors: the unit-level parameters of any model
-// with correlated normal or lognormal random effects through an affine map (population PK and other nonlinear
-// mixed-effects models, correlated person parameters of IRT and growth-curve models, multilevel regressions with
-// correlated intercepts and slopes).
+//// i.e. exp(mu + L z_i) (or mu + L z_i) for every unit i, as column vectors: the unit-level parameters of any model
+//// with correlated normal or lognormal random effects through an affine map (population PK and other nonlinear
+//// mixed-effects models, correlated person parameters of IRT and growth-curve models, multilevel regressions with
+//// correlated intercepts and slopes).
 //
-// ONE autodiff step for the whole matrix (Stan's version: rep_matrix, the n x K by K x K product, to_vector, exp
-// and the copies between them), the product and its vector-Jacobian product made as whole-matrix Eigen work (no
-// loop over the units), the exponential with BayesMVP's exp kernel over all n K values at once. With g the
+//// ONE autodiff step for the whole matrix (Stan's version: rep_matrix, the n x K by K x K product, to_vector, exp
+//// and the copies between them), the product and its vector-Jacobian product made as whole-matrix Eigen work (no
+//// loop over the units), the exponential with BayesMVP's exp kernel over all n K values at once. With g the
 // adjoint of the result and w = g .* result (exponentiate = 1) or w = g (exponentiate = 0):
 //
 //     adjoint of z                   += w transposed_loadings'
@@ -30,11 +30,11 @@
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
-//     matrix nico_rows_of_mean_plus_random_effects_times_transposed_loadings(matrix z, row_vector mean,
+//     matrix nico_rows_mean_plus_effects_times_loadings_t(matrix z, row_vector mean,
 //                                                                            matrix transposed_loadings,
 //                                                                            data int exponentiate);
 //
-// Included after stan_external_functions.hpp of the same folder (its exp kernel, nico::math::k_exp).
+//// Included after stan_external_functions.hpp of the same folder (its exp kernel, nico::math::k_exp).
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -58,15 +58,14 @@ template <typename T_z, typename T_mean, typename T_transposed_loadings,
           stan::require_eigen_matrix_dynamic_t<T_z>* = nullptr,
           stan::require_eigen_row_vector_t<T_mean>* = nullptr,
           stan::require_eigen_matrix_dynamic_t<T_transposed_loadings>* = nullptr>
-inline Eigen::Matrix<stan::return_type_t<T_z, T_mean, T_transposed_loadings>, Eigen::Dynamic, Eigen::Dynamic>
-nico_rows_of_mean_plus_random_effects_times_transposed_loadings(const T_z& z, const T_mean& mean,
-                                                                const T_transposed_loadings& transposed_loadings,
-                                                                const int exponentiate,
-                                                                std::ostream* /*pstream__*/) {
+inline Eigen::Matrix<stan::return_type_t<T_z, T_mean, T_transposed_loadings>, -1, -1>
+nico_rows_mean_plus_effects_times_loadings_t(const T_z& z,
+                                             const T_mean& mean,
+                                             const T_transposed_loadings& transposed_loadings,
+                                             const int exponentiate,
+                                             std::ostream* /*pstream__*/) {
 
-    using stan::arena_t;
-    using stan::math::var;
-    static const char* function_name = "nico_rows_of_mean_plus_random_effects_times_transposed_loadings";
+    static const char* function_name = "nico_rows_mean_plus_effects_times_loadings_t";
     const auto& z_ref = stan::math::to_ref(z);
     const auto& mean_ref = stan::math::to_ref(mean);
     const auto& transposed_loadings_ref = stan::math::to_ref(transposed_loadings);
@@ -82,7 +81,7 @@ nico_rows_of_mean_plus_random_effects_times_transposed_loadings(const T_z& z, co
     }
     //
     // the values: one product for the whole matrix, the mean added to every row, then (exponentiate = 1) the
-    // exponential of all n K values in one call of the exp kernel
+    //// exponential of all n K values in one call of the exp kernel
     Eigen::Matrix<double, -1,
                   -1> result_values = stan::math::value_of(z_ref) * stan::math::value_of(transposed_loadings_ref);
     result_values.rowwise() += stan::math::value_of(mean_ref);
@@ -96,11 +95,11 @@ nico_rows_of_mean_plus_random_effects_times_transposed_loadings(const T_z& z, co
         // the inputs on the arena (their values give the vector-Jacobian product; the result's own values give
         // exp() back for w)
         // (plain matrices of each input's own scalar, var or double: an input may come as an Eigen expression)
-        arena_t<Eigen::Matrix<stan::value_type_t<T_z>, Eigen::Dynamic, Eigen::Dynamic>> arena_z = z_ref;
-        arena_t<Eigen::Matrix<stan::value_type_t<T_mean>, 1, Eigen::Dynamic>> arena_mean = mean_ref;
-        arena_t<Eigen::Matrix<stan::value_type_t<T_transposed_loadings>, Eigen::Dynamic, Eigen::Dynamic>>
+        stan::arena_t<Eigen::Matrix<stan::value_type_t<T_z>, -1, -1>> arena_z = z_ref;
+        stan::arena_t<Eigen::Matrix<stan::value_type_t<T_mean>, 1, -1>> arena_mean = mean_ref;
+        stan::arena_t<Eigen::Matrix<stan::value_type_t<T_transposed_loadings>, -1, -1>>
               arena_transposed_loadings = transposed_loadings_ref;
-        arena_t<Eigen::Matrix<var, Eigen::Dynamic, Eigen::Dynamic>> result = result_values;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, -1>> result = result_values;
         stan::math::reverse_pass_callback([arena_z, arena_mean, arena_transposed_loadings, result,
                                            exponentiate]() mutable {
             Eigen::Matrix<double, -1, -1> w = result.adj();
@@ -117,14 +116,14 @@ nico_rows_of_mean_plus_random_effects_times_transposed_loadings(const T_z& z, co
                 arena_transposed_loadings.adj() += stan::math::value_of(arena_z).transpose() * w;
             }
         });
-        return Eigen::Matrix<var, Eigen::Dynamic, Eigen::Dynamic>(result);
+        return Eigen::Matrix<stan::math::var, -1, -1>(result);
     }
 
 }
 
 }  // namespace nico::math
 
-using nico::math::nico_rows_of_mean_plus_random_effects_times_transposed_loadings;
+using nico::math::nico_rows_mean_plus_effects_times_loadings_t;
 
 
 

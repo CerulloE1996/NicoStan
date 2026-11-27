@@ -230,7 +230,7 @@ functions {
     // floating-point rounding.
     vector nico_log_cumulative_sum_exp(vector x, real log_offset);
     real nico_dot_prod_log_cumul_sum_exp(vector w, vector x, real log_offset);
-    real nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(
+    real nico_dot_prods_affine_log_cumul_sum_exp(
         vector linear_weights, vector prefix_weights, data matrix x, vector beta,
         real scale, vector z, real log_offset);
     real nico_log_sum_exp_of_affine_predictor(data matrix x, vector beta, real scale, vector z);
@@ -346,7 +346,7 @@ functions {
         // (the same values, with BayesMVP's log_cumulative_sum_exp: one autodiff step for the whole vector)
         // lp -= dot_product(w_decreasing_time[first:last], nico_log_cumulative_sum_exp(eta, log_offset));
         // lp -= nico_dot_prod_log_cumul_sum_exp(w_decreasing_time[first:last], eta, log_offset);
-        lp = nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(
+        lp = nico_dot_prods_affine_log_cumul_sum_exp(
             event_decreasing_time[first:last], -w_decreasing_time[first:last],
             X_decreasing_time[first:last], beta, sigma_frailty, log_frailty_raw_of_slice, log_offset);
 
@@ -521,7 +521,7 @@ functions {
             int length_of_block = last - first + 1;
             vector[length_of_block] raw_of_block = raw_of_block_slice[b - start + 1][1:length_of_block];
             real log_offset_of_block = b == 1 ? negative_infinity() : offsets[b];
-            lp += nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(
+            lp += nico_dot_prods_affine_log_cumul_sum_exp(
                 event_decreasing_time[first:last], -w_decreasing_time[first:last],
                 X_decreasing_time[first:last], beta, sigma_frailty, raw_of_block, log_offset_of_block);
         }

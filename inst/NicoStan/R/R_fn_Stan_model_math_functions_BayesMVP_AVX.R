@@ -104,7 +104,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     ##
                     ## ---- The function ----------------------------------------------------------------------------------------------
                     ##
-                    FUN = function(function_name, arguments) {
+                    FUN = function(function_name,
+                                   arguments) {
 
                           paste0("    real ", function_name, "(", arguments, ");")
 
@@ -123,8 +124,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               poisson_log_glm = paste0("    real nico_poisson_log_glm_lpmf(",
                                        "array[] int y, matrix x, ",
                                        c("real alpha", "vector alpha"), ", vector beta);"),
-              bernoulli_logit_glm_with_a_tensor_product_basis = paste0(
-                    "    real nico_bernoulli_logit_glm_with_a_tensor_product_basis_lpmf(\n",
+              bernoulli_logit_glm_w_tensor_basis = paste0(
+                    "    real nico_bernoulli_logit_glm_w_tensor_basis_lpmf(\n",
                     "          array[] int y,\n",
                     "          data matrix x,\n",
                     "          real alpha,\n",
@@ -133,8 +134,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     "          data matrix basis_2,\n",
                     "          matrix weights);"),
               ## (the Bernoulli-logit GLM on x, with each group's intercept alpha[group] and slopes B[group, ])
-              bernoulli_logit_glm_with_coeffs_by_group = paste0(
-                    "    real nico_bernoulli_logit_glm_with_coeffs_by_group_lpmf(array[] int y, matrix x, ",
+              bernoulli_logit_glm_w_coeffs_by_grp = paste0(
+                    "    real nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf(array[] int y, matrix x, ",
                     "array[] int group,\n",
                     "                                                                  vector alpha, matrix B);"),
               ordered_logistic_glm = c(
@@ -143,8 +144,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                            "vector beta, vector cuts);"),
                     "    real nico_ordered_logistic_glm_lpmf(int y, matrix x, vector beta, vector cuts);",
                     "    real nico_ordered_logistic_glm_lpmf(int y, row_vector x, vector beta, vector cuts);"),
-              dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column = paste0(
-                    "    real nico_dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column(\n",
+              dot_prod_exp_at_quad_nodes_by_col = paste0(
+                    "    real nico_dot_prod_exp_at_quad_nodes_by_col(\n",
                     "          data vector node_weights, data vector node_positions, data vector weight_scale,\n",
                     "          data vector position_scale, data matrix X, vector a, vector b, vector beta);"),
               normal_id_glm = paste0("    real nico_normal_id_glm_lpdf(vector y, matrix x, ",
@@ -175,7 +176,10 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                                     "                               real rate);"),
               inv_gamma = "    real nico_inv_gamma_lpdf(real y, data real alpha, data real beta);",
               ## (the vector, data or parameters: value lgamma, partial digamma, from one SIMD pass)
-              lgamma = c("    real nico_lgamma(data real x);",
+              ## (16 Nov: the scalar for parameters too, as the vector: value lgamma, partial digamma)
+              # lgamma = c("    real nico_lgamma(data real x);",
+              #            "    vector nico_lgamma(vector x);"),
+              lgamma = c("    real nico_lgamma(real x);",
                          "    vector nico_lgamma(vector x);"),
               ## (a vector y with vector shapes, data or parameters, as the Se/Sp prior's beta_lpdf)
               beta = c("    real nico_beta_lpdf(real y, data real alpha, data real beta);",
@@ -207,6 +211,9 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     "    real nico_std_normal_log_qf(real x);",
                     "    vector nico_std_normal_log_qf(vector x);"
               ),
+              ## (16 Nov: std_normal_lcdf and std_normal_lccdf of a real, data or parameter: NicoSIMD's log Phi)
+              std_normal_lcdf = "    real nico_std_normal_lcdf(real x);",
+              std_normal_lccdf = "    real nico_std_normal_lccdf(real x);",
               cumulative_sum = c("    vector nico_cumulative_sum(vector x);",
                                  "    array[] int nico_cumulative_sum(array[] int x);"),
               cholesky_decompose = "    matrix nico_cholesky_decompose(matrix x);",
@@ -218,8 +225,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     "    real nico_gp_normal_marginal_lpdf(vector y, real mu, data array[] real x,\n",
                     "                                           data int kernel, real sigma,\n",
                     "                                           real length_scale, real diagonal);"),
-              gp_cholesky_factor_of_covariance_plus_diagonal_times_vector = paste0(
-                    "    vector nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector(\n",
+              gp_chol_cov_times_vec = paste0(
+                    "    vector nico_gp_chol_cov_times_vec(\n",
                     "          data array[] real x, data int kernel, real sigma,\n",
                     "          real length_scale, real diagonal, vector z);"),
               binomial = "    real nico_binomial_lpmf(array[] int n, array[] int N, vector theta);",
@@ -278,28 +285,30 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     "            data real overflow_threshold,\n",
                     "            data real underflow_threshold);"),
               ## (the sum over k of A[group_i, k] exp(B[group_i, k] t_i), as in the PK model)
-              sum_of_exponentials_by_group = paste0(
-                    "    vector nico_sum_of_exponentials_by_group(data vector t, data array[] int group, ",
+              sum_of_exp_by_grp = paste0(
+                    "    vector nico_sum_of_exp_by_grp(data vector t, data array[] int group, ",
                     "matrix A, matrix B);"),
               ## (the exponents and coefficients of a linear two-compartment system with first-order input)
-              two_compartment_first_order_input_exponents_and_coefficients = paste0(
-                    "    matrix nico_two_compartment_first_order_input_exponents_and_coefficients(matrix rates, ",
+              two_cmpt_first_order_exps_and_coeffs = paste0(
+                    "    matrix nico_two_cmpt_first_order_exps_and_coeffs(matrix rates, ",
                     "data real minimum_rate_separation);"),
               ## (exp(mean + z[i, ] transposed_loadings), or without exp(), for every row i of z)
-              rows_of_mean_plus_random_effects_times_transposed_loadings = paste0(
-                    "    matrix nico_rows_of_mean_plus_random_effects_times_transposed_loadings(matrix z, ",
+              rows_mean_plus_effects_times_loadings_t = paste0(
+                    "    matrix nico_rows_mean_plus_effects_times_loadings_t(matrix z, ",
                     "row_vector mean, matrix transposed_loadings, data int exponentiate);"),
               ## (the proportional-hazards log likelihood with a piecewise linear baseline hazard on a grid, as in
               ##  latent diffusion survival)
-              proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid = paste0(
-                    "    real nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_",
-                    "on_a_grid(\n",
+              prop_hazards_log_lik_w_piecewise_baseline = paste0(
+                    ## (16 Nov: the long name, in two pieces, made short)
+                    ## "    real nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_",
+                    ## "on_a_grid(\n",
+                    "    real nico_prop_hazards_log_lik_w_piecewise_baseline(\n",
                     "          data array[] int event, data matrix X, vector beta, data array[] int cell,\n",
                     "          data vector time_into_cell, data vector cell_widths, vector h);"),
               ## (the binomial likelihood of the counts above successive reported cutpoints of a cumulative
               ##  link, and the induced-Dirichlet prior of ordered cutpoints, as in the NMA ord_biv model)
-              binomial_counts_above_successive_cutpoints_of_a_cumulative_link = paste0(
-                    "    real nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lpmf(\n",
+              binomial_counts_above_cuts_cumul_link = paste0(
+                    "    real nico_binomial_counts_above_cuts_cumul_link_lpmf(\n",
                     "          array[] int n, array[] int n_previous, vector latent, data vector is_first, ",
                     "data int link,\n",
                     "          data real bound);"),
@@ -308,8 +317,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                     "data vector alpha, data int link);"),
               ## (the log determinant of the Jacobian of ordered cutpoints built from raw differences, as
               ##  MetaOrdDTA's raw_C_to_C_log_det_J_lp in the NMA ord_biv model)
-              log_det_jacobian_of_cutpoints_from_raw_differences = paste0(
-                    "    real nico_log_det_jacobian_of_cutpoints_from_raw_differences(vector C_raw, ",
+              log_det_jac_of_cuts_from_raw_diffs = paste0(
+                    "    real nico_log_det_jac_of_cuts_from_raw_diffs(vector C_raw, ",
                     "data int softplus);"),
               ## (the squared exponential covariance of data points, as Stan's gp_exp_quad_cov)
               ## (the points must be data: BayesMVP's C++ does not compile with parameters there; not declared
@@ -323,8 +332,8 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               log_sum_exp_of_affine_predictor = paste0(
                     "    real nico_log_sum_exp_of_affine_predictor(data matrix x, vector beta, real scale, ",
                     "vector z);"),
-              dot_products_of_affine_predictor_and_log_cumulative_sum_exp = paste0(
-                    "    real nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(\n",
+              dot_prods_affine_log_cumul_sum_exp = paste0(
+                    "    real nico_dot_prods_affine_log_cumul_sum_exp(\n",
                     "          vector linear_weights, vector prefix_weights, data matrix x, vector beta,\n",
                     "          real scale, vector z, real log_offset);"),
               log_cumulative_sum_exp = "    vector nico_log_cumulative_sum_exp(vector x, real log_offset);")
@@ -469,9 +478,9 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               weibull          = list(n_arguments = 3, declaration_suffix = "_lpdf"),
               bernoulli_logit  = list(n_arguments = 2, declaration_suffix = "_lpmf"),
               bernoulli_logit_glm = list(n_arguments = 4, declaration_suffix = "_lpmf"),
-              bernoulli_logit_glm_with_a_tensor_product_basis = list(n_arguments = 7,
+              bernoulli_logit_glm_w_tensor_basis = list(n_arguments = 7,
                                                                     declaration_suffix = "_lpmf"),
-              bernoulli_logit_glm_with_coeffs_by_group = list(n_arguments = 5,
+              bernoulli_logit_glm_w_coeffs_by_grp = list(n_arguments = 5,
                                                                    declaration_suffix = "_lpmf"),
               ordered_logistic = list(n_arguments = 3, declaration_suffix = "_lpmf"),
               ordered_logistic_glm = list(n_arguments = 4, declaration_suffix = "_lpmf"),
@@ -506,13 +515,15 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               uniform              = "stan_external_uniform_lpdf.hpp",
               log_diff_exp         = "stan_external_log_diff_exp.hpp",
               std_normal_log_qf    = "stan_external_std_normal_log_qf.hpp",
+              std_normal_lcdf      = "stan_external_std_normal_lcdf_and_lccdf.hpp",
+              std_normal_lccdf     = "stan_external_std_normal_lcdf_and_lccdf.hpp",
               cumulative_sum       = "stan_external_cumulative_sum.hpp",
               cholesky_decompose   = "stan_external_cholesky_decompose.hpp",
               mdivide_left_tri_low = "stan_external_mdivide_tri_low.hpp",
               mdivide_right_tri_low = "stan_external_mdivide_tri_low.hpp",
               gp_normal_marginal = paste0("stan_external_gp_normal_marginal_lpdf_and_",
                                           "cholesky_factor_times_vector_with_a_choice_of_kernel.hpp"),
-              gp_cholesky_factor_of_covariance_plus_diagonal_times_vector = paste0(
+              gp_chol_cov_times_vec = paste0(
                     "stan_external_gp_normal_marginal_lpdf_and_",
                     "cholesky_factor_times_vector_with_a_choice_of_kernel.hpp"),
               student_t            = "stan_external_fused_student_t_lpdf.hpp",
@@ -521,10 +532,10 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               bernoulli_logit      = "stan_external_fused_bernoulli_logit_lpmf.hpp",
               bernoulli_logit_glm  = "stan_external_fused_bernoulli_logit_and_probit_glm_lpmf.hpp",
               poisson_log_glm      = "stan_external_fused_poisson_log_glm_lpmf.hpp",
-              bernoulli_logit_glm_with_a_tensor_product_basis =
+              bernoulli_logit_glm_w_tensor_basis =
                     "stan_external_fused_bernoulli_glm_with_a_tensor_product_basis_lpmf.hpp",
               ordered_logistic_glm = "stan_external_fused_ordered_logistic_glm_lpmf.hpp",
-              dot_product_exp_of_affine_predictor_at_quadrature_nodes_by_column =
+              dot_prod_exp_at_quad_nodes_by_col =
                     "stan_external_dot_product_exp_of_affine_predictor_by_column.hpp",
               normal_id_glm        = paste0("stan_external_fused_student_t_id_glm_weibull_log_glm_",
                                             "and_bernoulli_logit_glm_by_group.hpp"),
@@ -532,7 +543,7 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
                                             "and_bernoulli_logit_glm_by_group.hpp"),
               weibull_log_glm      = paste0("stan_external_fused_student_t_id_glm_weibull_log_glm_",
                                             "and_bernoulli_logit_glm_by_group.hpp"),
-              bernoulli_logit_glm_with_coeffs_by_group = paste0(
+              bernoulli_logit_glm_w_coeffs_by_grp = paste0(
                     "stan_external_fused_student_t_id_glm_weibull_log_glm_",
                     "and_bernoulli_logit_glm_by_group.hpp"),
               binomial             = "stan_external_binomial_lpmf.hpp",
@@ -545,23 +556,23 @@ fn_BayesMVP_AVX_functions_and_their_Stan_declarations <-  function() {
               LC_MVP_MVOP_GHK_log_lik_using_tiles = paste0(
                     "stan_external_finite_mixture_of_multivariate_ordered_probit_GHK_",
                     "log_likelihood_in_tiles_of_subjects.hpp"),
-              sum_of_exponentials_by_group = "stan_external_sum_of_exponentials_by_group.hpp",
-              two_compartment_first_order_input_exponents_and_coefficients =
+              sum_of_exp_by_grp = "stan_external_sum_of_exponentials_by_group.hpp",
+              two_cmpt_first_order_exps_and_coeffs =
                     "stan_external_two_compartment_first_order_input_exponents_and_coefficients.hpp",
-              rows_of_mean_plus_random_effects_times_transposed_loadings =
+              rows_mean_plus_effects_times_loadings_t =
                     "stan_external_rows_of_mean_plus_random_effects_times_transposed_loadings.hpp",
-              proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid = paste0(
+              prop_hazards_log_lik_w_piecewise_baseline = paste0(
                     "stan_external_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
                     "hazard_on_a_grid.hpp"),
-              binomial_counts_above_successive_cutpoints_of_a_cumulative_link =
+              binomial_counts_above_cuts_cumul_link =
                     "stan_external_binomial_counts_above_successive_cutpoints_of_a_cumulative_link.hpp",
               induced_dirichlet_prior_of_ordered_cutpoints =
                     "stan_external_induced_dirichlet_prior_of_ordered_cutpoints.hpp",
-              log_det_jacobian_of_cutpoints_from_raw_differences =
+              log_det_jac_of_cuts_from_raw_diffs =
                     "stan_external_log_det_jacobian_of_cutpoints_from_raw_differences.hpp",
               gp_exp_quad_cov      = "stan_external_gp_exp_quad_cov.hpp",
               log_sum_exp_of_affine_predictor = "stan_external_affine_block_reductions.hpp",
-              dot_products_of_affine_predictor_and_log_cumulative_sum_exp =
+              dot_prods_affine_log_cumul_sum_exp =
                     "stan_external_fused_affine_compositions.hpp",
               log_cumulative_sum_exp = "stan_external_log_cumulative_sum_exp.hpp")
         ##
@@ -611,34 +622,34 @@ R_fn_instruction_set_macros_defined_by_the_compiler_for_this_CPU <-  function() 
                                                        stdout = TRUE,
                                                        stderr = FALSE)),
                               error = function(e) character(0))
-        compiler <-  trimws(paste(compiler, collapse = " "))
-        if (!nzchar(compiler)) return(character(0))
+        compiler <-  gsub("^\\s+|\\s+$", "", paste(compiler, collapse = " "))
+        if (compiler == "") return(character(0))
         compiler_words <-  strsplit(x = compiler, split = "[[:space:]]+")[[1]]
         empty_source_file <-  tempfile(fileext = ".cpp")
         writeLines(text = character(0), con = empty_source_file)
-        on.exit(unlink(empty_source_file), add = TRUE)
-        ##
-        ## ---- The function ----------------------------------------------------------------------------------------------------------
-        ##
-        fn_macros_defined_with_flags <-  function(flags) {
+        tryCatch({
+            ##
+            ## ---- The function ----------------------------------------------------------------------------------------------------------
+            ##
+            fn_macros_defined_with_flags <-  function(flags) {
 
-              output <-  tryCatch(suppressWarnings(system2(command = compiler_words[1],
-                                                           args = c(compiler_words[-1], flags, "-dM", "-E",
-                                                                    shQuote(empty_source_file)),
-                                                           stdout = TRUE,
-                                                           stderr = FALSE)),
-                                  error = function(e) character(0))
-              if (!is.null(attr(output, "status")) && attr(output, "status") != 0) return(NULL)
-              macros_defined <-  sub(pattern = "^#define[[:space:]]+([A-Za-z0-9_]+).*$", replacement = "\\1",
-                                     x = grep(pattern = "^#define", x = output, value = TRUE))
-              return(macros_asked[macros_asked %in% macros_defined])
+                  output <-  tryCatch(suppressWarnings(system2(command = compiler_words[1],
+                                                               args = c(compiler_words[-1], flags, "-dM", "-E",
+                                                                        shQuote(empty_source_file)),
+                                                               stdout = TRUE,
+                                                               stderr = FALSE)),
+                                      error = function(e) character(0))
+                  if (!is.null(attr(output, "status")) && attr(output, "status") != 0) return(NULL)
+                  macros_defined <-  sub(pattern = "^#define[[:space:]]+([A-Za-z0-9_]+).*$", replacement = "\\1",
+                                         x = grep(pattern = "^#define", x = output, value = TRUE))
+                  return(macros_asked[macros_asked %in% macros_defined])
 
-        }
-        macros_defined <-  fn_macros_defined_with_flags(flags = "-march=native")
-        if (is.null(macros_defined)) macros_defined <-  fn_macros_defined_with_flags(flags = character(0))
-        if (is.null(macros_defined)) return(character(0))
-        return(macros_defined)
-
+            }
+            macros_defined <-  fn_macros_defined_with_flags(flags = "-march=native")
+            if (is.null(macros_defined)) macros_defined <-  fn_macros_defined_with_flags(flags = character(0))
+            if (is.null(macros_defined)) return(character(0))
+            return(macros_defined)
+        }, finally = unlink(empty_source_file))
 }
 
 
@@ -775,6 +786,191 @@ R_fn_BayesMVP_AVX_instruction_sets_supported_by_this_CPU <-  function() {
 
 
 
+##
+## ---- the folders of the --include-paths arguments of stanc -------------------------------------------------------------------------
+##
+fn_include_folders_of_stanc_include_paths_arguments <-  function(stanc_include_paths_arguments) {
+
+        include_folders <-  unlist(strsplit(x = sub(pattern = "^--include-paths=", replacement = "",
+                                                    x = as.character(stanc_include_paths_arguments)),
+                                            split = ","))
+        include_folders <-  gsub(pattern = "^['\"]|['\"]$", replacement = "", x = include_folders)
+        return(include_folders[include_folders != ""])
+
+}
+
+
+
+
+##
+## ---- a Stan file with every Stan file it includes put in its place, between two marker comments ----------------------------------
+##
+## (so that the functions of the included files are written with NicoSIMD's functions too; each included file
+##  is written back to its own NicoSIMD version at the end, by fn_write_NicoSIMD_versions_of_the_included_files)
+##
+fn_Stan_text_with_its_included_files_in_place <-  function(Stan_file_path,
+                                                           ##
+                                                           ## ---- The function ---------------------------------------------------
+                                                           ##
+                                                           include_folders) {
+
+        lines <-  readLines(con = Stan_file_path, warn = FALSE)
+        lines_with_includes_in_place <-  character(0)
+        ##
+        ## ---- Each item -------------------------------------------------------------------------------------------------------------
+        ##
+        for (line in lines) {
+
+              include_match <-  regmatches(x = line,
+                                           m = regexec(pattern = '^(\\s*)#\\s*include\\s*(?:<([^>]+)>|"([^"]+)")',
+                                                       text = line, perl = TRUE))[[1]]
+              included_file_name <-  if (length(include_match) == 4) {
+
+                    if (include_match[4] != "") include_match[4] else include_match[3]
+
+              } else ""
+              ##
+              ## ---- Check the condition ---------------------------------------------------------------------------------------------
+              ##
+              if (!grepl(pattern = "[.]stan$", x = included_file_name)) {
+
+                    lines_with_includes_in_place <-  c(lines_with_includes_in_place, line)
+                    next
+
+              }
+              candidate_paths <-  c(file.path(include_folders, included_file_name),
+                                    file.path(dirname(Stan_file_path), included_file_name))
+              candidate_paths <-  candidate_paths[file.exists(candidate_paths)]
+              ##
+              ## ---- Check the condition ---------------------------------------------------------------------------------------------
+              ##
+              if (length(candidate_paths) == 0) {
+
+                    stop(paste0("The Stan file ", included_file_name, " included by ", Stan_file_path,
+                                " is in none of the --include-paths folders (",
+                                paste(include_folders, collapse = ", "), ") nor beside it."))
+
+              }
+              included_file_path <-  normalizePath(path = candidate_paths[1], mustWork = TRUE)
+              lines_with_includes_in_place <-  c(lines_with_includes_in_place,
+                                                 paste0(include_match[2], "//// NicoStan include begin: ",
+                                                        included_file_path),
+                                                 fn_Stan_text_with_its_included_files_in_place(
+                                                       Stan_file_path   = included_file_path,
+                                                       include_folders  = include_folders),
+                                                 paste0(include_match[2], "//// NicoStan include end: ",
+                                                        included_file_path))
+
+        }
+        return(lines_with_includes_in_place)
+
+}
+
+
+
+
+##
+## ---- the NicoSIMD version of each included Stan file, written beside it, and its #include in place of its text ------------------
+##
+## (the innermost first; each file is named <included file>_NicoSIMD_AVX.stan, the same for AVX2 and AVX-512, as
+##  its nico_ calls are; record_of_the_writer: the md5 of NicoSIMD's declarations and of the writer, which go in
+##  its first line with the md5 of the included file)
+##
+fn_write_NicoSIMD_versions_of_the_included_files <-  function(code,
+                                                              ##
+                                                              ## ---- The function ------------------------------------------------
+                                                              ##
+                                                              record_of_the_writer) {
+
+        innermost_include_pattern <-  paste0("(?m)^([ \\t]*)//// NicoStan include begin: ([^\\n]+)\\n",
+                                             "((?:(?![ \\t]*//// NicoStan include begin: )[^\\n]*\\n)*?)",
+                                             "[ \\t]*//// NicoStan include end: \\2$")
+        ##
+        ## ---- Repeat the search -----------------------------------------------------------------------------------------------------
+        ##
+        repeat {
+
+              include_block <-  regexpr(pattern = innermost_include_pattern, text = code, perl = TRUE)
+              if (include_block == -1) break
+              capture_starts <-  attr(include_block, "capture.start")[1, ]
+              capture_lengths <-  attr(include_block, "capture.length")[1, ]
+              indentation <-  substr(code, capture_starts[1], capture_starts[1] + capture_lengths[1] - 1)
+              included_file_path <-  substr(code, capture_starts[2], capture_starts[2] + capture_lengths[2] - 1)
+              text_of_the_NicoSIMD_version <-  substr(code, capture_starts[3],
+                                                      capture_starts[3] + capture_lengths[3] - 1)
+              NicoSIMD_version_file_name <-  paste0(tools::file_path_sans_ext(basename(included_file_path)),
+                                                    "_NicoSIMD_AVX.stan")
+              NicoSIMD_version_file_path <-  file.path(dirname(included_file_path), NicoSIMD_version_file_name)
+              first_line_of_NicoSIMD_version <-  paste0("// NicoSIMD version of ", basename(included_file_path),
+                                                        " written by NicoStan (included file md5 ",
+                                                        unname(tools::md5sum(files = included_file_path)), "; ",
+                                                        record_of_the_writer, ")")
+              lines_of_NicoSIMD_version <-  c(first_line_of_NicoSIMD_version,
+                                              strsplit(x = sub(pattern = "\\n$", replacement = "",
+                                                               x = text_of_the_NicoSIMD_version),
+                                                       split = "\n", fixed = TRUE)[[1]])
+              ##
+              ## ---- Check the condition ---------------------------------------------------------------------------------------------
+              ##
+              if (file.exists(NicoSIMD_version_file_path)) {
+
+                    existing_lines <-  readLines(con = NicoSIMD_version_file_path, warn = FALSE)
+                    ## (the same included file and writer must give the same NicoSIMD version for every model)
+                    if (identical(existing_lines[1], first_line_of_NicoSIMD_version) &&
+                        ##
+                        ## ---- Check the condition ---------------------------------------------------------------------------
+                        ##
+                        !identical(existing_lines, lines_of_NicoSIMD_version)) {
+
+                          stop(paste0("The NicoSIMD version of ", basename(included_file_path), " written for ",
+                                      "this model differs from the one already written beside it by the same ",
+                                      "writer for another model: ", NicoSIMD_version_file_path))
+
+                    }
+
+              }
+              ##
+              ## ---- Check the condition ---------------------------------------------------------------------------------------------
+              ##
+              if (!(file.exists(NicoSIMD_version_file_path) &&
+                    identical(readLines(con = NicoSIMD_version_file_path, warn = FALSE),
+                              lines_of_NicoSIMD_version))) {
+
+                    ##
+                    ## ---- Check the condition ---------------------------------------------------------------------------------------
+                    ##
+                    if (file.access(names = dirname(included_file_path), mode = 2) != 0) {
+
+                          stop(paste0("NicoStan writes the NicoSIMD version of an included Stan file beside it, ",
+                                      "but its folder cannot be written to: ", dirname(included_file_path)))
+
+                    }
+                    temporary_file <-  tempfile(pattern = "NicoSIMD_version_being_written_",
+                                                tmpdir = dirname(included_file_path), fileext = ".stan.tmp")
+                    writeLines(text = lines_of_NicoSIMD_version, con = temporary_file)
+                    ##
+                    ## ---- Check the condition ---------------------------------------------------------------------------------------
+                    ##
+                    if (!file.rename(from = temporary_file, to = NicoSIMD_version_file_path)) {
+
+                          stop(paste0("Could not write the NicoSIMD version of ", included_file_path, ": ",
+                                      NicoSIMD_version_file_path))
+
+                    }
+
+              }
+              code <-  paste0(substr(code, 1, include_block - 1),
+                              indentation, "#include \"", NicoSIMD_version_file_name, "\"",
+                              substr(code, include_block + attr(include_block, "match.length"), nchar(code)))
+
+        }
+        return(code)
+
+}
+
+
+
+
 #' Write a Stan model with NicoSIMD calls where stanc accepts their declarations
 #'
 #' Required and unclassified calls left on Stan math block writing. Listed basic and structural calls remain.
@@ -800,6 +996,9 @@ R_fn_BayesMVP_AVX_instruction_sets_supported_by_this_CPU <-  function() {
 #'   arguments of their calls on reals).
 #' @param distributions_whose_calls_left_on_Stan_math_are_reported The distributions (a named list).
 #' @param report_file_path_of_calls_left_on_Stan_math The report written (NULL: none).
+#' @param calls_without_a_NicoSIMD_route_stay_on_Stan_math TRUE: a call with no NicoSIMD route (the model's own
+#'   functions, unclassified or unsupported calls) stays on Stan math and is reported; FALSE (default): it stops
+#'   the writing.
 #' @return The NicoSIMD functions used (the elementwise functions and fused distributions, by their Stan names).
 #' @keywords internal
 R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
@@ -812,13 +1011,14 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
                     math_functions_which_may_remain_on_Stan_math,
                     structural_functions_that_may_remain_on_Stan_math,
                     stan_functions_dispatching_user_functions,
-                    stanc_include_paths_arguments                               = NULL,
-                    elementwise_function_argument_types                         = "vector",
-                    model_functions_replaced_by_BayesMVP                        = NULL,
-                    std_normal_as_fused_normal_declarations                     = NULL,
-                    math_functions_whose_calls_left_on_Stan_math_are_reported   = NULL,
-                    distributions_whose_calls_left_on_Stan_math_are_reported    = NULL,
-                    report_file_path_of_calls_left_on_Stan_math                 = NULL
+                    stanc_include_paths_arguments,
+                    elementwise_function_argument_types,
+                    model_functions_replaced_by_BayesMVP,
+                    std_normal_as_fused_normal_declarations,
+                    math_functions_whose_calls_left_on_Stan_math_are_reported,
+                    distributions_whose_calls_left_on_Stan_math_are_reported,
+                    report_file_path_of_calls_left_on_Stan_math,
+                    calls_without_a_NicoSIMD_route_stay_on_Stan_math
 ##
 ## ---- The function ------------------------------------------------------------------------------------------------------------------
 ##
@@ -831,7 +1031,7 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##  log_cumulative_sum_exp, whose non-fused cells keep exp, cumulative_sum and log as separate calls)
         fused_functions_written_only_by_fused_writers <-  c(
               "log_sum_exp_of_affine_predictor",
-              "dot_products_of_affine_predictor_and_log_cumulative_sum_exp",
+              "dot_prods_affine_log_cumul_sum_exp",
               "log_cumulative_sum_exp")
         ## (cheap functions, additions only, which stay on Stan math in every nico::math version: never renamed
         ##  from a call, e.g. cumulative_sum)
@@ -839,7 +1039,13 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         fused_distributions_renamed_from_calls <-  setdiff(fused_distributions,
                                                            c(fused_functions_written_only_by_fused_writers,
                                                              cheap_functions_never_renamed_from_calls))
-        text <-  paste(readLines(con = source_Stan_model_file_path, warn = FALSE), collapse = "\n")
+        ## (with every Stan file it includes in place, so that their functions are written with NicoSIMD's functions
+        ##  too; each goes back to its own NicoSIMD version at the end)
+        text <-  paste(fn_Stan_text_with_its_included_files_in_place(
+                             Stan_file_path   = source_Stan_model_file_path,
+                             include_folders  = fn_include_folders_of_stanc_include_paths_arguments(
+                                                      stanc_include_paths_arguments)),
+                       collapse = "\n")
         ##
         ## ---- comments and strings are set aside (replaced by numbered markers) before the rewrite: ---------------------------------
         ##
@@ -911,18 +1117,16 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
                                                                    stringsAsFactors = FALSE)
 
         }
-        model_function_is_defined_with_its_signature <-  vapply(
-              X = model_functions_replaced_by_BayesMVP$model_signature,
-              ##
-              ## ---- The function ----------------------------------------------------------------------------------------------------
-              ##
-              FUN = function(model_signature) {
+        model_function_is_defined_with_its_signature <-  unlist(sapply(
+                     X = model_functions_replaced_by_BayesMVP$model_signature,
+                     ##
+                     ## ---- The function ----------------------------------------------------------------------------------------------------
+                     ##
+                     FUN = function(model_signature) {
 
-                    grepl(pattern = fn_pattern_of_definition(model_signature), x = text, perl = TRUE)
+                           grepl(pattern = fn_pattern_of_definition(model_signature), x = text, perl = TRUE)
 
-              },
-
-              FUN.VALUE = logical(1))
+                     }))
         model_functions_offered <-  model_functions_replaced_by_BayesMVP[
                                           model_function_is_defined_with_its_signature, , drop = FALSE]
         ##
@@ -967,30 +1171,31 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        fn_assemble <-  function(code, used, extra_declarations = NULL) {
+        fn_assemble <-  function(code,
+                                 used,
+                                 extra_declarations) {
 
               registered_declarations <-  fn_declarations(used)
               code_without_whitespace <-  gsub(pattern = "[[:space:]]+",
                                                 replacement = "",
                                                 x = code,
                                                 perl = TRUE)
-              registered_declaration_is_present <-  vapply(
-                    X = registered_declarations,
-                    ##
-                    ## ---- The function ----------------------------------------------------------------------------------------------
-                    ##
-                    FUN = function(declaration) {
+              registered_declaration_is_present <-  unlist(sapply(
+                           X = registered_declarations,
+                           ##
+                           ## ---- The function ----------------------------------------------------------------------------------------------
+                           ##
+                           FUN = function(declaration) {
 
-                          declaration_without_whitespace <-  gsub(pattern = "[[:space:]]+",
-                                                                   replacement = "",
-                                                                   x = declaration,
-                                                                   perl = TRUE)
-                          return(grepl(pattern = declaration_without_whitespace,
-                                       x = code_without_whitespace,
-                                       fixed = TRUE))
+                                 declaration_without_whitespace <-  gsub(pattern = "[[:space:]]+",
+                                                                          replacement = "",
+                                                                          x = declaration,
+                                                                          perl = TRUE)
+                                 return(grepl(pattern = declaration_without_whitespace,
+                                              x = code_without_whitespace,
+                                              fixed = TRUE))
 
-                    },
-                    FUN.VALUE = logical(1))
+                           }))
               registered_declarations <-  registered_declarations[!registered_declaration_is_present]
               declarations <-  paste(c(registered_declarations, extra_declarations), collapse = "\n")
               ##
@@ -1118,7 +1323,9 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        fn_calls_of_functions <-  function(code, names_of_functions, with_distribution_suffixes) {
+        fn_calls_of_functions <-  function(code,
+                                           names_of_functions,
+                                           with_distribution_suffixes) {
 
               ##
               ## ---- Check the condition ---------------------------------------------------------------------------------------------
@@ -1233,7 +1440,7 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
               starts <-  attr(matches, "capture.start")[, 1]
               lengths <-  attr(matches, "capture.length")[, 1]
               declared_names <-  substring(code, starts, starts + lengths - 1)
-              return(declared_names[startsWith(declared_names, "nicostan_nuisance_")])
+              return(declared_names[substr(declared_names, 1, 18) == "nicostan_nuisance_"])
 
         }
         ## (the line in the Stan model of each position in the code: the lines of the code before it, plus the
@@ -1241,7 +1448,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        fn_lines_in_Stan_model_of_positions <-  function(code, positions) {
+        fn_lines_in_Stan_model_of_positions <-  function(code,
+                                                         positions) {
 
               newline_positions <-  gregexpr(pattern = "\n", text = code, fixed = TRUE)[[1]]
               newline_positions <-  newline_positions[newline_positions > 0]
@@ -1286,7 +1494,9 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        fn_code_with_probe_names <-  function(code, calls, call_is_probed) {
+        fn_code_with_probe_names <-  function(code,
+                                              calls,
+                                              call_is_probed) {
 
               pieces <-  c()
               previous_end <-  0
@@ -1303,7 +1513,9 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
               return(paste0(paste(pieces, collapse = ""), substr(code, previous_end + 1, nchar(code))))
 
         }
-        fn_argument_types_of_calls_which_stanc_rejects <-  function(code, calls, probe_declarations_of_each_call,
+        fn_argument_types_of_calls_which_stanc_rejects <-  function(code,
+                                                                    calls,
+                                                                    probe_declarations_of_each_call,
                                                                     ##
                                                                     ## ---- The function ----------------------------------------------
                                                                     ##
@@ -1525,7 +1737,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         for (attempt in seq_len(number_of_calls_of_BayesMVP_functions + 1)) {
 
               code <-  fn_assemble(code = text, used = c(elementwise_functions, fused_distributions,
-                                                         model_functions_offered$model_function))
+                                                         model_functions_offered$model_function),
+                                   extra_declarations = NULL)
               writeLines(text = R_fn_Stan_parallel_call_names(code = fn_restore(code)), con = candidate_file)
               stanc_output <-  suppressWarnings(system2( command = stanc_file_path,
                                                          args    = c("--allow-undefined",
@@ -1563,9 +1776,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
               rejected_line <-  code_lines[as.numeric(position[2])]
               rejected_column <-  as.numeric(position[3])
               text_lines <-  strsplit(x = text, split = "\n")[[1]]
-              matching_lines <-  which(vapply(X = text_lines,
-                                              FUN = function(line) identical(fn_restore(line), rejected_line),
-                                              FUN.VALUE = logical(1)))
+              matching_lines <-  which(unlist(sapply(X = text_lines,
+                                                     FUN = function(line) identical(fn_restore(line), rejected_line))))
               ##
               ## ---- Check the condition ---------------------------------------------------------------------------------------------
               ##
@@ -1662,7 +1874,7 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
               m = regexpr(pattern = "(?<![A-Za-z0-9_.])nico_[A-Za-z0-9_]+(?=\\s*\\()",
                           text = NicoSIMD_function_declarations, perl = TRUE))
         NicoSIMD_function_names_from_declarations <-  NicoSIMD_function_names_from_declarations[
-              nzchar(NicoSIMD_function_names_from_declarations)]
+              NicoSIMD_function_names_from_declarations != ""]
         NicoSIMD_function_names <-  unique(c(paste0("nico_", elementwise_functions),
                                              NicoSIMD_function_names_from_declarations))
         NicoSIMD_function_names <-  unique(c(NicoSIMD_function_names,
@@ -1787,8 +1999,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
                                  unlisted_distribution_calls_left$in_tilde_statement], "_lpmf") %in%
                               user_distribution_function_names
               custom_distribution_call <-  custom_distribution_call &
-                    !startsWith(paste0(unlisted_distribution_calls_left$name,
-                                       unlisted_distribution_calls_left$suffix), "nico_")
+                    substr(paste0(unlisted_distribution_calls_left$name,
+                                       unlisted_distribution_calls_left$suffix), 1, 5) != "nico_"
               unlisted_distribution_calls_left <-  unlisted_distribution_calls_left[
                     !custom_distribution_call, , drop = FALSE]
               registered_nico_distribution_call <-  paste0(unlisted_distribution_calls_left$name,
@@ -1812,6 +2024,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         }
         calls_left <-  rbind(function_calls_left, distribution_calls_left)
         calls_left <-  calls_left[order(calls_left$position), , drop = FALSE]
+        ## (one row per call: e.g. std_normal_lcdf(x |) is both a listed function and a listed distribution's call)
+        calls_left <-  calls_left[!duplicated(calls_left$position), , drop = FALSE]
         calls_left$line_in_Stan_model <-  fn_lines_in_Stan_model_of_positions(code = text,
                                                                               positions = calls_left$position)
         ## (the probes: real and int arguments, in every combination, for each number of arguments of the calls on
@@ -1821,7 +2035,8 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        fn_signatures_on_reals <-  function(n_arguments, type_of_first_argument = c("real", "int")) {
+        fn_signatures_on_reals <-  function(n_arguments,
+                                            type_of_first_argument = c("real", "int")) {
 
               if (length(n_arguments) == 0) return("array[,,,] int a1")
               signatures <-  c()
@@ -1923,6 +2138,7 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
 
               calls_left <-  rbind(calls_left, unlisted_distribution_calls_left)
               calls_left <-  calls_left[order(calls_left$position), , drop = FALSE]
+              calls_left <-  calls_left[!duplicated(calls_left$position), , drop = FALSE]
 
         }
         all_function_calls <-  fn_calls_of_all_functions(code = text)
@@ -1931,14 +2147,14 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         ## ---- The function ----------------------------------------------------------------------------------------------------------
         ##
-        is_constant_getter <-  vapply(seq_len(nrow(all_function_calls)), function(i) {
+        is_constant_getter <-  unlist(sapply(seq_len(nrow(all_function_calls)), function(i) {
 
-              if (!all_function_calls$name[i] %in% constant_getters) return(FALSE)
-              call_tail <-  substring(text, all_function_calls$position[i] + nchar(all_function_calls$name[i]))
-              call_tail <-  gsub("\001[0-9]+\001", "", call_tail)
-              return(grepl("^[[:space:]]*\\([[:space:]]*\\)", call_tail, perl = TRUE))
+                     if (!all_function_calls$name[i] %in% constant_getters) return(FALSE)
+                     call_tail <-  substring(text, all_function_calls$position[i] + nchar(all_function_calls$name[i]))
+                     call_tail <-  gsub("\001[0-9]+\001", "", call_tail)
+                     return(grepl("^[[:space:]]*\\([[:space:]]*\\)", call_tail, perl = TRUE))
 
-        }, logical(1))
+               }))
         all_function_calls <-  all_function_calls[!is_constant_getter, , drop = FALSE]
         ## (only declared or generated NicoSIMD names are excluded from this scan)
         all_function_calls <-  all_function_calls[!all_function_calls$name %in% c(
@@ -1969,6 +2185,7 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
 
               calls_left <-  rbind(calls_left, all_function_calls)
               calls_left <-  calls_left[order(calls_left$position), , drop = FALSE]
+              calls_left <-  calls_left[!duplicated(calls_left$position), , drop = FALSE]
 
         }
         ##
@@ -2107,11 +2324,12 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
                                        paste0(" (", report_file_path_of_calls_left_on_Stan_math, ")")
 
                                  }),
-                          "cyan"))
+                          "cyan",
+                          bg = NULL))
         ##
         ## ---- Check the condition ---------------------------------------------------------------------------------------------------
         ##
-        if (nrow(calls_left_requiring_NicoSIMD) > 0) {
+        if (nrow(calls_left_requiring_NicoSIMD) > 0 && !calls_without_a_NicoSIMD_route_stay_on_Stan_math) {
 
               stop(paste0("The AVX version of ", source_Stan_model_file_name, " would leave ",
                           nrow(calls_left_requiring_NicoSIMD),
@@ -2155,7 +2373,9 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##
         if (nrow(definitions_commented_out) > 0) {
 
-              stanc_output <-  fn_stanc_output(code = fn_assemble(code = text, used = fn_used(code = text)))
+              stanc_output <-  fn_stanc_output(code = fn_assemble( code = text,
+                                                                   used = fn_used(code = text),
+                                                                   extra_declarations = NULL))
               ##
               ## ---- Check the condition ---------------------------------------------------------------------------------------------
               ##
@@ -2174,7 +2394,14 @@ R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions <-  function(
         ##      declarations:
         ##
         used <-  fn_used(code = text)
-        code <-  fn_restore(fn_assemble(code = text, used = used))
+        code <-  fn_restore(fn_assemble(code = text, used = used, extra_declarations = NULL))
+        ## (each included Stan file to its own NicoSIMD version beside it, and its #include in place of its text)
+        code <-  fn_write_NicoSIMD_versions_of_the_included_files(
+                       code                  = code,
+                       record_of_the_writer  = sub(pattern = paste0("^.*; (NicoSIMD declarations md5 [^;]+; ",
+                                                                    "writer implementation md5 [0-9a-f]+)\\).*$"),
+                                                   replacement = "\\1",
+                                                   x = first_line_of_AVX_Stan_model))
         BayesMVP_functions_used_as_text <-  if (length(used) > 0) paste(used, collapse = ", ") else "none"
         header_lines <-  c(first_line_of_AVX_Stan_model,
                            paste0("// NicoSIMD functions used: ", BayesMVP_functions_used_as_text))
@@ -2277,7 +2504,7 @@ fn_local_header_dependency_records <-  function(header_paths,
                                       line_index, "."))
 
                     }
-                    include_is_quoted <-  nzchar(include_match[3])
+                    include_is_quoted <-  include_match[3] != ""
                     include_name <-  if (include_is_quoted) include_match[3] else include_match[2]
                     ##
                     ## ---- Check the condition ---------------------------------------------------------------------------------------
@@ -2291,7 +2518,7 @@ fn_local_header_dependency_records <-  function(header_paths,
                     ##
                     ## ---- Check the condition ---------------------------------------------------------------------------------------
                     ##
-                    candidate_paths <-  if (startsWith(include_name, "/")) {
+                    candidate_paths <-  if (substr(include_name, 1, 1) == "/") {
 
                           include_name
 
@@ -2323,7 +2550,7 @@ fn_local_header_dependency_records <-  function(header_paths,
                     ##
                     ## ---- The alternative -------------------------------------------------------------------------------------------
                     ##
-                    } else if (include_is_quoted || startsWith(include_name, "NicoSIMD/")) {
+                    } else if (include_is_quoted || substr(include_name, 1, 9) == "NicoSIMD/") {
 
                           stop(paste0("Could not resolve local include ", include_name, " from ", current_path,
                                       " at line ", line_index, "."))
@@ -2367,6 +2594,9 @@ fn_local_header_dependency_records <-  function(header_paths,
 #'   instruction-set make arguments CXXFLAGS_OPTIM, CPPFLAGS_OPTIM and PRECOMPILED_HEADERS must not be given).
 #' @param BayesMVP_AVX_headers_folder The legacy header-folder argument; when used, it points to NicoSIMD headers.
 #' @param NicoSIMD_headers_folder NicoSIMD's installed include folder; NULL (default) uses its installed path.
+#' @param calls_without_a_NicoSIMD_route_stay_on_Stan_math TRUE: a call with no NicoSIMD route (the model's own
+#'   functions, unclassified or unsupported calls) stays on Stan math and is reported; FALSE (default): it stops
+#'   the writing.
 #' @return A list: Stan_model_math_functions (as given), Stan_model_math_functions_used ("NicoSIMD_AVX2",
 #'   "NicoSIMD_AVX512", "BayesMVP_AVX2" or "BayesMVP_AVX512"), package_of_the_SIMD_functions ("NicoSIMD"),
 #'   source_Stan_model_file_path, Stan_model_file_path, Stan_cpp_user_header, make_args,
@@ -2375,542 +2605,592 @@ fn_local_header_dependency_records <-  function(header_paths,
 #' @keywords internal
 R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header <-  function( Stan_model_math_functions,
                                                                            Stan_model_file_path,
-                                                                           Stan_cpp_user_header = NULL,
-                                                                           stanc_args = NULL,
-                                                                           make_args = NULL,
-                                                                           BayesMVP_AVX_headers_folder = NULL,
-                                                                           NicoSIMD_headers_folder = NULL
+                                                                           Stan_cpp_user_header,
+                                                                           stanc_args,
+                                                                           make_args,
+                                                                           BayesMVP_AVX_headers_folder,
+                                                                           NicoSIMD_headers_folder,
+                                                                           calls_without_a_NicoSIMD_route_stay_on_Stan_math
 ##
 ## ---- The function ------------------------------------------------------------------------------------------------------------------
 ##
 ) {
+        tryCatch({
+            run_at_exit_1 <- FALSE
 
-        Stan_model_math_functions_with_BayesMVP_AVX <-  c("BayesMVP_AVX2",
-                                                          "BayesMVP_AVX512",
-                                                          "BayesMVP_AVX512_if_supported_else_AVX2")
-        Stan_model_math_functions_with_NicoSIMD <-  c("NicoSIMD_AVX2",
-                                                      "NicoSIMD_AVX512",
-                                                      "NicoSIMD_AVX512_if_supported_else_AVX2")
-        if (!(is.character(Stan_model_math_functions) && length(Stan_model_math_functions) == 1 &&
-              Stan_model_math_functions %in% c("Stan_math", Stan_model_math_functions_with_NicoSIMD,
-                                               ##
-                                               ## ---- Check the condition ------------------------------------------------------------
-                                               ##
-                                               Stan_model_math_functions_with_BayesMVP_AVX))) {
+            Stan_model_math_functions_with_BayesMVP_AVX <-  c("BayesMVP_AVX2",
+                                                              "BayesMVP_AVX512",
+                                                              "BayesMVP_AVX512_if_supported_else_AVX2")
+            Stan_model_math_functions_with_NicoSIMD <-  c("NicoSIMD_AVX2",
+                                                          "NicoSIMD_AVX512",
+                                                          "NicoSIMD_AVX512_if_supported_else_AVX2")
+            if (!(is.character(Stan_model_math_functions) && length(Stan_model_math_functions) == 1 &&
+                  Stan_model_math_functions %in% c("Stan_math", Stan_model_math_functions_with_NicoSIMD,
+                                                   ##
+                                                   ## ---- Check the condition ------------------------------------------------------------
+                                                   ##
+                                                   Stan_model_math_functions_with_BayesMVP_AVX))) {
 
-              stop(paste0("Stan_model_math_functions must be one of: \"Stan_math\" (the default), \"",
-                          paste(c(Stan_model_math_functions_with_NicoSIMD,
-                                  Stan_model_math_functions_with_BayesMVP_AVX),
-                                collapse = "\", \""), "\"."))
+                  stop(paste0("Stan_model_math_functions must be one of: \"Stan_math\" (the default), \"",
+                              paste(c(Stan_model_math_functions_with_NicoSIMD,
+                                      Stan_model_math_functions_with_BayesMVP_AVX),
+                                    collapse = "\", \""), "\"."))
 
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (identical(Stan_model_math_functions, "Stan_math")) {
-
-              stop(paste0("R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header: ",
-                          "Stan_model_math_functions = \"Stan_math\" needs no AVX version."))
-
-        }
-        ##
-        ## ---- all accepted labels use NicoSIMD's native nico_ functions: ------------------------------------------------------------
-        ##
-        package_of_the_SIMD_functions <-  "NicoSIMD"
-        public_backend_prefix <-  sub(pattern = "_.*$", replacement = "", x = Stan_model_math_functions)
-        ## ("AVX2", "AVX512" or "AVX512_if_supported_else_AVX2")
-        instruction_set_asked <-  sub(pattern = "^(NicoSIMD|BayesMVP)_", replacement = "",
-                                      x = Stan_model_math_functions)
-        ##
-        ## ---- NicoSIMD's headers: the installed NicoSIMD's, unless a folder is given (NicoSIMD is needed only -----------------------
-        ##
-        ##      here, i.e. only for its SIMD functions):
-        ##
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (is.null(NicoSIMD_headers_folder)) {
-
-              NicoSIMD_headers_folder <-  BayesMVP_AVX_headers_folder
-
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (is.null(NicoSIMD_headers_folder)) {
-
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (!requireNamespace("NicoSIMD", quietly = TRUE)) {
-
-                    stop(paste0("Stan_model_math_functions = \"", Stan_model_math_functions, "\" needs ",
-                                "NicoSIMD's functions. Install NicoSIMD or give NicoSIMD_headers_folder."))
-
-              }
-              NicoSIMD_headers_folder <-  system.file("include", "NicoSIMD", package = "NicoSIMD")
-
-        }
-        headers_folder_of_the_SIMD_functions <-  normalizePath(path = NicoSIMD_headers_folder,
-                                                               mustWork = FALSE)
-        elementwise_functions_header_of_the_SIMD_functions <-  file.path(headers_folder_of_the_SIMD_functions,
-                                                                         "stan_external_functions.hpp")
-        scalar_functions_header_of_the_SIMD_functions <-  file.path(headers_folder_of_the_SIMD_functions,
-                                                                    "stan_external_scalar_functions.hpp")
-        if (!file.exists(elementwise_functions_header_of_the_SIMD_functions) ||
-            !file.exists(scalar_functions_header_of_the_SIMD_functions) ||
-            !file.exists(file.path(headers_folder_of_the_SIMD_functions,
-                                   ##
-                                   ## ---- Check the condition ------------------------------------------------------------------------
-                                   ##
-                                   "stan_external_functions_of_NicoSIMD.hpp"))) {
-
-              stop(paste0("NicoSIMD's native headers are not in ", headers_folder_of_the_SIMD_functions, "."))
-
-        }
-        ##
-        ## ---- the instruction set, which this CPU must support: ---------------------------------------------------------------------
-        ##
-        instruction_sets_supported <-  R_fn_BayesMVP_AVX_instruction_sets_supported_by_this_CPU()
-        ## ("AVX2" or "AVX512")
-        instruction_set_used <-  instruction_set_asked
-        ##
-        ## ---- The alternative -------------------------------------------------------------------------------------------------------
-        ##
-        if (identical(instruction_set_asked, "AVX512_if_supported_else_AVX2")) {
-
-              instruction_set_used <-  if (instruction_sets_supported[["BayesMVP_AVX512"]]) "AVX512" else "AVX2"
-
-        }
-        Stan_model_math_functions_used <-  paste0(public_backend_prefix, "_", instruction_set_used)
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (!instruction_sets_supported[[paste0("BayesMVP_", instruction_set_used)]]) {
-
-              stop(paste0("This CPU does not support the instruction set of Stan_model_math_functions = \"",
-                          Stan_model_math_functions_used, "\" (AVX2 needs the CPU flags avx2 and fma; ",
-                          "AVX-512 also needs avx512f, avx512vl and avx512dq)."))
-
-        }
-        SIMD_lanes_expected <-  if (identical(instruction_set_used, "AVX512")) 8 else 4
-        ##
-        ## ---- the Stan model (the source of the AVX version; never an AVX version written by NicoStan itself): ----------------------
-        ##
-        source_Stan_model_file_path <-  normalizePath(path = Stan_model_file_path, mustWork = TRUE)
-        source_Stan_model_file_name <-  basename(source_Stan_model_file_path)
-        first_line_of_source_Stan_model <-  readLines(con = source_Stan_model_file_path, n = 1, warn = FALSE)
-        if (length(first_line_of_source_Stan_model) == 1 &&
-            (startsWith(x = first_line_of_source_Stan_model, prefix = "// BayesMVP_AVX") ||
-             startsWith(x = first_line_of_source_Stan_model, prefix = "// NicoSIMD_AVX")) &&
+            }
             ##
-            ## ---- Check the condition -----------------------------------------------------------------------------------------------
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
             ##
-            grepl(pattern = "written by NicoStan", x = first_line_of_source_Stan_model, fixed = TRUE)) {
+            if (identical(Stan_model_math_functions, "Stan_math")) {
 
-              stop(paste0(source_Stan_model_file_name, " is already an AVX version written by NicoStan; give ",
-                          "the Stan model it was written from, with Stan_model_math_functions = \"",
-                          Stan_model_math_functions, "\"."))
+                  stop(paste0("R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header: ",
+                              "Stan_model_math_functions = \"Stan_math\" needs no AVX version."))
 
-        }
-        models_folder <-  dirname(source_Stan_model_file_path)
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (file.access(names = models_folder, mode = 2) != 0) {
+            }
+            ##
+            ## ---- all accepted labels use NicoSIMD's native nico_ functions: ------------------------------------------------------------
+            ##
+            package_of_the_SIMD_functions <-  "NicoSIMD"
+            public_backend_prefix <-  sub(pattern = "_.*$", replacement = "", x = Stan_model_math_functions)
+            ## ("AVX2", "AVX512" or "AVX512_if_supported_else_AVX2")
+            instruction_set_asked <-  sub(pattern = "^(NicoSIMD|BayesMVP)_", replacement = "",
+                                          x = Stan_model_math_functions)
+            ##
+            ## ---- NicoSIMD's headers: the installed NicoSIMD's, unless a folder is given (NicoSIMD is needed only -----------------------
+            ##
+            ##      here, i.e. only for its SIMD functions):
+            ##
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (is.null(NicoSIMD_headers_folder)) {
 
-              stop(paste0("NicoStan writes the AVX version of the Stan model next to it (as BridgeStan writes ",
-                          "the compiled model there), but its folder cannot be written to: ", models_folder))
+                  NicoSIMD_headers_folder <-  BayesMVP_AVX_headers_folder
 
-        }
-        ##
-        ## ---- the declarations offered to stanc: every elementwise function, and each fused log density whose -----------------------
-        ##
-        ##      header is in BayesMVP's header folder:
-        ##
-        BayesMVP_AVX_functions <-  fn_BayesMVP_AVX_functions_and_their_Stan_declarations()
-        elementwise_functions <-  BayesMVP_AVX_functions$elementwise_functions
-        header_file_of_each_fused_distribution <-  BayesMVP_AVX_functions$fused_distribution_BayesMVP_header_files
-        fused_distribution_header_is_in_folder <-  file.exists(file.path(headers_folder_of_the_SIMD_functions,
-                                                                         header_file_of_each_fused_distribution))
-        fused_distributions_offered <-  names(header_file_of_each_fused_distribution)[
-                                              fused_distribution_header_is_in_folder]
-        fused_distribution_declarations_offered <-  BayesMVP_AVX_functions$fused_distribution_declarations[
-                                                          fused_distributions_offered]
-        # Stan_declarations_offered <-  c("    real bmvp_simd_lanes();",
-        #                                 paste0("    vector fast_", elementwise_functions, "(vector x);"),
-        #                                 unlist(fused_distribution_declarations_offered, use.names = FALSE))
-        ## (with the declarations of the elementwise functions for each argument type, of the model's own
-        ##  functions replaced and of std_normal as the fused normal, and the functions whose calls left on Stan
-        ##  math are reported: a change of any of them writes the AVX version again)
-        elementwise_function_argument_types <-  BayesMVP_AVX_functions$elementwise_function_argument_types
-        Stan_declarations_offered <-  c("    real bmvp_simd_lanes();",
-                                        as.vector(outer(X = elementwise_function_argument_types,
-                                                        Y = elementwise_functions,
-                                                        ##
-                                                        ## ---- The function ----------------------------------------------------------
-                                                        ##
-                                                        FUN = function(argument_type, elementwise_function) {
+            }
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (is.null(NicoSIMD_headers_folder)) {
 
-                                                              paste0("    ", argument_type, " nico_",
-                                                                     elementwise_function, "(", argument_type,
-                                                                     " x);")
+                  ##
+                  ## ---- Check the condition ---------------------------------------------------------------------------------------------
+                  ##
+                  if (!requireNamespace("NicoSIMD", quietly = TRUE)) {
 
-                                                        })),
+                        stop(paste0("Stan_model_math_functions = \"", Stan_model_math_functions, "\" needs ",
+                                    "NicoSIMD's functions. Install NicoSIMD or give NicoSIMD_headers_folder."))
 
-                                        unlist(fused_distribution_declarations_offered, use.names = FALSE),
-                                        BayesMVP_AVX_functions$model_functions_replaced_by_BayesMVP$
-                                              model_signature,
-                                        BayesMVP_AVX_functions$model_functions_replaced_by_BayesMVP$
-                                              BayesMVP_declaration,
-                                        paste0("// std_normal as: ",
-                                               BayesMVP_AVX_functions$std_normal_as_fused_normal_declarations),
-                                        paste0("// calls left on Stan math reported: ",
-                                               paste(names(BayesMVP_AVX_functions[[paste0(
-                                                     "math_functions_whose_calls_left_on_Stan_math_",
-                                                     "are_reported")]]),
-                                                     collapse = ", "),
-                                               "; ",
-                                               paste(names(BayesMVP_AVX_functions[[paste0(
-                                                     "distributions_whose_calls_left_on_Stan_math_",
-                                                     "are_reported")]]),
-                                                     collapse = ", ")))
-        Stan_declarations_offered_md5 <-  digest::digest(object = paste(Stan_declarations_offered,
-                                                                        collapse = "\n"),
-                                                         algo = "md5",
-                                                         serialize = FALSE)
-        Stan_model_writer_source <-  paste(c(
-              deparse(fn_BayesMVP_AVX_functions_and_their_Stan_declarations),
-              deparse(R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions),
-              deparse(R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header),
-              deparse(fn_local_header_dependency_records)),
-              collapse = "\n")
-        Stan_model_writer_md5 <-  digest::digest(object = Stan_model_writer_source,
-                                                 algo = "md5",
-                                                 serialize = FALSE)
-        ##
-        ## ---- the AVX version, written again only when the Stan model or the declarations offered change: ---------------------------
-        ##
-        source_Stan_model_md5 <-  unname(tools::md5sum(files = source_Stan_model_file_path))
-        AVX_Stan_model_file_name <-  paste0(tools::file_path_sans_ext(source_Stan_model_file_name), "_",
-                                            Stan_model_math_functions_used, ".stan")
-        AVX_Stan_model_file_path <-  file.path(models_folder, AVX_Stan_model_file_name)
-        first_line_of_AVX_Stan_model <-  paste0("// ", Stan_model_math_functions_used, " version of ",
-                                                source_Stan_model_file_name, " written by NicoStan ",
-                                                "(source model md5 ", source_Stan_model_md5,
-                                                "; NicoSIMD declarations md5 ", Stan_declarations_offered_md5,
-                                                "; writer implementation md5 ", Stan_model_writer_md5, ")")
-        AVX_version_is_up_to_date <-  file.exists(AVX_Stan_model_file_path) &&
-                                      identical(readLines(con = AVX_Stan_model_file_path, n = 1, warn = FALSE),
-                                                first_line_of_AVX_Stan_model)
-        fn_write_current_AVX_model <-  function(model_file_path,
-                                                 ##
-                                                 ## ---- The function -----------------------------------------------------------------
-                                                 ##
-                                                 report_file_path) {
+                  }
+                  NicoSIMD_headers_folder <-  system.file("include", "NicoSIMD", package = "NicoSIMD")
 
-              bridgestan_folder <-  utils::getFromNamespace("get_bridgestan_path", "bridgestan")(download = FALSE)
-              stanc_file_path <-  file.path(bridgestan_folder, "bin", "stanc")
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (!file.exists(stanc_file_path)) {
+            }
+            headers_folder_of_the_SIMD_functions <-  normalizePath(path = NicoSIMD_headers_folder,
+                                                                   mustWork = FALSE)
+            elementwise_functions_header_of_the_SIMD_functions <-  file.path(headers_folder_of_the_SIMD_functions,
+                                                                             "stan_external_functions.hpp")
+            scalar_functions_header_of_the_SIMD_functions <-  file.path(headers_folder_of_the_SIMD_functions,
+                                                                        "stan_external_scalar_functions.hpp")
+            if (!file.exists(elementwise_functions_header_of_the_SIMD_functions) ||
+                !file.exists(scalar_functions_header_of_the_SIMD_functions) ||
+                !file.exists(file.path(headers_folder_of_the_SIMD_functions,
+                                       ##
+                                       ## ---- Check the condition ------------------------------------------------------------------------
+                                       ##
+                                       "stan_external_functions_of_NicoSIMD.hpp"))) {
 
-                    stanc_file_path <-  file.path(cmdstanr::cmdstan_path(), "bin", "stanc")
+                  stop(paste0("NicoSIMD's native headers are not in ", headers_folder_of_the_SIMD_functions, "."))
 
-              }
-              stanc_args_as_text <-  as.character(unlist(stanc_args, use.names = FALSE))
-              stanc_include_paths_arguments <-  stanc_args_as_text[startsWith(x = stanc_args_as_text,
-                                                                              prefix = "--include-paths")]
-              return(R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions(
-                    source_Stan_model_file_path = source_Stan_model_file_path,
-                    AVX_Stan_model_file_path = model_file_path,
-                    first_line_of_AVX_Stan_model = first_line_of_AVX_Stan_model,
-                    elementwise_functions = elementwise_functions,
-                    fused_distribution_declarations = fused_distribution_declarations_offered,
-                    stanc_file_path = stanc_file_path,
-                    math_functions_which_may_remain_on_Stan_math = BayesMVP_AVX_functions$
-                          math_functions_which_may_remain_on_Stan_math,
-                    structural_functions_that_may_remain_on_Stan_math = BayesMVP_AVX_functions$
-                          structural_functions_that_may_remain_on_Stan_math,
-                    stan_functions_dispatching_user_functions = BayesMVP_AVX_functions$
-                          stan_functions_dispatching_user_functions,
-                    stanc_include_paths_arguments = stanc_include_paths_arguments,
-                    elementwise_function_argument_types = elementwise_function_argument_types,
-                    model_functions_replaced_by_BayesMVP = BayesMVP_AVX_functions$
-                          model_functions_replaced_by_BayesMVP,
-                    std_normal_as_fused_normal_declarations = BayesMVP_AVX_functions$
-                          std_normal_as_fused_normal_declarations,
-                    math_functions_whose_calls_left_on_Stan_math_are_reported = BayesMVP_AVX_functions$
-                          math_functions_whose_calls_left_on_Stan_math_are_reported,
-                    distributions_whose_calls_left_on_Stan_math_are_reported = BayesMVP_AVX_functions$
-                          distributions_whose_calls_left_on_Stan_math_are_reported,
-                    report_file_path_of_calls_left_on_Stan_math = report_file_path))
+            }
+            ##
+            ## ---- the instruction set, which this CPU must support: ---------------------------------------------------------------------
+            ##
+            instruction_sets_supported <-  R_fn_BayesMVP_AVX_instruction_sets_supported_by_this_CPU()
+            ## ("AVX2" or "AVX512")
+            instruction_set_used <-  instruction_set_asked
+            ##
+            ## ---- The alternative -------------------------------------------------------------------------------------------------------
+            ##
+            if (identical(instruction_set_asked, "AVX512_if_supported_else_AVX2")) {
 
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (!AVX_version_is_up_to_date) {
+                  instruction_set_used <-  if (instruction_sets_supported[["BayesMVP_AVX512"]]) "AVX512" else "AVX2"
 
-              AVX_model_so_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_model.so")
-              AVX_model_object_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), ".o")
-              compiled_model_files <-  c(AVX_model_so_file, AVX_model_object_file)
-              compiled_model_files <-  compiled_model_files[file.exists(compiled_model_files)]
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (length(compiled_model_files) > 0) {
+            }
+            Stan_model_math_functions_used <-  paste0(public_backend_prefix, "_", instruction_set_used)
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (!instruction_sets_supported[[paste0("BayesMVP_", instruction_set_used)]]) {
 
-                    ##
-                    ## ---- Check the condition ---------------------------------------------------------------------------------------
-                    ##
-                    if (!file.exists(AVX_Stan_model_file_path)) {
+                  stop(paste0("This CPU does not support the instruction set of Stan_model_math_functions = \"",
+                              Stan_model_math_functions_used, "\" (AVX2 needs the CPU flags avx2 and fma; ",
+                              "AVX-512 also needs avx512f, avx512vl and avx512dq)."))
 
-                          stop("The compiled model has no generated source; nothing was replaced.")
+            }
+            SIMD_lanes_expected <-  if (identical(instruction_set_used, "AVX512")) 8 else 4
+            ##
+            ## ---- the Stan model (the source of the AVX version; never an AVX version written by NicoStan itself): ----------------------
+            ##
+            source_Stan_model_file_path <-  normalizePath(path = Stan_model_file_path, mustWork = TRUE)
+            source_Stan_model_file_name <-  basename(source_Stan_model_file_path)
+            first_line_of_source_Stan_model <-  readLines(con = source_Stan_model_file_path, n = 1, warn = FALSE)
+            if (length(first_line_of_source_Stan_model) == 1 &&
+                (substr(first_line_of_source_Stan_model, 1, 15) == "// BayesMVP_AVX" ||
+                 substr(first_line_of_source_Stan_model, 1, 15) == "// NicoSIMD_AVX") &&
+                ##
+                ## ---- Check the condition -----------------------------------------------------------------------------------------------
+                ##
+                grepl(pattern = "written by NicoStan", x = first_line_of_source_Stan_model, fixed = TRUE)) {
 
-                    }
-                    comparison_model <-  tempfile(pattern = "NicoSIMD_source_comparison_", fileext = ".stan")
-                    comparison_report <-  tempfile(pattern = "NicoSIMD_calls_comparison_", fileext = ".txt")
-                    on.exit(unlink(c(comparison_model, comparison_report)), add = TRUE)
-                    fn_write_current_AVX_model(model_file_path = comparison_model,
-                                                report_file_path = comparison_report)
-                    current_body <-  readLines(comparison_model, warn = FALSE)[-1]
-                    existing_body <-  readLines(AVX_Stan_model_file_path, warn = FALSE)[-1]
-                    ##
-                    ## ---- Check the condition ---------------------------------------------------------------------------------------
-                    ##
-                    if (!identical(current_body, existing_body)) {
+                  stop(paste0(source_Stan_model_file_name, " is already an AVX version written by NicoStan; give ",
+                              "the Stan model it was written from, with Stan_model_math_functions = \"",
+                              Stan_model_math_functions, "\"."))
 
-                          stop(paste0("The current generated source differs for ", AVX_Stan_model_file_name,
-                                      "; compiled files were preserved: ",
-                                      paste(compiled_model_files, collapse = ", "),
-                                      ". An approved preservation and rebuild step is required."))
+            }
+            models_folder <-  dirname(source_Stan_model_file_path)
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (file.access(names = models_folder, mode = 2) != 0) {
 
-                    }
-                    AVX_version_is_up_to_date <-  TRUE
-                    message("The generated source body is identical; its compiled files were preserved.")
+                  stop(paste0("NicoStan writes the AVX version of the Stan model next to it (as BridgeStan writes ",
+                              "the compiled model there), but its folder cannot be written to: ", models_folder))
 
-              }
+            }
+            ##
+            ## ---- the declarations offered to stanc: every elementwise function, and each fused log density whose -----------------------
+            ##
+            ##      header is in BayesMVP's header folder:
+            ##
+            BayesMVP_AVX_functions <-  fn_BayesMVP_AVX_functions_and_their_Stan_declarations()
+            elementwise_functions <-  BayesMVP_AVX_functions$elementwise_functions
+            header_file_of_each_fused_distribution <-  BayesMVP_AVX_functions$fused_distribution_BayesMVP_header_files
+            fused_distribution_header_is_in_folder <-  file.exists(file.path(headers_folder_of_the_SIMD_functions,
+                                                                             header_file_of_each_fused_distribution))
+            fused_distributions_offered <-  names(header_file_of_each_fused_distribution)[
+                                                  fused_distribution_header_is_in_folder]
+            fused_distribution_declarations_offered <-  BayesMVP_AVX_functions$fused_distribution_declarations[
+                                                              fused_distributions_offered]
+            # Stan_declarations_offered <-  c("    real bmvp_simd_lanes();",
+            #                                 paste0("    vector fast_", elementwise_functions, "(vector x);"),
+            #                                 unlist(fused_distribution_declarations_offered, use.names = FALSE))
+            ## (with the declarations of the elementwise functions for each argument type, of the model's own
+            ##  functions replaced and of std_normal as the fused normal, and the functions whose calls left on Stan
+            ##  math are reported: a change of any of them writes the AVX version again)
+            elementwise_function_argument_types <-  BayesMVP_AVX_functions$elementwise_function_argument_types
+            Stan_declarations_offered <-  c("    real bmvp_simd_lanes();",
+                                            as.vector(outer(X = elementwise_function_argument_types,
+                                                            Y = elementwise_functions,
+                                                            ##
+                                                            ## ---- The function ----------------------------------------------------------
+                                                            ##
+                                                            FUN = function(argument_type,
+                                                                           elementwise_function) {
 
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (AVX_version_is_up_to_date) {
+                                                                  paste0("    ", argument_type, " nico_",
+                                                                         elementwise_function, "(", argument_type,
+                                                                         " x);")
 
-              ## (the BayesMVP functions it uses, from its second line)
-              second_line_of_AVX_Stan_model <-  readLines(con = AVX_Stan_model_file_path, n = 2, warn = FALSE)[2]
-              BayesMVP_functions_used_as_text <-  sub(pattern = "^// (BayesMVP|NicoSIMD) functions used: ",
-                                                      replacement = "",
-                                                      x = second_line_of_AVX_Stan_model)
-              BayesMVP_functions_used <-  c()
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (!identical(BayesMVP_functions_used_as_text, "none")) {
+                                                            })),
 
-                    BayesMVP_functions_used <-  strsplit(x = BayesMVP_functions_used_as_text, split = ", ",
-                                                         fixed = TRUE)[[1]]
+                                            unlist(fused_distribution_declarations_offered, use.names = FALSE),
+                                            BayesMVP_AVX_functions$model_functions_replaced_by_BayesMVP$
+                                                  model_signature,
+                                            BayesMVP_AVX_functions$model_functions_replaced_by_BayesMVP$
+                                                  BayesMVP_declaration,
+                                            paste0("// std_normal as: ",
+                                                   BayesMVP_AVX_functions$std_normal_as_fused_normal_declarations),
+                                            paste0("// calls left on Stan math reported: ",
+                                                   paste(names(BayesMVP_AVX_functions[[paste0(
+                                                         "math_functions_whose_calls_left_on_Stan_math_",
+                                                         "are_reported")]]),
+                                                         collapse = ", "),
+                                                   "; ",
+                                                   paste(names(BayesMVP_AVX_functions[[paste0(
+                                                         "distributions_whose_calls_left_on_Stan_math_",
+                                                         "are_reported")]]),
+                                                         collapse = ", ")))
+            Stan_declarations_offered_md5 <-  digest::digest(object = paste(Stan_declarations_offered,
+                                                                            collapse = "\n"),
+                                                             algo = "md5",
+                                                             serialize = FALSE)
+            Stan_model_writer_source <-  paste(c(
+                  deparse(fn_BayesMVP_AVX_functions_and_their_Stan_declarations),
+                  deparse(R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions),
+                  deparse(R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header),
+                  deparse(fn_local_header_dependency_records),
+                  deparse(fn_include_folders_of_stanc_include_paths_arguments),
+                  deparse(fn_Stan_text_with_its_included_files_in_place),
+                  deparse(fn_write_NicoSIMD_versions_of_the_included_files)),
+                  collapse = "\n")
+            Stan_model_writer_md5 <-  digest::digest(object = Stan_model_writer_source,
+                                                     algo = "md5",
+                                                     serialize = FALSE)
+            ##
+            ## ---- the AVX version, written again only when the Stan model or the declarations offered change: ---------------------------
+            ##
+            ## (with the Stan files it includes in place: a change in any of them writes the AVX version again, and
+            ##  each gets its own NicoSIMD version beside it)
+            stanc_args_given <-  as.character(unlist(stanc_args, use.names = FALSE))
+            source_lines_with_includes_in_place <-  fn_Stan_text_with_its_included_files_in_place(
+                  Stan_file_path   = source_Stan_model_file_path,
+                  include_folders  = fn_include_folders_of_stanc_include_paths_arguments(
+                                           stanc_args_given[substr(stanc_args_given, 1, 15) == "--include-paths"]))
+            included_file_paths <-  sub(pattern = "^\\s*//// NicoStan include begin: ", replacement = "",
+                                        x = grep(pattern = "^\\s*//// NicoStan include begin: ",
+                                                 x = source_lines_with_includes_in_place, value = TRUE))
+            NicoSIMD_versions_of_the_included_files <-  file.path(dirname(included_file_paths),
+                                                                  paste0(tools::file_path_sans_ext(
+                                                                               basename(included_file_paths)),
+                                                                         "_NicoSIMD_AVX.stan"))
+            source_Stan_model_md5 <-  if (length(included_file_paths) == 0) {
 
-              }
-              message(colourise(paste0("Reusing the ", Stan_model_math_functions_used, " version of ",
-                                       source_Stan_model_file_name, ": ", AVX_Stan_model_file_path),
-                                "cyan"))
+                  unname(tools::md5sum(files = source_Stan_model_file_path))
 
-        ##
-        ## ---- The alternative -------------------------------------------------------------------------------------------------------
-        ##
-        } else {
+            } else digest::digest(object = paste(source_lines_with_includes_in_place, collapse = "\n"),
+                                  algo = "md5",
+                                  serialize = FALSE)
+            AVX_Stan_model_file_name <-  paste0(tools::file_path_sans_ext(source_Stan_model_file_name), "_",
+                                                Stan_model_math_functions_used, ".stan")
+            AVX_Stan_model_file_path <-  file.path(models_folder, AVX_Stan_model_file_name)
+            first_line_of_AVX_Stan_model <-  paste0("// ", Stan_model_math_functions_used, " version of ",
+                                                    source_Stan_model_file_name, " written by NicoStan ",
+                                                    "(source model md5 ", source_Stan_model_md5,
+                                                    "; NicoSIMD declarations md5 ", Stan_declarations_offered_md5,
+                                                    "; writer implementation md5 ", Stan_model_writer_md5, ")")
+            AVX_version_is_up_to_date <-  file.exists(AVX_Stan_model_file_path) &&
+                                          identical(readLines(con = AVX_Stan_model_file_path, n = 1, warn = FALSE),
+                                                    first_line_of_AVX_Stan_model) &&
+                                          all(file.exists(NicoSIMD_versions_of_the_included_files))
+            fn_write_current_AVX_model <-  function(model_file_path,
+                                                     ##
+                                                     ## ---- The function -----------------------------------------------------------------
+                                                     ##
+                                                     report_file_path) {
 
-              message(colourise(paste0("Writing the ", Stan_model_math_functions_used, " version of ",
-                                       source_Stan_model_file_name, " (", package_of_the_SIMD_functions,
-                                       "'s SIMD functions where stanc ",
-                                       "accepts them): ", AVX_Stan_model_file_path),
-                                "cyan"))
-              BayesMVP_functions_used <-  fn_write_current_AVX_model(
-                    model_file_path = AVX_Stan_model_file_path,
-                    report_file_path = paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path),
-                                               "_calls_left_on_Stan_math.txt"))
+                  bridgestan_folder <-  R_fn_bundled_bridgestan_path()
+                  stanc_file_path <-  file.path(
+                        bridgestan_folder,
+                        "bin",
+                        if (identical(x = .Platform$OS.type, y = "windows")) "stanc.exe" else "stanc")
+                  if (!file.exists(stanc_file_path)) {
 
-        }
-        message(colourise(paste0(package_of_the_SIMD_functions, " functions used: ",
-                                 ##
-                                 ## ---- Check the condition --------------------------------------------------------------------------
-                                 ##
-                                 if (length(BayesMVP_functions_used) > 0) {
+                        stop(
+                              "NicoStan bundled stanc compiler is missing: ",
+                              stanc_file_path)
 
-                                       paste(BayesMVP_functions_used, collapse = ", ")
+                  }
+                  stanc_args_as_text <-  as.character(unlist(stanc_args, use.names = FALSE))
+                  stanc_include_paths_arguments <-  stanc_args_as_text[substr(stanc_args_as_text, 1, 15) == "--include-paths"]
+                  return(R_fn_write_AVX_version_of_Stan_model_with_BayesMVP_functions(
+                        source_Stan_model_file_path = source_Stan_model_file_path,
+                        AVX_Stan_model_file_path = model_file_path,
+                        first_line_of_AVX_Stan_model = first_line_of_AVX_Stan_model,
+                        elementwise_functions = elementwise_functions,
+                        fused_distribution_declarations = fused_distribution_declarations_offered,
+                        stanc_file_path = stanc_file_path,
+                        math_functions_which_may_remain_on_Stan_math = BayesMVP_AVX_functions$
+                              math_functions_which_may_remain_on_Stan_math,
+                        structural_functions_that_may_remain_on_Stan_math = BayesMVP_AVX_functions$
+                              structural_functions_that_may_remain_on_Stan_math,
+                        stan_functions_dispatching_user_functions = BayesMVP_AVX_functions$
+                              stan_functions_dispatching_user_functions,
+                        stanc_include_paths_arguments = stanc_include_paths_arguments,
+                        elementwise_function_argument_types = elementwise_function_argument_types,
+                        model_functions_replaced_by_BayesMVP = BayesMVP_AVX_functions$
+                              model_functions_replaced_by_BayesMVP,
+                        std_normal_as_fused_normal_declarations = BayesMVP_AVX_functions$
+                              std_normal_as_fused_normal_declarations,
+                        math_functions_whose_calls_left_on_Stan_math_are_reported = BayesMVP_AVX_functions$
+                              math_functions_whose_calls_left_on_Stan_math_are_reported,
+                        distributions_whose_calls_left_on_Stan_math_are_reported = BayesMVP_AVX_functions$
+                              distributions_whose_calls_left_on_Stan_math_are_reported,
+                        report_file_path_of_calls_left_on_Stan_math = report_file_path,
+                        calls_without_a_NicoSIMD_route_stay_on_Stan_math =
+                              calls_without_a_NicoSIMD_route_stay_on_Stan_math))
 
-                                 } else "none (every call keeps Stan's own function)"),
-                          "cyan"))
-        ##
-        ## ---- the user header of the AVX version: BayesMVP's elementwise functions, the header of each fused log --------------------
-        ##
-        ##      density used, and the user's own header (Stan_cpp_user_header or a USER_HEADER make argument):
-        ##
-        make_args_given <-  as.character(unlist(make_args, use.names = FALSE))
-        make_arg_is_user_header <-  grepl(pattern = "^USER_HEADER=", x = make_args_given)
-        user_headers_given <-  c(Stan_cpp_user_header,
-                                 sub(pattern = "^USER_HEADER=", replacement = "",
-                                     x = make_args_given[make_arg_is_user_header]))
-        user_headers_given <-  unique(normalizePath(path = user_headers_given, mustWork = TRUE))
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (length(user_headers_given) > 1) {
+            }
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (!AVX_version_is_up_to_date) {
 
-              stop(paste0("Stan_cpp_user_header and the USER_HEADER of make_args give different user headers (",
-                          paste(user_headers_given, collapse = ", "), "); give the user header in one of the ",
-                          "two only."))
+                  AVX_model_so_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_model.so")
+                  AVX_model_object_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), ".o")
+                  compiled_model_files <-  c(AVX_model_so_file, AVX_model_object_file)
+                  compiled_model_files <-  compiled_model_files[file.exists(compiled_model_files)]
+                  ##
+                  ## ---- Check the condition ---------------------------------------------------------------------------------------------
+                  ##
+                  if (length(compiled_model_files) > 0) {
 
-        }
-        fused_distributions_used <-  intersect(BayesMVP_functions_used,
-                                               names(header_file_of_each_fused_distribution))
-        fused_distribution_headers_used <-  unique(file.path(headers_folder_of_the_SIMD_functions,
-                                                             header_file_of_each_fused_distribution[
-                                                                   fused_distributions_used]))
-        AVX_user_header_dependency_paths <-  c(elementwise_functions_header_of_the_SIMD_functions,
-                                               scalar_functions_header_of_the_SIMD_functions,
-                                               fused_distribution_headers_used,
-                                               user_headers_given)
-        AVX_user_header_dependency_records <-  fn_local_header_dependency_records(
-              header_paths                 = AVX_user_header_dependency_paths,
-              NicoSIMD_headers_folder      = headers_folder_of_the_SIMD_functions)
-        AVX_user_header_lines <-  c("#pragma once",
-                                    "// Local records cover NicoSIMD and user headers.",
-                                    "// External compiler headers remain builder-managed.",
-                                    paste0("// User header of ", AVX_Stan_model_file_name,
-                                           ", written by NicoStan: ", package_of_the_SIMD_functions,
-                                           "'s SIMD functions",
-                                           if (length(user_headers_given) == 1) " and the user's own header"),
-                                    AVX_user_header_dependency_records,
-                                    paste0("#include ",
-                                           encodeString(x = elementwise_functions_header_of_the_SIMD_functions,
-                                                        quote = "\"")))
-        AVX_user_header_lines <-  c(AVX_user_header_lines,
-                                    paste0("#include ",
-                                           encodeString(x = scalar_functions_header_of_the_SIMD_functions,
-                                                        quote = "\"")))
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (length(fused_distribution_headers_used) > 0) {
+                        ##
+                        ## ---- Check the condition ---------------------------------------------------------------------------------------
+                        ##
+                        if (!file.exists(AVX_Stan_model_file_path)) {
 
-              AVX_user_header_lines <-  c(AVX_user_header_lines,
-                                          paste0("#include ", encodeString(x = fused_distribution_headers_used,
-                                                                           quote = "\"")))
+                              stop("The compiled model has no generated source; nothing was replaced.")
 
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (length(user_headers_given) == 1) {
+                        }
+                        comparison_model <-  tempfile(pattern = "NicoSIMD_source_comparison_", fileext = ".stan")
+                        comparison_report <-  tempfile(pattern = "NicoSIMD_calls_comparison_", fileext = ".txt")
+                        run_at_exit_1 <- TRUE
+                        ## (the NicoSIMD versions of the included files before and after: a change in one is a
+                        ##  change of the generated source too)
+                        fn_lines_of_the_NicoSIMD_versions_of_the_included_files <-  function() {
 
-              AVX_user_header_lines <-  c(AVX_user_header_lines,
-                                          paste0("#include ", encodeString(x = user_headers_given, quote = "\"")))
+                              lapply(X = NicoSIMD_versions_of_the_included_files,
+                                     FUN = function(file_path) {
 
-        }
-        AVX_user_header_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_user_header.hpp")
-        AVX_user_header_is_up_to_date <-  file.exists(AVX_user_header_file) &&
-                                          identical(readLines(con = AVX_user_header_file, warn = FALSE),
-                                                    AVX_user_header_lines)
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (!AVX_user_header_is_up_to_date) {
+                                           if (file.exists(file_path)) readLines(con = file_path, warn = FALSE)
 
-              AVX_model_so_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_model.so")
-              AVX_model_object_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), ".o")
-              compiled_model_files <-  c(AVX_model_so_file, AVX_model_object_file)
-              compiled_model_files <-  compiled_model_files[file.exists(compiled_model_files)]
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (length(compiled_model_files) > 0) {
+                                     })
 
-                    stop(paste0("The local header dependency record for ", AVX_Stan_model_file_name,
-                                " is missing or changed, but compiled files already exist: ",
-                                paste(compiled_model_files, collapse = ", "),
-                                ". Stop before reuse; an approved preservation and rebuild step is required."))
+                        }
+                        NicoSIMD_versions_of_the_included_files_before <-
+                              fn_lines_of_the_NicoSIMD_versions_of_the_included_files()
+                        fn_write_current_AVX_model(model_file_path = comparison_model,
+                                                    report_file_path = comparison_report)
+                        current_body <-  readLines(comparison_model, warn = FALSE)[-1]
+                        existing_body <-  readLines(AVX_Stan_model_file_path, warn = FALSE)[-1]
+                        ##
+                        ## ---- Check the condition ---------------------------------------------------------------------------------------
+                        ##
+                        if (!identical(current_body, existing_body) ||
+                            !identical(fn_lines_of_the_NicoSIMD_versions_of_the_included_files(),
+                                       NicoSIMD_versions_of_the_included_files_before)) {
 
-              }
-              temporary_file <-  tempfile(pattern = "AVX_user_header_being_written_", tmpdir = models_folder,
-                                          fileext = ".hpp.tmp")
-              writeLines(text = AVX_user_header_lines, con = temporary_file)
-              ##
-              ## ---- Check the condition ---------------------------------------------------------------------------------------------
-              ##
-              if (!file.rename(from = temporary_file, to = AVX_user_header_file)) {
+                              stop(paste0("The current generated source differs for ", AVX_Stan_model_file_name,
+                                          "; compiled files were preserved: ",
+                                          paste(compiled_model_files, collapse = ", "),
+                                          ". An approved preservation and rebuild step is required."))
 
-                    stop(paste0("Could not write the user header of the AVX version: ", AVX_user_header_file))
+                        }
+                        AVX_version_is_up_to_date <-  TRUE
+                        message("The generated source body is identical; its compiled files were preserved.")
 
-              }
+                  }
 
-        }
-        ##
-        ## ---- the make arguments of the instruction set (those of NicoStan's examples): ---------------------------------------------
-        ##
-        make_args_without_user_header <-  make_args_given[!make_arg_is_user_header]
-        names_of_make_args_given <-  sub(pattern = "=.*$", replacement = "", x = make_args_without_user_header)
-        make_arg_names_set_for_instruction_set <-  c("CXXFLAGS_OPTIM", "CPPFLAGS_OPTIM", "PRECOMPILED_HEADERS")
-        make_arg_is_set_for_instruction_set <-  (names_of_make_args_given %in%
-                                                 make_arg_names_set_for_instruction_set)
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (any(make_arg_is_set_for_instruction_set)) {
+            }
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (AVX_version_is_up_to_date) {
 
-              stop(paste0("make_args hold ",
-                          paste(make_args_without_user_header[make_arg_is_set_for_instruction_set],
-                                collapse = ", "),
-                          ", which Stan_model_math_functions = \"", Stan_model_math_functions, "\" sets ",
-                          "itself (CXXFLAGS_OPTIM with the instruction-set flags, ",
-                          "CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2 for AVX2, PRECOMPILED_HEADERS=false); remove ",
-                          "them from make_args."))
+                  ## (the BayesMVP functions it uses, from its second line)
+                  second_line_of_AVX_Stan_model <-  readLines(con = AVX_Stan_model_file_path, n = 2, warn = FALSE)[2]
+                  BayesMVP_functions_used_as_text <-  sub(pattern = "^// (BayesMVP|NicoSIMD) functions used: ",
+                                                          replacement = "",
+                                                          x = second_line_of_AVX_Stan_model)
+                  BayesMVP_functions_used <-  c()
+                  ##
+                  ## ---- Check the condition ---------------------------------------------------------------------------------------------
+                  ##
+                  if (!identical(BayesMVP_functions_used_as_text, "none")) {
 
-        }
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        instruction_set_flags <-  if (identical(instruction_set_used, "AVX512")) {
+                        BayesMVP_functions_used <-  strsplit(x = BayesMVP_functions_used_as_text, split = ", ",
+                                                             fixed = TRUE)[[1]]
 
-              "-O3 -march=native -mtune=native -mfma -mavx2 -mavx512f -mavx512vl -mavx512dq"
+                  }
+                  message(colourise(paste0("Reusing the ", Stan_model_math_functions_used, " version of ",
+                                           source_Stan_model_file_name, ": ", AVX_Stan_model_file_path),
+                                    "cyan",
+                                    bg = NULL))
 
-        } else "-O3 -march=native -mtune=native -mfma -mavx2"
-        make_args_of_AVX_version <-  make_args_without_user_header
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (!("STAN_THREADS" %in% names_of_make_args_given)) {
+            ##
+            ## ---- The alternative -------------------------------------------------------------------------------------------------------
+            ##
+            } else {
 
-              make_args_of_AVX_version <-  c(make_args_of_AVX_version, "STAN_THREADS=true")
+                  message(colourise(paste0("Writing the ", Stan_model_math_functions_used, " version of ",
+                                           source_Stan_model_file_name, " (", package_of_the_SIMD_functions,
+                                           "'s SIMD functions where stanc ",
+                                           "accepts them): ", AVX_Stan_model_file_path),
+                                    "cyan",
+                                    bg = NULL))
+                  BayesMVP_functions_used <-  fn_write_current_AVX_model(
+                        model_file_path = AVX_Stan_model_file_path,
+                        report_file_path = paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path),
+                                                   "_calls_left_on_Stan_math.txt"))
 
-        }
-        make_args_of_AVX_version <-  c(make_args_of_AVX_version,
-                                       "PRECOMPILED_HEADERS=false",
-                                       paste0("CXXFLAGS_OPTIM=", shQuote(instruction_set_flags)))
-        ##
-        ## ---- Check the condition ---------------------------------------------------------------------------------------------------
-        ##
-        if (identical(instruction_set_used, "AVX2")) {
+            }
+            message(colourise(paste0(package_of_the_SIMD_functions, " functions used: ",
+                                     ##
+                                     ## ---- Check the condition --------------------------------------------------------------------------
+                                     ##
+                                     if (length(BayesMVP_functions_used) > 0) {
 
-              make_args_of_AVX_version <-  c(make_args_of_AVX_version, "CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2")
+                                           paste(BayesMVP_functions_used, collapse = ", ")
 
-        }
-        ##
-        return(list( Stan_model_math_functions        = Stan_model_math_functions,
-                     Stan_model_math_functions_used   = Stan_model_math_functions_used,
-                     source_Stan_model_file_path      = source_Stan_model_file_path,
-                     Stan_model_file_path             = AVX_Stan_model_file_path,
-                     Stan_cpp_user_header             = AVX_user_header_file,
-                     make_args                        = as.list(make_args_of_AVX_version),
-                     package_of_the_SIMD_functions    = package_of_the_SIMD_functions,
-                     headers_folder_of_the_SIMD_functions  = headers_folder_of_the_SIMD_functions,
-                     BayesMVP_AVX_headers_folder      = BayesMVP_AVX_headers_folder,
-                     BayesMVP_functions_used          = BayesMVP_functions_used,
-                     SIMD_lanes_expected              = SIMD_lanes_expected))
+                                     } else "none (every call keeps Stan's own function)"),
+                              "cyan",
+                              bg = NULL))
+            ##
+            ## ---- the user header of the AVX version: BayesMVP's elementwise functions, the header of each fused log --------------------
+            ##
+            ##      density used, and the user's own header (Stan_cpp_user_header or a USER_HEADER make argument):
+            ##
+            make_args_given <-  as.character(unlist(make_args, use.names = FALSE))
+            make_arg_is_user_header <-  grepl(pattern = "^USER_HEADER=", x = make_args_given)
+            user_headers_given <-  c(Stan_cpp_user_header,
+                                     sub(pattern = "^USER_HEADER=", replacement = "",
+                                         x = make_args_given[make_arg_is_user_header]))
+            user_headers_given <-  unique(normalizePath(path = user_headers_given, mustWork = TRUE))
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (length(user_headers_given) > 1) {
 
+                  stop(paste0("Stan_cpp_user_header and the USER_HEADER of make_args give different user headers (",
+                              paste(user_headers_given, collapse = ", "), "); give the user header in one of the ",
+                              "two only."))
+
+            }
+            fused_distributions_used <-  intersect(BayesMVP_functions_used,
+                                                   names(header_file_of_each_fused_distribution))
+            fused_distribution_headers_used <-  unique(file.path(headers_folder_of_the_SIMD_functions,
+                                                                 header_file_of_each_fused_distribution[
+                                                                       fused_distributions_used]))
+            AVX_user_header_dependency_paths <-  c(elementwise_functions_header_of_the_SIMD_functions,
+                                                   scalar_functions_header_of_the_SIMD_functions,
+                                                   fused_distribution_headers_used,
+                                                   user_headers_given)
+            AVX_user_header_dependency_records <-  fn_local_header_dependency_records(
+                  header_paths                 = AVX_user_header_dependency_paths,
+                  NicoSIMD_headers_folder      = headers_folder_of_the_SIMD_functions)
+            AVX_user_header_lines <-  c("#pragma once",
+                                        "// Local records cover NicoSIMD and user headers.",
+                                        "// External compiler headers remain builder-managed.",
+                                        paste0("// User header of ", AVX_Stan_model_file_name,
+                                               ", written by NicoStan: ", package_of_the_SIMD_functions,
+                                               "'s SIMD functions",
+                                               if (length(user_headers_given) == 1) " and the user's own header"),
+                                        AVX_user_header_dependency_records,
+                                        paste0("#include ",
+                                               encodeString(x = elementwise_functions_header_of_the_SIMD_functions,
+                                                            quote = "\"")))
+            AVX_user_header_lines <-  c(AVX_user_header_lines,
+                                        paste0("#include ",
+                                               encodeString(x = scalar_functions_header_of_the_SIMD_functions,
+                                                            quote = "\"")))
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (length(fused_distribution_headers_used) > 0) {
+
+                  AVX_user_header_lines <-  c(AVX_user_header_lines,
+                                              paste0("#include ", encodeString(x = fused_distribution_headers_used,
+                                                                               quote = "\"")))
+
+            }
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (length(user_headers_given) == 1) {
+
+                  AVX_user_header_lines <-  c(AVX_user_header_lines,
+                                              paste0("#include ", encodeString(x = user_headers_given, quote = "\"")))
+
+            }
+            AVX_user_header_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_user_header.hpp")
+            AVX_user_header_is_up_to_date <-  file.exists(AVX_user_header_file) &&
+                                              identical(readLines(con = AVX_user_header_file, warn = FALSE),
+                                                        AVX_user_header_lines)
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (!AVX_user_header_is_up_to_date) {
+
+                  AVX_model_so_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), "_model.so")
+                  AVX_model_object_file <-  paste0(tools::file_path_sans_ext(AVX_Stan_model_file_path), ".o")
+                  compiled_model_files <-  c(AVX_model_so_file, AVX_model_object_file)
+                  compiled_model_files <-  compiled_model_files[file.exists(compiled_model_files)]
+                  ##
+                  ## ---- Check the condition ---------------------------------------------------------------------------------------------
+                  ##
+                  if (length(compiled_model_files) > 0) {
+
+                        stop(paste0("The local header dependency record for ", AVX_Stan_model_file_name,
+                                    " is missing or changed, but compiled files already exist: ",
+                                    paste(compiled_model_files, collapse = ", "),
+                                    ". Stop before reuse; an approved preservation and rebuild step is required."))
+
+                  }
+                  temporary_file <-  tempfile(pattern = "AVX_user_header_being_written_", tmpdir = models_folder,
+                                              fileext = ".hpp.tmp")
+                  writeLines(text = AVX_user_header_lines, con = temporary_file)
+                  ##
+                  ## ---- Check the condition ---------------------------------------------------------------------------------------------
+                  ##
+                  if (!file.rename(from = temporary_file, to = AVX_user_header_file)) {
+
+                        stop(paste0("Could not write the user header of the AVX version: ", AVX_user_header_file))
+
+                  }
+
+            }
+            ##
+            ## ---- the make arguments of the instruction set (those of NicoStan's examples): ---------------------------------------------
+            ##
+            make_args_without_user_header <-  make_args_given[!make_arg_is_user_header]
+            names_of_make_args_given <-  sub(pattern = "=.*$", replacement = "", x = make_args_without_user_header)
+            make_arg_names_set_for_instruction_set <-  c("CXXFLAGS_OPTIM", "CPPFLAGS_OPTIM", "PRECOMPILED_HEADERS")
+            make_arg_is_set_for_instruction_set <-  (names_of_make_args_given %in%
+                                                     make_arg_names_set_for_instruction_set)
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (any(make_arg_is_set_for_instruction_set)) {
+
+                  stop(paste0("make_args hold ",
+                              paste(make_args_without_user_header[make_arg_is_set_for_instruction_set],
+                                    collapse = ", "),
+                              ", which Stan_model_math_functions = \"", Stan_model_math_functions, "\" sets ",
+                              "itself (CXXFLAGS_OPTIM with the instruction-set flags, ",
+                              "CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2 for AVX2, PRECOMPILED_HEADERS=false); remove ",
+                              "them from make_args."))
+
+            }
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            instruction_set_flags <-  if (identical(instruction_set_used, "AVX512")) {
+
+                  "-O3 -march=native -mtune=native -mfma -mavx2 -mavx512f -mavx512vl -mavx512dq"
+
+            } else "-O3 -march=native -mtune=native -mfma -mavx2"
+            make_args_of_AVX_version <-  make_args_without_user_header
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (!("STAN_THREADS" %in% names_of_make_args_given)) {
+
+                  make_args_of_AVX_version <-  c(make_args_of_AVX_version, "STAN_THREADS=true")
+
+            }
+            make_args_of_AVX_version <-  c(make_args_of_AVX_version,
+                                           "PRECOMPILED_HEADERS=false",
+                                           paste0("CXXFLAGS_OPTIM=", shQuote(instruction_set_flags)))
+            ##
+            ## ---- Check the condition ---------------------------------------------------------------------------------------------------
+            ##
+            if (identical(instruction_set_used, "AVX2")) {
+
+                  make_args_of_AVX_version <-  c(make_args_of_AVX_version, "CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2")
+
+            }
+            ##
+            return(list( Stan_model_math_functions        = Stan_model_math_functions,
+                         Stan_model_math_functions_used   = Stan_model_math_functions_used,
+                         source_Stan_model_file_path      = source_Stan_model_file_path,
+                         Stan_model_file_path             = AVX_Stan_model_file_path,
+                         Stan_cpp_user_header             = AVX_user_header_file,
+                         make_args                        = as.list(make_args_of_AVX_version),
+                         package_of_the_SIMD_functions    = package_of_the_SIMD_functions,
+                         headers_folder_of_the_SIMD_functions  = headers_folder_of_the_SIMD_functions,
+                         BayesMVP_AVX_headers_folder      = BayesMVP_AVX_headers_folder,
+                         BayesMVP_functions_used          = BayesMVP_functions_used,
+                         SIMD_lanes_expected              = SIMD_lanes_expected))
+        }, finally = if (run_at_exit_1) unlink(c(comparison_model, comparison_report)))
 }
 
 
@@ -2953,7 +3233,7 @@ R_fn_put_NicoSIMD_names_in_place_of_BayesMVP_names_in_AVX_version_of_Stan_model 
 
         }
         BayesMVP_names <-  readLines(con = file_of_the_names_renamed, warn = FALSE)
-        BayesMVP_names <-  BayesMVP_names[nzchar(BayesMVP_names)]
+        BayesMVP_names <-  BayesMVP_names[BayesMVP_names != ""]
         ## (the longest first, so that a name is never changed inside a longer one)
         BayesMVP_names <-  BayesMVP_names[order(nchar(BayesMVP_names), decreasing = TRUE)]
         ##
@@ -3008,7 +3288,7 @@ R_fn_put_NicoSIMD_names_in_place_of_BayesMVP_names_in_AVX_version_of_Stan_model 
 
         }
         ##
-        return(invisible(lines_of_AVX_version))
+        return(value_not_printed <- lines_of_AVX_version)
 
 }
 
@@ -3111,7 +3391,8 @@ R_fn_check_SIMD_lanes_reported_by_compiled_BayesMVP_AVX_Stan_model <-  function(
         }
         message(colourise(paste0(AVX_Stan_model_file_name, ": the compiled model reports ", SIMD_lanes_reported,
                                  " SIMD lanes, as ", Stan_model_math_functions_used, " needs."),
-                          "green"))
+                          "green",
+                          bg = NULL))
         ##
         return(SIMD_lanes_reported)
 

@@ -135,6 +135,21 @@ inline void nicostan_reduce_sum_openmp(Reducer& worker, std::size_t num_terms, s
   std::vector<std::unique_ptr<Reducer>> reducers(n_threads);
   std::vector<std::exception_ptr> errors(n_threads);
   std::atomic<bool> failed(false);
+  //// (the autodiff storage of each OpenMP worker of this chain: kept in the chain's workspace made once, one
+  ////  place per OpenMP thread, made at a worker's first use and reused at every gradient; the places are
+  ////  given again, and the storages they held freed, only when OpenMP's number of threads grows)
+  Eigen::Matrix<stan::math::ChainableStack::AutodiffStackStorage*, -1, 1>& tapes_of_the_workers =
+        ::nico::made_once_per_chain::object_made_once<
+              Eigen::Matrix<stan::math::ChainableStack::AutodiffStackStorage*, -1, 1>,
+              nicostan_parallel_precomputed_gradients_vari>();
+  if (tapes_of_the_workers.size() < omp_get_max_threads()) {
+    for (Eigen::Index place = 0; place < tapes_of_the_workers.size(); place++) {
+      delete tapes_of_the_workers.coeff(place);
+    }
+    ::nico::made_once_per_chain::vector_of_the_chain<stan::math::ChainableStack::AutodiffStackStorage*,
+                                                     nicostan_parallel_precomputed_gradients_vari>(
+          omp_get_max_threads()).setConstant(nullptr);
+  }
 #pragma omp parallel num_threads(n_threads)
   {
     // each OpenMP worker needs its own thread-local autodiff stack (a TBB worker gets it from Stan's scheduler
@@ -142,9 +157,19 @@ inline void nicostan_reduce_sum_openmp(Reducer& worker, std::size_t num_terms, s
     // worker's arena persists across gradient calls as a TBB worker's does (no rebuild, no page faults per
     // call); on the calling thread, which already has its stack, the constructor is a no-op (own_instance_
     // false) and the caller's stack is untouched
-    static thread_local std::unique_ptr<stan::math::ChainableStack> ad_tape_of_this_thread;
-    if (!ad_tape_of_this_thread) ad_tape_of_this_thread.reset(new stan::math::ChainableStack());
+    // static thread_local std::unique_ptr<stan::math::ChainableStack> ad_tape_of_this_thread;
+    // if (!ad_tape_of_this_thread) ad_tape_of_this_thread.reset(new stan::math::ChainableStack());
     const int t = omp_get_thread_num();
+    //// (a worker with no autodiff storage of its own gets the storage of its place, for this parallel section
+    ////  only; the calling thread, and a worker that has its own, keep theirs)
+    const bool tape_of_the_place_used_here = (stan::math::ChainableStack::instance_ == nullptr);
+    if (tape_of_the_place_used_here) {
+      stan::math::ChainableStack::AutodiffStackStorage*& tape_of_this_place = tapes_of_the_workers.coeffRef(t);
+      if (tape_of_this_place == nullptr) {
+        tape_of_this_place = new stan::math::ChainableStack::AutodiffStackStorage();
+      }
+      stan::math::ChainableStack::instance_ = tape_of_this_place;
+    }
     bool thread_ready = false;
     try {
       reducers[t].reset(new Reducer(worker, tbb::split()));
@@ -163,6 +188,8 @@ inline void nicostan_reduce_sum_openmp(Reducer& worker, std::size_t num_terms, s
         failed.store(true);
       }
     }
+    //// (the storage stays in its place, for the next gradient; the worker holds none outside the section)
+    if (tape_of_the_place_used_here) stan::math::ChainableStack::instance_ = nullptr;
   }
   for (auto& err : errors) {
     if (err) std::rethrow_exception(err);

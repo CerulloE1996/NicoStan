@@ -12,7 +12,7 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // cpp_fn_post_burnin_prep_for_sampling
-List cpp_fn_post_burnin_prep_for_sampling(int n_chains_burnin, int n_chains_sampling, int n_superchains, int n_params_main, int n_nuisance, const Eigen::Matrix<double, -1, -1>& theta_main_in, const Eigen::Matrix<double, -1, -1>& theta_us_in, double nuisance_jitter_scale, int seed);
+Rcpp::List cpp_fn_post_burnin_prep_for_sampling(int n_chains_burnin, int n_chains_sampling, int n_superchains, int n_params_main, int n_nuisance, const Eigen::Matrix<double, -1, -1>& theta_main_in, const Eigen::Matrix<double, -1, -1>& theta_us_in, double nuisance_jitter_scale, int seed);
 RcppExport SEXP _NicoStan_cpp_fn_post_burnin_prep_for_sampling(SEXP n_chains_burninSEXP, SEXP n_chains_samplingSEXP, SEXP n_superchainsSEXP, SEXP n_params_mainSEXP, SEXP n_nuisanceSEXP, SEXP theta_main_inSEXP, SEXP theta_us_inSEXP, SEXP nuisance_jitter_scaleSEXP, SEXP seedSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -1151,8 +1151,8 @@ BEGIN_RCPP
 END_RCPP
 }
 
-RcppExport void bs_log_density_gradient_R(void *, void *, void *, void *, void *, void *, void *, void *, void *);
 RcppExport void bs_log_density_R(void *, void *, void *, void *, void *, void *, void *, void *);
+RcppExport void bs_log_density_gradient_R(void *, void *, void *, void *, void *, void *, void *, void *, void *);
 RcppExport void bs_model_construct_R(void *, void *, void *, void *, void *);
 RcppExport void bs_model_destruct_R(void *);
 RcppExport void bs_param_constrain_R(void *, void *, void *, void *, void *, void *, void *, void *, void *);
@@ -1239,8 +1239,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_NicoStan_fn_persistent_burnin_tau_initial_nuisance_moments_get_resident", (DL_FUNC) &_NicoStan_fn_persistent_burnin_tau_initial_nuisance_moments_get_resident, 1},
     {"_NicoStan_Rcpp_fn_OpenMP_EHMC_sampling", (DL_FUNC) &_NicoStan_Rcpp_fn_OpenMP_EHMC_sampling, 19},
     {"_NicoStan_Rcpp_fn_release_free_heap_memory", (DL_FUNC) &_NicoStan_Rcpp_fn_release_free_heap_memory, 0},
-    {"bs_log_density_gradient_R", (DL_FUNC) &bs_log_density_gradient_R, 9},
     {"bs_log_density_R",          (DL_FUNC) &bs_log_density_R,          8},
+    {"bs_log_density_gradient_R", (DL_FUNC) &bs_log_density_gradient_R, 9},
     {"bs_model_construct_R",      (DL_FUNC) &bs_model_construct_R,      5},
     {"bs_model_destruct_R",       (DL_FUNC) &bs_model_destruct_R,       1},
     {"bs_param_constrain_R",      (DL_FUNC) &bs_param_constrain_R,      9},

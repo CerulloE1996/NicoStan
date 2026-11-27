@@ -3,16 +3,16 @@
 #ifndef EIGEN_CONFIG_H
 #define EIGEN_CONFIG_H
 
-// Basic configuration
+//// Basic configuration
 #define EIGEN_NO_DEBUG
 #define EIGEN_DONT_PARALLELIZE
 
-// Define EIGEN_MAX_ALIGN_BYTES if it's not already defined
+//// Define EIGEN_MAX_ALIGN_BYTES if it's not already defined
 #ifndef EIGEN_MAX_ALIGN_BYTES
 #define EIGEN_MAX_ALIGN_BYTES 16  // Default value
 #endif
 
-// Modify alignment based on architecture
+//// Modify alignment based on architecture
 #ifdef _WIN32
         #if defined(USE_AVX_512)
             #undef EIGEN_MAX_ALIGN_BYTES

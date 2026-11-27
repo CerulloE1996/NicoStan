@@ -2,10 +2,10 @@
 //
 // -| --------- NicoSIMD factorised binomial log-likelihood of ordinal test accuracy data (generated quantities)
 //
-// The nico_ versions of MetaOrdDTA's functions of the generated quantities of its ordinal models
-// (Stan_fns_log_lik.stan, Stan_fns_ordinal.stan), with the same arguments and results, in double precision
-// (the model blocks use the one autodiff node of
-// nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lpmf for the same likelihood). For each
+//// The nico_ versions of MetaOrdDTA's functions of the generated quantities of its ordinal models
+//// (Stan_fns_log_lik.stan, Stan_fns_ordinal.stan), with the same arguments and results, in double precision
+//// (the model blocks use the one autodiff node of
+//// nico_binomial_counts_above_cuts_cumul_link_lpmf for the same likelihood). For each
 // class c (1, 2), study s and reported cutpoint cut_i (1, ..., n_obs_cutpoints[s]), with
 // k = cutpoint_index[c, s, cut_i + 1], latent_surv[c][s, cut_i] is (+infinity everywhere else):
 //
@@ -42,11 +42,11 @@
 //                      probability at the probability kept within [1e-10, 1 - 1e-10], every constant included
 //                      (log choose(n, x)), as safe_binomial_lpmf.
 //
-// Phi and inv_logit with BayesMVP's SIMD kernels over every element at once (the same kernels as nico_Phi and
-// nico_inv_logit), the logs of the probabilities of all the terms with the log kernel and the double-precision
+//// Phi and inv_logit with BayesMVP's SIMD kernels over every element at once (the same kernels as nico_Phi and
+//// nico_inv_logit), the logs of the probabilities of all the terms with the log kernel and the double-precision
 // log1m (as nico_binomial_lpmf), and log choose(n, x) from nico_binomial_lpmf's table of log factorials. The
-// latent values are computed with the same arithmetic, in the same order, as the Stan functions (so they are the
-// same doubles).
+//// latent values are computed with the same arithmetic, in the same order, as the Stan functions (so they are the
+//// same doubles).
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined) as any of
 //
@@ -96,9 +96,9 @@
 //                                                                       indicator_index_test_t_in_study,
 //                                                                 data array[] int K_fold_CV_indicator);
 //
-// (data: the values of the generated quantities, as MetaOrdDTA's compute_log_lik_binomial_fact_data). It uses
-// the namespace nico::math, the kernels of stan_external_functions.hpp and the table of log factorials of
-// stan_external_binomial_lpmf.hpp, which it includes (#pragma once).
+//// (data: the values of the generated quantities, as MetaOrdDTA's compute_log_lik_binomial_fact_data). It uses
+//// the namespace nico::math, the kernels of stan_external_functions.hpp and the table of log factorials of
+//// stan_external_binomial_lpmf.hpp, which it includes (#pragma once).
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -128,11 +128,11 @@ inline std::vector<Eigen::Matrix<double, -1, -1>> latent_surv_of_both_classes(co
                                                                 const F_index_is_used& index_is_used) {
 
     std::vector<Eigen::Matrix<double, -1, -1>> latent_surv(2);
-    for (int c = 0; c < 2; ++c) {
+    for (int c = 0; c < 2; c++) {
         latent_surv[c] = Eigen::Matrix<double, -1, -1>::Constant(n_studies, n_thr,
                                                                  std::numeric_limits<double>::infinity());
-        for (int s = 0; s < n_studies; ++s) {
-            for (int cut_i = 0; cut_i < n_obs_cutpoints[s]; ++cut_i) {
+        for (int s = 0; s < n_studies; s++) {
+            for (int cut_i = 0; cut_i < n_obs_cutpoints[s]; cut_i++) {
                 const int k = cutpoint_index[c][s][cut_i + 1];
                 if (index_is_used(k)) latent_surv[c](s, cut_i) = latent_value(c, s, k - 1);
             }
@@ -149,9 +149,13 @@ inline bool index_is_not_0_or_minus_1(const int k) { return (k != 0) && (k != -1
 //      which studies have log-likelihood terms
 template <typename T_latent_surv, typename F_study_is_included>
 inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomial(
-        const std::vector<T_latent_surv>& latent_surv, const int use_probit_link, const int n_thr,
-        const int n_studies, const std::vector<std::vector<std::vector<int>>>& x_2,
-        const std::vector<std::vector<std::vector<int>>>& n, const std::vector<int>& n_obs_cutpoints,
+        const std::vector<T_latent_surv>& latent_surv,
+        const int use_probit_link,
+        const int n_thr,
+        const int n_studies,
+        const std::vector<std::vector<std::vector<int>>>& x_2,
+        const std::vector<std::vector<std::vector<int>>>& n,
+        const std::vector<int>& n_obs_cutpoints,
         const F_study_is_included& study_is_included) {
 
     namespace binomial = nico::math::binomial;
@@ -162,7 +166,7 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
     std::vector<double> p_of_each_term, log_p_of_each_term, log1m_p_of_each_term;
     std::vector<int> x_of_each_term, n_of_each_term, class_of_each_term, index_of_each_term;
     p_of_each_term.reserve(2 * n_values);
-    for (int c = 0; c < 2; ++c) {
+    for (int c = 0; c < 2; c++) {
         //// (the survival probabilities: Phi or inv_logit of every element, with the SIMD kernels; 1 at +infinity
         ////  and 0 at -infinity, the values of safe_Phi and inv_logit there)
         const Eigen::Matrix<double, -1, -1> latent_c = latent_surv[c];
@@ -173,20 +177,20 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
         } else {
             nico::math::k_inv_logit(values, n_values);
         }
-        for (int i = 0; i < n_values; ++i) {
+        for (int i = 0; i < n_values; i++) {
             const double x = latent_c.data()[i];
             if (std::isinf(x)) values[i] = (x > 0.0) ? 1.0 : 0.0;
         }
         //// (the conditional probabilities, 1 elsewhere)
         cond_prob[c] = Eigen::Matrix<double, -1, -1>::Ones(n_studies, n_thr);
         log_lik[c] = Eigen::Matrix<double, -1, -1>::Zero(n_studies, n_thr);
-        for (int s = 0; s < n_studies; ++s) {
+        for (int s = 0; s < n_studies; s++) {
             if (n_thr > 0) cond_prob[c](s, 0) = surv_prob[c](s, 0);
-            for (int k = 1; k < n_obs_cutpoints[s]; ++k) {
+            for (int k = 1; k < n_obs_cutpoints[s]; k++) {
                 cond_prob[c](s, k) = surv_prob[c](s, k) / surv_prob[c](s, k - 1);
             }
             if (!study_is_included(s)) continue;
-            for (int k = 0; k < n_obs_cutpoints[s]; ++k) {
+            for (int k = 0; k < n_obs_cutpoints[s]; k++) {
                 p_of_each_term.push_back(std::fmax(1e-10, std::fmin(1.0 - 1e-10, cond_prob[c](s, k))));
                 x_of_each_term.push_back(x_2[c][s][k]);
                 n_of_each_term.push_back(n[c][s][k]);
@@ -204,7 +208,7 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
         binomial::log1m_in_double_precision(log1m_p_of_each_term.data(), n_terms);
     }
     const double* table = binomial::table_of_log_factorials();
-    for (int i = 0; i < n_terms; ++i) {
+    for (int i = 0; i < n_terms; i++) {
         const int x = x_of_each_term[i];
         const int N = n_of_each_term[i];
         double lp = binomial::log_factorial(N, table) - binomial::log_factorial(x, table) -
@@ -231,9 +235,14 @@ namespace nico::math {
 
 template <typename T_C, typename T_locations, typename T_scales>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_random_hetero_C(
-        const std::vector<T_C>& C, const int n_thr, const T_locations& locations, const T_scales& scales,
-        const int n_studies, const std::vector<int>& n_obs_cutpoints,
-        const std::vector<std::vector<std::vector<int>>>& cutpoint_index, std::ostream* /*pstream__*/) {
+        const std::vector<T_C>& C,
+        const int n_thr,
+        const T_locations& locations,
+        const T_scales& scales,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
     const Eigen::Matrix<double, -1,
@@ -256,8 +265,12 @@ namespace nico::math {
 
 template <typename T_C, typename T_locations>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_random_hetero_C(
-        const std::vector<T_C>& C, const int n_thr, const T_locations& locations, const int n_studies,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        const std::vector<T_C>& C,
+        const int n_thr,
+        const T_locations& locations,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -280,8 +293,12 @@ namespace nico::math {
 
 template <typename T_C, typename T_locations, typename T_scales>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_fixed_hetero_C(
-        const std::vector<T_C>& C, const T_locations& locations, const T_scales& scales, const int n_studies,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        const std::vector<T_C>& C,
+        const T_locations& locations,
+        const T_scales& scales,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -306,8 +323,11 @@ namespace nico::math {
 
 template <typename T_C, typename T_locations>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_fixed_hetero_C(
-        const std::vector<T_C>& C, const T_locations& locations, const int n_studies,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        const std::vector<T_C>& C,
+        const T_locations& locations,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -332,8 +352,12 @@ namespace nico::math {
 
 template <typename T_C, typename T_locations, typename T_scales, stan::require_eigen_vector_t<T_C>* = nullptr>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_prob_to_fixed_C_HSROC(
-        const T_C& C, const T_locations& locations, const T_scales& scales, const int n_studies,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        const T_C& C,
+        const T_locations& locations,
+        const T_scales& scales,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -359,8 +383,13 @@ namespace nico::math {
 template <typename T_C, typename T_locations, typename T_scales,
           stan::require_eigen_matrix_dynamic_t<T_C>* = nullptr>
 inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_prob_to_random_C_HSROC(
-        const T_C& C, const int n_thr, const T_locations& locations, const T_scales& scales, const int n_studies,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
+        const T_C& C,
+        const int n_thr,
+        const T_locations& locations,
+        const T_scales& scales,
+        const int n_studies,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<std::vector<std::vector<int>>>& cutpoint_index,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -383,10 +412,15 @@ namespace nico::math {
 
 template <typename T_latent_surv>
 inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> nico_compute_log_lik_binomial_fact_data(
-        const std::vector<T_latent_surv>& latent_surv, const int use_probit_link, const int n_thr,
-        const int n_studies, const std::vector<std::vector<std::vector<int>>>& x_2,
-        const std::vector<std::vector<std::vector<int>>>& n, const std::vector<std::vector<int>>& /*N_total*/,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<int>& K_fold_CV_indicator,
+        const std::vector<T_latent_surv>& latent_surv,
+        const int use_probit_link,
+        const int n_thr,
+        const int n_studies,
+        const std::vector<std::vector<std::vector<int>>>& x_2,
+        const std::vector<std::vector<std::vector<int>>>& n,
+        const std::vector<std::vector<int>>& /*N_total*/,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<int>& K_fold_CV_indicator,
         std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
@@ -404,11 +438,17 @@ namespace nico::math {
 
 template <typename T_latent_surv>
 inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> nico_compute_NMA_log_lik_binomial_fact_data(
-        const std::vector<T_latent_surv>& latent_surv, const int use_probit_link, const int n_thr,
-        const int n_studies, const std::vector<std::vector<std::vector<int>>>& x_2,
-        const std::vector<std::vector<std::vector<int>>>& n, const std::vector<std::vector<int>>& /*N_total*/,
-        const std::vector<int>& n_obs_cutpoints, const std::vector<int>& indicator_index_test_t_in_study,
-        const std::vector<int>& K_fold_CV_indicator, std::ostream* /*pstream__*/) {
+        const std::vector<T_latent_surv>& latent_surv,
+        const int use_probit_link,
+        const int n_thr,
+        const int n_studies,
+        const std::vector<std::vector<std::vector<int>>>& x_2,
+        const std::vector<std::vector<std::vector<int>>>& n,
+        const std::vector<std::vector<int>>& /*N_total*/,
+        const std::vector<int>& n_obs_cutpoints,
+        const std::vector<int>& indicator_index_test_t_in_study,
+        const std::vector<int>& K_fold_CV_indicator,
+        std::ostream* /*pstream__*/) {
 
     namespace fact = nico::math::factorised_binomial_of_ordinal_test_accuracy_data;
     return fact::factorised_binomial(latent_surv, use_probit_link, n_thr, n_studies, x_2, n, n_obs_cutpoints,

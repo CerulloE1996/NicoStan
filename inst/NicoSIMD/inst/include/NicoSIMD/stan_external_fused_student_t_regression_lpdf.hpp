@@ -41,7 +41,8 @@ inline simd_t simd_set1(const double value) {
 
 }
 
-inline simd_t simd_add(const simd_t x, const simd_t y) {
+inline simd_t simd_add(const simd_t x,
+                       const simd_t y) {
 
 #if BMVP_LANES == 8
   return _mm512_add_pd(x, y);
@@ -51,7 +52,8 @@ inline simd_t simd_add(const simd_t x, const simd_t y) {
 
 }
 
-inline simd_t simd_subtract(const simd_t x, const simd_t y) {
+inline simd_t simd_subtract(const simd_t x,
+                            const simd_t y) {
 
 #if BMVP_LANES == 8
   return _mm512_sub_pd(x, y);
@@ -61,7 +63,8 @@ inline simd_t simd_subtract(const simd_t x, const simd_t y) {
 
 }
 
-inline simd_t simd_multiply(const simd_t x, const simd_t y) {
+inline simd_t simd_multiply(const simd_t x,
+                            const simd_t y) {
 
 #if BMVP_LANES == 8
   return _mm512_mul_pd(x, y);
@@ -71,7 +74,8 @@ inline simd_t simd_multiply(const simd_t x, const simd_t y) {
 
 }
 
-inline simd_t simd_divide(const simd_t x, const simd_t y) {
+inline simd_t simd_divide(const simd_t x,
+                          const simd_t y) {
 
 #if BMVP_LANES == 8
   return _mm512_div_pd(x, y);
@@ -104,14 +108,15 @@ inline double simd_sum(const simd_t x) {
   alignas(64) double lanes[BMVP_LANES];
   nico::math::simd_storeu(lanes, x);
   double result = 0.0;
-  for (int lane = 0; lane < BMVP_LANES; ++lane) {
+  for (int lane = 0; lane < BMVP_LANES; lane++) {
     result += lanes[lane];
   }
   return result;
 
 }
 
-inline double stable_standardised_residual(const double y, const double mu,
+inline double stable_standardised_residual(const double y,
+                                           const double mu,
                                            const double sigma) {
 
   const long double difference = static_cast<long double>(y)
@@ -129,7 +134,8 @@ inline double stable_standardised_residual(const double y, const double mu,
 
 }
 
-inline double direct_standardised_residual(const double y, const double mu,
+inline double direct_standardised_residual(const double y,
+                                           const double mu,
                                            const double sigma) {
 
   const double difference = y - mu;
@@ -201,9 +207,15 @@ template <bool propto = false, typename T_y, typename T_X, typename T_start,
                            int> = 0>
 inline stan::return_type_t<T_loc, T_beta, T_scale>
 nico_student_t_regression_lpdf(
-    const T_y& y_slice, const T_X& X, const T_start& start, const T_end& end,
-    const T_dof& nu, const T_loc& alpha, const T_beta& beta,
-    const T_scale& sigma, std::ostream* /*pstream__*/ = nullptr) {
+    const T_y& y_slice,
+    const T_X& X,
+    const T_start& start,
+    const T_end& end,
+    const T_dof& nu,
+    const T_loc& alpha,
+    const T_beta& beta,
+    const T_scale& sigma,
+    std::ostream* /*pstream__*/) {
 
   using T_partials_return = stan::partials_return_t<T_loc, T_beta, T_scale>;
   static constexpr const char* function = "nico_student_t_regression_lpdf";
@@ -221,7 +233,7 @@ nico_student_t_regression_lpdf(
 
   }
 
-  const size_t n = static_cast<size_t>(last_row - first_row + 1);
+  const std::size_t n = static_cast<std::size_t>(last_row - first_row + 1);
   if (y_slice.size() != n || beta.size() != X.cols()) {
     throw std::invalid_argument(
         "nico_student_t_regression_lpdf: inconsistent dimensions");
@@ -241,10 +253,10 @@ nico_student_t_regression_lpdf(
   const double nu_value = stan::math::value_of(nu);
   const double alpha_value = stan::math::value_of(alpha);
   const double sigma_value = stan::math::value_of(sigma);
-  const size_t K = static_cast<size_t>(beta.size());
+  const std::size_t K = static_cast<std::size_t>(beta.size());
   std::vector<double> beta_values(K);
   std::vector<double> beta_partials(K, 0.0);
-  for (size_t j = 0; j < K; ++j) {
+  for (std::size_t j = 0; j < K; j++) {
     beta_values[j] = stan::math::value_of(beta.coeff(j));
   }
 
@@ -280,7 +292,7 @@ nico_student_t_regression_lpdf(
 
   stan::scalar_seq_view<T_y> y_values(y_slice);
 
-  auto process_scalar = [&](const size_t local_index, const int row,
+  auto process_scalar = [&](const std::size_t local_index, const int row,
                             const double y_value, const double mu_value,
                             const double sigma_i) {
 
@@ -322,7 +334,7 @@ nico_student_t_regression_lpdf(
       }
     }
     if constexpr (!stan::is_constant_all<T_beta>::value) {
-      for (size_t j = 0; j < K; ++j) {
+      for (std::size_t j = 0; j < K; j++) {
         beta_partials[j] += common * X.coeff(row, j);
       }
     }
@@ -335,7 +347,7 @@ nico_student_t_regression_lpdf(
 
   };
 
-  size_t local_index = 0;
+  std::size_t local_index = 0;
   for (; local_index + BMVP_LANES <= n; local_index += BMVP_LANES) {
     alignas(64) double y_lanes[BMVP_LANES];
     alignas(64) double mu_lanes[BMVP_LANES];
@@ -343,12 +355,12 @@ nico_student_t_regression_lpdf(
     alignas(64) double residual_lanes[BMVP_LANES];
     alignas(64) double q_lanes[BMVP_LANES];
     alignas(64) double log1p_lanes[BMVP_LANES];
-    for (int lane = 0; lane < BMVP_LANES; ++lane) {
-      const size_t index = local_index + static_cast<size_t>(lane);
+    for (int lane = 0; lane < BMVP_LANES; lane++) {
+      const std::size_t index = local_index + static_cast<std::size_t>(lane);
       const int row = first_row + static_cast<int>(index);
       y_lanes[lane] = static_cast<double>(y_values.val(index));
       double mu = alpha_value;
-      for (size_t j = 0; j < K; ++j) {
+      for (std::size_t j = 0; j < K; j++) {
         mu += X.coeff(row, j) * beta_values[j];
       }
       if (!std::isfinite(mu)) {
@@ -370,7 +382,7 @@ nico_student_t_regression_lpdf(
     nico::math::simd_store(q_lanes, q);
     nico::math::simd_store(log1p_lanes, log1p_q);
     bool ordinary_block = true;
-    for (int lane = 0; lane < BMVP_LANES; ++lane) {
+    for (int lane = 0; lane < BMVP_LANES; lane++) {
       if (!std::isfinite(residual_lanes[lane])
           || !std::isfinite(q_lanes[lane])
           || !std::isfinite(log1p_lanes[lane])) {
@@ -381,8 +393,8 @@ nico_student_t_regression_lpdf(
       }
     }
     if (!ordinary_block) {
-      for (int lane = 0; lane < BMVP_LANES; ++lane) {
-        const size_t index = local_index + static_cast<size_t>(lane);
+      for (int lane = 0; lane < BMVP_LANES; lane++) {
+        const std::size_t index = local_index + static_cast<std::size_t>(lane);
         const int row = first_row + static_cast<int>(index);
         if (!process_scalar(index, row, y_lanes[lane], mu_lanes[lane],
                             sigma_lanes[lane])) {
@@ -414,7 +426,7 @@ nico_student_t_regression_lpdf(
     if constexpr (!stan::is_constant_all<T_loc>::value) {
       if constexpr (stan::is_vector<T_loc>::value) {
         nico::math::simd_store(residual_lanes, common);
-        for (int lane = 0; lane < BMVP_LANES; ++lane) {
+        for (int lane = 0; lane < BMVP_LANES; lane++) {
           stan::math::partials<0>(ops_partials)[local_index + lane]
               = residual_lanes[lane];
         }
@@ -424,9 +436,9 @@ nico_student_t_regression_lpdf(
     }
     if constexpr (!stan::is_constant_all<T_beta>::value) {
       nico::math::simd_store(residual_lanes, common);
-      for (int lane = 0; lane < BMVP_LANES; ++lane) {
+      for (int lane = 0; lane < BMVP_LANES; lane++) {
         const int row = first_row + static_cast<int>(local_index + lane);
-        for (size_t j = 0; j < K; ++j) {
+        for (std::size_t j = 0; j < K; j++) {
           beta_partials[j] += residual_lanes[lane] * X.coeff(row, j);
         }
       }
@@ -442,11 +454,11 @@ nico_student_t_regression_lpdf(
     }
   }
 
-  for (; local_index < n; ++local_index) {
+  for (; local_index < n; local_index++) {
     const int row = first_row + static_cast<int>(local_index);
     const double y_value = static_cast<double>(y_values.val(local_index));
     double mu_value = alpha_value;
-    for (size_t j = 0; j < K; ++j) {
+    for (std::size_t j = 0; j < K; j++) {
       mu_value += X.coeff(row, j) * beta_values[j];
     }
     if (!std::isfinite(mu_value)) {

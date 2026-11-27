@@ -9,9 +9,9 @@
 //     multi_normal_lpdf(y | mu, add_diag(gp_exp_quad_cov(x, sigma, length_scale), diagonal))
 //
 // for a vector y (data or a parameter), mu a real or a vector (data or a parameter), array[] real data points x,
-// and real sigma, length_scale and diagonal (each data or a parameter). General: the marginal likelihood of any
-// Gaussian process with the squared exponential kernel and a normal likelihood or nugget (the diagonal term: a
-// noise variance, a nugget or a jitter), and any multivariate normal with this covariance.
+//// and real sigma, length_scale and diagonal (each data or a parameter). General: the marginal likelihood of any
+//// Gaussian process with the squared exponential kernel and a normal likelihood or nugget (the diagonal term: a
+//// noise variance, a nugget or a jitter), and any multivariate normal with this covariance.
 //
 // Forward pass (doubles only; nothing on the autodiff tape):
 //   K = sigma^2 exp(-0.5 (x_i - x_j)^2 / length_scale^2) + diagonal I, its lower triangle only, written straight
@@ -42,35 +42,35 @@
 // Tiles: of size_of_the_tiles = 64 rows and columns unless the build sets
 // -DBAYESMVP_SIZE_OF_THE_TILES_OF_THE_GP_NODES (three tiles of 64 x 64 doubles, 96 KB, stay in each core's L2:
 // 1 MB on the local-HPC, 512 KB on the laptop; of 128 x 128, 384 KB).
-// The Cholesky factor (right-looking: the diagonal tile, the tiles below
-// it, then the trailing column panels), the inverse of L (from the last column panel to the first: each row tile
-// of a panel from the inverted trailing triangle, then the diagonal tile) and the pass above, each with the same
-// tiles, in the same order of floating point operations, whatever the number of threads. The kernels of the
+//// The Cholesky factor (right-looking: the diagonal tile, the tiles below
+//// it, then the trailing column panels), the inverse of L (from the last column panel to the first: each row tile
+//// of a panel from the inverted trailing triangle, then the diagonal tile) and the pass above, each with the same
+//// tiles, in the same order of floating point operations, whatever the number of threads. The kernels of the
 // tiles: with -DBAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS, OpenBLAS's dpotrf, dtrtri,
 // dlauum, dtrsm, dtrmm, dgemm and dsyrk (one thread per call, below); otherwise Eigen's blocked LLT, the Eigen
-// blocks of the inverse below, and Eigen's products, solves and rank-k updates.
+//// blocks of the inverse below, and Eigen's products, solves and rank-k updates.
 //
-// Within-chain parallel (WCP) threads: when the chain runs in its own TBB arena of n_threads_WCP threads
+//// Within-chain parallel (WCP) threads: when the chain runs in its own TBB arena of n_threads_WCP threads
 // (NicoStan's NICOSTAN_PER_CHAIN_TBB_ARENA=1: the gradient is computed inside the arena,
-// the_TBB_arena_of_each_chain.hpp) and the arena has more than one thread, the independent tiles of each step
-// (the tiles below a diagonal tile, the trailing panels, the row tiles of a panel of the inverse, the tiles of
+//// the_TBB_arena_of_each_chain.hpp) and the arena has more than one thread, the independent tiles of each step
+//// (the tiles below a diagonal tile, the trailing panels, the row tiles of a panel of the inverse, the tiles of
 // the last pass) are spread over the arena's threads with tbb::parallel_for; otherwise they are done one after
-// the other on the chain's thread. Every OpenBLAS call is single-threaded, so the chain never uses more threads
-// than its arena: n_threads_WCP in all (1 in the sampling layouts with one thread per chain), never OpenBLAS's
-// own.
+//// the other on the chain's thread. Every OpenBLAS call is single-threaded, so the chain never uses more threads
+//// than its arena: n_threads_WCP in all (1 in the sampling layouts with one thread per chain), never OpenBLAS's
+//// own.
 //
 // OpenBLAS (with -DBAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS; 0.3.20 on the local-HPC, built
-// without LAPACKE): opened once per process with dlopen(BAYESMVP_OPENBLAS_LIBRARY_FILE, default
-// "libopenblas.so.0", RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), and its routines looked up in it with dlsym: an R
-// process has R's own reference BLAS (libRblas.so, a dependency of libR.so) among its global symbols, which a
+//// without LAPACKE): opened once per process with dlopen(BAYESMVP_OPENBLAS_LIBRARY_FILE, default
+//// "libopenblas.so.0", RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND), and its routines looked up in it with dlsym: an R
+//// process has R's own reference BLAS (libRblas.so, a dependency of libR.so) among its global symbols, which a
 // plain call of dgemm_ from a model library would reach first; RTLD_DEEPBIND makes OpenBLAS's own routines call
-// its own BLAS and LAPACK. OPENBLAS_NUM_THREADS is set to 1 before the dlopen when it is not set already (an
+//// its own BLAS and LAPACK. OPENBLAS_NUM_THREADS is set to 1 before the dlopen when it is not set already (an
 // OpenBLAS built with NUM_THREADS 128 starts one thread pool per process at its load and, with 180 chains,
 // stops with "too many memory regions"; its openblas_set_num_threads(1) after the load comes too late), and
 // openblas_set_num_threads(1) is called once, before the first call (the scripts also set
 // OPENBLAS_NUM_THREADS=1, so that OpenBLAS starts no thread pool at all). With OpenBLAS the factor is
-// not Stan's bit for bit (another order of the sums): the gradient differs from Stan's by the rounding amplified
-// by the conditioning of K.
+//// not Stan's bit for bit (another order of the sums): the gradient differs from Stan's by the rounding amplified
+//// by the conditioning of K.
 //
 // Floating point operations per gradient (multiply and add counted as two; N = 500; Stan's blocks of
 // b = min(max(N / 8, 8), 128) = 62):
@@ -82,9 +82,9 @@
 //
 // Checks, as Stan: those of gp_exp_quad_cov (sigma positive, length_scale positive and finite, no point NaN),
 // of multi_normal (y not NaN, mu finite, matching sizes), the diagonal term not NaN and of cholesky_decompose
-// (positive definite, Stan's message). K is symmetric by construction: its upper triangle is never formed.
+//// (positive definite, Stan's message). K is symmetric by construction: its upper triangle is never formed.
 //
-// Declared in the Stan functions block (no body), one declaration per shape of mu used, as
+//// Declared in the Stan functions block (no body), one declaration per shape of mu used, as
 //
 //     real nico_gp_exp_quad_cov_normal_marginal_lpdf(vector y, real mu, data array[] real x, real sigma,
 //                                                    real length_scale, real diagonal);
@@ -141,7 +141,7 @@ static_assert(size_of_the_tiles >= 16 && size_of_the_tiles % 16 == 0,
 
 using view_of_a_block       = Eigen::Map<Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>>;
 using const_view_of_a_block = Eigen::Map<const Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>>;
-using vector_of_a_tile      = Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor, size_of_the_tiles, 1>;
+using vector_of_a_tile      = Eigen::Matrix<double, -1, 1, Eigen::ColMajor, size_of_the_tiles, 1>;
 
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
@@ -166,7 +166,9 @@ struct routines_of_openblas {
 };
 
 template <typename Routine>
-inline void look_up_routine(void* handle, const char* name, Routine& routine) {
+inline void look_up_routine(void* handle,
+                            const char* name,
+                            Routine& routine) {
 
     routine = reinterpret_cast<Routine>(dlsym(handle, name));
     if (routine == nullptr) {
@@ -210,7 +212,7 @@ inline const routines_of_openblas& openblas() {
 inline void inverse_of_lower_triangular_matrix_column_by_column(Eigen::Ref<Eigen::Matrix<double, -1, -1>> A) {
 
     const int n = static_cast<int>(A.rows());
-    for (int j = n - 1; j >= 0; --j) {
+    for (int j = n - 1; j >= 0; j--) {
         A(j, j) = 1.0 / A(j, j);
         const int m = n - 1 - j;
         if (m > 0) {
@@ -227,7 +229,7 @@ inline void inverse_of_lower_triangular_matrix_column_by_column(Eigen::Ref<Eigen
 inline void lower_triangle_of_transpose_times_itself_row_by_row(Eigen::Ref<Eigen::Matrix<double, -1, -1>> A) {
 
     const int n = static_cast<int>(A.rows());
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double entry_on_the_diagonal = A(i, i);
         const int m = n - 1 - i;
         if (m > 0) {
@@ -244,7 +246,9 @@ inline void lower_triangle_of_transpose_times_itself_row_by_row(Eigen::Ref<Eigen
 
 // ---- the kernels of the tiles (column-major blocks, each with its own leading dimension)
 //      (the lower Cholesky factor of an n x n block, in place; 0 on success)
-inline int factor_lower_cholesky_of_block(double* a, const int n, const int lda) {
+inline int factor_lower_cholesky_of_block(double* a,
+                                          const int n,
+                                          const int lda) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     int info = 0;
@@ -258,7 +262,9 @@ inline int factor_lower_cholesky_of_block(double* a, const int n, const int lda)
 }
 
 //      (the inverse of a lower triangular n x n block, in place; 0 on success)
-inline int invert_lower_triangular_block(double* a, const int n, const int lda) {
+inline int invert_lower_triangular_block(double* a,
+                                         const int n,
+                                         const int lda) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     int info = 0;
@@ -273,7 +279,9 @@ inline int invert_lower_triangular_block(double* a, const int n, const int lda) 
 }
 
 //      (the lower triangle of M' M for a lower triangular n x n block M, in place; 0 on success)
-inline int lower_triangle_of_transpose_times_itself_of_block(double* a, const int n, const int lda) {
+inline int lower_triangle_of_transpose_times_itself_of_block(double* a,
+                                                             const int n,
+                                                             const int lda) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     int info = 0;
@@ -288,8 +296,12 @@ inline int lower_triangle_of_transpose_times_itself_of_block(double* a, const in
 }
 
 //      (B <- B inverse(A)', A lower triangular n_a x n_a, B rows_b x n_a)
-inline void solve_right_with_transpose_of_lower_triangular(const double* a, const int n_a, const int lda,
-                                                           double* b, const int rows_b, const int ldb) {
+inline void solve_right_with_transpose_of_lower_triangular(const double* a,
+                                                           const int n_a,
+                                                           const int lda,
+                                                           double* b,
+                                                           const int rows_b,
+                                                           const int ldb) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     const double one = 1.0;
@@ -306,8 +318,12 @@ inline void solve_right_with_transpose_of_lower_triangular(const double* a, cons
 }
 
 //      (B <- factor B inverse(A), A lower triangular n_a x n_a, B rows_b x n_a)
-inline void solve_right_with_lower_triangular_times_factor(const double factor, const double* a, const int n_a,
-                                                           const int lda, double* b, const int rows_b,
+inline void solve_right_with_lower_triangular_times_factor(const double factor,
+                                                           const double* a,
+                                                           const int n_a,
+                                                           const int lda,
+                                                           double* b,
+                                                           const int rows_b,
                                                            const int ldb) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
@@ -322,8 +338,13 @@ inline void solve_right_with_lower_triangular_times_factor(const double factor, 
 }
 
 //      (B <- A B, or with a_transposed B <- A' B; A lower triangular n_a x n_a, B n_a x cols_b)
-inline void multiply_left_by_lower_triangular(const bool a_transposed, const double* a, const int n_a,
-                                              const int lda, double* b, const int cols_b, const int ldb) {
+inline void multiply_left_by_lower_triangular(const bool a_transposed,
+                                              const double* a,
+                                              const int n_a,
+                                              const int lda,
+                                              double* b,
+                                              const int cols_b,
+                                              const int ldb) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     const double one = 1.0;
@@ -345,9 +366,18 @@ inline void multiply_left_by_lower_triangular(const bool a_transposed, const dou
 }
 
 //      (C <- C + factor op(A) op(B): op(A) m x k, op(B) k x n; op = the transpose when its flag is set)
-inline void add_product(const double factor, const bool a_transposed, const bool b_transposed, const double* a,
-                        const int lda, const double* b, const int ldb, const int m, const int n, const int k,
-                        double* c, const int ldc) {
+inline void add_product(const double factor,
+                        const bool a_transposed,
+                        const bool b_transposed,
+                        const double* a,
+                        const int lda,
+                        const double* b,
+                        const int ldb,
+                        const int m,
+                        const int n,
+                        const int k,
+                        double* c,
+                        const int ldc) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
     const double one = 1.0;
@@ -371,8 +401,13 @@ inline void add_product(const double factor, const bool a_transposed, const bool
 }
 
 //      (the lower triangle of C <- C + factor op(A) op(A)': op(A) n x k; op = the transpose when a_transposed)
-inline void add_rank_k_update_of_lower_triangle(const double factor, const bool a_transposed, const double* a,
-                                                const int lda, const int n, const int k, double* c,
+inline void add_rank_k_update_of_lower_triangle(const double factor,
+                                                const bool a_transposed,
+                                                const double* a,
+                                                const int lda,
+                                                const int n,
+                                                const int k,
+                                                double* c,
                                                 const int ldc) {
 
 #ifdef BAYESMVP_CHOLESKY_FACTOR_AND_INVERSE_WITH_LAPACK_FROM_OPENBLAS
@@ -404,18 +439,19 @@ inline bool the_chain_has_its_own_TBB_arena() {
 }
 
 template <typename Task>
-inline void for_each_tile(const int n_tiles, const Task& task_of_a_tile) {
+inline void for_each_tile(const int n_tiles,
+                          const Task& task_of_a_tile) {
 
     if (n_tiles > 1 && the_chain_has_its_own_TBB_arena() && tbb::this_task_arena::max_concurrency() > 1) {
         tbb::parallel_for(tbb::blocked_range<int>(0, n_tiles, 1),
                           [&task_of_a_tile](const tbb::blocked_range<int>& range) {
 
-                              for (int tile = range.begin(); tile < range.end(); ++tile) task_of_a_tile(tile);
+                              for (int tile = range.begin(); tile < range.end(); tile++) task_of_a_tile(tile);
 
                           },
                           tbb::simple_partitioner());
     } else {
-        for (int tile = 0; tile < n_tiles; ++tile) task_of_a_tile(tile);
+        for (int tile = 0; tile < n_tiles; tile++) task_of_a_tile(tile);
     }
 
 }
@@ -431,11 +467,12 @@ inline void throw_not_positive_definite() {
 //      lower triangle, in tiles: for each column panel k, its diagonal tile, the tiles below it
 //      (L_ik = A_ik inverse(L_kk)'), then each trailing column panel j (its diagonal tile by a rank-k update,
 //      the rows below it by a product: A(j:, j) -= L(j:, k) L(j, k)')
-inline void lower_cholesky_factor_in_tiles(double* a, const int n) {
+inline void lower_cholesky_factor_in_tiles(double* a,
+                                           const int n) {
 
     const int b = size_of_the_tiles;
     const int n_panels = (n + b - 1) / b;
-    for (int k = 0; k < n_panels; ++k) {
+    for (int k = 0; k < n_panels; k++) {
         const int first_column = k * b;
         const int columns = std::min(b, n - first_column);
         double* diagonal_tile = a + first_column + static_cast<std::ptrdiff_t>(first_column) * n;
@@ -485,12 +522,13 @@ inline void lower_cholesky_factor_in_tiles(double* a, const int n) {
 //      inverted, inverse(L)_Rj = -inverse(L_RR) L_Rj inverse(L_jj): each row tile i of the panel (from a copy Q
 //      of the panel) P_i = inverse(L)_ii Q_i + inverse(L)(i, R before i) Q(R before i), then P_i = -P_i
 //      inverse(L_jj) (with L_jj not yet inverted); then the diagonal tile L_jj itself
-inline void inverse_of_lower_triangular_matrix_in_tiles(double* a, const int n) {
+inline void inverse_of_lower_triangular_matrix_in_tiles(double* a,
+                                                        const int n) {
 
     const int b = size_of_the_tiles;
     const int n_panels = (n + b - 1) / b;
     std::vector<double> copy_of_the_panel;
-    for (int j = n_panels - 1; j >= 0; --j) {
+    for (int j = n_panels - 1; j >= 0; j--) {
         const int first_column = j * b;
         const int columns = std::min(b, n - first_column);
         double* diagonal_tile = a + first_column + static_cast<std::ptrdiff_t>(first_column) * n;
@@ -533,12 +571,18 @@ inline void inverse_of_lower_triangular_matrix_in_tiles(double* a, const int n) 
 // ---- one column segment of a tile, in SIMD: with W_r = alpha_rows[r] alpha_of_column - inverse_K[r] and the
 //      kernel values K_r, adds sum_r W_r K_r and sum_r W_r K_r (x_rows[r] - x_of_column)^2
 inline void add_sums_of_W_times_kernel_values_of_a_column_segment(
-        const double* kernel_values, const double* inverse_K, const double* alpha_rows,
-        const double alpha_of_column, const double* x_rows, const double x_of_column, const int count,
-        double& sum_of_products, double& sum_of_products_times_squared_distances) {
+        const double* kernel_values,
+        const double* inverse_K,
+        const double* alpha_rows,
+        const double alpha_of_column,
+        const double* x_rows,
+        const double x_of_column,
+        const int count,
+        double& sum_of_products,
+        double& sum_of_products_times_squared_distances) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
-    for (int r = 0; r < count; ++r) {
+    for (int r = 0; r < count; r++) {
         const double W = std::fma(alpha_rows[r], alpha_of_column, -inverse_K[r]);
         const double product = W * kernel_values[r];
         const double distance = x_rows[r] - x_of_column;
@@ -613,9 +657,12 @@ struct sums_over_the_lower_triangle_of_W {
     double sum_of_the_diagonal = 0.0;
 };
 
-inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* M, const int n,
-                                                                  const double* alpha, const double* x,
-                                                                  const double sigma, const double length_scale) {
+inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* M,
+                                                                  const int n,
+                                                                  const double* alpha,
+                                                                  const double* x,
+                                                                  const double sigma,
+                                                                  const double length_scale) {
 
     const int b = size_of_the_tiles;
     const int n_panels = (n + b - 1) / b;
@@ -623,8 +670,8 @@ inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* 
     const double minus_half_inverse_squared_length_scale = -0.5 / (length_scale * length_scale);
     std::vector<int> row_panel_of_each_tile;
     std::vector<int> column_panel_of_each_tile;
-    for (int column_panel = 0; column_panel < n_panels; ++column_panel) {
-        for (int row_panel = column_panel; row_panel < n_panels; ++row_panel) {
+    for (int column_panel = 0; column_panel < n_panels; column_panel++) {
+        for (int row_panel = column_panel; row_panel < n_panels; row_panel++) {
             row_panel_of_each_tile.push_back(row_panel);
             column_panel_of_each_tile.push_back(column_panel);
         }
@@ -667,7 +714,7 @@ inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* 
         }
         sums_over_the_lower_triangle_of_W sums;
         alignas(64) double kernel_values[size_of_the_tiles];
-        for (int column = 0; column < columns; ++column) {
+        for (int column = 0; column < columns; column++) {
             const int column_of_K = first_column + column;
             const int first_row_in_the_tile = on_the_diagonal ? column + 1 : 0;
             const int count = rows - first_row_in_the_tile;
@@ -691,7 +738,7 @@ inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* 
 
     });
     sums_over_the_lower_triangle_of_W sums;
-    for (int tile = 0; tile < n_tiles; ++tile) {
+    for (int tile = 0; tile < n_tiles; tile++) {
         sums.sum_of_products_below_the_diagonal += sums_of_each_tile[tile].sum_of_products_below_the_diagonal;
         sums.sum_of_products_times_squared_distances_below_the_diagonal
             += sums_of_each_tile[tile].sum_of_products_times_squared_distances_below_the_diagonal;
@@ -704,19 +751,21 @@ inline sums_over_the_lower_triangle_of_W sums_over_the_tiles_of_W(const double* 
 
 // ---- the lower triangle and the diagonal of K = gp_exp_quad_cov(x, sigma, length_scale) + diagonal I, into
 //      column-major n x n storage (its strict upper triangle is not written)
-inline void lower_triangle_of_covariance_plus_diagonal(const std::vector<double>& x, const double sigma,
-                                                       const double length_scale, const double diagonal,
+inline void lower_triangle_of_covariance_plus_diagonal(const std::vector<double>& x,
+                                                       const double sigma,
+                                                       const double length_scale,
+                                                       const double diagonal,
                                                        double* values) {
 
     const int n = static_cast<int>(x.size());
     const double squared_sigma = sigma * sigma;
     const double minus_half_inverse_squared_length_scale = -0.5 / (length_scale * length_scale);
-    for (int j = 0; j < n; ++j) {
+    for (int j = 0; j < n; j++) {
         double* column = values + static_cast<std::ptrdiff_t>(j) * n;
         nico::math::gp_exp_quad_cov::column_segment(x.data() + j + 1, n - j - 1, x[j],
                                                        minus_half_inverse_squared_length_scale, squared_sigma,
                                                        column + j + 1);
-        // (add_diag's single addition, with its rounding: the diagonal term is not combined with sigma^2
+        //// (add_diag's single addition, with its rounding: the diagonal term is not combined with sigma^2
         //  beforehand)
         column[j] = squared_sigma;
         column[j] += diagonal;
@@ -727,9 +776,11 @@ inline void lower_triangle_of_covariance_plus_diagonal(const std::vector<double>
 // ---- from the lower Cholesky factor L (leading dimension n): z = L \ residual (in place), its sum of squares,
 //      and the sum of the log of the diagonal of L (BayesMVP's log kernel); with alpha_wanted, the residual then
 //      becomes alpha = L' \ z (in place)
-inline void solves_and_log_determinant_from_the_factor(const double* factor, const int n,
+inline void solves_and_log_determinant_from_the_factor(const double* factor,
+                                                       const int n,
                                                        Eigen::Ref<Eigen::Matrix<double, -1, 1>> residual,
-                                                       const bool alpha_wanted, double& sum_of_squares_of_z,
+                                                       const bool alpha_wanted,
+                                                       double& sum_of_squares_of_z,
                                                        double& sum_of_log_of_diagonal_of_factor) {
 
     const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L(factor, n, n);
@@ -754,15 +805,17 @@ template <bool propto__, typename T_y, typename T_mu, typename T_x, typename T_s
           typename T_diagonal, stan::require_eigen_col_vector_t<T_y>* = nullptr,
           stan::require_all_stan_scalar_t<T_sigma, T_length_scale, T_diagonal>* = nullptr>
 inline stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_diagonal>
-nico_gp_exp_quad_cov_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const std::vector<T_x>& x,
-                                          const T_sigma& sigma, const T_length_scale& length_scale,
-                                          const T_diagonal& diagonal, std::ostream* /*pstream__*/) {
+nico_gp_exp_quad_cov_normal_marginal_lpdf(const T_y& y,
+                                          const T_mu& mu,
+                                          const std::vector<T_x>& x,
+                                          const T_sigma& sigma,
+                                          const T_length_scale& length_scale,
+                                          const T_diagonal& diagonal,
+                                          std::ostream* /*pstream__*/) {
 
     static_assert(std::is_arithmetic<T_x>::value, "nico_gp_exp_quad_cov_normal_marginal_lpdf: x must be data");
     namespace gp    = nico::math::gp_exp_quad_cov;
     namespace fused = nico::math::gp_exp_quad_cov_normal_marginal;
-    using stan::math::var;
-    using stan::math::vari;
     using return_t = stan::return_type_t<T_y, T_mu, T_sigma, T_length_scale, T_diagonal>;
     constexpr bool mu_is_a_vector = stan::is_eigen<T_mu>::value;
     constexpr bool y_is_a_parameter = stan::is_var<stan::value_type_t<T_y>>::value;
@@ -840,19 +893,19 @@ nico_gp_exp_quad_cov_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const st
 
         double* x_on_arena = arena.alloc_array<double>(n);
         std::copy(x_values.begin(), x_values.end(), x_on_arena);
-        vari* sigma_node    = nullptr;
-        vari* length_node   = nullptr;
-        vari* diagonal_node = nullptr;
-        vari* mu_node       = nullptr;
+        stan::math::vari* sigma_node    = nullptr;
+        stan::math::vari* length_node   = nullptr;
+        stan::math::vari* diagonal_node = nullptr;
+        stan::math::vari* mu_node       = nullptr;
         if constexpr (stan::is_var<T_sigma>::value)        sigma_node    = sigma.vi_;
         if constexpr (stan::is_var<T_length_scale>::value) length_node   = length_scale.vi_;
         if constexpr (stan::is_var<T_diagonal>::value)     diagonal_node = diagonal.vi_;
         if constexpr (!mu_is_a_vector && stan::is_var<T_mu>::value) mu_node = mu_ref.vi_;
         // (the var vectors y and mu on the arena, for their adjoints; data: an empty vector, never used)
-        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+        using y_on_arena_t  = std::conditional_t<y_is_a_parameter, stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         using mu_on_arena_t = std::conditional_t<mu_is_a_vector_parameter,
-                                                 stan::arena_t<Eigen::Matrix<var, -1, 1>>,
+                                                 stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>>,
                                                  stan::arena_t<Eigen::Matrix<double, -1, 1>>>;
         y_on_arena_t y_on_arena;
         mu_on_arena_t mu_on_arena;
@@ -882,7 +935,7 @@ nico_gp_exp_quad_cov_normal_marginal_lpdf(const T_y& y, const T_mu& mu, const st
             }
             if constexpr (y_is_a_parameter) y_on_arena.adj() -= adjoint * alpha;
             if constexpr (mu_is_a_vector_parameter) mu_on_arena.adj() += adjoint * alpha;
-            if (mu_node != nullptr) mu_node->adj_ += adjoint * alpha.sum();
+            if (mu_node != nullptr) mu_node->adj_ += adjoint * nico::math::sum_in_a_fixed_order(alpha.data(), n);
         });
     }
 

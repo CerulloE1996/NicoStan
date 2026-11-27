@@ -30,7 +30,6 @@
 #define CYAN    "\033[36m"
 
  
-using namespace Rcpp;
  
  
  
@@ -193,7 +192,7 @@ inline Stan_model_kept_between_sampling_calls_t& fn_Stan_model_kept_between_samp
       static Stan_model_kept_between_sampling_calls_t none;
       if (kept.empty()) return none;
       std::size_t index_of_the_most_recent = 0;
-      for (std::size_t i = 1; i < kept.size(); ++i) {
+      for (std::size_t i = 1; i < kept.size(); i++) {
             if (kept[i].last_used_at_call > kept[index_of_the_most_recent].last_used_at_call) {
                   index_of_the_most_recent = i;
             }
@@ -232,7 +231,7 @@ inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &
       }
       //// (a file that cannot be read for its size or time is never taken as unchanged: the model is built again)
       if (!error_of_the_library && !(the_data_is_a_file && error_of_the_data_file)) {
-            for (std::size_t i = 0; i < kept.size(); ++i) {
+            for (std::size_t i = 0; i < kept.size(); i++) {
                   const bool the_same_model =
                         kept[i].is_built &&
                         (kept[i].model_so_file == model_so_file) &&
@@ -267,7 +266,7 @@ inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &
       if (kept.size() >= n_Stan_models_kept_between_sampling_calls) {
             bool a_model_can_make_room = false;
             std::size_t index_of_the_oldest = 0;
-            for (std::size_t i = 0; i < kept.size(); ++i) {
+            for (std::size_t i = 0; i < kept.size(); i++) {
                   if (kept[i].n_burn_in_workers_using_it > 0) continue;
                   if (!a_model_can_make_room ||
                       (kept[i].last_used_at_call < kept[index_of_the_oldest].last_used_at_call)) {
@@ -285,7 +284,9 @@ inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &
             }
       }
       Stan_model_kept_between_sampling_calls_t built;
-      built.model = fn_load_Stan_model_and_data(model_so_file, json_file, seed);
+      built.model = fn_load_Stan_model_and_data( model_so_file,
+                                                 json_file,
+                                                 seed);
       built.model_so_file = model_so_file;
       built.json_file = json_file;
       built.seed = seed;
@@ -303,11 +304,12 @@ inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &
 
 //// (a burn-in worker counts itself as a user of its kept model when it is built (change 1) and stops when it is
 ////  destroyed (change -1); a model not kept is not counted)
-inline void fn_count_a_burn_in_worker_using_a_kept_Stan_model(const bs_model *bs_model_ptr, const int change) {
+inline void fn_count_a_burn_in_worker_using_a_kept_Stan_model(const bs_model *bs_model_ptr,
+                                                              const int change) {
 
       if (bs_model_ptr == nullptr) return;
       std::vector<Stan_model_kept_between_sampling_calls_t> &kept = fn_Stan_models_kept_between_sampling_calls();
-      for (std::size_t i = 0; i < kept.size(); ++i) {
+      for (std::size_t i = 0; i < kept.size(); i++) {
             if (kept[i].is_built && (kept[i].model.bs_model_ptr == bs_model_ptr)) {
                   kept[i].n_burn_in_workers_using_it = std::max(0, kept[i].n_burn_in_workers_using_it + change);
                   return;
@@ -481,20 +483,28 @@ public:
           ////
           //// log-lik trace rows: N, or 0 when the R side said nothing will read it (store_log_lik_trace = FALSE):
           const int n_log_lik_rows = EHMC_args_as_cpp_struct_copies_[0].store_log_lik_trace ? N : 0;
+          //// main trace rows made here: n_params_main as before, or 0 when it is not returned to R
+          //// (return_main_trace_to_R = FALSE): it is then sized and zero-filled in the chain's own thread at the
+          //// start of operator(), as HMC_inputs[i] is, so that this serial loop zero-fills nothing large:
+          const int n_rows_of_the_main_trace_made_here =
+                EHMC_args_as_cpp_struct_copies_[0].return_main_trace_to_R ? n_params_main : 0;
           ////
           //// This loop runs SERIALLY for every chain before parallelFor, so it must not zero-fill large buffers:
           //// HMC_inputs[i] (~5 MB per chain at n_nuisance = 60,000) is sized and zero-filled inside the chain's own
           //// thread at the start of operator() instead - same values, done in parallel.
-          for (int i = 0; i < n_threads_R; ++i) {
-                HMC_outputs.emplace_back( n_iter_R, n_nuisance_to_track, n_params_main, n_nuisance, N,
+          for (int i = 0; i < n_threads_R; i++) {
+                // HMC_outputs.emplace_back( n_iter_R, n_nuisance_to_track, n_params_main, n_nuisance, N,
+                HMC_outputs.emplace_back( n_iter_R, n_nuisance_to_track, n_rows_of_the_main_trace_made_here, n_nuisance, N,
                                           use_disk, i, trace_dir, n_log_lik_rows);
                 HMC_inputs.emplace_back( 0, 0, 0);
           }
           ////
           //// the Stan model of every chain (built once, with the seed chain 0 used to build its own model):
           if (Model_type == "Stan") {
-                const int seed_of_chain_0 = fn_chain_seed_int(static_cast<std::uint64_t>(global_seed_R), 0, 0);
-                // Stan_model_shared_by_the_chains =
+                const int seed_of_chain_0 = fn_chain_seed_int( static_cast<std::uint64_t>(global_seed_R),
+                                                               0,
+                                                               0);
+                //// Stan_model_shared_by_the_chains =
                 //       fn_load_Stan_model_and_data( Model_args_as_cpp_struct_copies_[0].model_so_file,
                 //                                    Model_args_as_cpp_struct_copies_[0].json_file_path,
                 //                                    seed_of_chain_0);
@@ -511,7 +521,7 @@ public:
           
           LC_MVP_ws_structs_double_vec.resize(n_threads_R);
           
-          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+          if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
             
                   const int n_tests = y_copies_[0].cols();
                   const int n_class = Model_args_as_cpp_struct_copies_[0].Model_args_ints(1);
@@ -521,7 +531,8 @@ public:
                   
                   const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
                   
-                  int n_covariates_total, n_covariates_max;
+                  int n_covariates_total;
+                  int n_covariates_max;
                   if (n_class > 1) {
                     const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                     const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -544,11 +555,11 @@ public:
                                                                     vec_size, 
                                                                     n_chunks);
                   
-                  for (int i = 0; i < n_threads_R; ++i) {
+                  for (int i = 0; i < n_threads_R; i++) {
                     
                       LC_MVP_ws_structs_double_vec[i].reserve(n_threads_WCP_);
                       
-                      for (int t = 0; t < n_threads_WCP_; ++t) {
+                      for (int t = 0; t < n_threads_WCP_; t++) {
                         
                           LC_MVP_ws_structs_double_vec[i].emplace_back(  chunk_info.normal_chunk_size,
                                                                          n_tests,
@@ -605,15 +616,15 @@ public:
               const int global_seed_nuisance_int =  static_cast<int>(global_seed_nuisance);
       
               //// Process all chains from begin to end:
-              for (std::size_t i = begin; i < end; ++i) {
+              for (std::size_t i = begin; i < end; i++) {
                 
-                           // OPEN FILE HERE - inside the parallel loop, per chain
+                           //// OPEN FILE HERE - inside the parallel loop, per chain
                            if (use_disk == true) {
                                  
-                                 // Files should already be opened in HMC_output_single_chain constructor
-                                 // But they might have been invalidated by copying...
+                                 //// Files should already be opened in HMC_output_single_chain constructor
+                                 //// But they might have been invalidated by copying...
                                 
-                                 // Re-open if needed:
+                                 //// Re-open if needed:
                                  if (!HMC_outputs[i].trace_files_is_open()) {
                                     HMC_outputs[i].reopen_trace_files( i, trace_dir);
                                  }
@@ -623,9 +634,13 @@ public:
                            const int chain_id_int = static_cast<int>(i);
                            // const int seed_main_int_i =     global_seed_main_int +     n_iter*(1 + chain_id_int);
                            // const int seed_nuisance_int_i = global_seed_nuisance_int + n_iter*(1 + chain_id_int);
-                           // One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
-                           const int seed_main_int_i =     fn_chain_seed_int(static_cast<std::uint64_t>(global_seed), chain_id_int, 0);
-                           const int seed_nuisance_int_i = fn_chain_seed_int(static_cast<std::uint64_t>(global_seed), chain_id_int, 1);
+                           //// One hashed seed per (run seed, chain, block): the formula above gave chains of different runs the same seed.
+                           const int seed_main_int_i =     fn_chain_seed_int( static_cast<std::uint64_t>(global_seed),
+                                                                              chain_id_int,
+                                                                              0);
+                           const int seed_nuisance_int_i = fn_chain_seed_int( static_cast<std::uint64_t>(global_seed),
+                                                                              chain_id_int,
+                                                                              1);
                            
                            #if RNG_TYPE_dqrng_xoshiro256plusplus == 1
                                  dqrng::xoshiro256plus rng_main_i; //(global_rng_main);      // make thread local copy of rng 
@@ -646,7 +661,7 @@ public:
                            // thread_local stan::math::ChainableStack ad_tape; // bookmark - thread_local works on Linux but not sure about WIndows (also is it needed on Linux?)
                            stan::math::ChainableStack ad_tape;     // bookmark - thread_local works on Linux but not sure about WIndows (also is it needed on Linux?)
                            //// stan::math::nested_rev_autodiff nested; // bookmark - thread_local works on Linux but not sure about WIndows (also is it needed on Linux?)
-                           // pre-touch to force arena growth before sampling
+                           //// pre-touch to force arena growth before sampling
                            // {
                            //   std::vector<double> dummy(N * n_params_main * 2);
                            //   for (auto &d : dummy) d = 1.0;
@@ -657,6 +672,13 @@ public:
                     
                           chain_start_seconds[i] = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                           ////
+                          //// the main trace, when it is not returned to R: sized and zero-filled HERE (in parallel),
+                          //// BEFORE this chain's state below, so that the state is still the last thing touched
+                          //// before the first timed iteration, as now; the same size and the same zeros as the
+                          //// constructor made before, and store_iteration() writes column ii of it as before:
+                          if (!EHMC_args_as_cpp_struct_copies[i].return_main_trace_to_R) {
+                                HMC_outputs[i].trace_main().setZero(n_params_main, n_iter);
+                          }
                           //// this chain's state, sized and zero-filled HERE (in parallel) - see the constructor:
                           HMC_inputs[i] = HMCResult(n_params_main, n_nuisance, N);
                           ////
@@ -757,11 +779,48 @@ public:
                                            const int n_untimed_iterations =
                                                  EHMC_args_as_cpp_struct_copies[i]
                                                        .n_untimed_iterations_before_timed_iterations;
+                                           //// (an auto-chunked library: the one workspace of the chain, made once
+                                           ////  before the first iteration, as LC_MVP_workspace_struct: two sizing
+                                           ////  gradients at the starting state, the workspace allocated, two
+                                           ////  gradients that fill it, then sealed)
+                                           if (Model_args_as_cpp_struct_copies[i].auto_chunking
+                                               && (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain == nullptr)) {
+                                                 throw std::runtime_error("auto-chunking: the model library has no nicostan_bs_allocate_the_workspace_of_the_chain, nicostan_bs_seal_the_workspace_of_the_chain, nicostan_bs_recover_the_memory_of_the_chain or nicostan_bs_the_workspace_of_the_chain_is_sealed; rebuild it with the current NicoStan headers");
+                                           }
+                                           if (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain != nullptr) {
+                                                 //// (a workspace an earlier call left on this thread, e.g. burn-in's,
+                                                 ////  given back first, so this call sizes its own)
+                                                 Stan_model_as_cpp_struct.nicostan_bs_recover_the_memory_of_the_chain();
+                                                 //// (every gradient entry the iterations use, each twice: the gradient
+                                                 ////  call of the library's own form, and the gradient call of a
+                                                 ////  leapfrog step with a step that moves no value, which the library
+                                                 ////  runs through its chunk-local leapfrog path when it has one)
+                                                 chain_runtime_workspace_t& chain_ws_of_the_sizing =
+                                                       fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]);
+                                                 nicostan_chunk_local_leapfrog_step_t step_that_moves_no_value = {};
+                                                 step_that_moves_no_value.fn_make_the_step_of_the_values_first_to_end =
+                                                       [](void*, int, int) {};
+                                                 for (int sizing = 0; sizing < 8; sizing++) {
+                                                       //// (allocated before the 5th, then made again before the 7th at twice
+                                                       ////  what the 5th and 6th carved from it, bridgestan.cpp
+                                                       ////  nicostan_bs_allocate_the_workspace_of_the_chain)
+                                                       if ((sizing == 4) || (sizing == 6)) {
+                                                             if (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain() != 0) {
+                                                                   throw std::runtime_error("auto-chunking: the workspace of the chain was not allocated");
+                                                             }
+                                                       }
+                                                       chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call =
+                                                             ((sizing % 2) == 1) ? &step_that_moves_no_value : nullptr;
+                                                       fn_lp_grad_at_the_current_state();
+                                                 }
+                                                 chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
+                                                 Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
+                                           }
                                            if ((n_untimed_iterations > 0) && (n_untimed_iterations < n_iter)) {
                                                  // fn_run_iterations(n_untimed_iterations);
-                                                 fn_run_untimed_iterations_at_their_own_L(
-                                                       EHMC_args_as_cpp_struct_copies[i], n_untimed_iterations,
-                                                       fn_run_iterations);
+                                                 fn_run_untimed_iterations_at_their_own_L( EHMC_args_as_cpp_struct_copies[i],
+                                                                                           n_untimed_iterations,
+                                                                                           fn_run_iterations);
                                                  fn_gradient_at_the_starting_state_before_the_timed_iterations(
                                                        gradient_at_the_current_state_is_valid,
                                                        (!partitioned_HMC) && diffusion_HMC && (n_nuisance > 0),
@@ -779,8 +838,13 @@ public:
                                                  fn_run_iterations(n_iter);
                                            }
                                            chain_timed_end_seconds[i] = fn_seconds_on_steady_clock();
+                                           //// (the sampling call of the chain ends: everything the engine kept and
+                                           ////  the one workspace given back, so the next call sizes its own)
+                                           if (Stan_model_as_cpp_struct.nicostan_bs_recover_the_memory_of_the_chain != nullptr) {
+                                                 Stan_model_as_cpp_struct.nicostan_bs_recover_the_memory_of_the_chain();
+                                           }
                                             ////////////////////////////// end of iteration(s)
-                                            
+
                                             //// destroy Stan model object:
                                             // fn_bs_destroy_Stan_model_after_sampling(Stan_model_as_cpp_struct);
                                             //// (timing a layout in one call: no release of the memory's pages
@@ -876,9 +940,9 @@ public:
                                                        .n_untimed_iterations_before_timed_iterations;
                                             if ((n_untimed_iterations > 0) && (n_untimed_iterations < n_iter)) {
                                                   // fn_run_iterations(n_untimed_iterations);
-                                                  fn_run_untimed_iterations_at_their_own_L(
-                                                        EHMC_args_as_cpp_struct_copies[i], n_untimed_iterations,
-                                                        fn_run_iterations);
+                                                  fn_run_untimed_iterations_at_their_own_L( EHMC_args_as_cpp_struct_copies[i],
+                                                                                            n_untimed_iterations,
+                                                                                            fn_run_iterations);
                                                   fn_gradient_at_the_starting_state_before_the_timed_iterations(
                                                         gradient_at_the_current_state_is_valid,
                                                         (!partitioned_HMC) && diffusion_HMC && (n_nuisance > 0),
@@ -920,7 +984,7 @@ public:
             tau_main_ii_output.resize(n_iter_recorded, n_threads);
             L_main_ii_output.resize(n_iter_recorded, n_threads);
             proposal_main_output.resize(n_threads);
-            for (int i = 0; i < n_threads; ++i) {
+            for (int i = 0; i < n_threads; i++) {
                     tau_main_ii_output.col(i) = HMC_outputs[i].diagnostics_tau_main_ii();
                     L_main_ii_output.col(i) = HMC_outputs[i].diagnostics_L_main_ii();
                     proposal_main_output[i] = HMC_outputs[i].diagnostics_proposal_main();
@@ -928,13 +992,13 @@ public:
         
     }
     
-    // Copy results directly to R matrices
+    //// Copy results directly to R matrices
     void move_results_to_output(Eigen::Matrix<double, -1, -1> &p_jump_main_output,
                                 Eigen::Matrix<double, -1, -1> &p_jump_nuisance_output) {
       
             // const int n_nuisance = HMC_outputs[0].trace_nuisance().rows();
             const int n_iter = HMC_outputs[0].trace_main().cols();
-            // Preserve the already-recorded acceptance probabilities before clearing HMC_outputs.
+            //// Preserve the already-recorded acceptance probabilities before clearing HMC_outputs.
             // Rows are iterations; columns are chains. This does not perform any extra sampler work.
             p_jump_main_output.resize(n_iter, n_threads);
             p_jump_nuisance_output.resize(n_iter, sample_nuisance ? n_threads : 0);
@@ -950,13 +1014,13 @@ public:
             
             // const bool use_disk = HMC_outputs[0].using_disk();  // Check if using disk mode (or can pass as a parameter)
             
-            for (int i = 0; i < n_threads; ++i) {
+            for (int i = 0; i < n_threads; i++) {
                     p_jump_main_output.col(i) = HMC_outputs[i].diagnostics_p_jump_main();
                     if (sample_nuisance) {
                         p_jump_nuisance_output.col(i) = HMC_outputs[i].diagnostics_p_jump_us();
                     }
               
-                    // CLOSE FILES FIRST before any swapping/clearing
+                    //// CLOSE FILES FIRST before any swapping/clearing
                     if (use_disk) {
                       HMC_outputs[i].close_trace_files();
                     }
@@ -965,7 +1029,7 @@ public:
                     trace_output[i].swap(HMC_outputs[i].trace_main());
                     trace_output_divs[i].swap(HMC_outputs[i].trace_div());
                     
-                    // Nuisance and log_lik - only swap if NOT using disk
+                    //// Nuisance and log_lik - only swap if NOT using disk
                     if (use_disk == false) {
                       if (sample_nuisance == true) {
                         trace_output_nuisance[i].swap(HMC_outputs[i].trace_nuisance());
@@ -975,7 +1039,7 @@ public:
                       }
                     }
                     
-                    // FREE THIS CHAIN'S MEMORY IMMEDIATELY AFTER COPYING
+                    //// FREE THIS CHAIN'S MEMORY IMMEDIATELY AFTER COPYING
                     HMC_outputs[i].trace_main().resize(0, 0);
                     HMC_outputs[i].trace_div().resize(0, 0);
                     HMC_outputs[i].trace_nuisance().resize(0, 0);
@@ -983,7 +1047,7 @@ public:
                     
             }
             
-            // Clear the vectors themselves
+            //// Clear the vectors themselves
             HMC_outputs.clear();
             HMC_outputs.shrink_to_fit();
             HMC_inputs.clear();

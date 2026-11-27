@@ -206,8 +206,10 @@ fn_write_NicoSIMD_fused_latent_diffusion_survival_Stan_model <-  function(
                   strrep(" ", 35), "vector baseline_hazard_grid, vector beta) {\n",
                   "        int first = block_first_slice[1];\n",
                   "        int last = block_last[end];\n",
-                  "        return nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
-                  "hazard_on_a_grid(\n",
+                  ## (16 Nov: the long name, in two pieces, made short)
+                  ## "        return nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
+                  ## "hazard_on_a_grid(\n",
+                  "        return nico_prop_hazards_log_lik_w_piecewise_baseline(\n",
                   strrep(" ", 21), "event_in_time_order[first:last], covariates_in_time_order[first:last], ",
                   "beta,\n",
                   strrep(" ", 21), "cell_in_time_order[first:last], time_into_cell_in_time_order[first:last], ",
@@ -225,8 +227,10 @@ fn_write_NicoSIMD_fused_latent_diffusion_survival_Stan_model <-  function(
                   strrep(" ", 35), "data array[] int cell_in_time_order,\n",
                   strrep(" ", 35), "data vector time_into_cell_in_time_order, data vector cell_widths,\n",
                   strrep(" ", 35), "vector baseline_hazard_grid, vector beta) {\n",
-                  "        return nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
-                  "hazard_on_a_grid(\n",
+                  ## (16 Nov: the long name, in two pieces, made short)
+                  ## "        return nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
+                  ## "hazard_on_a_grid(\n",
+                  "        return nico_prop_hazards_log_lik_w_piecewise_baseline(\n",
                   strrep(" ", 21), "event_slice, covariates_in_time_order[start:end], beta, ",
                   "cell_in_time_order[start:end],\n",
                   strrep(" ", 21), "time_into_cell_in_time_order[start:end], cell_widths, ",
@@ -349,8 +353,10 @@ fn_write_NicoSIMD_fused_latent_diffusion_survival_Stan_model <-  function(
 
       declarations <-  c(
             "",
-            paste0("    real nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
-                   "hazard_on_a_grid("),
+            ## (16 Nov: the long name, in two pieces, made short)
+            ## paste0("    real nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_",
+            ##        "hazard_on_a_grid("),
+            "    real nico_prop_hazards_log_lik_w_piecewise_baseline(",
             "          data array[] int event, data matrix X, vector beta, data array[] int cell,",
             "          data vector time_into_cell, data vector cell_widths, vector h);",
             "    vector nico_AR1_recursion(vector shocks, real carry, real a);")
@@ -363,11 +369,11 @@ fn_write_NicoSIMD_fused_latent_diffusion_survival_Stan_model <-  function(
       ##
 
       line_ending <-  if (grepl("\r\n", source_text, fixed = TRUE)) "\r\n" else "\n"
-      order_of_edits <-  order(vapply(edits, function(edit) {
+      order_of_edits <-  order(unlist(sapply(edits, function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      }, numeric(1)), decreasing = TRUE)
+             })), decreasing = TRUE)
       output_bytes <-  source_bytes
       for (index in order_of_edits) {
             edit <-  edits[[index]]
@@ -382,22 +388,24 @@ fn_write_NicoSIMD_fused_latent_diffusion_survival_Stan_model <-  function(
       }
       temporary_path <-  tempfile(pattern = ".NicoSIMD_fused_", tmpdir = output_directory)
       output_connection <-  file(temporary_path, open = "wb")
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes, output_connection)
+          close(output_connection)
+          if (!file.link(temporary_path, output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                NicoSIMD_fused_Stan_model_file_path = output_path,
+                ## (16 Nov: the long name, in two pieces, made short)
+                ## fused_calls = c(paste0("nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_",
+                ##                        "baseline_hazard_on_a_grid"),
+                fused_calls = c("nico_prop_hazards_log_lik_w_piecewise_baseline",
+                                "nico_AR1_recursion"),
+                source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection), silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes, output_connection)
-      close(output_connection)
-      if (!file.link(temporary_path, output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            NicoSIMD_fused_Stan_model_file_path = output_path,
-            fused_calls = c(paste0("nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_",
-                                   "baseline_hazard_on_a_grid"),
-                            "nico_AR1_recursion"),
-            source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

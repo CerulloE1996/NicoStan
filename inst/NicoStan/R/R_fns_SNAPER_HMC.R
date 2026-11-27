@@ -12,15 +12,22 @@ R_fn_compute_gradients_for_tau_using_SNAPER <-  function( eigen_vector,
                                                           velocity_prop,
                                                           mass_matrix,
                                                           tau_ii,
-                                                          snaper_m_vec_prop = snaper_m_vec) {
+                                                          snaper_m_vec_prop) {
 
-        factor <-  fn_trajectory_metric_factor(mass_matrix, length(theta_vec_initial))
+        factor <-  fn_trajectory_metric_factor(mass_matrix,
+                                               length(theta_vec_initial))
         result <-  fn_metric_position_criterion(
             algorithm = "SNAPER", theta_initial = matrix(theta_vec_initial, ncol = 1),
             theta_proposed = matrix(theta_vec_prop, ncol = 1),
             velocity_proposed = matrix(velocity_prop, ncol = 1),
             mean_initial = snaper_m_vec, mean_proposed = snaper_m_vec_prop,
-            metric_factor = factor, tau_values = tau_ii, direction = eigen_vector)
+            metric_factor = factor, tau_values = tau_ii, direction = eigen_vector,
+                                                tau_offset_from_sampling_overhead = 0,
+                                                burnin_to_sampling_leapfrog_time_ratio = 0,
+                                                lag_one_autocorrelation_rho = 1,
+                                                tau_cost_offset = 0,
+                                                interest_rows = NULL,
+                                                n_threads_for_spectral_LQ_ESSR_statistics = 1)
         return(c(result$gradient))
 
 }
@@ -42,7 +49,8 @@ fn_update_snaper_w_minibatch <-  function( X,
         X <-  as.matrix(X)
         if (nrow(X) != length(snaper_m_vec) || nrow(X) != length(snaper_w_vec))
             stop("SNAPER direction dimensions do not agree.")
-        X <-  fn_apply_trajectory_metric(metric_factor, X - snaper_m_vec)
+        X <-  fn_apply_trajectory_metric(metric_factor,
+                                         X - snaper_m_vec)
         direction <-  c(snaper_w_vec)
         if (!is.null(interest_rows)) {
                 X <-  as.matrix(X)
@@ -141,7 +149,7 @@ fn_normalise_burnin_algorithm <-  function(burnin_algorithm) {
                         "'ESJD_LQ_ESSR_spec_bins99_finite_N_evid_expand' or ",
                         "'ESJD_LQ_ESSR_spec_bins99_evid_expand'."))
         }
-        algorithm_key <-  tolower(trimws(as.character(burnin_algorithm)))
+        algorithm_key <-  tolower(gsub("^\\s+|\\s+$", "", as.character(burnin_algorithm)))
         ##
         ## ---- CHESS and CHESSR are different criteria: "CHESS"/"ChEES" = ChEES (Hoffman et al., 2021; NOT
         ##      divided by tau), "CHESSR"/"ChEESR" = the ChEES-rate criterion (Sountsov and Hoffman, 2022; divided

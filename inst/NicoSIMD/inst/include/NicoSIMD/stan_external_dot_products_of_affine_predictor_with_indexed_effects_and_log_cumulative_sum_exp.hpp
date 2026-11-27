@@ -10,32 +10,32 @@
 //
 //     eta[i] = X[i] beta + scale z[index[i]],     L[i] = log(exp(offset) + sum_{j <= i} exp(eta[j])),
 //
-// with z the effects of the groups (one per group, e.g. the log frailties of the clusters), index[i] the group of
-// row i, and, given in the transformed data, rows_in_order_of_index (the rows sorted by their group, e.g.
+//// with z the effects of the groups (one per group, e.g. the log frailties of the clusters), index[i] the group of
+//// row i, and, given in the transformed data, rows_in_order_of_index (the rows sorted by their group, e.g.
 // sort_indices_asc(index)) and last_position_of_each_index[g] (the number of rows of the groups 1, ..., g). A
-// general function: the partial likelihood of any proportional-hazards model with group effects (rows in order of
+//// general function: the partial likelihood of any proportional-hazards model with group effects (rows in order of
 // decreasing time; linear_weights the event indicators, prefix_weights minus the events of each risk set), and
-// any running total on the log scale of an affine predictor with group effects. The same value as
-// nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp(linear_weights, prefix_weights, X, beta,
-// scale, z[index], offset), but the effects are read by their index inside the node: no vector of N effects on
-// the tape and none in reduce_sum's sliced argument, one partial per group.
+//// any running total on the log scale of an affine predictor with group effects. The same value as
+// nico_dot_prods_affine_log_cumul_sum_exp(linear_weights, prefix_weights, X, beta,
+//// scale, z[index], offset), but the effects are read by their index inside the node: no vector of N effects on
+//// the tape and none in reduce_sum's sliced argument, one partial per group.
 //
-// ONE autodiff node, its partial derivatives made in the forward pass (the result is one number). Every
-// per-element operation is a whole-vector Eigen operation, BayesMVP's exp and log kernels, or BayesMVP's SIMD
+//// ONE autodiff node, its partial derivatives made in the forward pass (the result is one number). Every
+//// per-element operation is a whole-vector Eigen operation, BayesMVP's exp and log kernels, or BayesMVP's SIMD
 // scans (stan_external_simd_affine_recurrence_scans.hpp, coefficient 1): no element-by-element loop over the rows
 // or the groups. With t[j] = exp(eta[j] - shift), C[i] = exp(offset - shift) + sum_{j <= i} t[j] (a forward scan)
 // and q[j] = sum_{i >= j} prefix_weights[i] / C[i] (a backward scan), the derivative of the result with respect
-// to eta[j] is linear_weights[j] + t[j] q[j] (the backward recursion of the log cumulative sum written as a
+//// to eta[j] is linear_weights[j] + t[j] q[j] (the backward recursion of the log cumulative sum written as a
 // running sum: every term of it is at most the sum of the prefix weights); the partials of the groups are the
-// differences, at the last position of each group, of the running sum of these derivatives in the order of the
-// groups. When C[1] is under 1e-280 (eta[1] far below max(eta)), the values and factors of
-// nico::math::log_cumulative_sum_exp are used instead, with SIMD scans for values and reverse derivatives.
+//// differences, at the last position of each group, of the running sum of these derivatives in the order of the
+//// groups. When C[1] is under 1e-280 (eta[1] far below max(eta)), the values and factors of
+//// nico::math::log_cumulative_sum_exp are used instead, with SIMD scans for values and reverse derivatives.
 // Four passes over the rows, each block by block (1024 rows; the scans carry their last value, or their first
-// one backwards, from one block to the next, with the same arithmetic as one scan of every row), so that a
-// block's values stay in the core's own cache from one step of a pass to the next: (1) eta, its dot product with
+//// one backwards, from one block to the next, with the same arithmetic as one scan of every row), so that a
+//// block's values stay in the core's own cache from one step of a pass to the next: (1) eta, its dot product with
 // the linear weights and its maximum; (2) t, C, the dot product of the prefix weights with log C,
 // prefix_weights / C; (3) q, the derivatives and their product with x; (4) the sums of the derivatives of each
-// group. Two vectors of n values per thread.
+//// group. Two vectors of n values per thread.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
@@ -44,7 +44,7 @@
 //           array[] real z, data array[] int index, data array[] int rows_in_order_of_index,
 //           data array[] int last_position_of_each_index, real log_offset);
 //
-// Included at the end of stan_external_functions.hpp.
+//// Included at the end of stan_external_functions.hpp.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -82,7 +82,9 @@ struct buffers_of_affine_predictor_with_indexed_effects_t {
     Eigen::Matrix<double, -1, 1> logs_of_the_block;              // log C of one block of rows
     Eigen::Matrix<double, -1, 1> backward_running_sums_of_the_block;  // q of one block of rows
     Eigen::Matrix<double, -1, 1> effects_with_a_leading_zero;    // 0, then z[1], ..., z[J]
-    void ensure(const Eigen::Index n_padded, const Eigen::Index J, const Eigen::Index block_size) {
+    void ensure(const Eigen::Index n_padded,
+                const Eigen::Index J,
+                const Eigen::Index block_size) {
 
         if (predictor_then_exponentials_then_running_sums_in_order_of_index.size() < n_padded + 1) {
             predictor_then_exponentials_then_running_sums_in_order_of_index.resize(n_padded + 1);
@@ -116,10 +118,17 @@ template <typename T_linear_weights, typename T_prefix_weights, typename T_x, ty
           typename T_z, typename T_offset>
 inline stan::return_type_t<T_beta, T_scale, T_z, T_offset>
 nico_dot_prod_log_cumul_sum_exp(
-        const T_linear_weights& linear_weights, const T_prefix_weights& prefix_weights, const T_x& x,
-        const T_beta& beta, const T_scale& scale, const std::vector<T_z>& z, const std::vector<int>& index,
-        const std::vector<int>& rows_in_order_of_index, const std::vector<int>& last_position_of_each_index,
-        const T_offset& offset, std::ostream* /*pstream__*/ = nullptr) {
+        const T_linear_weights& linear_weights,
+        const T_prefix_weights& prefix_weights,
+        const T_x& x,
+        const T_beta& beta,
+        const T_scale& scale,
+        const std::vector<T_z>& z,
+        const std::vector<int>& index,
+        const std::vector<int>& rows_in_order_of_index,
+        const std::vector<int>& last_position_of_each_index,
+        const T_offset& offset,
+        std::ostream* /*pstream__*/) {
 
     static_assert(stan::is_constant_all<T_linear_weights, T_prefix_weights, T_x>::value,
                   "The weights and the predictor matrix must be data.");

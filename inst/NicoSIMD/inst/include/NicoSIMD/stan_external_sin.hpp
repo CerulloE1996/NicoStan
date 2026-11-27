@@ -16,11 +16,11 @@ inline double nico_sin(const double x,
 
 }
 
-inline Eigen::Matrix<double, Eigen::Dynamic, 1>
-nico_sin(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x,
+inline Eigen::Matrix<double, -1, 1>
+nico_sin(const Eigen::Matrix<double, -1, 1>& x,
          std::ostream* /*pstream__*/) {
 
-    Eigen::Matrix<double, Eigen::Dynamic, 1> result(x.size());
+    Eigen::Matrix<double, -1, 1> result(x.size());
     Eigen::Index i = 0;
 #if BMVP_LANES == 8
     for (; i + BMVP_LANES <= x.size(); i += BMVP_LANES) {
@@ -31,7 +31,7 @@ nico_sin(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x,
         simde_mm256_storeu_pd(result.data() + i, simde_mm256_sin_pd(simde_mm256_loadu_pd(x.data() + i)));
     }
 #endif
-    for (; i < x.size(); ++i) {
+    for (; i < x.size(); i++) {
         result[i] = std::sin(x[i]);
     }
     return result;

@@ -58,7 +58,8 @@ is_valid <- function(x) {
 ## helper function:
 #' if_not_NA_or_INF_else
 #' @export
-if_not_NA_or_INF_else <- function(x, alt_x) { 
+if_not_NA_or_INF_else <- function(x,
+                                  alt_x) { 
         
         success_indicator <- TRUE
         if (is_valid(x) == TRUE) {
@@ -422,9 +423,9 @@ compute_ratio_M <- function(   debug,
                                ratio_M, 
                                ii, 
                                n_adapt,
-                               M_decay_type = NULL,
-                               M_decay_power = NULL,
-                               M_decay_scale = NULL
+                               M_decay_type,
+                               M_decay_power,
+                               M_decay_scale
 ) { 
   
           decay_active <-  !is.null(ii) && !is.null(n_adapt) &&
@@ -504,7 +505,7 @@ update_M_Empirical_main <- function( debug,
                                      EHMC_Metric_as_Rcpp_List,
                                      EHMC_burnin_as_Rcpp_List,
                                      ##
-                                     empicical_cov_main = NULL,
+                                     empicical_cov_main,
                                      ratio_M_main,
                                      ## 
                                      ii, 
@@ -517,7 +518,7 @@ update_M_Empirical_main <- function( debug,
                                      ## 1 = unchanged. metric_estimator = "chain_mean_scaled" passes
                                      ## n_chains_burnin, since the chain-mean estimate is ~ Sigma /
                                      ## n_chains_burnin for independent chains.
-                                     variance_scale = 1,
+                                     variance_scale,
                                      ##
                                      ## metric_estimator = "per_iteration", diagonal shape: the proposed variances
                                      ## of the main parameters (the cross-chain variances of the current
@@ -529,7 +530,7 @@ update_M_Empirical_main <- function( debug,
                                     ## the symmetric square root M_dense_sqrt is only read by the SNAPER
                                     ## functions; the ChESSR burn-in never uses it, so it passes FALSE and skips a
                                     ## pracma::sqrtm() per metric update:
-                                    compute_M_dense_sqrt = TRUE
+                                    compute_M_dense_sqrt
 ) {
 
         if (debug) { 
@@ -742,7 +743,7 @@ update_M_Hessian_main <- function( metric_shape_main,
                                    force_multi_attempts_for_metric,
                                    ##
                                    shrinkage_factor,
-                                   num_diff_e = 0.0001,
+                                   num_diff_e,
                                    ##
                                    Model_type,
                                    y,
@@ -792,7 +793,7 @@ update_M_Hessian_main <- function( metric_shape_main,
                   
                   Hessian_dense_per_chain <-  lapply(seq_len(n_chains_for_Hessian), function(chain_index) {
 
-                        fn_Rcpp_wrapper_update_M_dense_main_Hessian(
+                        return(fn_Rcpp_wrapper_update_M_dense_main_Hessian(
                               M_dense_main = EHMC_Metric_as_Rcpp_List$M_dense_main,
                               M_inv_dense_main = EHMC_Metric_as_Rcpp_List$M_inv_dense_main,
                               M_inv_dense_main_chol = EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol,
@@ -810,7 +811,7 @@ update_M_Hessian_main <- function( metric_shape_main,
                               Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                               ii = ii,
                               n_burnin = n_adapt,
-                              metric_type = "Hessian")[[1]]
+                              metric_type = "Hessian")[[1]])
                   })
 
                   Hessian_dense_mean <-  Reduce(`+`, Hessian_dense_per_chain) / n_chains_for_Hessian
@@ -910,7 +911,7 @@ update_M_Hessian_main <- function( metric_shape_main,
                 ## //////////// update M_dense (for main param) using Hessian (num_diff)
                 try({
                   
-                  Hessian_diag_per_chain <-  vapply(seq_len(n_chains_for_Hessian), function(chain_index) {
+                  Hessian_diag_per_chain <-  sapply(seq_len(n_chains_for_Hessian), function(chain_index) {
 
                         as.numeric(fn_Rcpp_wrapper_update_M_diag_Hessian(
                               M_main_vec = EHMC_Metric_as_Rcpp_List$M_main_vec,
@@ -930,7 +931,7 @@ update_M_Hessian_main <- function( metric_shape_main,
                               ii = ii,
                               n_burnin = n_adapt,
                               metric_type = "Hessian")[[1]])
-                  }, numeric(n_params_main_for_Hessian))
+                  })
 
                   Hessian_diag_mean <-  rowMeans(matrix(Hessian_diag_per_chain, nrow = n_params_main_for_Hessian))
                   ## (M = (1 - ratio) M + ratio H, kept positive, as the C++ update does it)

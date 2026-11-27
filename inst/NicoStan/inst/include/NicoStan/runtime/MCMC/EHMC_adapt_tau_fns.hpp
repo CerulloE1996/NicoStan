@@ -82,7 +82,7 @@ Eigen::Matrix<double, -1, 1>  fn_update_tau_w_diag_M_ADAM(   const Eigen::Ref<co
        }
        //////////  ------------- END OF PARALLEL PART (take averages of tau_noisy_grad across the K chains) --------------------------------
        
-         // Update tau 
+         //// Update tau 
          // double diff_sq = std::pow(tau_ii, 2);
          // double tau_noisy_grad = diff_sq * (eigen_vector.dot(velocity_prop) +  eigen_vector.dot(velocity_0));
          const double tau_m_adam_new = beta1_adam * tau_m_adam + (1.0 - beta1_adam) * tau_noisy_grad;
@@ -173,7 +173,7 @@ Eigen::Matrix<double, -1, 1> fn_update_tau_w_dense_M_ADAM(  const Eigen::Ref<con
               const Eigen::Matrix<double, -1, 1>   pos_c_grad_per_chain =  2.0 * pos_c_per_chain   * M_dense_sqrt_x_eigen_vec;
               const Eigen::Matrix<double, -1, 1>   prop_c_grad_per_chain = 2.0 * prop_c_per_chain  * M_dense_sqrt_x_eigen_vec;
               
-              // Update tau noisy gradient
+              //// Update tau noisy gradient
               double tau_noisy_grad = diff_sq * (prop_c_grad_per_chain.dot(velocity_prop) +  pos_c_grad_per_chain.dot(velocity_0)) - 
                                       (0.5 * (1.0 + std::min(1.0, rho))/(tau_ii)) * (diff_sq * diff_sq);
               

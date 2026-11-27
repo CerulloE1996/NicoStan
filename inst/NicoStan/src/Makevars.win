@@ -224,7 +224,8 @@ $(info MATH_FLAGS: $(MATH_FLAGS))
 ##
 ####### ----- set WINDOWS_FLAGS (if any) ---------------------------------------------------------------------------------------------------------
 ##
-override WINDOWS_FLAGS =
+override WINDOWS_FLAGS = -ftls-model=initial-exec
+$(info WINDOWS_FLAGS: $(WINDOWS_FLAGS))
 ####### ----- set BASE_FLAGS -----------------------------------------------------------------------------------------------------
 ##
 override RTOOLS_INCLUDE_PATHS = -I"$(RTOOLS_COMPILER_LIBCXX_INCLUDE_PATH)" \

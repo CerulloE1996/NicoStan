@@ -36,7 +36,8 @@ fn_nested_rhat_grouping_from_burnin <-  function(n_chains_sampling,
         n_chains_burnin < 1 || n_chains_burnin != floor(x = n_chains_burnin)) {
         stop("n_chains_burnin must be one positive whole number.")
     }
-    nominal_superchain_ids <-  create_superchain_ids(n_superchains = n_superchains, n_chains = n_chains_sampling)
+    nominal_superchain_ids <-  create_superchain_ids(n_superchains = n_superchains,
+                                                     n_chains = n_chains_sampling)
     ## C++ assigns burnin_col = superchain_id % n_chains_burnin, using zero-based indices.
     initial_state_ids <-  (nominal_superchain_ids - 1) %% n_chains_burnin + 1
     common_initial_states <-  is.numeric(x = nuisance_jitter_scale) && length(x = nuisance_jitter_scale) == 1 &&
@@ -46,13 +47,13 @@ fn_nested_rhat_grouping_from_burnin <-  function(n_chains_sampling,
                                                 source = source)
     grouping$n_nominal_superchains <-  length(x = unique(x = nominal_superchain_ids))
     grouping$nuisance_jitter_scale <-  nuisance_jitter_scale
-    grouping
+    return(grouping)
 }
 
 ##
 fn_prepare_nested_rhat_grouping <-  function(superchain_ids,
-                                            common_initial_states = TRUE,
-                                            source = "explicit_superchain_ids") {
+                                            common_initial_states,
+                                            source) {
 
     if (!is.numeric(x = superchain_ids) || length(x = superchain_ids) == 0 ||
         any(!is.finite(x = superchain_ids)) ||
@@ -96,15 +97,15 @@ fn_nested_rhat_from_draws_array <-  function( draws_array,
     if (dim(x = draws_array)[2] != length(x = nested_rhat_grouping$superchain_ids)) {
         stop("Nested R-hat grouping does not match the number of stored chains.")
     }
-    vapply(X = seq_len(length.out = dim(x = draws_array)[3]), FUN.VALUE = 0, FUN = function(parameter_index) {
+    unlist(sapply(X = seq_len(length.out = dim(x = draws_array)[3]), FUN = function(parameter_index) {
 
-        parameter_draws <-  matrix(data = draws_array[,
-                                                      nested_rhat_grouping$chain_indices,
-                                                      parameter_index,
-                                                      drop = FALSE],
-                                    nrow = dim(x = draws_array)[1], ncol = nested_rhat_grouping$n_chains_used)
-        posterior::rhat_nested(x = parameter_draws, superchain_ids = nested_rhat_grouping$selected_superchain_ids)
-    })
+               parameter_draws <-  matrix(data = draws_array[,
+                                                             nested_rhat_grouping$chain_indices,
+                                                             parameter_index,
+                                                             drop = FALSE],
+                                           nrow = dim(x = draws_array)[1], ncol = nested_rhat_grouping$n_chains_used)
+               posterior::rhat_nested(x = parameter_draws, superchain_ids = nested_rhat_grouping$selected_superchain_ids)
+           }))
 
 }
 

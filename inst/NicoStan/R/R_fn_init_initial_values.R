@@ -77,14 +77,15 @@ R_fn_init_initial_values <- function( Model_type,
                     init_list_kk <-  nuisance_blocks_and_main_parameters_kk$init_list_of_the_main_parameters
               }
               ##
-              json_string_for_inits_chain_kk <- convert_stan_data_list_to_JSON(init_list_kk)
+              json_string_for_inits_chain_kk <- convert_stan_data_list_to_JSON(init_list_kk,
+                                                                               pkg_data_dir = NULL)
               validated_json_string <- paste(readLines(json_string_for_inits_chain_kk), collapse="")
               ##
               inits_unconstrained_vec_kk <- tryCatch( expr = {
                 bs_model$param_unconstrain_json(validated_json_string)
               }, error = function(error_condition) {
 
-                NULL
+                return(NULL)
               })
 
               ##
@@ -102,7 +103,7 @@ R_fn_init_initial_values <- function( Model_type,
                                                 rng = bs_model$new_rng(seed = 123))
                     }, error = function(error_condition) {
 
-                      NULL
+                      return(NULL)
                     })
 
                     ##
@@ -125,16 +126,24 @@ R_fn_init_initial_values <- function( Model_type,
                                                                           x = gsub( pattern = "\\]",
                                                                                     replacement = "\\\\]",
                                                                                     x = param_name)),
-                                                                  "(\\[|$)"),
+                                                                  "(\\[|\\.|$)"),
                                                   x = bs_names)
                       }
                       ##
-                      if (length(matching_indices) > 0) {
-                        default_theta_constrained[matching_indices] <- as.numeric(init_list_kk[[param_name]])
+                      ## (the elements of a vector, matrix or array are named "name.1", "name.2.1", ... by BridgeStan;
+                      ##  their values in Stan's order, the first index fastest: a list is an array of vectors or
+                      ##  matrices, so its elements are interleaved)
+                      init_kk <- init_list_kk[[param_name]]
+                      values_kk <- if (is.list(init_kk)) as.numeric(do.call(rbind, lapply(init_kk, as.numeric)))
+                                   else as.numeric(init_kk)
+                      ##
+                      if (length(matching_indices) > 0 &&
+                          (length(matching_indices) == 1 || length(values_kk) == length(matching_indices))) {
+                        default_theta_constrained[matching_indices] <- values_kk
                       } else {
                         warning( "R_fn_init_initial_values: '", param_name,
                                  "' in the init list for chain ", kk,
-                                 " does not match any parameter of the model and was ignored.")
+                                 " does not match any parameter of the model (or not its size) and was ignored.")
                       }
                     }
                     ##
@@ -158,22 +167,32 @@ R_fn_init_initial_values <- function( Model_type,
 ##
               init_list_kk <- init_lists_per_chain[[kk]]
               init_list_kk$u_raw <- NULL  # Remove nuisance
-              ## (the skeleton's parameter is beta_vec, the coefficients the model samples: for each class, each test,
-              ##  its n_covs_per_outcome[c, t] coefficients; a beta given as one matrix per class is packed so)
-              if (!is.null(init_list_kk$beta) && is.null(init_list_kk$beta_vec) &&
-                  any(grepl("^beta_vec", bs_model$param_unc_names()))) {
-                    n_covs_per_outcome_of_the_skeleton <-  Stan_data_list$n_covs_per_outcome
-                    if (!is.matrix(n_covs_per_outcome_of_the_skeleton)) n_covs_per_outcome_of_the_skeleton <-  matrix(n_covs_per_outcome_of_the_skeleton, nrow = 1L)
-                    if (is.null(Stan_data_list$n_covs_per_outcome)) stop("R_fn_init_initial_values: no n_covs_per_outcome in the data to pack beta into beta_vec.")
-                    beta_given <-  init_list_kk$beta
-                    if (!is.list(beta_given)) beta_given <-  list(beta_given)
-                    init_list_kk$beta_vec <-  unlist(lapply(seq_len(nrow(n_covs_per_outcome_of_the_skeleton)), function(c)
-                          unlist(lapply(seq_len(ncol(n_covs_per_outcome_of_the_skeleton)), function(t)
-                                (if (is.matrix(beta_given[[c]])) beta_given[[c]] else matrix(beta_given[[c]], nrow = 1L))[seq_len(n_covs_per_outcome_of_the_skeleton[c, t]), t]))))
-                    init_list_kk$beta <-  NULL
+              ##
+              if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+                    clc_scalar_param_names <- c(
+                          "mu_logit_A",
+                          "mu_logit_B",
+                          "sigma_logit_A",
+                          "sigma_logit_B",
+                          "log_OR",
+                          "mu_logit_B_given_A"
+                    )
+                    for (init_field_name in names(init_list_kk)) {
+                          if (init_field_name %in% clc_scalar_param_names) {
+                                next
+                          }
+                          init_field_value <- init_list_kk[[init_field_name]]
+                          if (is.numeric(init_field_value) && is.null(dim(init_field_value))) {
+                                init_list_kk[[init_field_name]] <- array(
+                                      init_field_value,
+                                      dim = length(init_field_value)
+                                )
+                          }
+                    }
               }
               ##
-              json_string_for_inits_chain_kk <- convert_stan_data_list_to_JSON(init_list_kk)
+              json_string_for_inits_chain_kk <- convert_stan_data_list_to_JSON(init_list_kk,
+                                                                               pkg_data_dir = NULL)
               validated_json_string <- paste(readLines(json_string_for_inits_chain_kk), collapse="")
               inits_unconstrained_vec_per_chain[[kk]] <- bs_model$param_unconstrain_json(validated_json_string)
               
@@ -261,11 +280,11 @@ R_fn_init_initial_values <- function( Model_type,
                                                               n_chunks = chunk_layout_in_burnin$n_chunks,
                                                               vect_type = chunk_layout_in_burnin$vect_type)
                     position_in_nuisance_vector <-  as.vector(position_in_nuisance_vector)
-                    stopifnot(length(position_in_nuisance_vector) == n_nuisance)
+                    if (!(length(position_in_nuisance_vector) == n_nuisance)) stop("length(position_in_nuisance_vector) == n_nuisance is not TRUE")
                     ##
                     for (kk in 1:n_chains_burnin) {
                       u_raw_kk <- init_lists_per_chain[[kk]]$u_raw
-                      stopifnot(length(u_raw_kk) == n_nuisance)
+                      if (!(length(u_raw_kk) == n_nuisance)) stop("length(u_raw_kk) == n_nuisance is not TRUE")
                       theta_main_vectors_all_chains_input_from_R[, kk] <-     inits_unconstrained_vec_per_chain[[kk]] ## [index_main]
                       # theta_nuisance_vectors_all_chains_input_from_R[, kk] <-   u_raw_kk ##
                       #   inits_unconstrained_vec_per_chain[[kk]][index_nuisance]
@@ -417,7 +436,7 @@ fn_initial_values_of_the_nuisance_blocks_held_by_NicoStan_from_the_init_list <- 
               ##
               name_of_the_constraint <-  if (is.null(nuisance_blocks_held_by_NicoStan$constraint)) "" else
                                               nuisance_blocks_held_by_NicoStan$constraint[i]
-              if (nzchar(name_of_the_constraint) && (block_name %in% names_taken_out_of_the_init_list)) {
+              if (name_of_the_constraint != "" && (block_name %in% names_taken_out_of_the_init_list)) {
                     fn_bound <-  function(expression) {
 
                           bound <-  tryCatch(eval(parse(text = expression), envir = Stan_data_list),

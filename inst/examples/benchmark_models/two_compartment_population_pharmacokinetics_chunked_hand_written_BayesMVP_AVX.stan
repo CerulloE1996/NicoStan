@@ -119,6 +119,63 @@
 // Likelihood: log(observed concentration) ~ N(log C(t), sigma^2).
 //
 functions {
+    real nico_tanh(real x);
+    real nico_exp(real x);
+    real nico_log(real x);
+    real nico_log1p_exp(real x);
+      real lb_ub_jacobian( real y,
+                           real lb,
+                           real ub) {
+            jacobian += nico_log(ub - lb) - log2() + 2.0 * (log2() - y - nico_log1p_exp(-2.0 * y));
+            return lb + (ub - lb) * 0.5 * (1.0 + nico_tanh(y));
+      }
+      ////
+      //// Sean Pinkney's LDL-with-bounds construction (unchanged):
+      ////
+      matrix Pinkney_LDL_bounds_opt_jacobian(  vector Omega_raw_vec,
+                                               matrix lb_corr,
+                                               matrix ub_corr,
+                                               matrix known_values_indicator,
+                                               matrix known_values) {
+
+            int dim = rows(lb_corr);
+            int counter = 1;
+            matrix[dim, dim] L = diag_matrix(rep_vector(1.0, dim));
+            vector[dim] D;
+            D[1] = 1.0;
+            ////
+            //// Only FREE entries have a raw parameter. Order: lower triangle, row by row.
+            //// A fixed entry therefore has neither an unused parameter nor a transform Jacobian.
+            ////
+            for (i in 2:dim) {
+                  real remainder = 1.0;
+                  for (j in 1:(i - 1)) {
+                        real b1 = 0.0;
+                        if (j > 1)
+                              b1 = dot_product(L[j, 1:(j - 1)], D[1:(j - 1)]' .* L[i, 1:(j - 1)]);
+                        //// x = Omega[i,j] - b1 = D[j] * L[i,j]. Its PD bound is sqrt(remainder * D[j]).
+                        real bound = sqrt(remainder * D[j]);
+                        real x;
+                        if (known_values_indicator[i, j] == 1) {
+                              x = known_values[i, j] - b1;
+                              if (abs(x) >= bound)
+                                    reject("fixed correlation is incompatible with positive definiteness at (", i, ",", j, ")");
+                        } else {
+                              real low = fmax(-bound, lb_corr[i, j] - b1);
+                              real up  = fmin( bound, ub_corr[i, j] - b1);
+                              if (low >= up) reject("empty correlation interval at (", i, ",", j, ")");
+                              x = lb_ub_jacobian(Omega_raw_vec[counter], low, up);
+                              counter += 1;
+                              //// raw -> x -> Cholesky entry, L_chol[i,j] = x / sqrt(D[j]).
+                              jacobian += -0.5 * nico_log(D[j]);
+                        }
+                        L[i, j] = x / D[j];
+                        remainder -= square(x) / D[j];
+                  }
+                  D[i] = remainder;
+            }
+            return diag_post_multiply(L, sqrt(D));
+      }
     // BayesMVP's AVX functions (C++, in the user header): every elementwise call on a vector below is one of
     // them; the scalar calls stay on the Stan math library
     real bmvp_simd_lanes();
@@ -667,6 +724,10 @@ transformed data {
     }
     first_sample = sort_asc(sort_indices_desc(append_row(1, patient_step))[1:N]);
     last_sample = sort_asc(sort_indices_desc(append_row(patient_step, 1))[1:N]);
+    matrix[5, 5] lb_corr = rep_matrix(-1.0, 5, 5);
+    matrix[5, 5] ub_corr = rep_matrix(1.0, 5, 5);
+    matrix[5, 5] known_values_indicator = rep_matrix(0.0, 5, 5);
+    matrix[5, 5] known_values = rep_matrix(0.0, 5, 5);
 }
 parameters {
     // matrix[5, N] z;                                    // standard normal nuisance block, declared first
@@ -681,8 +742,12 @@ parameters {
                                                        // ka_pop > alpha_pop (flip-flop, see the header)
     vector<lower=0>[5] omega;                          // between-patient SDs of log CL, log Q, log V1, log V2,
                                                        // log ka
-    cholesky_factor_corr[5] L_Omega;                   // Cholesky factor of their correlation matrix
+    vector[10] Omega_unconstrained_vec;                // raw values of its correlations (Pinkney's LDL)
     real<lower=0> sigma;                               // residual SD of the log concentrations
+}
+transformed parameters {
+    matrix[5, 5] L_Omega = Pinkney_LDL_bounds_opt_jacobian(Omega_unconstrained_vec, lb_corr, ub_corr,
+                                                           known_values_indicator, known_values);
 }
 model {
     vector[5] mu = [mu_CL, mu_Q, mu_V1, mu_V2, mu_ka]';

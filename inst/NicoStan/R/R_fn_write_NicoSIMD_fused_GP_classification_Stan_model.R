@@ -151,7 +151,7 @@ fn_write_NicoSIMD_fused_GP_classification_Stan_model <-  function(
                           "[[:space:]]*chunk_size[[:space:]]*,[[:space:]]*y[[:space:]]*,[[:space:]]*eta",
                           "[[:space:]]*\\)"))
 
-      operation_name <-  "nico_gp_cholesky_factor_of_covariance_plus_diagonal_times_vector"
+      operation_name <-  "nico_gp_chol_cov_times_vec"
       declaration <-  paste0(
             "\n    vector ",
             operation_name,
@@ -194,22 +194,22 @@ fn_write_NicoSIMD_fused_GP_classification_Stan_model <-  function(
                                    tmpdir = output_directory)
       output_connection <-  file(temporary_path,
                                   open = "wb")
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes,
+                    output_connection)
+          close(output_connection)
+          if (!file.link(temporary_path,
+                         output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(NicoSIMD_fused_Stan_model_file_path = output_path,
+                      fused_calls = operation_name,
+                      source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection),
                  silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes,
-                output_connection)
-      close(output_connection)
-      if (!file.link(temporary_path,
-                     output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(NicoSIMD_fused_Stan_model_file_path = output_path,
-                  fused_calls = operation_name,
-                  source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

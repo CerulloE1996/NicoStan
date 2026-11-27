@@ -120,10 +120,10 @@ inline stan::math::var nico_erfc(const stan::math::var& x,
 
 }
 
-inline Eigen::Matrix<double, Eigen::Dynamic, 1>
-nico_erfc_values(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x) {
+inline Eigen::Matrix<double, -1, 1>
+nico_erfc_values(const Eigen::Matrix<double, -1, 1>& x) {
 
-    Eigen::Matrix<double, Eigen::Dynamic, 1> result(x.size());
+    Eigen::Matrix<double, -1, 1> result(x.size());
     Eigen::Index i = 0;
     //// (BMVP_LANES values at a time through the SIMD nico_Phi_wo_checks kernel, the same rational and exp)
 #if BMVP_LANES == 8
@@ -139,7 +139,7 @@ nico_erfc_values(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x) {
         _mm256_storeu_pd(result.data() + i, _mm256_add_pd(phi, phi));
     }
 #endif
-    for (; i < x.size(); ++i) {
+    for (; i < x.size(); i++) {
         result[i] = nico_erfc_value(x[i]);
     }
     return result;
@@ -147,33 +147,33 @@ nico_erfc_values(const Eigen::Matrix<double, Eigen::Dynamic, 1>& x) {
 }
 
 template <typename T_x>
-inline Eigen::Matrix<stan::return_type_t<T_x>, Eigen::Dynamic, 1>
-nico_erfc(const Eigen::Matrix<T_x, Eigen::Dynamic, 1>& x,
+inline Eigen::Matrix<stan::return_type_t<T_x>, -1, 1>
+nico_erfc(const Eigen::Matrix<T_x, -1, 1>& x,
           std::ostream* pstream__) {
 
     static_assert(std::is_arithmetic<T_x>::value || stan::is_var<T_x>::value,
                   "The vector must contain arithmetic or reverse-mode scalars.");
-    const Eigen::Matrix<double, Eigen::Dynamic, 1> values = stan::math::value_of(x);
-    // const Eigen::Matrix<double, Eigen::Dynamic, 1> result_values = nico_erfc_values(values);
-    Eigen::Matrix<stan::return_type_t<T_x>, Eigen::Dynamic, 1> result(x.size());
+    const Eigen::Matrix<double, -1, 1> values = stan::math::value_of(x);
+    // const Eigen::Matrix<double, -1, 1> result_values = nico_erfc_values(values);
+    Eigen::Matrix<stan::return_type_t<T_x>, -1, 1> result(x.size());
     if constexpr (stan::is_constant_all<T_x>::value) {
         // result = result_values;
         result = nico_erfc_values(values);
     } else {
-        stan::arena_t<Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>> arena_x = x;
-        // stan::arena_t<Eigen::Matrix<double, Eigen::Dynamic, 1>> partials
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> arena_x = x;
+        // stan::arena_t<Eigen::Matrix<double, -1, 1>> partials
         //     = -values.array().square().matrix();
-        // partials = stan::math::TWO_OVER_SQRT_PI * nico_exp(Eigen::Matrix<double, Eigen::Dynamic, 1>(partials),
+        // partials = stan::math::TWO_OVER_SQRT_PI * nico_exp(Eigen::Matrix<double, -1, 1>(partials),
         //                                                   pstream__);
         //// (erfc and its partial from one exp per value)
-        Eigen::Matrix<double, Eigen::Dynamic, 1> result_values(x.size());
-        stan::arena_t<Eigen::Matrix<double, Eigen::Dynamic, 1>> partials(x.size());
-        for (Eigen::Index i = 0; i < x.size(); ++i) {
+        Eigen::Matrix<double, -1, 1> result_values(x.size());
+        stan::arena_t<Eigen::Matrix<double, -1, 1>> partials(x.size());
+        for (Eigen::Index i = 0; i < x.size(); i++) {
             double exp_of_minus_x_squared;
             result_values[i] = nico_erfc_value_and_exp_of_minus_x_squared(values[i], &exp_of_minus_x_squared);
             partials[i] = stan::math::TWO_OVER_SQRT_PI * exp_of_minus_x_squared;
         }
-        stan::arena_t<Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>> arena_result = result_values;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> arena_result = result_values;
         stan::math::reverse_pass_callback([arena_x, arena_result, partials]() mutable {
 
             arena_x.adj().array() -= arena_result.adj().array() * partials.array();
@@ -197,7 +197,7 @@ inline auto nico_erfc(const T_x& x,
                       std::ostream* pstream__) {
 
     using scalar = typename T_x::Scalar;
-    const Eigen::Matrix<scalar, Eigen::Dynamic, 1> evaluated = x;
+    const Eigen::Matrix<scalar, -1, 1> evaluated = x;
     return nico_erfc(evaluated, pstream__);
 
 }

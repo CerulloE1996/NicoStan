@@ -5,6 +5,7 @@
 #define FN_SIMD_LEVEL_RESOLVER_HPP
 
 
+#include "../../nico_simd_intrinsics.hpp"
 #include <string>
 #include <stdexcept>
 
@@ -40,7 +41,7 @@
     #define BAYESMVP_COMPILED_AVX512_KERNELS 0
 #endif
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if (defined(__AVX2__) && defined(__FMA__)) || defined(NICO_SIMD_NEON_THROUGH_SIMDE)
     #define BAYESMVP_COMPILED_AVX2_KERNELS 1
 #else
     #define BAYESMVP_COMPILED_AVX2_KERNELS 0

@@ -41,25 +41,30 @@ struct nicostan_chunk_local_leapfrog_step_t {
 #ifndef NICOSTAN_CHUNK_LOCAL_LEAPFROG_STEP_INSIDE_THE_MODEL_LIBRARY
 
 ////
-//// ---- (NicoStan's side) the step of the gradient call being made on this thread: set by the leapfrog loop of
+//// ---- (NicoStan's side) the step of the gradient call being made by this chain: set by the leapfrog loop of
 ////      the sampler only, for the duration of the gradient call of each leapfrog step, so that no other gradient
-////      call (the initial gradient, the lp_grad timings, the Hessian adaptation, ...) ever makes it.
+////      call (the initial gradient, the lp_grad timings, the Hessian adaptation, ...) ever makes it. It is kept in
+////      the chain's runtime workspace made once (chain_runtime_workspace_t::
+////      chunk_local_leapfrog_step_of_this_gradient_call), which the scope is given.
 ////
-inline thread_local nicostan_chunk_local_leapfrog_step_t*
-      nicostan_chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
+// inline thread_local nicostan_chunk_local_leapfrog_step_t*
+//       nicostan_chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
 
 struct nicostan_scope_of_the_chunk_local_leapfrog_step_of_a_gradient_call {
+    nicostan_chunk_local_leapfrog_step_t*& step_of_the_gradient_call_of_this_chain;
     nicostan_chunk_local_leapfrog_step_t* previous_step;
     explicit nicostan_scope_of_the_chunk_local_leapfrog_step_of_a_gradient_call(
+                   nicostan_chunk_local_leapfrog_step_t*& step_of_the_gradient_call_of_the_chain,
                    nicostan_chunk_local_leapfrog_step_t* step)
-          : previous_step(nicostan_chunk_local_leapfrog_step_of_this_gradient_call) {
+          : step_of_the_gradient_call_of_this_chain(step_of_the_gradient_call_of_the_chain),
+            previous_step(step_of_the_gradient_call_of_the_chain) {
 
-        nicostan_chunk_local_leapfrog_step_of_this_gradient_call = step;
+        step_of_the_gradient_call_of_this_chain = step;
 
     }
     ~nicostan_scope_of_the_chunk_local_leapfrog_step_of_a_gradient_call() {
 
-        nicostan_chunk_local_leapfrog_step_of_this_gradient_call = previous_step;
+        step_of_the_gradient_call_of_this_chain = previous_step;
 
     }
 };

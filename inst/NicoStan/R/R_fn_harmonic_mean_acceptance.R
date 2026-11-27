@@ -62,7 +62,7 @@
 #' is missing.
 #' @noRd
 fn_harmonic_mean_acceptance <-  function( p,
-                                          floor = 0) {
+                                          floor) {
 
         if (!is.numeric(floor) || length(floor) != 1 || !is.finite(floor) || floor < 0 || floor >= 1) {
               stop(paste0("fn_harmonic_mean_acceptance: floor must be a single number in [0, 1); got: ",
@@ -106,7 +106,7 @@ fn_harmonic_mean_acceptance <-  function( p,
 #'   when every entry is missing.
 #' @noRd
 fn_geometric_mean_acceptance <-  function( p,
-                                           lower_clamp = 1e-8) {
+                                           lower_clamp) {
 
         if (!is.numeric(lower_clamp) || length(lower_clamp) != 1 || !is.finite(lower_clamp) || lower_clamp <= 0 ||
             lower_clamp >= 1) {

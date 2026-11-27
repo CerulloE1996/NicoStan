@@ -25,7 +25,7 @@ static constexpr double INV_SQRT_2PI        =  0.39894228040143267794;   //  1/s
 inline double nico_mills_ratio_tail(const double x) {                 // x >= NORMAL_TAIL_THRESH
   
       double f = x;
-      for (int k = MILLS_CF_DEPTH; k >= 1; --k) f = x + static_cast<double>(k) / f;
+      for (int k = MILLS_CF_DEPTH; k >= 1; k--) f = x + static_cast<double>(k) / f;
       return 1.0 / f;
       
 }

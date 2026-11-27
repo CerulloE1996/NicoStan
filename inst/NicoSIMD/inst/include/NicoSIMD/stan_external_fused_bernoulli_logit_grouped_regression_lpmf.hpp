@@ -6,7 +6,9 @@
 
 namespace nico::math::grouped_bernoulli {
 
-inline void negative_abs(const double* x, int n, double* out) {
+inline void negative_abs(const double* x,
+                         int n,
+                         double* out) {
 
     int i = 0;
 #if defined(NICO_SIMD_SCALAR_KERNELS)
@@ -25,14 +27,17 @@ inline void negative_abs(const double* x, int n, double* out) {
             _mm256_set1_pd(-0.0), values)));
     }
 #endif
-    for (; i < n; ++i) {
+    for (; i < n; i++) {
         out[i] = -std::fabs(x[i]);
     }
 
 }
 
-inline void derivatives(const double* x, const double* exp_neg_abs_x, const double* signs,
-                        int n, double* out) {
+inline void derivatives(const double* x,
+                        const double* exp_neg_abs_x,
+                        const double* signs,
+                        int n,
+                        double* out) {
 
     int i = 0;
 #if defined(NICO_SIMD_SCALAR_KERNELS)
@@ -64,7 +69,7 @@ inline void derivatives(const double* x, const double* exp_neg_abs_x, const doub
                                    _mm256_mul_pd(nico::math::simd_loadu(signs + i), fractions));
     }
 #endif
-    for (; i < n; ++i) {
+    for (; i < n; i++) {
         const double denominator = 1.0 + exp_neg_abs_x[i];
         const double numerator = x[i] >= 0.0 ? 1.0 : exp_neg_abs_x[i];
         out[i] = signs[i] * numerator / denominator;
@@ -72,7 +77,9 @@ inline void derivatives(const double* x, const double* exp_neg_abs_x, const doub
 
 }
 
-inline double sum_log_probability(const double* x, double* log1p_exp_neg_abs_x, int n) {
+inline double sum_log_probability(const double* x,
+                                  double* log1p_exp_neg_abs_x,
+                                  int n) {
 
     int i = 0;
 #if defined(NICO_SIMD_SCALAR_KERNELS)
@@ -100,10 +107,10 @@ inline double sum_log_probability(const double* x, double* log1p_exp_neg_abs_x, 
 #endif
 
     double logp = 0.0;
-    for (int j = 0; j < i; ++j) {
+    for (int j = 0; j < i; j++) {
         logp += log1p_exp_neg_abs_x[j];
     }
-    for (; i < n; ++i) {
+    for (; i < n; i++) {
         logp += -std::max(x[i], 0.0) - log1p_exp_neg_abs_x[i];
     }
     return logp;
@@ -112,7 +119,11 @@ inline double sum_log_probability(const double* x, double* log1p_exp_neg_abs_x, 
 
 template <typename T_y, typename T_group, typename T_x, typename T_beta>
 inline stan::partials_return_t<T_x, T_beta> value_and_partials(
-    const T_y& y_slice, int start, const T_group& group, const T_x& x, const T_beta& beta,
+    const T_y& y_slice,
+    int start,
+    const T_group& group,
+    const T_x& x,
+    const T_beta& beta,
     Eigen::Matrix<double, -1, -1>* beta_partials) {
 
     using T_partials_return = stan::partials_return_t<T_x, T_beta>;
@@ -126,7 +137,7 @@ inline stan::partials_return_t<T_x, T_beta> value_and_partials(
     double* eta_derivatives = buffers.c.data();
 
     stan::scalar_seq_view<T_x> x_vec(x);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int observation = start - 1 + i;
         const int group_i = group[observation];
         const double x_i = static_cast<double>(x_vec.val(observation));
@@ -152,7 +163,7 @@ inline stan::partials_return_t<T_x, T_beta> value_and_partials(
 
     if (beta_partials != nullptr) {
         beta_partials->setZero(beta_rows, 2);
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             const int observation = start - 1 + i;
             const int group_i = group[observation] - 1;
             const double x_i = static_cast<double>(x_vec.val(observation));
@@ -185,8 +196,13 @@ template <bool propto = false, typename T_y, typename T_start, typename T_end, t
               stan::is_vt_not_complex<T_beta>>* = nullptr>
 inline stan::return_type_t<stan::base_type_t<T_beta>>
 nico_bernoulli_logit_grouped_regression_lpmf(
-    const T_y& y_slice, const T_start& start, const T_end& end, const T_group& group,
-    const T_x& x, const T_beta& beta, std::ostream* /*pstream__*/ = nullptr) {
+    const T_y& y_slice,
+    const T_start& start,
+    const T_end& end,
+    const T_group& group,
+    const T_x& x,
+    const T_beta& beta,
+    std::ostream* /*pstream__*/) {
 
     static constexpr const char* function = "nico_bernoulli_logit_grouped_regression_lpmf";
     const int start_i = static_cast<int>(start);
@@ -210,7 +226,7 @@ nico_bernoulli_logit_grouped_regression_lpmf(
     }
 
     stan::math::check_bounded(function, "y", y_slice, 0, 1);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int group_i = group[start_i - 1 + i];
         if (group_i < 1 || group_i > beta.rows()) {
             throw std::domain_error(function);

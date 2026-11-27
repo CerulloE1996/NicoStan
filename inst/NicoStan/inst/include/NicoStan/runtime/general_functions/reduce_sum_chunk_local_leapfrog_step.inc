@@ -49,8 +49,10 @@ struct nicostan_chunk_local_leapfrog_step_in_the_model_t {
 };
 //// (set by the exported gradient call of a leapfrog step for its duration, on the chain's thread; set for each
 ////  chunk on the thread that runs it, so that a reduce_sum inside a chunk sees it too)
-inline thread_local nicostan_chunk_local_leapfrog_step_in_the_model_t* nicostan_chunk_local_leapfrog_step =
-    nullptr;
+// inline thread_local nicostan_chunk_local_leapfrog_step_in_the_model_t* nicostan_chunk_local_leapfrog_step =
+//     nullptr;
+//// (kept in the chain's workspace made once: nicostan_chunk_local_leapfrog_step, read and set by name, is in
+////  stan/math/rev/core/chainablestack.hpp)
 
 struct nicostan_scope_of_a_chunk_of_the_chunk_local_leapfrog_step {
   nicostan_chunk_local_leapfrog_step_in_the_model_t* previous_step;
@@ -81,8 +83,8 @@ inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block_and_mak
     nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block();
     return;
   }
-  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block;
-  nicostan_nuisance_block_t* block = nicostan_nuisance_block;
+  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+  nicostan_nuisance_block_t* block = nicostan_nuisance_block_of_this_chain();
   if (!chunk.active || block == nullptr) return;
   if (chunk.nodes.empty() && chunk.nodes_of_the_values_of_other_terms.empty()) return;
   if (!chunk.nodes.empty()) {
@@ -98,7 +100,10 @@ inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block_and_mak
     }
     //// ---- the chunk's own values, ascending, each once (the readers give them ascending; any other order is
     ////      sorted here)
-    static thread_local std::vector<int> own_values;
+    // static thread_local std::vector<int> own_values;
+    //// (made once for the chain, in the chain's workspace)
+    std::vector<int>& own_values = ::nico::made_once_per_chain::object_made_once<std::vector<int>,
+                                       nicostan_chunk_local_leapfrog_step_in_the_model_t>();
     own_values.clear();
     own_values.reserve(chunk.nodes.size());
     bool strictly_ascending = true;

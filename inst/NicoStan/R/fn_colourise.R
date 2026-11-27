@@ -42,7 +42,7 @@
 #' @export
 rcmd_running <- function() {
 
-  nchar(Sys.getenv('R_TESTS')) != 0
+  return(nchar(Sys.getenv('R_TESTS')) != 0)
 }
 
 
@@ -51,7 +51,7 @@ rcmd_running <- function() {
 #' colourise
 #' @export
 colourise <- function( text,
-                       fg = "black",
+                       fg,
                        bg = NULL) {
   
   term <- Sys.getenv()["TERM"]

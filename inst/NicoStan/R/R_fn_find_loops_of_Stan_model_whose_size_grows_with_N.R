@@ -36,7 +36,7 @@ fn_names_of_data_sizes_that_grow_with_N <-  function(data_files) {
         is_whole_number_setting <-  function(value) is.numeric(value) && (length(value) == 1)
         names_of_settings <-  Reduce(intersect, lapply(data_lists, function(data_list) {
 
-              names(data_list)[sapply(data_list, is_whole_number_setting)]
+              return(names(data_list)[sapply(data_list, is_whole_number_setting)])
         }))
 
         values <-  sapply(data_lists, function(data_list) unlist(data_list[names_of_settings]))
@@ -86,7 +86,7 @@ fn_find_loops_of_Stan_model_whose_size_grows_with_N <-  function( Stan_model_fil
               }
               code <-  sub("//.*$", "", code)
               header <-  regmatches(code, regexpr("^[a-z ]+(?=\\{)", code, perl = TRUE))
-              if ((length(header) == 1) && (trimws(header) %in% names_of_blocks)) block <-  trimws(header)
+              if ((length(header) == 1) && (gsub("^\\s+|\\s+$", "", header) %in% names_of_blocks)) block <-  gsub("^\\s+|\\s+$", "", header)
               ##
               has_for <-  grepl("\\bfor\\s*\\(", code)
               has_while <-  grepl("\\bwhile\\s*\\(", code)
@@ -118,7 +118,7 @@ fn_find_loops_of_Stan_model_whose_size_grows_with_N <-  function( Stan_model_fil
               rows[[length(rows) + 1]] <-  data.frame( line     = line_number,
                                                        block    = block,
                                                        verdict  = verdict,
-                                                       text     = substr(trimws(code), 1, 90))
+                                                       text     = substr(gsub("^\\s+|\\s+$", "", code), 1, 90))
         }
         ##
         if (length(rows) == 0) return(NULL)

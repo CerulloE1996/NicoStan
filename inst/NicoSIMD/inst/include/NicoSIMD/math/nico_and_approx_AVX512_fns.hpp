@@ -19,7 +19,7 @@ namespace nico::math {
 //// -------------------------------------------------------------------------------------------------------------------------------------------------------------
  
 
-// Simple test function that just multiplies vector by 2
+//// Simple test function that just multiplies vector by 2
 inline __m512d  test_simple_AVX512 VECTORCALL(const __m512d x) {
 
        ALIGN64  __m512d const x_aligned = x;
@@ -103,7 +103,7 @@ ALWAYS_INLINE    __mmask8 is_not_NaN_mask(const __m512d x)  {
 
 
 
-// adapted from: https://stackoverflow.com/questions/30674291/how-to-check-inf-for-avx-intrinsic-m256
+//// adapted from: https://stackoverflow.com/questions/30674291/how-to-check-inf-for-avx-intrinsic-m256
 ALWAYS_INLINE    __mmask8 is_finite_mask(const __m512d x) {
 
         ALIGN64  __m512d const x_aligned = x;
@@ -118,7 +118,7 @@ ALWAYS_INLINE    __mmask8 is_finite_mask(const __m512d x) {
 
 
 
-// adapted from: https://stackoverflow.com/questions/30674291/how-to-check-inf-for-avx-intrinsic-m256
+//// adapted from: https://stackoverflow.com/questions/30674291/how-to-check-inf-for-avx-intrinsic-m256
 ALWAYS_INLINE    __mmask8 is_infinity_mask(const __m512d x) {
 
         ALIGN64  __m512d const x_aligned = x;
@@ -198,7 +198,7 @@ ALWAYS_INLINE    __m512d nico_ldexp( const __m512d AVX_a,
 
 
 
-// Adapted from: https://stackoverflow.com/questions/48863719/fastest-implementation-of-exponential-function-using-avx
+//// Adapted from: https://stackoverflow.com/questions/48863719/fastest-implementation-of-exponential-function-using-avx
 // added   (optional) extra degree(s) for poly approx (oroginal float fn had 4 degrees) - using "minimaxApprox" R package to find coefficient terms
 // R code:    minimaxApprox::minimaxApprox(fn = exp, lower = -0.346573590279972643113, upper = 0.346573590279972643113, degree = 5, basis ="Chebyshev")
 ALWAYS_INLINE    __m512d nico_exp_1_wo_checks_AVX512(const __m512d x)  {
@@ -233,7 +233,7 @@ ALWAYS_INLINE    __m512d nico_exp_1_wo_checks_AVX512(const __m512d x)  {
         ALIGN64  __m512d const f = _mm512_fmadd_pd(x_2, exp_l2l, _mm512_fmadd_pd (x_2, exp_l2h, input));
         
         /* p ~= exp (f), -log(2)/2 <= f <= log(2)/2 */
-        // polynomial approximation
+        //// polynomial approximation
         ALIGN64  __m512d p = exp_c0;
         p = _mm512_fmadd_pd(p, f, exp_c1);
         p = _mm512_fmadd_pd(p, f, exp_c2);
@@ -253,9 +253,11 @@ ALWAYS_INLINE    __m512d nico_exp_1_wo_checks_AVX512(const __m512d x)  {
 
 
 //// see https://stackoverflow.com/questions/39587752/difference-between-ldexp1-x-and-exp2x
-// Keep exceptional-lane libm calls out of the inlined SIMD hot path.
+//// Keep exceptional-lane libm calls out of the inlined SIMD hot path.
 __attribute__((noinline, cold)) inline __m512d nico_exp_exceptional_lanes_AVX512(
-        const __m512d input, const __m512d result, const unsigned ordinary_mask) {
+        const __m512d input,
+        const __m512d result,
+        const unsigned ordinary_mask) {
 
     return _mm512_mask_mov_pd(nico_exp_over_the_full_double_range_AVX512(input),
                               static_cast<__mmask8>(ordinary_mask), result);
@@ -318,7 +320,7 @@ ALWAYS_INLINE    __m512d nico_exp_1_AVX512(const __m512d a) {
 
 
 ////// ------  log fn  --------   https://stackoverflow.com/a/65537754/9007125 // vectorized version of the answer by njuffa
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE       __m512d nico_log_1_wo_checks_AVX512(const __m512d a ) {
 //
 //           ALIGN64  __m512d const a_aligned = a;
@@ -376,7 +378,9 @@ ALWAYS_INLINE    __m512d nico_exp_1_AVX512(const __m512d a) {
 ////      f^2 / 2 (ln 2 split into hi and lo parts). Below 1 ulp (measured 0.83 ulp); the only log (the single-
 ////      precision one, about 1.5e-8 relative error, is commented out). ---- reduction for a positive normal
 ////      double: a = 2^k (1 + f) with 1 + f in [sqrt(2)/2, sqrt(2)) (k exact, as a double)
-ALWAYS_INLINE void nico_log_reduce_AVX512(const __m512d a, __m512d& f, __m512d& k) {
+ALWAYS_INLINE void nico_log_reduce_AVX512(const __m512d a,
+                                          __m512d& f,
+                                          __m512d& k) {
 
         ALIGN64  __m512d const a_aligned = a;
 
@@ -393,7 +397,8 @@ ALWAYS_INLINE void nico_log_reduce_AVX512(const __m512d a, __m512d& f, __m512d& 
 
 //// ---- the fdlibm core: k ln 2 + log1p(f) for 1 + f in [sqrt(2)/2, sqrt(2)) (shared by nico_log_1_* and
 ////      nico_log1p_1_*)
-ALWAYS_INLINE __m512d nico_log_fdlibm_core_AVX512(const __m512d f, const __m512d k) {
+ALWAYS_INLINE __m512d nico_log_fdlibm_core_AVX512(const __m512d f,
+                                                  const __m512d k) {
 
         ALIGN64  __m512d const f_aligned = f;
         ALIGN64  __m512d const k_aligned = k;
@@ -437,7 +442,7 @@ ALWAYS_INLINE __m512d nico_log_1_double_precision_wo_checks_AVX512(const __m512d
  
  
 ///// compute log(1+x) without losing precision for small values of x. //  see: https://www.johndcook.com/cpp_log_one_plus_x.html
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE  __m512d nico_log1p_1_wo_checks_AVX512(const __m512d x)   {
 //
 //           ALIGN64  __m512d const x_aligned = x;
@@ -510,7 +515,7 @@ ALWAYS_INLINE      __m512d nico_log1m_1_wo_checks_AVX512(const __m512d x)   {
 //                                             _mm512_add_pd(x, nico_log1p_1_wo_checks_AVX512(nico_exp_1_wo_checks_AVX512(neg_x)))); //// if x > 0 
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE      __m512d nico_log1p_exp_1_wo_checks_AVX512(const __m512d x)   {
 
@@ -532,7 +537,7 @@ ALWAYS_INLINE      __m512d nico_log1p_exp_1_wo_checks_AVX512(const __m512d x)   
 
 
 //////https://stackoverflow.com/a/65537754/9007125
-// Isolate rare subnormal/domain repairs from the normal-positive SIMD path.
+//// Isolate rare subnormal/domain repairs from the normal-positive SIMD path.
 __attribute__((noinline, cold)) inline __m512d nico_log_exceptional_lanes_AVX512(const __m512d input,
               const __m512d result,
               const unsigned ordinary_mask) {
@@ -542,14 +547,14 @@ __attribute__((noinline, cold)) inline __m512d nico_log_exceptional_lanes_AVX512
     alignas(64) double input_values[8], output_values[8];
     _mm512_store_pd(input_values, input_aligned);
     _mm512_store_pd(output_values, result_aligned);
-    for (int lane = 0; lane < 8; ++lane) {
+    for (int lane = 0; lane < 8; lane++) {
         if (!(ordinary_mask & (1u << lane))) output_values[lane] = std::log(input_values[lane]);
     }
     return _mm512_load_pd(output_values);
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE      __m512d nico_log_1_AVX512(const __m512d a ) {
 //
 //         ALIGN64  __m512d const a_aligned = a;
@@ -566,7 +571,7 @@ __attribute__((noinline, cold)) inline __m512d nico_log_exceptional_lanes_AVX512
 //
 // }
 
-// double-precision log (fdlibm, one division per vector) with the same scalar repair of non-normal / non-positive lanes
+//// double-precision log (fdlibm, one division per vector) with the same scalar repair of non-normal / non-positive lanes
 ALWAYS_INLINE __m512d nico_log_1_double_precision_AVX512(const __m512d a) {
 
         ALIGN64  __m512d const a_aligned = a;
@@ -585,7 +590,7 @@ ALWAYS_INLINE __m512d nico_log_1_double_precision_AVX512(const __m512d a) {
 
 ///////  compute log(1+x) without losing precision for small values of x.
 /////see: https://www.johndcook.com/cpp_log_one_plus_x.html 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // ALWAYS_INLINE      __m512d nico_log1p_1_AVX512(const __m512d x)   {
 //
 //   ALIGN64  __m512d const x_aligned = x;
@@ -615,7 +620,7 @@ ALWAYS_INLINE __m512d nico_log_1_double_precision_AVX512(const __m512d a) {
 
 
 
-// Isolate x <= -1, infinities and NaN (std::log1p) from the SIMD path.
+//// Isolate x <= -1, infinities and NaN (std::log1p) from the SIMD path.
 __attribute__((noinline, cold)) inline __m512d nico_log1p_exceptional_lanes_AVX512(const __m512d input,
                                                                                   const __m512d result,
                                                                                   const unsigned ordinary_mask) {
@@ -625,7 +630,7 @@ __attribute__((noinline, cold)) inline __m512d nico_log1p_exceptional_lanes_AVX5
     alignas(64) double input_values[8], output_values[8];
     _mm512_store_pd(input_values, input_aligned);
     _mm512_store_pd(output_values, result_aligned);
-    for (int lane = 0; lane < 8; ++lane) {
+    for (int lane = 0; lane < 8; lane++) {
         if (!(ordinary_mask & (1u << lane))) output_values[lane] = std::log1p(input_values[lane]);
     }
     return _mm512_load_pd(output_values);
@@ -668,7 +673,7 @@ ALWAYS_INLINE     __m512d nico_log1m_1_AVX512(const __m512d x)   {
 //                                     _mm512_add_pd(x, nico_log1p_1_AVX512(nico_exp_1_AVX512(neg_x)))); /// if x > 0 ---- x + log1p(exp(-x))
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE      __m512d nico_log1p_exp_1_AVX512(const __m512d x)   {
 
@@ -820,7 +825,7 @@ ALWAYS_INLINE     __m512d  nico_inv_logit_for_x_neg_AVX512(const __m512d x )  {
 //   return  _mm512_min_pd(_mm512_set1_pd(1.0), _mm512_max_pd(_mm512_setzero_pd(), result));
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE     __m512d  nico_inv_logit_AVX512(const __m512d x )  {
 
@@ -891,7 +896,7 @@ ALWAYS_INLINE      __m512d  nico_inv_logit_for_x_neg_wo_checks_AVX512(const __m5
 //   return  _mm512_min_pd(_mm512_set1_pd(1.0), _mm512_max_pd(_mm512_setzero_pd(), result));
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 ALWAYS_INLINE     __m512d  nico_inv_logit_wo_checks_AVX512(const __m512d x )  {
 
@@ -978,7 +983,7 @@ inline __m512d nico_log_inv_logit_for_x_neg_AVX512(const __m512d x) {
       ALIGN64  __m512d const log_sum = nico_log1p_1_double_precision_AVX512(exp_x);        // log(1 + exp(x))
       ALIGN64  __m512d const result = _mm512_sub_pd(x_aligned, log_sum);          // x - log(1 + exp(x))
       
-      // Blend based on x > log_eps 
+      //// Blend based on x > log_eps 
       __mmask8 mask = _mm512_cmp_pd_mask(x_aligned, log_eps, _CMP_GT_OQ);
       return _mm512_mask_blend_pd(mask,
                                   x_aligned,        // if x <= log_eps
@@ -998,7 +1003,7 @@ inline __m512d nico_log_inv_logit_for_x_neg_AVX512(const __m512d x) {
 //                                   nico_log_inv_logit_for_x_pos_AVX512(x)); // if x >= 0
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 inline __m512d nico_log_inv_logit_AVX512(const __m512d x) {
 
@@ -1092,7 +1097,7 @@ inline     __m512d  nico_log_inv_logit_for_x_neg_wo_checks_AVX512(const __m512d 
 //                                      nico_log_inv_logit_for_x_pos_wo_checks_AVX512(x));  // x > 0
 //
 // }
-// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
+//// (one exp and one log1p / one division per lane, of the argument which the lane's branch uses, instead of
 //  both branches in every lane: the same operations, lane by lane, and so the same values, at half the cost)
 inline __m512d nico_log_inv_logit_wo_checks_AVX512(const __m512d x) {
 
@@ -1160,13 +1165,13 @@ inline     __m512d  nico_inv_Phi_approx_wo_checks_AVX512(const __m512d x )  {
         ALIGN64  __m512d const inv_Phi_approx_c2 = _mm512_set1_pd(2.7472242570765295);
         ALIGN64  __m512d const one_third =  _mm512_set1_pd(0.33333333333333331483);
         
-        // logit first
+        //// logit first
         ALIGN64  __m512d const m_logit_p =
                 nico_log_1_double_precision_wo_checks_AVX512( _mm512_sub_pd(_mm512_div_pd(_mm512_set1_pd(1.0),  x_aligned),
                         _mm512_set1_pd(1.0) ) );
         // -0.34176618822627863*m_logit_p;
         ALIGN64  __m512d const x_i =  _mm512_mul_pd(m_logit_p, inv_Phi_approx_c1) ;
-        // now do arc_sinh part
+        //// now do arc_sinh part
         ALIGN64  __m512d const asinh_stuff_div_3 =
                 _mm512_mul_pd(  one_third,  nico_log_1_double_precision_wo_checks_AVX512(  _mm512_add_pd(x_i, (  _mm512_sqrt_pd(  _mm512_fmadd_pd(x_i, x_i, _mm512_set1_pd(1.0)) ) )  ) ) ) ;
         ALIGN64  __m512d const exp_x_i = nico_exp_1_wo_checks_AVX512(asinh_stuff_div_3);
@@ -1182,7 +1187,7 @@ inline     __m512d  nico_inv_Phi_approx_AVX512(const __m512d x )  {
 
         ALIGN64  __m512d const x_aligned = x;
 
-        // Avoid 1 / p overflowing for valid subnormal probabilities. The usual path below is unchanged.
+        //// Avoid 1 / p overflowing for valid subnormal probabilities. The usual path below is unchanged.
         const __mmask8 ordinary_lanes = _mm512_cmp_pd_mask(x_aligned, _mm512_set1_pd(
                 std::numeric_limits<double>::min()), _CMP_GE_OQ)
                                      & _mm512_cmp_pd_mask(x_aligned, _mm512_set1_pd(1.0), _CMP_LT_OQ);
@@ -1192,7 +1197,7 @@ inline     __m512d  nico_inv_Phi_approx_AVX512(const __m512d x )  {
             ALIGN64  __m512d const safe_input = _mm512_mask_blend_pd(ordinary_lanes, _mm512_set1_pd(0.5),
                     x_aligned);
             _mm512_store_pd(output_values, nico_inv_Phi_approx_AVX512(safe_input));
-            for (int lane = 0; lane < 8; ++lane) {
+            for (int lane = 0; lane < 8; lane++) {
                 if (!(ordinary_lanes & (1u << lane))) {
                     const double logit_probability = std::log(input_values[lane]) - std::log1p(-input_values[lane]);
                     output_values[lane] = 5.494448514153059 * std::sinh(std::asinh(0.34176618822627863 * logit_probability) / 3.0);
@@ -1210,7 +1215,7 @@ inline     __m512d  nico_inv_Phi_approx_AVX512(const __m512d x )  {
                 nico_log_1_double_precision_AVX512(_mm512_div_pd(_mm512_sub_pd(_mm512_set1_pd(1.0), x_aligned), x_aligned));
         // -0.34176618822627863*m_logit_p;
         ALIGN64  __m512d const x_i =  _mm512_mul_pd(m_logit_p, inv_Phi_approx_c1) ;
-        // now do arc_sinh part
+        //// now do arc_sinh part
         ALIGN64  __m512d const asinh_stuff_div_3 =
                 _mm512_mul_pd( one_third,  nico_log_1_double_precision_AVX512(  _mm512_add_pd(x_i, (  _mm512_sqrt_pd(  _mm512_fmadd_pd(x_i, x_i, _mm512_set1_pd(1.0)) ) )  ) ) ) ;
         ALIGN64  __m512d const exp_x_i = nico_exp_1_AVX512(asinh_stuff_div_3);
@@ -1241,7 +1246,7 @@ inline      __m512d  nico_inv_Phi_approx_from_logit_prob_wo_checks_AVX512(const 
         ALIGN64  __m512d const one_third =  _mm512_set1_pd(0.33333333333333331483);
        
         ALIGN64  __m512d const x_i =   _mm512_mul_pd(logit_p_aligned, inv_Phi_approx_c1) ;
-        // now do arc_sinh part
+        //// now do arc_sinh part
         ALIGN64  __m512d const asinh_stuff_div_3 =
                 _mm512_mul_pd(one_third,  nico_log_1_double_precision_wo_checks_AVX512(  _mm512_add_pd(x_i, (  _mm512_sqrt_pd(  _mm512_fmadd_pd(x_i, x_i, _mm512_set1_pd(1.0)) ) )  ) ) ) ;
         ALIGN64  __m512d const exp_x_i = nico_exp_1_wo_checks_AVX512(asinh_stuff_div_3);
@@ -1263,7 +1268,7 @@ inline      __m512d  nico_inv_Phi_approx_from_logit_prob_AVX512(const __m512d lo
         ALIGN64  __m512d const one_third =  _mm512_set1_pd(0.33333333333333331483);
        
         ALIGN64  __m512d const x_i =   _mm512_mul_pd(logit_p_aligned,  inv_Phi_approx_c1) ;
-        // now do arc_sinh part
+        //// now do arc_sinh part
         ALIGN64  __m512d const asinh_stuff_div_3 =
                 _mm512_mul_pd(one_third,  nico_log_1_double_precision_AVX512(  _mm512_add_pd(x_i, (  _mm512_sqrt_pd(  _mm512_fmadd_pd(x_i, x_i, _mm512_set1_pd(1.0)) ) )  ) ) ) ;
         ALIGN64  __m512d const exp_x_i = nico_exp_1_AVX512(asinh_stuff_div_3);
@@ -1346,7 +1351,7 @@ ALWAYS_INLINE       __m512d    nico_tanh_wo_checks_AVX512( const  __m512d x  )  
 
 
 
-// from: https://stackoverflow.com/questions/57870896/writing-a-portable-sse-avx-version-of-stdcopysign
+//// from: https://stackoverflow.com/questions/57870896/writing-a-portable-sse-avx-version-of-stdcopysign
 ALWAYS_INLINE     __m512d nico_copy_sign( const __m512d srcSign, 
                                     const __m512d srcValue) {
 
@@ -1677,13 +1682,13 @@ ALWAYS_INLINE __m512d nico_Phi_AVX512(const __m512d x) {
       ALIGN64  __m512d const Phi_upper_bound =  _mm512_set1_pd(8.25);
       ALIGN64  __m512d const Phi_lower_bound =  _mm512_set1_pd(-37.5);
   
-      // equality must not fall through to 1
+      //// equality must not fall through to 1
       const __mmask8 is_x_gr_lower = _mm512_cmp_pd_mask(x_aligned, Phi_lower_bound, _CMP_GE_OQ);
       // true where x < 8.25 (in range)
       const __mmask8 is_x_lt_upper = _mm512_cmp_pd_mask(x_aligned, Phi_upper_bound, _CMP_LT_OQ);
       const __mmask8 is_x_in_range = is_x_gr_lower & is_x_lt_upper;
       
-      // Calculate the main Phi function for in-range values
+      //// Calculate the main Phi function for in-range values
       ALIGN64  __m512d result = _mm512_mask_blend_pd(
         is_x_in_range,
         _mm512_mask_blend_pd(_mm512_cmp_pd_mask(x_aligned, Phi_lower_bound, _CMP_LT_OQ),
@@ -1692,10 +1697,10 @@ ALWAYS_INLINE __m512d nico_Phi_AVX512(const __m512d x) {
                              nico_Phi_wo_checks_AVX512(x_aligned) // if x is in range
       );
       
-      // Clamp results between 0 and 1
+      //// Clamp results between 0 and 1
       result = _mm512_min_pd(_mm512_set1_pd(1.0), _mm512_max_pd(_mm512_setzero_pd(), result));
       
-      // Preserve NaN input rather than turning it into a valid probability through min/max.
+      //// Preserve NaN input rather than turning it into a valid probability through min/max.
       return _mm512_mask_mov_pd(result, _mm512_cmp_pd_mask(x_aligned, x_aligned, _CMP_UNORD_Q), x_aligned);
   
 }
@@ -1931,7 +1936,7 @@ ALWAYS_INLINE __m512d nico_inv_Phi_wo_checks_case_2_AVX512( const __m512d p,
         r = _mm512_sqrt_pd(_mm512_sub_pd(zero, nico_log_1_double_precision_AVX512(r)));
         const __mmask8 r_gr_5 = _mm512_cmp_pd_mask(r, _mm512_set1_pd(5.0), _CMP_GT_OQ);
         ALIGN64  __m512d val = nico_inv_Phi_wo_checks_case_2a_AVX512(p_aligned, r);                // r <= 5
-        // No need to evaluate the extreme-tail polynomial unless a lane will actually use it.
+        //// No need to evaluate the extreme-tail polynomial unless a lane will actually use it.
         if (r_gr_5 != 0) val = _mm512_mask_blend_pd(r_gr_5, val, nico_inv_Phi_wo_checks_case_2b_AVX512(p_aligned,
                 r));
         const __mmask8 q_neg = _mm512_cmp_pd_mask(q_aligned, zero, _CMP_LT_OQ);
@@ -1982,7 +1987,7 @@ ALWAYS_INLINE __m512d nico_inv_Phi_wo_checks_AVX512( const __m512d p) {
         ALIGN64  __m512d const q = _mm512_sub_pd(p_aligned, _mm512_set1_pd(0.5));
         const __mmask8 central = _mm512_cmp_pd_mask(_mm512_abs_pd(q), _mm512_set1_pd(0.425), _CMP_LE_OQ);
         ALIGN64  __m512d const v1 = nico_inv_Phi_wo_checks_case_1_AVX512(p_aligned, q);
-        // The tail result would be discarded in every lane. Avoid its log and two rational polynomials.
+        //// The tail result would be discarded in every lane. Avoid its log and two rational polynomials.
         if (central == 0xff) return v1;
         ALIGN64  __m512d const v2 = nico_inv_Phi_wo_checks_case_2_AVX512(p_aligned, q);
         return _mm512_mask_blend_pd(central, v2, v1); // central lanes -> v1
@@ -2015,7 +2020,7 @@ ALWAYS_INLINE __m512d nico_mills_ratio_tail_AVX512(const __m512d x) {
       ALIGN64  __m512d const x_aligned = x;              // x >= NORMAL_TAIL_THRESH
   
       ALIGN64  __m512d f = x_aligned;
-      for (int k = MILLS_CF_DEPTH; k >= 1; --k) {
+      for (int k = MILLS_CF_DEPTH; k >= 1; k--) {
           f = _mm512_add_pd(x_aligned, _mm512_div_pd(_mm512_set1_pd(static_cast<double>(k)), f));
       }
       return _mm512_div_pd(_mm512_set1_pd(1.0), f);
@@ -2150,17 +2155,17 @@ ALWAYS_INLINE __m512d nico_inverse_mills_ratio_tail_AVX512(const __m512d z) {
 
 // log Phi(x), all x; relative-accurate in the lower tail.
 // Tail (x < -2.5): -x^2/2 - 0.5 log(2 pi) + log R(-x), R by the degree-8 rational above (body lanes evaluate R(2.5),
-// then discarded). Lane-mask tests: the tail is evaluated only when at least one lane is in the tail, and the body
-// (log of nico_Phi, unchanged) only when at least one lane is not.
+//// then discarded). Lane-mask tests: the tail is evaluated only when at least one lane is in the tail, and the body
+//// (log of nico_Phi, unchanged) only when at least one lane is not.
 ALWAYS_INLINE __m512d nico_log_Phi_AVX512(const __m512d x) {
 
       ALIGN64  __m512d const x_aligned = x;
 
       ALIGN64  __m512d const thresh   = _mm512_set1_pd(NORMAL_TAIL_THRESH);
-      // x < -2.5
+      //// x < -2.5
       const __mmask8 is_tail  = _mm512_cmp_pd_mask(x_aligned, _mm512_sub_pd(_mm512_setzero_pd(), thresh),
               _CMP_LT_OQ);
-      // no tail lane: body only
+      //// no tail lane: body only
       if (is_tail == 0) return nico_log_1_double_precision_AVX512(nico_Phi_AVX512(x_aligned));
       ALIGN64  __m512d const ax       = _mm512_abs_pd(x_aligned);
       ALIGN64  __m512d const R        = _mm512_div_pd(_mm512_set1_pd(1.0),
@@ -2205,14 +2210,14 @@ ALWAYS_INLINE __m512d nico_log_1m_Phi_AVX512(const __m512d x) {
 //
 // }
 
-// d/dx log Phi(x) = phi(x)/Phi(x).  Tail: 1/R(-x) = z (1 - D/P) (the rational above).  Body: phi / (the same
-// nico_Phi the lp used). Lane-mask tests as in nico_log_Phi_AVX512.
+//// d/dx log Phi(x) = phi(x)/Phi(x).  Tail: 1/R(-x) = z (1 - D/P) (the rational above).  Body: phi / (the same
+//// nico_Phi the lp used). Lane-mask tests as in nico_log_Phi_AVX512.
 ALWAYS_INLINE __m512d nico_dlog_Phi_dx_AVX512(const __m512d x) {
 
       ALIGN64  __m512d const x_aligned = x;
 
       ALIGN64  __m512d const thresh  = _mm512_set1_pd(NORMAL_TAIL_THRESH);
-      // x < -2.5
+      //// x < -2.5
       const __mmask8 is_tail = _mm512_cmp_pd_mask(x_aligned, _mm512_sub_pd(_mm512_setzero_pd(), thresh),
               _CMP_LT_OQ);
       if (is_tail == 0) {                                                              // no tail lane: body only
@@ -2245,7 +2250,7 @@ ALWAYS_INLINE __m512d nico_inv_Phi_from_log_p_wo_checks_AVX512(const __m512d log
       ALIGN64  __m512d const log_1m_p_aligned = log_1m_p;
   
       ALIGN64  __m512d const zero    = _mm512_setzero_pd();
-      // only consumed by the central case
+      //// only consumed by the central case
       ALIGN64  __m512d const p       = nico_exp_1_AVX512(log_p_aligned);
       ALIGN64  __m512d const q       = _mm512_sub_pd(p, _mm512_set1_pd(0.5));
       const __mmask8 central = _mm512_cmp_pd_mask(_mm512_abs_pd(q), _mm512_set1_pd(0.425), _CMP_LE_OQ);
@@ -2269,7 +2274,7 @@ ALWAYS_INLINE __m512d nico_inv_Phi_from_log_p_wo_checks_AVX512(const __m512d log
 
 
 
-// dZ/dv through the stable side (see scalar version for the identities).
+//// dZ/dv through the stable side (see scalar version for the identities).
 ALWAYS_INLINE __m512d nico_dZ_dv_from_log_p_AVX512( const __m512d Z,
                                                     const __m512d log_p, 
                                                     const __m512d log_1m_p,
@@ -2285,7 +2290,7 @@ ALWAYS_INLINE __m512d nico_dZ_dv_from_log_p_AVX512( const __m512d Z,
       ALIGN64  __m512d const log_inv_phi =
               _mm512_fmadd_pd(_mm512_set1_pd(0.5), _mm512_mul_pd(Z_aligned, Z_aligned), _mm512_set1_pd(
                       -NEG_HALF_LOG_2PI));
-      // keeps the UNUSED side finite
+      //// keeps the UNUSED side finite
       ALIGN64  __m512d const cap    = _mm512_set1_pd(700.0);
       ALIGN64  __m512d const e_lo   = _mm512_min_pd(_mm512_add_pd(log_p_aligned,    log_inv_phi), cap);
       ALIGN64  __m512d const e_hi   = _mm512_min_pd(_mm512_add_pd(log_1m_p_aligned, log_inv_phi), cap);

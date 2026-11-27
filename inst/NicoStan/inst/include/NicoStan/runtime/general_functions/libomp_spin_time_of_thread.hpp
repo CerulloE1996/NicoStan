@@ -28,7 +28,8 @@ inline void fn_put_WCP_team_of_this_thread_to_sleep_after_burnin_iteration(const
 
 #if defined(_OPENMP)
         const bool built_in_model = (Model_type == "LC_MVP") || (Model_type == "MVP") ||
-                                    (Model_type == "LC_MVOP") || (Model_type == "MVOP");
+                                    (Model_type == "LC_MVOP") || (Model_type == "MVOP") ||
+                                    (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP");
         if (!built_in_model || n_threads_WCP <= 1) return;
         if (kmp_get_blocktime == nullptr || kmp_set_blocktime == nullptr) return;   // (not libomp)
         static std::atomic<long> regions_that_put_a_team_to_sleep{0};

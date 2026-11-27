@@ -29,7 +29,7 @@
 ////
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)   //// (x86-64 only: ARM CPUs have no AVX)
-#include <immintrin.h>
+#include "../nico_simd_intrinsics.hpp"
 #endif
 #include <Eigen/Dense>
 #include <stan/math/prim.hpp>
@@ -45,9 +45,9 @@
 #define BMVP_HAS_AVX512 BAYESMVP_COMPILED_AVX512_KERNELS
 #define BMVP_HAS_AVX2   BAYESMVP_COMPILED_AVX2_KERNELS
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 1. Enums
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 namespace nico::math {
 
 enum class Fn {
@@ -102,9 +102,9 @@ inline int vec_width(Vec v) { return v == Vec::AVX512 ? 8 : (v == Vec::AVX2 ? 4 
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 2. AVX-512 kernels (8 doubles). `checks` = true: range-checked; false: *_wo_checks_*
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 #if BMVP_HAS_AVX512
 template <Fn fn, bool checks> ALWAYS_INLINE __m512d kernel_AVX512(__m512d x);
 template <> ALWAYS_INLINE __m512d kernel_AVX512<Fn::exp, true >(__m512d x) { return nico_exp_1_AVX512(x); }
@@ -142,10 +142,10 @@ template <> ALWAYS_INLINE __m512d kernel_AVX512<Fn::tanh, false>(__m512d x) { re
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 3. AVX2 kernels (4 doubles). Same names as the AVX512 ones with _AVX2 - if any of the
 ////    AVX2 kernels is named differently, edit that ONE line; the compiler will identify it.
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 #if BMVP_HAS_AVX2
 template <Fn fn, bool checks> ALWAYS_INLINE __m256d kernel_AVX2(__m256d x);
 template <> ALWAYS_INLINE __m256d kernel_AVX2<Fn::exp, true >(__m256d x) { return nico_exp_1_AVX2(x); }
@@ -183,9 +183,9 @@ template <> ALWAYS_INLINE __m256d kernel_AVX2<Fn::tanh, false>(__m256d x) { retu
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 4. Scalar kernels. Same formulas as the SIMD *approx* kernels; stan::math for exact ones.
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 template <Fn fn> ALWAYS_INLINE double kernel_scalar(double x);
 template <> ALWAYS_INLINE double kernel_scalar<Fn::exp>(double x)           { return stan::math::exp(x); }
 template <> ALWAYS_INLINE double kernel_scalar<Fn::log>(double x)           { return stan::math::log(x); }
@@ -214,12 +214,13 @@ template <> ALWAYS_INLINE double kernel_scalar<Fn::tanh>(double x)          { re
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 5. Loops on n contiguous doubles at p, in place. Masked tails => any length works.
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 #if BMVP_HAS_AVX512
 template <Fn fn, bool checks>
-inline void apply_AVX512_raw(double *p, const int n) {
+inline void apply_AVX512_raw(double *p,
+                             const int n) {
 
   int i = 0;
   for (; i + 8 <= n; i += 8) _mm512_storeu_pd(p + i, kernel_AVX512<fn, checks>(_mm512_loadu_pd(p + i)));
@@ -238,7 +239,8 @@ ALWAYS_INLINE __m256i avx2_tail_mask(const int n_rem) {   //// n_rem in 1..3; la
 
 }
 template <Fn fn, bool checks>
-inline void apply_AVX2_raw(double *p, const int n) {
+inline void apply_AVX2_raw(double *p,
+                           const int n) {
 
   int i = 0;
   for (; i + 4 <= n; i += 4) _mm256_storeu_pd(p + i, kernel_AVX2<fn, checks>(_mm256_loadu_pd(p + i)));
@@ -254,7 +256,7 @@ inline void apply_AVX2_raw(double *p, const int n) {
 
 template <Fn fn>
 inline void apply_scalar_raw(double *p,
-                             const int n) { for (int i = 0; i < n; ++i) p[i] = kernel_scalar<fn>(p[i]); }
+                             const int n) { for (int i = 0; i < n; i++) p[i] = kernel_scalar<fn>(p[i]); }
 
 
 
@@ -262,7 +264,8 @@ inline void apply_scalar_raw(double *p,
 //// Entry point on raw memory: the level is picked at compile time; a level not compiled in
 //// falls back to the next one down.
 template <Vec vec, Fn fn, bool checks = true>
-inline void apply_raw(double *p, const int n) {
+inline void apply_raw(double *p,
+                      const int n) {
 
   if constexpr (vec == Vec::AVX512) {
     #if BMVP_HAS_AVX512
@@ -287,9 +290,9 @@ inline void apply_raw(double *p, const int n) {
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 6. Eigen conveniences
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 template <Vec vec, Fn fn, bool checks = true, typename Derived>
 inline void apply_inplace(Eigen::PlainObjectBase<Derived> &x) {
 
@@ -305,7 +308,8 @@ inline void apply_inplace(Eigen::Ref<T> x) {
 }
 //// One column of ANY column-major Eigen object (Matrix, Ref, Block) - contiguous, no copy.
 template <Vec vec, Fn fn, bool checks = true, typename Derived>
-inline void apply_col_inplace(Eigen::DenseBase<Derived> &M, const int col) {
+inline void apply_col_inplace(Eigen::DenseBase<Derived> &M,
+                              const int col) {
 
   auto column = M.derived().col(col);
   apply_raw<vec, fn, checks>(column.data(), static_cast<int>(M.rows()));
@@ -328,12 +332,14 @@ apply_copy(const Eigen::ArrayBase<Derived> &x) { return apply_copy<vec, fn, chec
 
 
 
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 //// 7. Self-test: max |SIMD - scalar| per Fn for every level compiled in. Run once per machine.
 ////    Expected: ~1e-14 for exp/log/logit/tanh/inv_Phi, ~1e-7 for Phi (Abramowitz-Stegun).
-//// =====================================================================================
+//// -------------------------------------------------------------------------------------
 template <Vec vec, Fn fn>
-inline double dispatch_self_test_one(const double lo, const double hi, const int n = 1001) {
+inline double dispatch_self_test_one(const double lo,
+                                     const double hi,
+                                     const int n) {
 
   Eigen::Matrix<double, -1, 1> x = Eigen::Matrix<double, -1, 1>::LinSpaced(n, lo, hi);
   Eigen::Matrix<double, -1, 1> a = x, s = x;
@@ -346,22 +352,51 @@ template <Vec vec>
 inline void dispatch_self_test_level(const char *name) {
 
   std::cout << "---- " << name << " ----\n";
-  std::cout << "exp            " << dispatch_self_test_one<vec, Fn::exp>(-50.0, 50.0)   << "\n";
-  std::cout << "log            " << dispatch_self_test_one<vec, Fn::log>(1e-12, 1e6)    << "\n";
-  std::cout << "log1p          " << dispatch_self_test_one<vec, Fn::log1p>(-0.999, 100) << "\n";
-  std::cout << "log1m          " << dispatch_self_test_one<vec, Fn::log1m>(-100, 0.999) << "\n";
-  std::cout << "log1p_exp      " << dispatch_self_test_one<vec, Fn::log1p_exp>(-50, 50) << "\n";
-  std::cout << "logit          " << dispatch_self_test_one<vec, Fn::logit>(1e-9, 1-1e-9)<< "\n";
-  std::cout << "inv_logit      " << dispatch_self_test_one<vec, Fn::inv_logit>(-40, 40) << "\n";
-  std::cout << "log_inv_logit  " << dispatch_self_test_one<vec, Fn::log_inv_logit>(-40, 40) << "\n";
-  std::cout << "Phi            " << dispatch_self_test_one<vec, Fn::Phi>(-8, 8)         << "\n";
-  std::cout << "Phi_approx     " << dispatch_self_test_one<vec, Fn::Phi_approx>(-8, 8)  << "\n";
-  std::cout << "log_Phi_approx " << dispatch_self_test_one<vec, Fn::log_Phi_approx>(-30, 8) << "\n";
-  std::cout << "inv_Phi        " << dispatch_self_test_one<vec, Fn::inv_Phi>(1e-6, 1-1e-6) << "\n";
-  std::cout << "inv_Phi_approx " << dispatch_self_test_one<vec, Fn::inv_Phi_approx>(1e-6, 1-1e-6) << "\n";
+  std::cout << "exp            " << dispatch_self_test_one<vec, Fn::exp>( -50.0,
+                                                                          50.0,
+                                                                          1001)   << "\n";
+  std::cout << "log            " << dispatch_self_test_one<vec, Fn::log>( 1e-12,
+                                                                          1e6,
+                                                                          1001)    << "\n";
+  std::cout << "log1p          " << dispatch_self_test_one<vec, Fn::log1p>( -0.999,
+                                                                            100,
+                                                                            1001) << "\n";
+  std::cout << "log1m          " << dispatch_self_test_one<vec, Fn::log1m>( -100,
+                                                                            0.999,
+                                                                            1001) << "\n";
+  std::cout << "log1p_exp      " << dispatch_self_test_one<vec, Fn::log1p_exp>( -50,
+                                                                                50,
+                                                                                1001) << "\n";
+  std::cout << "logit          " << dispatch_self_test_one<vec, Fn::logit>( 1e-9,
+                                                                            1-1e-9,
+                                                                            1001)<< "\n";
+  std::cout << "inv_logit      " << dispatch_self_test_one<vec, Fn::inv_logit>( -40,
+                                                                                40,
+                                                                                1001) << "\n";
+  std::cout << "log_inv_logit  " << dispatch_self_test_one<vec, Fn::log_inv_logit>( -40,
+                                                                                    40,
+                                                                                    1001) << "\n";
+  std::cout << "Phi            " << dispatch_self_test_one<vec, Fn::Phi>( -8,
+                                                                          8,
+                                                                          1001)         << "\n";
+  std::cout << "Phi_approx     " << dispatch_self_test_one<vec, Fn::Phi_approx>( -8,
+                                                                                 8,
+                                                                                 1001)  << "\n";
+  std::cout << "log_Phi_approx " << dispatch_self_test_one<vec, Fn::log_Phi_approx>( -30,
+                                                                                     8,
+                                                                                     1001) << "\n";
+  std::cout << "inv_Phi        " << dispatch_self_test_one<vec, Fn::inv_Phi>( 1e-6,
+                                                                              1-1e-6,
+                                                                              1001) << "\n";
+  std::cout << "inv_Phi_approx " << dispatch_self_test_one<vec, Fn::inv_Phi_approx>( 1e-6,
+                                                                                     1-1e-6,
+                                                                                     1001) << "\n";
   std::cout << "inv_Phi_apx_lgt" << dispatch_self_test_one<vec, Fn::inv_Phi_approx_from_logit_prob>(-15,
-                                                                                                    15) << "\n";
-  std::cout << "tanh           " << dispatch_self_test_one<vec, Fn::tanh>(-20, 20)      << "\n";
+                                                                                                    15,
+                                                                                                    1001) << "\n";
+  std::cout << "tanh           " << dispatch_self_test_one<vec, Fn::tanh>( -20,
+                                                                           20,
+                                                                           1001)      << "\n";
 
 }
 inline void dispatch_self_test() {

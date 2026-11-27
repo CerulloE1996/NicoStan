@@ -93,18 +93,18 @@ inline stan::math::var nico_log_diff_exp(const double x,
 }
 
 template <typename T_x, typename T_y>
-inline Eigen::Matrix<stan::return_type_t<T_x, T_y>, Eigen::Dynamic, 1>
-nico_log_diff_exp(const Eigen::Matrix<T_x, Eigen::Dynamic, 1>& x,
-                   const Eigen::Matrix<T_y, Eigen::Dynamic, 1>& y,
+inline Eigen::Matrix<stan::return_type_t<T_x, T_y>, -1, 1>
+nico_log_diff_exp(const Eigen::Matrix<T_x, -1, 1>& x,
+                   const Eigen::Matrix<T_y, -1, 1>& y,
                    std::ostream* pstream__) {
 
     stan::math::check_matching_dims("Binary function", "x", x, "y", y);
-    const Eigen::Matrix<double, Eigen::Dynamic, 1> x_values = stan::math::value_of(x);
-    const Eigen::Matrix<double, Eigen::Dynamic, 1> y_values = stan::math::value_of(y);
-    const Eigen::Matrix<double, Eigen::Dynamic, 1> differences = y_values - x_values;
-    const Eigen::Matrix<double, Eigen::Dynamic, 1> log_mass = nico_log1m_exp(differences, pstream__);
-    Eigen::Matrix<stan::return_type_t<T_x, T_y>, Eigen::Dynamic, 1> result(x.size());
-    for (Eigen::Index i = 0; i < x.size(); ++i) {
+    const Eigen::Matrix<double, -1, 1> x_values = stan::math::value_of(x);
+    const Eigen::Matrix<double, -1, 1> y_values = stan::math::value_of(y);
+    const Eigen::Matrix<double, -1, 1> differences = y_values - x_values;
+    const Eigen::Matrix<double, -1, 1> log_mass = nico_log1m_exp(differences, pstream__);
+    Eigen::Matrix<stan::return_type_t<T_x, T_y>, -1, 1> result(x.size());
+    for (Eigen::Index i = 0; i < x.size(); i++) {
         const double value = x_values[i] <= y_values[i]
             ? nico_log_diff_exp_value(x_values[i], y_values[i], pstream__)
             : x_values[i] + log_mass[i];

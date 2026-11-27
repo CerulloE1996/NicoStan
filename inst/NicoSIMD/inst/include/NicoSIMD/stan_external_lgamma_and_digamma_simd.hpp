@@ -37,12 +37,19 @@ static constexpr double LGDG_LARGEST = 1e300;
 #if BMVP_LANES == 8
 using lgdg_mask_t = __mmask8;
 ALWAYS_INLINE simd_t lgdg_set1(const double a) { return _mm512_set1_pd(a); }
-ALWAYS_INLINE simd_t lgdg_add(const simd_t a, const simd_t b) { return _mm512_add_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_sub(const simd_t a, const simd_t b) { return _mm512_sub_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_mul(const simd_t a, const simd_t b) { return _mm512_mul_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_div(const simd_t a, const simd_t b) { return _mm512_div_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_fma(const simd_t a, const simd_t b, const simd_t c) { return _mm512_fmadd_pd(a, b, c); }
-ALWAYS_INLINE lgdg_mask_t lgdg_lt(const simd_t a, const simd_t b) { return _mm512_cmp_pd_mask(a, b, _CMP_LT_OQ); }
+ALWAYS_INLINE simd_t lgdg_add(const simd_t a,
+                              const simd_t b) { return _mm512_add_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_sub(const simd_t a,
+                              const simd_t b) { return _mm512_sub_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_mul(const simd_t a,
+                              const simd_t b) { return _mm512_mul_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_div(const simd_t a,
+                              const simd_t b) { return _mm512_div_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_fma(const simd_t a,
+                              const simd_t b,
+                              const simd_t c) { return _mm512_fmadd_pd(a, b, c); }
+ALWAYS_INLINE lgdg_mask_t lgdg_lt(const simd_t a,
+                                  const simd_t b) { return _mm512_cmp_pd_mask(a, b, _CMP_LT_OQ); }
 ALWAYS_INLINE bool lgdg_none(const lgdg_mask_t m) { return m == 0; }
 ALWAYS_INLINE bool lgdg_all(const lgdg_mask_t m) { return m == 0xff; }
 ALWAYS_INLINE simd_t lgdg_select(const lgdg_mask_t m,
@@ -55,12 +62,19 @@ ALWAYS_INLINE simd_t lgdg_select(const lgdg_mask_t m,
 #else
 using lgdg_mask_t = __m256d;
 ALWAYS_INLINE simd_t lgdg_set1(const double a) { return _mm256_set1_pd(a); }
-ALWAYS_INLINE simd_t lgdg_add(const simd_t a, const simd_t b) { return _mm256_add_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_sub(const simd_t a, const simd_t b) { return _mm256_sub_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_mul(const simd_t a, const simd_t b) { return _mm256_mul_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_div(const simd_t a, const simd_t b) { return _mm256_div_pd(a, b); }
-ALWAYS_INLINE simd_t lgdg_fma(const simd_t a, const simd_t b, const simd_t c) { return _mm256_fmadd_pd(a, b, c); }
-ALWAYS_INLINE lgdg_mask_t lgdg_lt(const simd_t a, const simd_t b) { return _mm256_cmp_pd(a, b, _CMP_LT_OQ); }
+ALWAYS_INLINE simd_t lgdg_add(const simd_t a,
+                              const simd_t b) { return _mm256_add_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_sub(const simd_t a,
+                              const simd_t b) { return _mm256_sub_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_mul(const simd_t a,
+                              const simd_t b) { return _mm256_mul_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_div(const simd_t a,
+                              const simd_t b) { return _mm256_div_pd(a, b); }
+ALWAYS_INLINE simd_t lgdg_fma(const simd_t a,
+                              const simd_t b,
+                              const simd_t c) { return _mm256_fmadd_pd(a, b, c); }
+ALWAYS_INLINE lgdg_mask_t lgdg_lt(const simd_t a,
+                                  const simd_t b) { return _mm256_cmp_pd(a, b, _CMP_LT_OQ); }
 ALWAYS_INLINE bool lgdg_none(const lgdg_mask_t m) { return _mm256_movemask_pd(m) == 0; }
 ALWAYS_INLINE bool lgdg_all(const lgdg_mask_t m) { return _mm256_movemask_pd(m) == 0xf; }
 ALWAYS_INLINE simd_t lgdg_select(const lgdg_mask_t m,
@@ -98,14 +112,14 @@ ALWAYS_INLINE void lgamma_and_digamma_block(const simd_t x,
     simd_t dp = zero;
     if (!lgdg_none(lgdg_lt(x, shift_to))) {
         simd_t factor[10], d_factor[10];
-        for (int k = 0; k < 10; ++k) {
+        for (int k = 0; k < 10; k++) {
             const simd_t x_plus_k = lgdg_add(x, lgdg_set1(static_cast<double>(k)));
             const lgdg_mask_t below = lgdg_lt(x_plus_k, shift_to);
             factor[k] = lgdg_select(below, x_plus_k, one);
             d_factor[k] = lgdg_select(below, one, zero);
         }
         simd_t number_of_shifts = d_factor[0];
-        for (int k = 1; k < 10; ++k) number_of_shifts = lgdg_add(number_of_shifts, d_factor[k]);
+        for (int k = 1; k < 10; k++) number_of_shifts = lgdg_add(number_of_shifts, d_factor[k]);
         x_s = lgdg_add(x, number_of_shifts);
         auto join = [&](const int a, const int b) {
             if constexpr (with_digamma) {
@@ -169,7 +183,7 @@ inline void lgamma_and_digamma_scalar(const double x,
 
 }
 
-// (the last values, fewer than the SIMD width: one padded vector when there are at least tail_in_simd_from of
+//// (the last values, fewer than the SIMD width: one padded vector when there are at least tail_in_simd_from of
 //  them, else the scalar functions; the two thresholds below are the measured crossings, local HPC, AVX-512)
 static constexpr int LGDG_TAIL_IN_SIMD_FROM_WITH_DIGAMMA = 4;
 static constexpr int LGDG_TAIL_IN_SIMD_FROM_LGAMMA_ONLY = 6;
@@ -190,7 +204,7 @@ inline void k_lgamma_and_digamma_with_tail_rule(const double* x,
         const simd_t x_block = simd_loadu(x + first);
         const bool all_inside = lgdg_all(lgdg_lt(smallest, x_block)) && lgdg_all(lgdg_lt(x_block, largest));
         if (!all_inside) {
-            for (int i = first; i < first + BMVP_LANES; ++i) {
+            for (int i = first; i < first + BMVP_LANES; i++) {
                 lgamma_and_digamma_scalar(x[i], lgamma_of_x + i, with_digamma ? digamma_of_x + i : nullptr);
             }
             continue;
@@ -204,7 +218,7 @@ inline void k_lgamma_and_digamma_with_tail_rule(const double* x,
     if (count > 0 && count >= tail_in_simd_from) {
         alignas(64) double lanes[BMVP_LANES];
         bool all_inside = true;
-        for (int lane = 0; lane < BMVP_LANES; ++lane) {
+        for (int lane = 0; lane < BMVP_LANES; lane++) {
             lanes[lane] = (lane < count) ? x[first + lane] : 1.0;
             all_inside &= lanes[lane] > LGDG_SMALLEST && lanes[lane] < LGDG_LARGEST;
         }
@@ -212,16 +226,16 @@ inline void k_lgamma_and_digamma_with_tail_rule(const double* x,
             simd_t lgamma_block, digamma_block;
             lgamma_and_digamma_block<with_digamma>(simd_load(lanes), lgamma_block, digamma_block);
             simd_store(lanes, lgamma_block);
-            for (int lane = 0; lane < count; ++lane) lgamma_of_x[first + lane] = lanes[lane];
+            for (int lane = 0; lane < count; lane++) lgamma_of_x[first + lane] = lanes[lane];
             if constexpr (with_digamma) {
                 simd_store(lanes, digamma_block);
-                for (int lane = 0; lane < count; ++lane) digamma_of_x[first + lane] = lanes[lane];
+                for (int lane = 0; lane < count; lane++) digamma_of_x[first + lane] = lanes[lane];
             }
             return;
         }
     }
 #endif
-    for (int i = first; i < n; ++i) {
+    for (int i = first; i < n; i++) {
         lgamma_and_digamma_scalar(x[i], lgamma_of_x + i, with_digamma ? digamma_of_x + i : nullptr);
     }
 
@@ -258,7 +272,7 @@ inline void k_log_into(const double* x,
         simd_storeu(out + first, BMVP_KERNEL_NAME(nico_log_1_double_precision)(simd_loadu(x + first)));
     }
 #endif
-    for (int i = first; i < n; ++i) out[i] = nico_log_1_double_precision(x[i]);
+    for (int i = first; i < n; i++) out[i] = nico_log_1_double_precision(x[i]);
 
 }
 
@@ -274,7 +288,7 @@ inline void k_log1m_into(const double* y,
                     BMVP_KERNEL_NAME(nico_log1p_1_double_precision)(lgdg_sub(zero, simd_loadu(y + first))));
     }
 #endif
-    for (int i = first; i < n; ++i) out[i] = nico_log1p_1_double_precision(-y[i]);
+    for (int i = first; i < n; i++) out[i] = nico_log1p_1_double_precision(-y[i]);
 
 }
 
@@ -294,7 +308,7 @@ inline void k_log_and_log1m_into(const double* y,
         simd_storeu(log1m_y + first, BMVP_KERNEL_NAME(nico_log1p_1_double_precision)(lgdg_sub(zero, y_vector)));
     }
 #endif
-    for (int i = first; i < n; ++i) {
+    for (int i = first; i < n; i++) {
         log_y[i] = nico_log_1_double_precision(y[i]);
         log1m_y[i] = nico_log1p_1_double_precision(-y[i]);
     }
@@ -365,20 +379,20 @@ inline void k_log_and_log1m_short(const double* x,
     //// (the correction of u = 1 - y made in scalar code: at most 8 values, cheaper than a masked vector)
     alignas(64) double corrections[16];
     const int total = n + m;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         arguments[i] = x[i];
         corrections[i] = 0.0;
     }
-    for (int j = 0; j < m; ++j) {
+    for (int j = 0; j < m; j++) {
         const double u = 1.0 - y[j];
         arguments[n + j] = u;
         corrections[n + j] = ((1.0 - u) - y[j]) / u;
     }
 #if defined(NICO_SIMD_SCALAR_KERNELS)
-    for (int i = 0; i < total; ++i) arguments[i] = nico_log_1_double_precision(arguments[i]) + corrections[i];
+    for (int i = 0; i < total; i++) arguments[i] = nico_log_1_double_precision(arguments[i]) + corrections[i];
 #else
     const int padded = ((total + BMVP_LANES - 1) / BMVP_LANES) * BMVP_LANES;
-    for (int i = total; i < padded; ++i) {
+    for (int i = total; i < padded; i++) {
         arguments[i] = 1.0;
         corrections[i] = 0.0;
     }
@@ -388,8 +402,8 @@ inline void k_log_and_log1m_short(const double* x,
         simd_store(arguments + first, lgdg_add(log_of_arguments, simd_load(corrections + first)));
     }
 #endif
-    for (int i = 0; i < n; ++i) log_x[i] = arguments[i];
-    for (int j = 0; j < m; ++j) log1m_y[j] = arguments[n + j];
+    for (int i = 0; i < n; i++) log_x[i] = arguments[i];
+    for (int j = 0; j < m; j++) log1m_y[j] = arguments[n + j];
 
 }
 
@@ -425,11 +439,11 @@ inline double* nico_scratch_of_doubles(const std::size_t n) {
 //      Declared as   vector nico_lgamma(vector x);
 template <typename T_x,
           stan::require_eigen_col_vector_vt<std::is_arithmetic, T_x>* = nullptr>
-inline Eigen::Matrix<double, Eigen::Dynamic, 1>
+inline Eigen::Matrix<double, -1, 1>
 nico_lgamma(const T_x& x,
             std::ostream* /*pstream__*/) {
 
-    Eigen::Matrix<double, Eigen::Dynamic, 1> result = x;
+    Eigen::Matrix<double, -1, 1> result = x;
     k_lgamma(result.data(), static_cast<int>(result.size()));
     return result;
 
@@ -437,21 +451,38 @@ nico_lgamma(const T_x& x,
 
 template <typename T_x,
           stan::require_eigen_col_vector_vt<stan::is_var, T_x>* = nullptr>
-inline Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>
+inline Eigen::Matrix<stan::math::var, -1, 1>
 nico_lgamma(const T_x& x,
             std::ostream* /*pstream__*/) {
 
     const int n = static_cast<int>(x.size());
-    stan::arena_t<Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>> x_arena = x;
-    stan::arena_t<Eigen::VectorXd> x_values = x_arena.val();
-    stan::arena_t<Eigen::VectorXd> lgamma_values(n);
-    stan::arena_t<Eigen::VectorXd> digamma_values(n);
+    stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> x_arena = x;
+    stan::arena_t<Eigen::Matrix<double, -1, 1>> x_values = x_arena.val();
+    stan::arena_t<Eigen::Matrix<double, -1, 1>> lgamma_values(n);
+    stan::arena_t<Eigen::Matrix<double, -1, 1>> digamma_values(n);
     k_lgamma_and_digamma<true>(x_values.data(), n, lgamma_values.data(), digamma_values.data());
-    stan::arena_t<Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>> result = lgamma_values;
+    stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> result = lgamma_values;
     stan::math::reverse_pass_callback([x_arena, result, digamma_values]() mutable {
         x_arena.adj().array() += result.adj().array() * digamma_values.array();
     });
-    return Eigen::Matrix<stan::math::var, Eigen::Dynamic, 1>(result);
+    return Eigen::Matrix<stan::math::var, -1, 1>(result);
+
+}
+
+// ---- the scalar overload for a parameter (the data one, libm's lgamma_r, is in stan_external_lgamma.hpp): the
+//      value and the partial digamma(x) from the scalar function of the kernels, one callback, as the var nico_erfc
+//      Declared as   real nico_lgamma(real x);
+inline stan::math::var nico_lgamma(const stan::math::var& x,
+                                   std::ostream* /*pstream__*/) {
+
+    double value;
+    double partial;
+    lgamma_and_digamma_scalar(x.val(), &value, &partial);
+    return stan::math::make_callback_var(value, [x, partial](auto& result_node) mutable {
+
+        x.adj() += result_node.adj() * partial;
+
+    });
 
 }
 

@@ -21,7 +21,6 @@
 
  
  
-using namespace Rcpp;
 
 
 
@@ -39,7 +38,7 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RMatrixColumn_to_EigenColVec(cons
   Eigen::Matrix<double, -1, 1> eigen_col_vec(rcpp_col.size());
   
    
-  for (int i = 0; i < rcpp_col.size(); ++i) {
+  for (int i = 0; i < rcpp_col.size(); i++) {
     eigen_col_vec(i) = rcpp_col[i];
   } 
   
@@ -57,7 +56,7 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RCppNumMat_Column_to_EigenColVec(
   
   Eigen::Matrix<double, -1, 1> eigen_col_vec(rcpp_col.size());
   
-  for (int i = 0; i < rcpp_col.size(); ++i) {
+  for (int i = 0; i < rcpp_col.size(); i++) {
     eigen_col_vec(i) = rcpp_col[i];
   }  
   
@@ -70,18 +69,18 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RCppNumMat_Column_to_EigenColVec(
 
 
 
-// Function to convert Eigen column vector to RcppParallel::RMatrix column
+//// Function to convert Eigen column vector to RcppParallel::RMatrix column
 inline RcppParallel::RMatrix<double>::Column   fn_convert_EigenColVec_to_RMatrixColumn(const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> eigen_col_vec,  // const 
                                                                                        RcppParallel::RMatrix<double>::Column   r_matrix_col // not const
 ) { 
   
-  // Ensure the size of the Eigen column vector matches the size of the RMatrix column
+  //// Ensure the size of the Eigen column vector matches the size of the RMatrix column
   if (eigen_col_vec.rows() != r_matrix_col.size()) {
     throw std::invalid_argument("Eigen column vector and RMatrix column must have the same number of rows.");
   }   
   
-  // Copy data from Eigen column vector to RMatrix column
-  for (int i = 0; i < eigen_col_vec.rows(); ++i) {
+  //// Copy data from Eigen column vector to RMatrix column
+  for (int i = 0; i < eigen_col_vec.rows(); i++) {
     r_matrix_col[i] = eigen_col_vec(i); 
   }  
   
@@ -150,8 +149,8 @@ inline void copy_to_global_tbb(int chain_index,
   auto &target_matrix = trace_output_to_R_RcppPar[chain_index];
   const int n_params = Eigen_thread_local_trace_buffer.rows();
   
-  // Copy by columns, getting the actual data pointer
-  for (int ii = 0; ii < n_iter; ++ii) {
+  //// Copy by columns, getting the actual data pointer
+  for (int ii = 0; ii < n_iter; ii++) {
     auto col = Eigen_thread_local_trace_buffer.col(ii);
     std::memcpy(&target_matrix(0, ii),
                 col.data(),
@@ -193,7 +192,7 @@ inline void    convert_std_vec_to_concurrent_vector(const std::vector<T> &inputs
    
    result.reserve(dim);
   
-   for (int i = 0; i < dim; ++i) {
+   for (int i = 0; i < dim; i++) {
      result.emplace_back(inputs[i]);
    }
    
@@ -213,15 +212,17 @@ inline void    convert_std_vec_to_concurrent_vector(const std::vector<T> &inputs
  
 inline void assign_column_to_3D_RcppNumericMat(   Rcpp::NumericMatrix &array_2D,
                                                   const Rcpp::NumericMatrix::Column &col_data,
-                                                  const int dim1, const int dim2, const int dim3,
+                                                  const int dim1,
+                                                  const int dim2,
+                                                  const int dim3,
                                                   const int col_index) {
        
        if (col_index >= dim3) {
          Rcpp::stop("Invalid column index for 3D array.");
        }
        
-       for (int j = 0; j < dim2; ++j) {
-         for (int i = 0; i < dim1; ++i) {
+       for (int j = 0; j < dim2; j++) {
+         for (int i = 0; i < dim1; i++) {
            int row_index = flatten_index(i, j, dim1);
            array_2D(row_index, col_index) = col_data[row_index];
          }
@@ -246,9 +247,9 @@ inline void assign_column_to_3D_RcppParRMatrix(  RcppParallel::RMatrix<double> &
        Rcpp::stop("Invalid column index for 3D array.");
      }
      
-     // Loop over the first two dimensions and assign values from col_data
-     for (int j = 0; j < dim2; ++j) {
-       for (int i = 0; i < dim1; ++i) {
+     //// Loop over the first two dimensions and assign values from col_data
+     for (int j = 0; j < dim2; j++) {
+       for (int i = 0; i < dim1; i++) {
          int row_index = flatten_index(i, j, dim1);  // Flatten the indices
          array_2D(row_index, col_index) = col_data[row_index];  // Assign the value
        }
@@ -347,7 +348,7 @@ inline  std::vector<EHMC_burnin_struct> replicate_EHMC_burnin_struct( const EHMC
  
  
  
-// Function to convert an Rcpp::NumericMatrix to RcppParallel::RMatrix
+//// Function to convert an Rcpp::NumericMatrix to RcppParallel::RMatrix
 inline RcppParallel::RMatrix<double> fn_convert_RcppMat_to_RMatrix_double(const Rcpp::NumericMatrix &input_matrix) {
    
   RcppParallel::RMatrix<double> rmatrix(input_matrix);
@@ -363,13 +364,13 @@ inline RcppParallel::RMatrix<double> fn_convert_RcppMat_to_RMatrix_double(const 
 
 
 // // 
-// Convert Eigen::Matrix<T, -1, 1> to RcppParallel::RVector
+//// Convert Eigen::Matrix<T, -1, 1> to RcppParallel::RVector
 template <typename T>
 inline RcppParallel::RVector<T> fn_convert_EigenColVec_to_RVec(Eigen::Ref<Eigen::Matrix<T, -1, 1>> EigenColVec) {
   
       RcppParallel::RVector<T> RVec(EigenColVec.rows());
       
-      for (int i = 0; i < EigenColVec.rows(); ++i) {
+      for (int i = 0; i < EigenColVec.rows(); i++) {
         RVec[i] = EigenColVec(i);
       }
       
@@ -380,13 +381,13 @@ inline RcppParallel::RVector<T> fn_convert_EigenColVec_to_RVec(Eigen::Ref<Eigen:
 
 
 
-// Convert RcppParallel::RVector to Eigen::Matrix<T, -1, 1>
+//// Convert RcppParallel::RVector to Eigen::Matrix<T, -1, 1>
 template <typename T>
 inline Eigen::Matrix<T, -1, 1> fn_convert_RVec_to_EigenColVec(RcppParallel::RVector<T> &RVec) {
   
       Eigen::Matrix<T, -1, 1> EigenColVec(RVec.size());
       
-      for (int i = 0; i < RVec.size(); ++i) {
+      for (int i = 0; i < RVec.size(); i++) {
         EigenColVec(i) = RVec[i];
       }
       
@@ -406,7 +407,7 @@ inline Eigen::Matrix<double, -1, 1>  fn_convert_RVec_to_EigenColVec_double(RcppP
   
   Eigen::Matrix<double, -1, 1> EigenColVec(RVec.length());
   
-  for (int i = 0; i < RVec.length(); ++i) {
+  for (int i = 0; i < RVec.length(); i++) {
     EigenColVec(i) = RVec[i];
   }
   
@@ -423,7 +424,7 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RcppNumericMatrixColumn_to_EigenC
   Eigen::Matrix<double, -1, 1> eigen_col_vec(rcpp_col.size());
   
   
-  for (int i = 0; i < rcpp_col.size(); ++i) {
+  for (int i = 0; i < rcpp_col.size(); i++) {
     eigen_col_vec(i) = rcpp_col[i]; 
   }
   
@@ -437,17 +438,17 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RcppNumericMatrixColumn_to_EigenC
 
 
 
-// Function to convert Eigen column vector to RcppParallel::RMatrix column
+//// Function to convert Eigen column vector to RcppParallel::RMatrix column
 inline Rcpp::NumericMatrix::Column                  fn_convert_EigenColVec_to_RcppNumericMatrixColumn(const Eigen::Ref<const Eigen::Matrix<double, -1, 1>>  eigen_col_vec, 
                                                                                                       Rcpp::NumericMatrix::Column    &r_matrix_col) {
   
-  // Ensure the size of the Eigen column vector matches the size of the RMatrix column
+  //// Ensure the size of the Eigen column vector matches the size of the RMatrix column
   if (eigen_col_vec.rows() != r_matrix_col.size()) {
     throw std::invalid_argument("Eigen column vector and Rcpp::NumericMatrix column must have the same number of rows.");
   }
   
-  // Copy data from Eigen column vector to RMatrix column
-  for (int i = 0; i < eigen_col_vec.rows(); ++i) {
+  //// Copy data from Eigen column vector to RMatrix column
+  for (int i = 0; i < eigen_col_vec.rows(); i++) {
     r_matrix_col[i] = eigen_col_vec(i);
   }
   
@@ -459,18 +460,18 @@ inline Rcpp::NumericMatrix::Column                  fn_convert_EigenColVec_to_Rc
  
 
 
-// Function to convert Eigen::Matrix<double, -1, -1> to RcppParallel::RMatrix column by column
+//// Function to convert Eigen::Matrix<double, -1, -1> to RcppParallel::RMatrix column by column
 inline RcppParallel::RMatrix<double> fn_convert_EigenMat_to_RMatrix(const Eigen::Ref<const Eigen::Matrix<double, -1, -1>> EigenMat,
                                                                     RcppParallel::RMatrix<double> &RMat) {
 
   int n_cols = EigenMat.cols();
   int n_rows = EigenMat.rows();
   
-  for (int i = 0; i < n_cols; ++i) {
+  for (int i = 0; i < n_cols; i++) {
     
     RcppParallel::RMatrix<double>::Column RMatCol = RMat.column(i);
     
-    for (int row = 0; row < n_rows; ++row) {
+    for (int row = 0; row < n_rows; row++) {
       RMatCol[row] = EigenMat(row, i);  // Assign values column by column
     }
     
@@ -484,13 +485,13 @@ inline RcppParallel::RMatrix<double> fn_convert_EigenMat_to_RMatrix(const Eigen:
 }
 
 
-// Convert RcppParallel::RMatrix to Eigen::Matrix<double, -1, -1>
+//// Convert RcppParallel::RMatrix to Eigen::Matrix<double, -1, -1>
 inline Eigen::Matrix<double, -1, -1> fn_convert_RMatrix_to_Eigen(const RcppParallel::RMatrix<double> &RMat) {
   
   Eigen::Matrix<double, -1, -1> EigenMat(RMat.nrow(), RMat.ncol());
   
-  for (int j = 0; j < RMat.ncol(); ++j) { // col-major storage
-   for (int i = 0; i < RMat.nrow(); ++i) {
+  for (int j = 0; j < RMat.ncol(); j++) { // col-major storage
+   for (int i = 0; i < RMat.nrow(); i++) {
       EigenMat(i, j) = RMat(i, j);
     }
   }
@@ -500,13 +501,13 @@ inline Eigen::Matrix<double, -1, -1> fn_convert_RMatrix_to_Eigen(const RcppParal
 } 
 
 
-// Convert RcppParallel::RMatrix to Eigen::Matrix<double, -1, -1>
+//// Convert RcppParallel::RMatrix to Eigen::Matrix<double, -1, -1>
 inline Eigen::Matrix<int, -1, -1> fn_convert_RMatrix_to_Eigen_int(const RcppParallel::RMatrix<int> &RMat) {
   
   Eigen::Matrix<int, -1, -1> EigenMat(RMat.nrow(), RMat.ncol());
   
-  for (int j = 0; j < RMat.ncol(); ++j) { // col-major storage
-    for (int i = 0; i < RMat.nrow(); ++i) {
+  for (int j = 0; j < RMat.ncol(); j++) { // col-major storage
+    for (int i = 0; i < RMat.nrow(); i++) {
       EigenMat(i, j) = RMat(i, j);
     }
   } 
@@ -519,13 +520,13 @@ inline Eigen::Matrix<int, -1, -1> fn_convert_RMatrix_to_Eigen_int(const RcppPara
 
 
  
-// Function to convert Eigen::Matrix<double, -1, -1> (double) to Rcpp::NumericMatrix
+//// Function to convert Eigen::Matrix<double, -1, -1> (double) to Rcpp::NumericMatrix
 inline Rcpp::NumericMatrix fn_convert_EigenMat_to_RcppMat_dbl(const Eigen::Ref<const Eigen::Matrix<double, -1, -1>> EigenMat) {
   
   Rcpp::NumericMatrix RMat(EigenMat.rows(), EigenMat.cols());
   
-  for (int j = 0; j < EigenMat.cols(); ++j) { // col-major storage
-    for (int i = 0; i < EigenMat.rows(); ++i) {
+  for (int j = 0; j < EigenMat.cols(); j++) { // col-major storage
+    for (int i = 0; i < EigenMat.rows(); i++) {
       RMat(i, j) = EigenMat(i, j);
     }
   }
@@ -534,13 +535,13 @@ inline Rcpp::NumericMatrix fn_convert_EigenMat_to_RcppMat_dbl(const Eigen::Ref<c
 
 } 
 
-// Function to convert Eigen::Matrix<int, -1, -1> (int) to Rcpp::IntegerMatrix
+//// Function to convert Eigen::Matrix<int, -1, -1> (int) to Rcpp::IntegerMatrix
 inline Rcpp::IntegerMatrix fn_convert_EigenMat_to_RcppMat_int(const Eigen::Ref<const Eigen::Matrix<int, -1, -1>> EigenMat) {
   
   Rcpp::IntegerMatrix RMat(EigenMat.rows(), EigenMat.cols());
   
-  for (int j = 0; j < EigenMat.cols(); ++j) { // col-major storage
-    for (int i = 0; i < EigenMat.rows(); ++i) {
+  for (int j = 0; j < EigenMat.cols(); j++) { // col-major storage
+    for (int i = 0; i < EigenMat.rows(); i++) {
       RMat(i, j) = EigenMat(i, j);
     }
   } 
@@ -549,12 +550,12 @@ inline Rcpp::IntegerMatrix fn_convert_EigenMat_to_RcppMat_int(const Eigen::Ref<c
 
 } 
 
-// Function to convert Eigen::Matrix<double, -1, 1> (double) to Rcpp::NumericVector
+//// Function to convert Eigen::Matrix<double, -1, 1> (double) to Rcpp::NumericVector
 inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> EigenVec) {
   
   Rcpp::NumericVector RVec(EigenVec.size());
   
-  for (int i = 0; i < EigenVec.size(); ++i) {
+  for (int i = 0; i < EigenVec.size(); i++) {
     RVec(i) = EigenVec(i);
   } 
   
@@ -567,7 +568,7 @@ inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<c
   
   Rcpp::IntegerVector RVec(EigenVec.size());
   
-  for (int i = 0; i < EigenVec.size(); ++i) {
+  for (int i = 0; i < EigenVec.size(); i++) {
     RVec(i) = EigenVec(i); 
   }
   
@@ -584,8 +585,8 @@ inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<c
   
   Eigen::Matrix<double, -1, -1>  EigenMat(RMat.nrow(), RMat.ncol());
   
-  for (int j = 0; j < RMat.ncol(); ++j) { // col-major storage
-    for (int i = 0; i < RMat.nrow(); ++i) {
+  for (int j = 0; j < RMat.ncol(); j++) { // col-major storage
+    for (int i = 0; i < RMat.nrow(); i++) {
       EigenMat(i, j) = RMat(i, j);
     } 
   }
@@ -599,8 +600,8 @@ inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<c
   
   Eigen::Matrix<int, -1, -1>  EigenMat(RMat.nrow(), RMat.ncol());
   
-  for (int j = 0; j < RMat.ncol(); ++j) { // col-major storage
-    for (int i = 0; i < RMat.nrow(); ++i) {
+  for (int j = 0; j < RMat.ncol(); j++) { // col-major storage
+    for (int i = 0; i < RMat.nrow(); i++) {
       EigenMat(i, j) = RMat(i, j); 
     }
   }
@@ -617,7 +618,7 @@ inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<c
    
   Eigen::Matrix<double, -1, 1 > EigenVec(RVec.size());
   
-  for (int i = 0; i < RVec.size(); ++i) {
+  for (int i = 0; i < RVec.size(); i++) {
     EigenVec(i) = RVec(i);
   }
   
@@ -630,7 +631,7 @@ inline Rcpp::NumericVector fn_convert_EigenVec_to_RcppVec_dbl(const Eigen::Ref<c
   
   Eigen::Matrix<int, -1, 1 > EigenVec(RVec.size());
   
-  for (int i = 0; i < RVec.size(); ++i) {
+  for (int i = 0; i < RVec.size(); i++) {
     EigenVec(i) = RVec(i);
   }
   
@@ -696,7 +697,7 @@ inline RcppParallel::RMatrix<int> fn_convert_IntegerMatrix_to_RMatrix(const Rcpp
 inline tbb::concurrent_vector<RcppParallel::RVector<double>>   fn_convert_std_vec_of_NumericVector_to_tbb_conc_vec_of_RVector(   const std::vector<Rcpp::NumericVector> &std_vec,
                                                                                                                                  tbb::concurrent_vector<RcppParallel::RVector<double>> &tbb_vec) {
   
-  for (int i = 0; i < std_vec.size(); ++i) {
+  for (int i = 0; i < std_vec.size(); i++) {
     
     const Rcpp::NumericVector &temp_NumericVector = std_vec[i];
     RcppParallel::RVector<double> temp_RVector(temp_NumericVector);
@@ -716,7 +717,7 @@ inline tbb::concurrent_vector<RcppParallel::RVector<int>>   fn_convert_std_vec_o
     tbb::concurrent_vector<RcppParallel::RVector<int>> &tbb_vec) {
   
   
-  for (int i = 0; i < std_vec.size(); ++i) {
+  for (int i = 0; i < std_vec.size(); i++) {
     
     const Rcpp::IntegerVector &vec = std_vec[i];
     RcppParallel::RVector<int> temp_RVector(vec);
@@ -737,7 +738,7 @@ inline tbb::concurrent_vector<RcppParallel::RMatrix<double>>   fn_convert_std_ve
     tbb::concurrent_vector<RcppParallel::RMatrix<double>> &tbb_vec) {
   
   
-  for (int i = 0; i < std_vec.size(); ++i) {
+  for (int i = 0; i < std_vec.size(); i++) {
     
     const Rcpp::NumericMatrix &temp_NumericMatrix = std_vec[i];
     RcppParallel::RMatrix<double> temp_RMatrix(temp_NumericMatrix);
@@ -757,7 +758,7 @@ inline tbb::concurrent_vector<RcppParallel::RMatrix<int>>   fn_convert_std_vec_o
     tbb::concurrent_vector<RcppParallel::RMatrix<int>> &tbb_vec) {
   
   
-  for (int i = 0; i < std_vec.size(); ++i) {
+  for (int i = 0; i < std_vec.size(); i++) {
     
     const Rcpp::IntegerMatrix &mat = std_vec[i];
     RcppParallel::RMatrix<int> temp_RMatrix(mat);
@@ -776,8 +777,8 @@ inline Eigen::Matrix<double, -1, -1> fn_convert_RMatrix_to_Eigen_double(const Rc
   
   Eigen::Matrix<double, -1, -1> EigenMat(RMat.nrow(), RMat.ncol());
   
-  for (int j = 0; j < RMat.ncol(); ++j) { // col-major storage
-    for (int i = 0; i < RMat.nrow(); ++i) {
+  for (int j = 0; j < RMat.ncol(); j++) { // col-major storage
+    for (int i = 0; i < RMat.nrow(); i++) {
       EigenMat(i, j) = RMat(i, j);
     }
   }
@@ -791,7 +792,7 @@ inline std::deque<bool> fn_convert_RVector_to_deque_vec_bool(const RcppParallel:
   
   std::deque<bool> stdDeque(RVec.size());
   
-  for (size_t i = 0; i < RVec.size(); ++i) {
+  for (std::size_t i = 0; i < RVec.size(); i++) {
     stdDeque[i] = static_cast<bool>(RVec[i]);
   }
   
@@ -806,7 +807,7 @@ inline std::vector<int> fn_convert_RVector_to_std_vec_Int(const RcppParallel::RV
 
   std::vector<int> stdVec(RVec.size());
   
-  for (size_t i = 0; i < RVec.size(); ++i) {
+  for (std::size_t i = 0; i < RVec.size(); i++) {
     stdVec[i] = RVec[i];
   }
   
@@ -820,7 +821,7 @@ inline std::vector<double> fn_convert_RVector_to_std_vec_double(const RcppParall
 
   std::vector<double> stdVec(RVec.size());
   
-  for (size_t i = 0; i < RVec.size(); ++i) {
+  for (std::size_t i = 0; i < RVec.size(); i++) {
     stdVec[i] = RVec[i];
   }
   
@@ -834,7 +835,7 @@ inline std::vector<std::string> fn_convert_string_RVector_to_std_vec(const RcppP
 
   std::vector<std::string> stdVec(RVec.size());
   
-  for (size_t i = 0; i < RVec.size(); ++i) {
+  for (std::size_t i = 0; i < RVec.size(); i++) {
     stdVec[i] = RVec[i];
   }
   
@@ -851,12 +852,12 @@ inline std::vector<Eigen::Matrix<double, -1, 1>> fn_convert_tbb_vec_of_RVector_t
   
   std::vector<Eigen::Matrix<double, -1, 1>> EigenColVecs(RVecs.size());
   
-  for (size_t i = 0; i < RVecs.size(); ++i) {
+  for (std::size_t i = 0; i < RVecs.size(); i++) {
     
     const RcppParallel::RVector<double> &RVec = RVecs[i];
     Eigen::Matrix<double, -1, 1> EigenColVec(RVec.size());
     
-    for (size_t j = 0; j < RVec.size(); ++j) {
+    for (std::size_t j = 0; j < RVec.size(); j++) {
       EigenColVec(j) = RVec[j];
     }
     
@@ -877,7 +878,7 @@ inline std::vector<Eigen::Matrix<double, -1, -1>> fn_convert_tbb_vec_of_RMatrix_
   
   std::vector<Eigen::Matrix<double, -1, -1>> EigenMats(RMats.size());
   
-  for (size_t i = 0; i < RMats.size(); ++i) {
+  for (std::size_t i = 0; i < RMats.size(); i++) {
     EigenMats[i] = fn_convert_RMatrix_to_Eigen_double(RMats[i]);
   }
   
@@ -893,10 +894,10 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> fn_convert_tbb_ve
   
   std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> EigenMatVecs(RMatVecs.size());
   
-  for (size_t i = 0; i < RMatVecs.size(); ++i) {
+  for (std::size_t i = 0; i < RMatVecs.size(); i++) {
     EigenMatVecs[i].resize(RMatVecs[i].size());
     
-    for (size_t j = 0; j < RMatVecs[i].size(); ++j) {
+    for (std::size_t j = 0; j < RMatVecs[i].size(); j++) {
       EigenMatVecs[i][j] = fn_convert_RMatrix_to_Eigen_double(RMatVecs[i][j]);
     }
   }
@@ -915,10 +916,10 @@ inline std::vector<std::vector<Eigen::Matrix<int, -1, -1>>> fn_convert_tbb_vec_o
   
   std::vector<std::vector<Eigen::Matrix<int, -1, -1>>> EigenMatVecs(RMatVecs.size());
   
-  for (size_t i = 0; i < RMatVecs.size(); ++i) {
+  for (std::size_t i = 0; i < RMatVecs.size(); i++) {
     EigenMatVecs[i].resize(RMatVecs[i].size());
     
-    for (size_t j = 0; j < RMatVecs[i].size(); ++j) {
+    for (std::size_t j = 0; j < RMatVecs[i].size(); j++) {
       EigenMatVecs[i][j] = fn_convert_RMatrix_to_Eigen_int(RMatVecs[i][j]);
     }
   }
@@ -938,14 +939,14 @@ inline std::vector<std::vector<Eigen::Matrix<int, -1, 1>>> fn_convert_tbb_vec_of
   
   std::vector<std::vector<Eigen::Matrix<int, -1, 1>>> EigenColVecs(RVecs.size());
   
-  for (size_t i = 0; i < RVecs.size(); ++i) {
+  for (std::size_t i = 0; i < RVecs.size(); i++) {
     EigenColVecs[i].resize(RVecs[i].size());
     
-    for (size_t j = 0; j < RVecs[i].size(); ++j) {
+    for (std::size_t j = 0; j < RVecs[i].size(); j++) {
       const RcppParallel::RVector<int> &RVec = RVecs[i][j];
       Eigen::Matrix<int, -1, 1> EigenColVec(RVec.size());
       
-      for (size_t k = 0; k < RVec.size(); ++k) {
+      for (std::size_t k = 0; k < RVec.size(); k++) {
         EigenColVec(k) = RVec[k];
       }
       EigenColVecs[i][j] = EigenColVec;
@@ -967,7 +968,7 @@ inline Eigen::Matrix<double, -1, 1> fn_convert_RVector_to_EigenColVec_double(con
   
   Eigen::Matrix<double, -1, 1> EigenColVec(RVec.size());
   
-  for (size_t i = 0; i < RVec.size(); ++i) {
+  for (std::size_t i = 0; i < RVec.size(); i++) {
     EigenColVec(i) = RVec[i];
   }
   
@@ -1013,7 +1014,7 @@ inline std::vector<std::string> fn_convert_tbb_vec_to_std_vec_string(tbb::concur
   
   std::vector<std::string> stdVec(tbbVec.size());
   
-  for (size_t i = 0; i < tbbVec.size(); ++i) {
+  for (std::size_t i = 0; i < tbbVec.size(); i++) {
     stdVec[i] = tbbVec[i];
   }
   
@@ -1029,7 +1030,7 @@ inline std::vector<std::string> fn_convert_tbb_vec_to_std_vec_string(tbb::concur
 
  
 
-// Worker for replicating Rcpp IntegerMatrix in parallel
+//// Worker for replicating Rcpp IntegerMatrix in parallel
 struct ReplicateRcppMatWorker : public RcppParallel::Worker {
   
   const Rcpp::IntegerMatrix input_matrix;
@@ -1042,10 +1043,10 @@ struct ReplicateRcppMatWorker : public RcppParallel::Worker {
       output_vector(output_vector_) 
     {}
    
-  // Parallel operator
+  //// Parallel operator
   void operator()(std::size_t begin, std::size_t end) {
 
-    for (std::size_t i = begin; i < end; ++i) {
+    for (std::size_t i = begin; i < end; i++) {
       output_vector[i] = Rcpp::clone(input_matrix); // Use clone to ensure independence
     }
 
@@ -1059,16 +1060,16 @@ struct ReplicateRcppMatWorker : public RcppParallel::Worker {
 
 
 
-// Parallel version of the replicate function
+//// Parallel version of the replicate function
 inline std::vector<Rcpp::IntegerMatrix> replicate_Rcpp_Mat_int_parallel(const Rcpp::IntegerMatrix input_matrix,
                                                                  int N) {
 
   std::vector<Rcpp::IntegerMatrix> output_vector(N);
   
-  // Create the worker 
+  //// Create the worker 
   ReplicateRcppMatWorker worker(input_matrix, output_vector);
    
-  // Run parallelFor
+  //// Run parallelFor
   RcppParallel::parallelFor(0, N, worker);
    
   return output_vector;

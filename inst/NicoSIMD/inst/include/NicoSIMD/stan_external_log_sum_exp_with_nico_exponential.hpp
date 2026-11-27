@@ -2,10 +2,10 @@
 //
 // -| --------- BayesMVP AVX-512 / AVX2 log_sum_exp, exposed to Stan as external functions -----------------------
 //
-// Drop-in replacements for Stan's log_sum_exp, computed with the SIMD exp and log kernels of
+//// Drop-in replacements for Stan's log_sum_exp, computed with the SIMD exp and log kernels of
 // stan_external_functions.hpp (nico_exp_1 and nico_log_1: 8 lanes with the AVX-512 kernels, 4 lanes with the
-// AVX2 kernels, including -DBAYESMVP_FORCE_AVX2), used by NicoStan's AVX2 and AVX-512 versions of a Stan model
-// (the plain Stan math version of the model keeps Stan's log_sum_exp):
+//// AVX2 kernels, including -DBAYESMVP_FORCE_AVX2), used by NicoStan's AVX2 and AVX-512 versions of a Stan model
+//// (the plain Stan math version of the model keeps Stan's log_sum_exp):
 //
 //   (1) nico_log_sum_exp(x): the reduction over a vector, row_vector, matrix or array[] real,
 //         log_sum_exp(x) = max(x) + log(sum(exp(x - max(x)))),
@@ -20,17 +20,17 @@
 //       reduction which the latent class models compute with their own log_sum_exp_2d(), e.g. the 2-class
 //       LC-MVP and LC-MVOP), as a vector: one block of result nodes and ONE reverse callback.
 //
-// Arena per element: 8 bytes (the operand's node pointer) for (1) and (3), whose reverse pass recomputes
+//// Arena per element: 8 bytes (the operand's node pointer) for (1) and (3), whose reverse pass recomputes
 // exp(x_i - result) with the SIMD kernel; 8 bytes (the weight inv_logit(a - b)) + 8 bytes per var vector argument
 // (its node pointer) + 24 bytes (the result node) for (2). Edge cases as Stan: an empty reduction is -inf; a
-// largest value of -inf gives -inf, and of +inf gives +inf.
+//// largest value of -inf gives -inf, and of +inf gives +inf.
 //
-// Declared in the Stan functions block (no body) as
+//// Declared in the Stan functions block (no body) as
 //     real nico_log_sum_exp(vector x);   real nico_log_sum_exp(row_vector x);   real nico_log_sum_exp(matrix x);
 //     real nico_log_sum_exp(array[] real x);   real nico_log_sum_exp(real a, real b);
 //     vector nico_log_sum_exp(vector a, vector b);   vector nico_log_sum_exp(real a, vector b);
 //     vector nico_log_sum_exp(vector a, real b);   vector nico_log_sum_exp_2d(matrix x);
-// (NicoStan's R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header() writes them, and replaces the
+//// (NicoStan's R_fn_write_BayesMVP_AVX_version_of_Stan_model_and_user_header() writes them, and replaces the
 //  model's calls of log_sum_exp and log_sum_exp_2d, in the AVX2 and AVX-512 versions of a model).
 //
 // ---------------------------------------------------------------------------------------------------------------
@@ -119,15 +119,20 @@ inline double nico_lse_maximum(const simd_t a) {
 }
 #elif BMVP_LANES == 8
 using nico_lse_mask_t = __mmask8;
-inline simd_t nico_lse_add(const simd_t a, const simd_t b) { return _mm512_add_pd(a, b); }
-inline simd_t nico_lse_subtract(const simd_t a, const simd_t b) { return _mm512_sub_pd(a, b); }
-inline simd_t nico_lse_divide(const simd_t a, const simd_t b) { return _mm512_div_pd(a, b); }
-inline nico_lse_mask_t nico_lse_greater(const simd_t a, const simd_t b) {
+inline simd_t nico_lse_add(const simd_t a,
+                           const simd_t b) { return _mm512_add_pd(a, b); }
+inline simd_t nico_lse_subtract(const simd_t a,
+                                const simd_t b) { return _mm512_sub_pd(a, b); }
+inline simd_t nico_lse_divide(const simd_t a,
+                              const simd_t b) { return _mm512_div_pd(a, b); }
+inline nico_lse_mask_t nico_lse_greater(const simd_t a,
+                                        const simd_t b) {
 
     return _mm512_cmp_pd_mask(a, b, _CMP_GT_OQ);
 
 }
-inline nico_lse_mask_t nico_lse_equal(const simd_t a, const simd_t b) {
+inline nico_lse_mask_t nico_lse_equal(const simd_t a,
+                                      const simd_t b) {
 
     return _mm512_cmp_pd_mask(a, b, _CMP_EQ_OQ);
 
@@ -138,26 +143,34 @@ inline nico_lse_mask_t nico_lse_finite(const simd_t a) {
     return _mm512_cmp_pd_mask(_mm512_abs_pd(a), scan_set1(stan::math::INFTY), _CMP_LT_OQ);
 
 }
-inline simd_t nico_lse_select(const nico_lse_mask_t mask, const simd_t yes, const simd_t no) {
+inline simd_t nico_lse_select(const nico_lse_mask_t mask,
+                              const simd_t yes,
+                              const simd_t no) {
 
     return _mm512_mask_blend_pd(mask, no, yes);
 
 }
 inline bool nico_lse_any(const nico_lse_mask_t mask) { return mask != 0; }
-inline nico_lse_mask_t nico_lse_or(const nico_lse_mask_t a, const nico_lse_mask_t b) { return a | b; }
+inline nico_lse_mask_t nico_lse_or(const nico_lse_mask_t a,
+                                   const nico_lse_mask_t b) { return a | b; }
 inline double nico_lse_sum(const simd_t a) { return _mm512_reduce_add_pd(a); }
 inline double nico_lse_maximum(const simd_t a) { return _mm512_reduce_max_pd(a); }
 #else
 using nico_lse_mask_t = simd_t;
-inline simd_t nico_lse_add(const simd_t a, const simd_t b) { return _mm256_add_pd(a, b); }
-inline simd_t nico_lse_subtract(const simd_t a, const simd_t b) { return _mm256_sub_pd(a, b); }
-inline simd_t nico_lse_divide(const simd_t a, const simd_t b) { return _mm256_div_pd(a, b); }
-inline nico_lse_mask_t nico_lse_greater(const simd_t a, const simd_t b) {
+inline simd_t nico_lse_add(const simd_t a,
+                           const simd_t b) { return _mm256_add_pd(a, b); }
+inline simd_t nico_lse_subtract(const simd_t a,
+                                const simd_t b) { return _mm256_sub_pd(a, b); }
+inline simd_t nico_lse_divide(const simd_t a,
+                              const simd_t b) { return _mm256_div_pd(a, b); }
+inline nico_lse_mask_t nico_lse_greater(const simd_t a,
+                                        const simd_t b) {
 
     return _mm256_cmp_pd(a, b, _CMP_GT_OQ);
 
 }
-inline nico_lse_mask_t nico_lse_equal(const simd_t a, const simd_t b) {
+inline nico_lse_mask_t nico_lse_equal(const simd_t a,
+                                      const simd_t b) {
 
     return _mm256_cmp_pd(a, b, _CMP_EQ_OQ);
 
@@ -168,13 +181,16 @@ inline nico_lse_mask_t nico_lse_finite(const simd_t a) {
     return _mm256_cmp_pd(_mm256_abs_pd(a), scan_set1(stan::math::INFTY), _CMP_LT_OQ);
 
 }
-inline simd_t nico_lse_select(const nico_lse_mask_t mask, const simd_t yes, const simd_t no) {
+inline simd_t nico_lse_select(const nico_lse_mask_t mask,
+                              const simd_t yes,
+                              const simd_t no) {
 
     return _mm256_blendv_pd(no, yes, mask);
 
 }
 inline bool nico_lse_any(const nico_lse_mask_t mask) { return _mm256_movemask_pd(mask) != 0; }
-inline nico_lse_mask_t nico_lse_or(const nico_lse_mask_t a, const nico_lse_mask_t b) {
+inline nico_lse_mask_t nico_lse_or(const nico_lse_mask_t a,
+                                   const nico_lse_mask_t b) {
 
     return _mm256_or_pd(a, b);
 
@@ -193,7 +209,8 @@ inline double nico_lse_maximum(const simd_t a) {
 }
 #endif
 
-inline simd_t nico_lse_maximum_packet(const simd_t a, const simd_t b) {
+inline simd_t nico_lse_maximum_packet(const simd_t a,
+                                      const simd_t b) {
 
     const simd_t ordered = nico_lse_select(nico_lse_greater(a, b), a, b);
     return nico_lse_select(nico_lse_nan(a), a, nico_lse_select(nico_lse_nan(b), b, ordered));
@@ -201,7 +218,8 @@ inline simd_t nico_lse_maximum_packet(const simd_t a, const simd_t b) {
 }
 
 //// NaNs are collected separately by the reduction; its maximum need not propagate them at every step.
-inline simd_t nico_lse_maximum_before_nan_check(const simd_t a, const simd_t b) {
+inline simd_t nico_lse_maximum_before_nan_check(const simd_t a,
+                                                const simd_t b) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return (a > b) ? a : b;
@@ -257,7 +275,9 @@ inline double nico_lse_first(const simd_t a) {
 
 // ---- the reduction of n doubles; on return, buffer (n doubles) holds exp(x_i - max) when the result is finite
 //// A null buffer requests only the value; no exponential vector is then allocated or written.
-inline double reduction_of_values(const double* x, const int n, double* buffer) {
+inline double reduction_of_values(const double* x,
+                                  const int n,
+                                  double* buffer) {
 
     if (n == 0) return stan::math::NEGATIVE_INFTY;
     //// Full packets use unmasked loads. Four independent maxima avoid a serial dependency across packets;
@@ -349,7 +369,9 @@ inline double reduction_of_values(const double* x, const int n, double* buffer) 
 }
 
 // ---- the weights exp(x_i - result) of n doubles, in place on buffer (which holds x on entry)
-inline void weights_of_values(double* buffer, const int n, const double result) {
+inline void weights_of_values(double* buffer,
+                              const int n,
+                              const double result) {
 
     for (int i = 0; i < n; i += BMVP_LANES) {
         const int lanes = std::min(BMVP_LANES, n - i);
@@ -394,30 +416,31 @@ inline double reduction(const T& x) {
     scratch_t& buffers = scratch();
     buffers.ensure(n);
     double* values = buffers.a.data();
-    for (int i = 0; i < n; ++i) values[i] = static_cast<double>(x[i]);
+    for (int i = 0; i < n; i++) values[i] = static_cast<double>(x[i]);
     return reduction_of_values(values, n, nullptr);
 
 }
 
-inline var reduction_of_nodes(vari** nodes, const int n) {
+inline stan::math::var reduction_of_nodes(stan::math::vari** nodes,
+                              const int n) {
 
     scratch_t& buffers = scratch();
     buffers.ensure(n);
     double* values = buffers.a.data();
-    for (int i = 0; i < n; ++i) values[i] = nodes[i]->val_;
+    for (int i = 0; i < n; i++) values[i] = nodes[i]->val_;
     const double result = reduction_of_values(values, n, nullptr);
     return stan::math::make_callback_var(result, [nodes, n](auto& result_node) {
 
         scratch_t& reverse_buffers = scratch();
         reverse_buffers.ensure(n);
         double* weights = reverse_buffers.a.data();
-        for (int i = 0; i < n; ++i) weights[i] = nodes[i]->val_;
+        for (int i = 0; i < n; i++) weights[i] = nodes[i]->val_;
         weights_of_values(weights, n, result_node.val());
         const simd_t adjoint = scan_set1(result_node.adj());
         for (int i = 0; i < n; i += BMVP_LANES) {
             const int lanes = std::min(BMVP_LANES, n - i);
             double* targets[BMVP_LANES];
-            for (int lane = 0; lane < lanes; ++lane) targets[lane] = &nodes[i + lane]->adj_;
+            for (int lane = 0; lane < lanes; lane++) targets[lane] = &nodes[i + lane]->adj_;
             nico_add_prefix_adjoint_packet(targets, lanes,
                                            nico_load_prefix_packet(weights + i, lanes, 0.0), adjoint);
         }
@@ -427,24 +450,24 @@ inline var reduction_of_nodes(vari** nodes, const int n) {
 }
 
 template <typename T, stan::require_eigen_t<T>* = nullptr, stan::require_st_var<T>* = nullptr>
-inline var reduction(const T& x_in) {
+inline stan::math::var reduction(const T& x_in) {
 
-    const Eigen::Matrix<var, -1, -1> x = x_in;
+    const Eigen::Matrix<stan::math::var, -1, -1> x = x_in;
     const int n = static_cast<int>(x.size());
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** nodes = arena.alloc_array<vari*>(n);
-    for (int i = 0; i < n; ++i) nodes[i] = x.data()[i].vi_;
+    stan::math::vari** nodes = arena.alloc_array<stan::math::vari*>(n);
+    for (int i = 0; i < n; i++) nodes[i] = x.data()[i].vi_;
     return reduction_of_nodes(nodes, n);
 
 }
 
 template <typename T, stan::require_std_vector_vt<stan::is_var, T>* = nullptr>
-inline var reduction(const T& x) {
+inline stan::math::var reduction(const T& x) {
 
     const int n = static_cast<int>(x.size());
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** nodes = arena.alloc_array<vari*>(n);
-    for (int i = 0; i < n; ++i) nodes[i] = x[i].vi_;
+    stan::math::vari** nodes = arena.alloc_array<stan::math::vari*>(n);
+    for (int i = 0; i < n; i++) nodes[i] = x[i].vi_;
     return reduction_of_nodes(nodes, n);
 
 }
@@ -452,11 +475,13 @@ inline var reduction(const T& x) {
 // ---- (2) elementwise over two arguments: values and the weights inv_logit(a - b) of n pairs
 //// simd_t is one register of four AVX2 doubles or eight AVX-512 doubles. Null weight pointers select
 //// value-only arithmetic; the same exponential and non-finite value rules serve data and AD callers.
-inline simd_t nico_lse_pair_packet_value(const simd_t av, const simd_t bv,
-                                        simd_t* weight_of_a, simd_t* weight_of_b) {
+inline simd_t nico_lse_pair_packet_value(const simd_t av,
+                                         const simd_t bv,
+                                         simd_t* weight_of_a,
+                                         simd_t* weight_of_b) {
 
-    // log1p_exp's argument, <= 0
-    // inv_logit's argument
+    //// log1p_exp's argument, <= 0
+    //// inv_logit's argument
     const nico_lse_mask_t a_larger = nico_lse_greater(av, bv);
     const simd_t largest = nico_lse_select(a_larger, av, bv);
     const simd_t smallest = nico_lse_select(a_larger, bv, av);
@@ -488,8 +513,12 @@ inline simd_t nico_lse_pair_packet_value(const simd_t av, const simd_t bv,
 
 }
 
-inline void nico_lse_pairs_of_values(const double* a, const double* b, const int n, double* result,
-                                    double* weight_of_a, double* weight_of_b) {
+inline void nico_lse_pairs_of_values(const double* a,
+                                     const double* b,
+                                     const int n,
+                                     double* result,
+                                     double* weight_of_a,
+                                     double* weight_of_b) {
 
     for (int i = 0; i < n; i += BMVP_LANES) {
         const int lanes = std::min(BMVP_LANES, n - i);
@@ -505,7 +534,11 @@ inline void nico_lse_pairs_of_values(const double* a, const double* b, const int
 
 }
 
-inline void pairs_of_values(const double* a, const double* b, const int n, double* result, double* weight_of_a) {
+inline void pairs_of_values(const double* a,
+                            const double* b,
+                            const int n,
+                            double* result,
+                            double* weight_of_a) {
 
     nico_lse_pairs_of_values(a, b, n, result, weight_of_a, nullptr);
 
@@ -523,7 +556,8 @@ inline int length_of_argument(const T& x) {
 }
 
 template <typename T>
-inline double value_of_element(const T& x, const int i) {
+inline double value_of_element(const T& x,
+                               const int i) {
 
     if constexpr (stan::is_stan_scalar<T>::value) {
         return stan::math::value_of(x);
@@ -536,7 +570,9 @@ inline double value_of_element(const T& x, const int i) {
 //// Only contiguous double vectors use packet loads directly. A strided view transfers each lane's
 //// value by its actual coefficient index; all subsequent pair arithmetic remains SIMD.
 template <typename T>
-inline simd_t nico_lse_load_argument_values(const T& x, const int first, const int lanes) {
+inline simd_t nico_lse_load_argument_values(const T& x,
+                                            const int first,
+                                            const int lanes) {
 
     if constexpr (stan::is_stan_scalar<T>::value) {
         return scan_set1(value_of_element(x, 0));
@@ -548,14 +584,15 @@ inline simd_t nico_lse_load_argument_values(const T& x, const int first, const i
 
         }
         alignas(64) double values[BMVP_LANES] = {};
-        for (int lane = 0; lane < lanes; ++lane) values[lane] = value_of_element(x, first + lane);
+        for (int lane = 0; lane < lanes; lane++) values[lane] = value_of_element(x, first + lane);
         return simd_load(values);
     }
 
 }
 
 template <typename T1, typename T2>
-inline auto pairs(const T1& a_in, const T2& b_in) {
+inline auto pairs(const T1& a_in,
+                  const T2& b_in) {
 
     const auto& a = stan::math::to_ref(a_in);
     const auto& b = stan::math::to_ref(b_in);
@@ -579,7 +616,7 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
 
     } else {
         std::vector<double> values_of_a(n), values_of_b(n), results(n), weights(n), other_weights(n);
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             values_of_a[i] = value_of_element(a, stan::is_stan_scalar<T1>::value ? 0 : i);
             values_of_b[i] = value_of_element(b, stan::is_stan_scalar<T2>::value ? 0 : i);
         }
@@ -595,27 +632,27 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
             nico_store_prefix_packet(weight_of_b + i, lanes,
                                       nico_load_prefix_packet(other_weights.data() + i, lanes, 0.0));
         }
-        vari* result_nodes = arena.alloc_array<vari>(n);
+        stan::math::vari* result_nodes = arena.alloc_array<stan::math::vari>(n);
         VecVar out(n);
-        for (int i = 0; i < n; ++i) {
-            ::new (static_cast<void*>(result_nodes + i)) vari(results[i], false);   // nochain stack
-            out.coeffRef(i) = var(result_nodes + i);
+        for (int i = 0; i < n; i++) {
+            ::new (static_cast<void*>(result_nodes + i)) stan::math::vari(results[i], false);   // nochain stack
+            out.coeffRef(i) = stan::math::var(result_nodes + i);
         }
         constexpr bool a_is_var = stan::is_var<stan::scalar_type_t<T1>>::value;
         constexpr bool b_is_var = stan::is_var<stan::scalar_type_t<T2>>::value;
         constexpr bool a_is_scalar = stan::is_stan_scalar<T1>::value;
         constexpr bool b_is_scalar = stan::is_stan_scalar<T2>::value;
-        vari** nodes_of_a = nullptr;
-        vari** nodes_of_b = nullptr;
+        stan::math::vari** nodes_of_a = nullptr;
+        stan::math::vari** nodes_of_b = nullptr;
         if constexpr (a_is_var) {
-            nodes_of_a = arena.alloc_array<vari*>(a_is_scalar ? 1 : n);
-            for (int i = 0; i < (a_is_scalar ? 1 : n); ++i) {
+            nodes_of_a = arena.alloc_array<stan::math::vari*>(a_is_scalar ? 1 : n);
+            for (int i = 0; i < (a_is_scalar ? 1 : n); i++) {
                 if constexpr (a_is_scalar) nodes_of_a[i] = a.vi_; else nodes_of_a[i] = a.coeff(i).vi_;
             }
         }
         if constexpr (b_is_var) {
-            nodes_of_b = arena.alloc_array<vari*>(b_is_scalar ? 1 : n);
-            for (int i = 0; i < (b_is_scalar ? 1 : n); ++i) {
+            nodes_of_b = arena.alloc_array<stan::math::vari*>(b_is_scalar ? 1 : n);
+            for (int i = 0; i < (b_is_scalar ? 1 : n); i++) {
                 if constexpr (b_is_scalar) nodes_of_b[i] = b.vi_; else nodes_of_b[i] = b.coeff(i).vi_;
             }
         }
@@ -627,7 +664,7 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
                 const int lanes = std::min(BMVP_LANES, n - i);
                 alignas(64) double adjoints[BMVP_LANES] = {};
                 alignas(64) double values[BMVP_LANES] = {};
-                for (int lane = 0; lane < lanes; ++lane) {
+                for (int lane = 0; lane < lanes; lane++) {
                     adjoints[lane] = result_nodes[i + lane].adj_;
                     values[lane] = result_nodes[i + lane].val_;
                 }
@@ -647,7 +684,7 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
                         adjoint_of_scalar_a = nico_lse_add(adjoint_of_scalar_a, scan_mul(adjoint, weight_a));
                     } else {
                         double* targets[BMVP_LANES];
-                        for (int lane = 0; lane < lanes; ++lane) targets[lane] = &nodes_of_a[i + lane]->adj_;
+                        for (int lane = 0; lane < lanes; lane++) targets[lane] = &nodes_of_a[i + lane]->adj_;
                         nico_add_prefix_adjoint_packet(targets, lanes, weight_a, adjoint);
                     }
                 }
@@ -656,7 +693,7 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
                         adjoint_of_scalar_b = nico_lse_add(adjoint_of_scalar_b, scan_mul(adjoint, weight_b));
                     } else {
                         double* targets[BMVP_LANES];
-                        for (int lane = 0; lane < lanes; ++lane) targets[lane] = &nodes_of_b[i + lane]->adj_;
+                        for (int lane = 0; lane < lanes; lane++) targets[lane] = &nodes_of_b[i + lane]->adj_;
                         nico_add_prefix_adjoint_packet(targets, lanes, weight_b, adjoint);
                     }
                 }
@@ -680,15 +717,18 @@ inline auto pairs(const T1& a_in, const T2& b_in) {
 
 // ---- (3) the log_sum_exp of each row of a matrix (column-major, n_rows x n_columns) of doubles:
 //      results (n_rows)
-inline void rows_of_values(const double* x, const int n_rows, const int n_columns, double* results,
+inline void rows_of_values(const double* x,
+                           const int n_rows,
+                           const int n_columns,
+                           double* results,
                            double* buffer) {
 
     (void)buffer;
-    // the row maxima, then the results
+    //// the row maxima, then the results
     for (int i = 0; i < n_rows; i += BMVP_LANES) {
         const int lanes = std::min(BMVP_LANES, n_rows - i);
         simd_t largest = scan_set1(stan::math::NEGATIVE_INFTY);
-        for (int j = 0; j < n_columns; ++j) {
+        for (int j = 0; j < n_columns; j++) {
             const double* column = x + static_cast<std::ptrdiff_t>(j) * n_rows + i;
             largest = nico_lse_maximum_packet(largest,
                                                nico_load_prefix_packet(column, lanes,
@@ -696,7 +736,7 @@ inline void rows_of_values(const double* x, const int n_rows, const int n_column
         }
         const nico_lse_mask_t finite = nico_lse_finite(largest);
         simd_t sums = scan_zero();
-        for (int j = 0; j < n_columns; ++j) {
+        for (int j = 0; j < n_columns; j++) {
             const double* column = x + static_cast<std::ptrdiff_t>(j) * n_rows + i;
             const simd_t values = nico_load_prefix_packet(column, lanes, stan::math::NEGATIVE_INFTY);
             const simd_t shifted = nico_lse_select(finite, nico_lse_subtract(values, largest),
@@ -736,26 +776,26 @@ inline Eigen::Matrix<double, -1, 1> rows(const T& x_in) {
 template <typename T, stan::require_st_var<T>* = nullptr>
 inline VecVar rows(const T& x_in) {
 
-    const Eigen::Matrix<var, -1, -1> x = x_in;
+    const Eigen::Matrix<stan::math::var, -1, -1> x = x_in;
     const int n_rows = static_cast<int>(x.rows());
     const int n_columns = static_cast<int>(x.cols());
     const int n = n_rows * n_columns;
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** nodes = arena.alloc_array<vari*>(n);
+    stan::math::vari** nodes = arena.alloc_array<stan::math::vari*>(n);
     std::vector<double> values(n), results(n_rows);
-    for (int j = 0; j < n_columns; ++j) {
-        for (int i = 0; i < n_rows; ++i) {
-            vari* node = x.coeff(i, j).vi_;
+    for (int j = 0; j < n_columns; j++) {
+        for (int i = 0; i < n_rows; i++) {
+            stan::math::vari* node = x.coeff(i, j).vi_;
             nodes[static_cast<std::ptrdiff_t>(j) * n_rows + i] = node;
             values[static_cast<std::ptrdiff_t>(j) * n_rows + i] = node->val_;
         }
     }
     rows_of_values(values.data(), n_rows, n_columns, results.data(), nullptr);
-    vari* result_nodes = arena.alloc_array<vari>(n_rows);
+    stan::math::vari* result_nodes = arena.alloc_array<stan::math::vari>(n_rows);
     VecVar out(n_rows);
-    for (int i = 0; i < n_rows; ++i) {
-        ::new (static_cast<void*>(result_nodes + i)) vari(results[i], false);       // nochain stack
-        out.coeffRef(i) = var(result_nodes + i);
+    for (int i = 0; i < n_rows; i++) {
+        ::new (static_cast<void*>(result_nodes + i)) stan::math::vari(results[i], false);       // nochain stack
+        out.coeffRef(i) = stan::math::var(result_nodes + i);
     }
     stan::math::reverse_pass_callback([nodes, result_nodes, n_rows, n_columns]() {
 
@@ -763,15 +803,15 @@ inline VecVar rows(const T& x_in) {
             const int lanes = std::min(BMVP_LANES, n_rows - i);
             alignas(64) double results[BMVP_LANES] = {};
             alignas(64) double adjoints[BMVP_LANES] = {};
-            for (int lane = 0; lane < lanes; ++lane) {
+            for (int lane = 0; lane < lanes; lane++) {
                 results[lane] = result_nodes[i + lane].val_;
                 adjoints[lane] = result_nodes[i + lane].adj_;
             }
-            for (int j = 0; j < n_columns; ++j) {
-                vari** column = nodes + static_cast<std::ptrdiff_t>(j) * n_rows + i;
+            for (int j = 0; j < n_columns; j++) {
+                stan::math::vari** column = nodes + static_cast<std::ptrdiff_t>(j) * n_rows + i;
                 alignas(64) double values[BMVP_LANES] = {};
                 double* targets[BMVP_LANES];
-                for (int lane = 0; lane < lanes; ++lane) {
+                for (int lane = 0; lane < lanes; lane++) {
                     values[lane] = column[lane]->val_;
                     targets[lane] = &column[lane]->adj_;
                 }
@@ -791,11 +831,12 @@ inline VecVar rows(const T& x_in) {
 }  // namespace nico::math
 
 // ---- the Stan-facing functions (global scope; stanc calls them as  nico_log_sum_exp(x, pstream__))
-// (1) the reduction: vector, row_vector, matrix (any Eigen object) or array[] real
+//// (1) the reduction: vector, row_vector, matrix (any Eigen object) or array[] real
 namespace nico::math {
 
 template <typename T, stan::require_eigen_t<T>* = nullptr>
-inline auto nico_log_sum_exp(const T& x, std::ostream* /*pstream__*/) {
+inline auto nico_log_sum_exp(const T& x,
+                             std::ostream* /*pstream__*/) {
 
     return nico::math::log_sum_exp_simd::reduction(x);
 
@@ -808,7 +849,8 @@ namespace nico::math {
 
 template <typename T, stan::require_std_vector_t<T>* = nullptr,
           stan::require_stan_scalar_t<stan::value_type_t<T>>* = nullptr>
-inline auto nico_log_sum_exp(const T& x, std::ostream* /*pstream__*/) {
+inline auto nico_log_sum_exp(const T& x,
+                             std::ostream* /*pstream__*/) {
 
     return nico::math::log_sum_exp_simd::reduction(x);
 
@@ -817,11 +859,13 @@ inline auto nico_log_sum_exp(const T& x, std::ostream* /*pstream__*/) {
 }  // namespace nico::math
 
 using nico::math::nico_log_sum_exp;
-// (2) two arguments: native real/var scalars, or elementwise with at least one vector
+//// (2) two arguments: native real/var scalars, or elementwise with at least one vector
 namespace nico::math {
 
 template <typename T1, typename T2, stan::require_all_stan_scalar_t<T1, T2>* = nullptr>
-inline auto nico_log_sum_exp(const T1& a, const T2& b, std::ostream* /*pstream__*/) {
+inline auto nico_log_sum_exp(const T1& a,
+                             const T2& b,
+                             std::ostream* /*pstream__*/) {
 
     if constexpr (stan::is_var_or_arithmetic<T1>::value && stan::is_var_or_arithmetic<T2>::value) {
 
@@ -842,7 +886,9 @@ using nico::math::nico_log_sum_exp;
 namespace nico::math {
 
 template <typename T1, typename T2, stan::require_any_eigen_vector_t<T1, T2>* = nullptr>
-inline auto nico_log_sum_exp(const T1& a, const T2& b, std::ostream* /*pstream__*/) {
+inline auto nico_log_sum_exp(const T1& a,
+                             const T2& b,
+                             std::ostream* /*pstream__*/) {
 
     return nico::math::log_sum_exp_simd::pairs(a, b);
 
@@ -851,11 +897,12 @@ inline auto nico_log_sum_exp(const T1& a, const T2& b, std::ostream* /*pstream__
 }  // namespace nico::math
 
 using nico::math::nico_log_sum_exp;
-// (3) the row-wise reduction of a matrix
+//// (3) the row-wise reduction of a matrix
 namespace nico::math {
 
 template <typename T, stan::require_eigen_t<T>* = nullptr>
-inline auto nico_log_sum_exp_2d(const T& x, std::ostream* /*pstream__*/) {
+inline auto nico_log_sum_exp_2d(const T& x,
+                                std::ostream* /*pstream__*/) {
 
     return nico::math::log_sum_exp_simd::rows(x);
 

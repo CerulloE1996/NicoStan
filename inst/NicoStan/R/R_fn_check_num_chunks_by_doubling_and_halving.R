@@ -33,12 +33,11 @@
 #' @export
 fn_check_num_chunks_by_doubling_and_halving <-  function( num_chunks_start,
                                                           fn_median_seconds_per_iteration_of_each_num_chunks,
-                                                          fewest_num_chunks       = 1,
+                                                          fewest_num_chunks,
                                                           most_num_chunks,
-                                                          multiple_of_num_chunks  = 1,
-                                                          powers_of_two           = FALSE,
-                                fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed =
-                                                                0.03
+                                                          multiple_of_num_chunks,
+                                                          powers_of_two,
+                                fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed
 ) {
 
         ##
@@ -87,41 +86,61 @@ fn_check_num_chunks_by_doubling_and_halving <-  function( num_chunks_start,
         ##
         ## ---- a tie at the doubling of N_chunks (within the fraction of the current N_chunks' seconds, faster
         ##      or slower): the doubling after it, timed with the current N_chunks, and N_chunks moved to it only
-        ##      when it is faster by more than the fraction (otherwise NULL):
+        ##      when it is faster by more than the fraction (otherwise NULL). Returns that N_chunks with the pair of
+        ##      chunk counts timed and their seconds (both NULL when nothing is timed):
         ##
         fn_num_chunks_past_a_tie_at_the_doubling <-  function( num_chunks,
                                                                seconds_of_num_chunks,
                                                                seconds_of_doubling) {
 
+              nothing_timed <-  list( num_chunks_past_a_tie  = NULL,
+                                      num_chunks_pair        = NULL,
+                                      seconds_pair           = NULL)
               fraction <-  fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed
-              if (is.null(fraction)) return(NULL)
+              if (is.null(fraction)) return(nothing_timed)
               num_chunks_doubled <-  fn_allowed_num_chunks(2 * num_chunks)
               num_chunks_doubled_twice <-  fn_allowed_num_chunks(4 * num_chunks)
               # if ((num_chunks_doubled == num_chunks) || (num_chunks_doubled_twice == num_chunks_doubled)) {
               if ((num_chunks_doubled == num_chunks) || (num_chunks_doubled_twice == num_chunks_doubled) ||
                   (num_chunks_doubled_twice > most_num_chunks)) {
-                    return(NULL)
+                    return(nothing_timed)
               }
               if (abs(seconds_of_doubling - seconds_of_num_chunks) > fraction * seconds_of_num_chunks) {
-                    return(NULL)
+                    return(nothing_timed)
               }
               num_chunks_pair <-  c(num_chunks, num_chunks_doubled_twice)
               seconds_pair <-  fn_median_seconds_per_iteration_of_each_num_chunks(num_chunks_pair)
-              n_timings <<-  n_timings + 2
-              timings <<-  rbind(timings[!(timings$num_chunks %in% num_chunks_pair), , drop = FALSE],
-                                 data.frame( num_chunks                    = num_chunks_pair,
-                                             median_seconds_per_iteration  = seconds_pair))
-              if (seconds_pair[2] < (1 - fraction) * seconds_pair[1]) return(num_chunks_doubled_twice)
-              return(NULL)
+              num_chunks_past_a_tie <-  if (seconds_pair[2] < (1 - fraction) * seconds_pair[1]) num_chunks_doubled_twice else NULL
+              return(list( num_chunks_past_a_tie  = num_chunks_past_a_tie,
+                           num_chunks_pair        = num_chunks_pair,
+                           seconds_pair           = seconds_pair))
+        }
+        ##
+        ## ---- the timings with a pair of chunk counts timed again (the latest timing of each chunk count is kept):
+        ##
+        fn_timings_with_a_pair_timed_again <-  function( timings,
+                                                         num_chunks_pair,
+                                                         seconds_pair) {
+
+              return(rbind(timings[!(timings$num_chunks %in% num_chunks_pair), , drop = FALSE],
+                           data.frame( num_chunks                    = num_chunks_pair,
+                                       median_seconds_per_iteration  = seconds_pair)))
         }
 
         if (multiplier == 0) {
               num_chunks_doubled <-  fn_allowed_num_chunks(2 * num_chunks_current)
-              num_chunks_past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
-                                              num_chunks             = num_chunks_current,
-                                              seconds_of_num_chunks  = seconds_current,
-                                              seconds_of_doubling    = seconds_timed[num_chunks_timed ==
-                                                                                     num_chunks_doubled][1])
+              past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
+                                   num_chunks             = num_chunks_current,
+                                   seconds_of_num_chunks  = seconds_current,
+                                   seconds_of_doubling    = seconds_timed[num_chunks_timed ==
+                                                                          num_chunks_doubled][1])
+              if (!is.null(past_a_tie$num_chunks_pair)) {
+                    n_timings <-  n_timings + 2
+                    timings <-  fn_timings_with_a_pair_timed_again( timings,
+                                                                    past_a_tie$num_chunks_pair,
+                                                                    past_a_tie$seconds_pair)
+              }
+              num_chunks_past_a_tie <-  past_a_tie$num_chunks_past_a_tie
               if (!is.null(num_chunks_past_a_tie)) {
                     num_chunks_current <-  num_chunks_past_a_tie
                     multiplier <-  2
@@ -149,10 +168,17 @@ fn_check_num_chunks_by_doubling_and_halving <-  function( num_chunks_start,
                     multiplier <-  0
                     ## (a flat step of the doubling: the doubling after it, as above)
                     if (num_chunks_next > num_chunks_current) {
-                          num_chunks_past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
-                                                          num_chunks             = num_chunks_current,
-                                                          seconds_of_num_chunks  = seconds_pair[1],
-                                                          seconds_of_doubling    = seconds_pair[2])
+                          past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
+                                               num_chunks             = num_chunks_current,
+                                               seconds_of_num_chunks  = seconds_pair[1],
+                                               seconds_of_doubling    = seconds_pair[2])
+                          if (!is.null(past_a_tie$num_chunks_pair)) {
+                                n_timings <-  n_timings + 2
+                                timings <-  fn_timings_with_a_pair_timed_again( timings,
+                                                                                past_a_tie$num_chunks_pair,
+                                                                                past_a_tie$seconds_pair)
+                          }
+                          num_chunks_past_a_tie <-  past_a_tie$num_chunks_past_a_tie
                           if (!is.null(num_chunks_past_a_tie)) {
                                 num_chunks_current <-  num_chunks_past_a_tie
                                 multiplier <-  2
@@ -196,21 +222,28 @@ fn_leapfrog_steps_per_timed_iteration_for_timings_of_at_least_minimum_seconds <-
         num_chunks,
         n_timed_iterations,
         minimum_seconds_per_timing,
-        most_leapfrog_steps  = 20
+        most_leapfrog_steps
 ) {
 
         ##
-        seconds_per_one_step_iteration <-  fn_time_burnin_iteration_for_each_num_chunks(
-                                                 init_object                 = init_object,
-                                                 Stan_data_list              = Stan_data_list,
-                                                 n_chains_burnin             = n_chains,
-                                                 n_threads_WCP_burnin        = n_threads_WCP,
-                                                 num_chunks_candidates       = num_chunks,
-                                                 n_rounds                    = 1,
-                                                 n_timed_iterations          = 1,
-                                                 minimum_seconds_per_timing  = 0,
-                                                 L_main                      = 1
-                                           )$median_seconds_per_burnin_iteration[1]
+        seconds_per_one_step_iteration <-  fn_time_burnin_iteration_for_each_num_chunks( init_object                 = init_object,
+                                                                                         Stan_data_list              = Stan_data_list,
+                                                                                         n_chains_burnin             = n_chains,
+                                                                                         n_threads_WCP_burnin        = n_threads_WCP,
+                                                                                         num_chunks_candidates       = num_chunks,
+                                                                                         n_rounds                    = 1,
+                                                                                         n_timed_iterations          = 1,
+                                                                                         minimum_seconds_per_timing  = 0,
+                                                                                         L_main                      = 1,
+                                                                                         eps_main = 1e-5,
+                                                                                         environment_of_workers_kept_for_reuse = NULL,
+                                                                                         JSON_text_of_Stan_data_list = NULL,
+                                                                                         snapshot_hardware_counters_around_timed_iterations = FALSE,
+                                                                                         n_untimed_iterations_before_timing = 0,
+                                                                                         initial_values_of_the_chains = NULL,
+                                                                                         main_sized_outputs_only_as_in_the_resident_burn_in = TRUE,
+                                                                                         pass_the_data_to_the_worker_as_JSON_text_instead_of_a_file = FALSE,
+                                                                                         L_of_the_untimed_iterations_before_timing = NULL)$median_seconds_per_burnin_iteration[1]
         leapfrog_steps <-  floor(minimum_seconds_per_timing /
                                  (n_timed_iterations * seconds_per_one_step_iteration))
         return(max(1, min(most_leapfrog_steps, leapfrog_steps)))

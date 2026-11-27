@@ -43,9 +43,9 @@
 ##
 fn_length_response_initialise_state <-  function( n_statistics,
                                                   reference_length,
-                                                  bin_width_in_doublings   = 0.25,
-                                                  lowest_bin_in_doublings  = -10,
-                                                  highest_bin_in_doublings = 6) {
+                                                  bin_width_in_doublings,
+                                                  lowest_bin_in_doublings,
+                                                  highest_bin_in_doublings) {
 
         bin_edges_in_doublings <-  seq( from = lowest_bin_in_doublings,
                                         to   = highest_bin_in_doublings,
@@ -80,7 +80,7 @@ fn_length_response_add_update <-  function( state,
                                             variances,
                                             trajectory_lengths,
                                             binned_chains,
-                                            forgetting_factor = 0.95) {
+                                            forgetting_factor) {
 
         if (!any(binned_chains)) return(state)
         ##
@@ -150,12 +150,12 @@ fn_length_response_piecewise_linear_integral_weights <-  function( node_position
 ##      minimum_bin_count forgotten chain counts):
 ##
 fn_length_response_evaluate <-  function( state,
-                                          tau_cost_offset             = 0,
-                                          tau_cost_exponent           = 1,
-                                          soft_minimum_power          = 8,
-                                          minimum_bin_count           = 2,
-                                          grid_step_in_doublings      = 1 / 16,
-                                          upper_end_zone_in_doublings = 1 / 8) {
+                                          tau_cost_offset,
+                                          tau_cost_exponent,
+                                          soft_minimum_power,
+                                          minimum_bin_count,
+                                          grid_step_in_doublings,
+                                          upper_end_zone_in_doublings) {
 
         usable_bins <-  which(state$sum_of_chain_counts >= minimum_bin_count)
         if (length(usable_bins) < 3) return(NULL)
@@ -182,7 +182,8 @@ fn_length_response_evaluate <-  function( state,
                 candidate_tau <-  c(candidate_tau, largest_candidate)
         }
         ##
-        integral_weights <-  fn_length_response_piecewise_linear_integral_weights(bin_centres, 2 * candidate_tau)
+        integral_weights <-  fn_length_response_piecewise_linear_integral_weights(bin_centres,
+                                                                                  2 * candidate_tau)
         lag_one_autocorrelation <-  1 - sweep(bin_means %*% integral_weights, 2, 2 * candidate_tau, "/")
         lag_one_autocorrelation <-  pmin(pmax(lag_one_autocorrelation, -1 + 1e-6), 1 - 1e-6)
         scores <-  (1 - lag_one_autocorrelation) / (1 + lag_one_autocorrelation)
@@ -227,12 +228,12 @@ fn_length_response_soft_minimum_ESS_bound_tau_update <-  function( criterion,
                                                                    learning_rate,
                                                                    iteration,
                                                                    adaptation_iterations,
-                                                                   learning_rate_schedule_iteration = NULL,
-                                                                   learning_rate_schedule_length    = NULL,
+                                                                   learning_rate_schedule_iteration,
+                                                                   learning_rate_schedule_length,
                                                                    adam_mean,
                                                                    adam_variance,
-                                                                   interest_rows                    = NULL,
-                                                                   tau_cost_offset                  = 0) {
+                                                                   interest_rows,
+                                                                   tau_cost_offset) {
 
         required_fields <-  c("linear_jump_squared", "quadratic_jump_squared", "initial_second_moment",
                               "initial_fourth_moment")
@@ -288,7 +289,10 @@ fn_length_response_soft_minimum_ESS_bound_tau_update <-  function( criterion,
                 n_statistics <-  nrow(criterion$linear_jump_squared) *
                                  (if (isTRUE(include_centred_squared_statistics)) 2 else 1)
                 state <-  fn_length_response_initialise_state( n_statistics     = n_statistics,
-                                                               reference_length = mean(tau_values[binned_chains]))
+                                                               reference_length = mean(tau_values[binned_chains]),
+                                                               bin_width_in_doublings = 0.25,
+                                                               lowest_bin_in_doublings = -10,
+                                                               highest_bin_in_doublings = 6)
         }
         if (!is.null(second_moment_now)) {
                 state$second_moment_moving_average <-  if (is.null(state$second_moment_moving_average)) {
@@ -322,13 +326,18 @@ fn_length_response_soft_minimum_ESS_bound_tau_update <-  function( criterion,
                                                  squared_jumps      = squared_jumps,
                                                  variances          = variances,
                                                  trajectory_lengths = tau_values,
-                                                 binned_chains      = binned_chains)
+                                                 binned_chains      = binned_chains,
+                                                 forgetting_factor = 0.95)
         ##
         ## ---- evaluate, and move tau:
 ##
         evaluation <-  fn_length_response_evaluate( state             = state,
                                                     tau_cost_offset   = tau_cost_offset,
-                                                    tau_cost_exponent = tau_cost_exponent)
+                                                    tau_cost_exponent = tau_cost_exponent,
+                                                    soft_minimum_power = 8,
+                                                    minimum_bin_count = 2,
+                                                    grid_step_in_doublings = 1/16,
+                                                    upper_end_zone_in_doublings = 1/8)
         if (is.null(evaluation)) {
                 updated <-  c(tau, adam_mean, adam_variance)
                 attr(updated, "adam_update_performed") <-  FALSE

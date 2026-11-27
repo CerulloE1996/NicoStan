@@ -46,14 +46,14 @@ R_fn_update_tau_using_ADAM <- function(debug = FALSE,
                                           ## implicitly by use_proposed = FALSE gives the same expectation with
                                           ## strictly lower variance, since it replaces a Bernoulli draw by its
                                           ## conditional mean (Rao-Blackwellisation).
-                                          weights_per_chain = NULL,
+                                          weights_per_chain,
                                           ##
                                           ## aggregation: "median" is the historical behaviour - robust, but it
                                           ## discards the acceptance weighting and is NOT the ChEES estimator.
                                           ## "weighted_mean" uses the weights above (falling back to an unweighted
                                           ## mean if none are supplied).
                                           ## aggregation = c("median", "weighted_mean")
-                                          aggregation = c("median", "weighted_mean"),
+                                          aggregation,
                                           ##
                                           ## ---- Position in the learning-rate schedule (both OPTIONAL).
                                           ##
@@ -67,11 +67,13 @@ R_fn_update_tau_using_ADAM <- function(debug = FALSE,
                                           learning_rate_schedule_length = NULL
 ) {
 
-        aggregation <-  match.arg(aggregation)
+        aggregation <-  match.arg(arg = aggregation, choices = c("median", "weighted_mean"))
         ##
         ## ---- bias-correction exponent (defaults to ii, the historical behaviour):
         ##
-        bias_correction_step <-  if_null_then_set_to(bias_correction_step, ii)
+        bias_correction_step <-  if_null_then_set_to(bias_correction_step,
+                                                     ii,
+                                                     debugging = FALSE)
         if (length(bias_correction_step) != 1 || !is.finite(bias_correction_step) || bias_correction_step < 1) {
             stop(paste0("R_fn_update_tau_using_ADAM: bias_correction_step must be a single finite number >= 1; ",
                         "got: ",
@@ -221,8 +223,12 @@ R_fn_update_tau_using_ADAM <- function(debug = FALSE,
         ## Start at the full requested LR, then decay over this optimiser's own active window.
         ## A restarted schedule replaces them by learning_rate_schedule_iteration / learning_rate_schedule_length
         ## (NULL = ii / n_burnin, the historical schedule):
-        learning_rate_schedule_iteration <-  if_null_then_set_to(learning_rate_schedule_iteration, ii)
-        learning_rate_schedule_length <-  if_null_then_set_to(learning_rate_schedule_length, n_burnin)
+        learning_rate_schedule_iteration <-  if_null_then_set_to( learning_rate_schedule_iteration,
+                                                                  ii,
+                                                                  debugging = FALSE)
+        learning_rate_schedule_length <-  if_null_then_set_to( learning_rate_schedule_length,
+                                                               n_burnin,
+                                                               debugging = FALSE)
         # adaptation_progress <- if (n_burnin <= 1) 0 else min(1, max(0, (ii - 1) / (n_burnin - 1)))
         adaptation_progress <-  if (learning_rate_schedule_length <= 1) 0 else
                                    min(1,

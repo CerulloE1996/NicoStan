@@ -107,7 +107,7 @@ R_fn_stop_if_several_TBB_copies_loaded <-  function(package_name) {
       ## before this package's .so and only one copy exists. This check makes any other load path fail loudly.
       ## Linux only (reads /proc/self/maps).
       ##
-      if (!file.exists("/proc/self/maps")) return(invisible(NULL))
+      if (!file.exists("/proc/self/maps")) return(value_not_printed <- NULL)
       ##
       mapped_file_paths <-  sub("^.* ", "", readLines("/proc/self/maps", warn = FALSE))
       TBB_library_paths <-  unique(grep("/libtbb\\.so(\\.[0-9]+)*$", mapped_file_paths, value = TRUE))
@@ -121,7 +121,7 @@ R_fn_stop_if_several_TBB_copies_loaded <-  function(package_name) {
                     "TBB library."))
       }
       ##
-      return(invisible(TBB_library_paths))
+      return(value_not_printed <- TBB_library_paths)
 
 }
 
@@ -138,7 +138,13 @@ R_fn_stop_if_several_TBB_copies_loaded <-  function(package_name) {
       library(RcppParallel)
       ##
       R_fn_stop_if_several_TBB_copies_loaded(package_name = pkgname)
-  
+      ##
+      ## ---- the checksum of the R code this session loads, checked at every build and fit against the code installed
+      ##      then (R_fn_stop_if_this_R_session_runs_older_NicoStan_code_than_the_one_installed)
+      ##
+      options(NicoStan_md5_of_the_R_code_loaded = unname(tools::md5sum(file.path(libname, pkgname, "R",
+                                                                                 paste0(pkgname, ".rdb")))))
+
       is_windows <- .Platform$OS.type == "windows"
       
       dll_path <- file.path(libname, 

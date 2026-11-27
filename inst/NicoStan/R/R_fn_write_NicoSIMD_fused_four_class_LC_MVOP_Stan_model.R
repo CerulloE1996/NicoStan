@@ -1479,18 +1479,17 @@ fn_write_NicoSIMD_four_class_LC_MVOP_Stan_model <-  function(
             fixed = TRUE
       )) "\r\n" else "\n"
       order_of_edits <-  order(
-            vapply(
-            edits,
-##
-## ---- Function ----------------------------------------------------------------------------------------------------------------------
-##
-            function(edit) {
+            unlist(sapply(
+                   edits,
+       ##
+       ## ---- Function ----------------------------------------------------------------------------------------------------------------------
+       ##
+                   function(edit) {
 
-            unname(edit$span[1])
+                   unname(edit$span[1])
 
-      },
-            numeric(1)
-      ),
+             }
+             )),
             decreasing = TRUE
       )
       output_bytes <-  source_bytes
@@ -1531,51 +1530,45 @@ fn_write_NicoSIMD_four_class_LC_MVOP_Stan_model <-  function(
             temporary_path,
             open = "wb"
       )
-      on.exit(
-##
-## ---- Block -------------------------------------------------------------------------------------------------------------------------
-##
-            {
+      tryCatch({
+          writeBin(
+                output_bytes,
+                output_connection
+          )
+          close(output_connection)
+          if (!file.link(
+                temporary_path,
+                output_path
+    ##
+    ## ---- Block -------------------------------------------------------------------------------------------------------------------------
+    ##
+          )) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(
+                NicoSIMD_Stan_model_file_path = output_path,
+    ##
+    ## ---- Conditions --------------------------------------------------------------------------------------------------------------------
+    ##
+                fused_calls = if (fuse_likelihood) {
+                      paste0(
+                            "nico_LC_MVP_MVOP_GHK_log_lik_using_tiles"
+                      )
+    ##
+    ## ---- Conditions --------------------------------------------------------------------------------------------------------------------
+    ##
+                } else {
+                      character(0)
+                },
+                source_for_remaining_backend_conversion = output_path
+          ))
+      }, finally = {
             try(
                   close(output_connection),
                   silent = TRUE
             )
             if (file.exists(temporary_path)) unlink(temporary_path)
-      },
-            add = TRUE
-      )
-      writeBin(
-            output_bytes,
-            output_connection
-      )
-      close(output_connection)
-      if (!file.link(
-            temporary_path,
-            output_path
-##
-## ---- Block -------------------------------------------------------------------------------------------------------------------------
-##
-      )) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(
-            NicoSIMD_Stan_model_file_path = output_path,
-##
-## ---- Conditions --------------------------------------------------------------------------------------------------------------------
-##
-            fused_calls = if (fuse_likelihood) {
-                  paste0(
-                        "nico_LC_MVP_MVOP_GHK_log_lik_using_tiles"
-                  )
-##
-## ---- Conditions --------------------------------------------------------------------------------------------------------------------
-##
-            } else {
-                  character(0)
-            },
-            source_for_remaining_backend_conversion = output_path
-      ))
-
+      })
 }
 
 fn_write_NicoSIMD_fused_four_class_LC_MVOP_Stan_model <-  function(

@@ -1,4 +1,5 @@
-fn_tau_jitter_radical_inverse <-  function(index, base) {
+fn_tau_jitter_radical_inverse <-  function(index,
+                                           base) {
 
     if (!is.numeric(index) || any(!is.finite(index)) || any(index < 1) || any(index != round(index)) ||
         length(base) != 1 || !base %in% c(2, 3)) {
@@ -45,28 +46,30 @@ fn_tau_jitter_burnin_init <-  function(tau_jitter_burnin,
     ## Each chain has a random shift; shared trajectories use one shift for the whole chain group.
     seed_existed <-  exists(".Random.seed", envir = globalenv(), inherits = FALSE)
     if (seed_existed) previous_seed <-  get(".Random.seed", envir = globalenv(), inherits = FALSE)
-    on.exit({
+    tryCatch({
+        set.seed(seed)
+        n_shifts <-  if (share_tau_ii_across_chains) 1 else n_chains
+        main_shift <-  stats::runif(n_shifts)
+        nuisance_shift <-  if (partitioned_HMC) stats::runif(n_shifts) else main_shift
+
+        return(list(main_shift = main_shift,
+                    nuisance_shift = nuisance_shift,
+                    n_chains = n_chains,
+                    partitioned_HMC = partitioned_HMC,
+                    share_tau_ii_across_chains = share_tau_ii_across_chains))
+    }, finally = {
         if (seed_existed) {
             assign(".Random.seed", previous_seed, envir = globalenv())
         } else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
             rm(list = ".Random.seed", envir = globalenv())
         }
-    }, add = TRUE)
-    set.seed(seed)
-    n_shifts <-  if (share_tau_ii_across_chains) 1 else n_chains
-    main_shift <-  stats::runif(n_shifts)
-    nuisance_shift <-  if (partitioned_HMC) stats::runif(n_shifts) else main_shift
-
-    return(list(main_shift = main_shift,
-                nuisance_shift = nuisance_shift,
-                n_chains = n_chains,
-                partitioned_HMC = partitioned_HMC,
-                share_tau_ii_across_chains = share_tau_ii_across_chains))
-
+    })
 }
 
 
-fn_tau_jitter_burnin_draw <-  function(state, iteration, EHMC_args_as_Rcpp_List) {
+fn_tau_jitter_burnin_draw <-  function(state,
+                                       iteration,
+                                       EHMC_args_as_Rcpp_List) {
 
     if (is.null(state)) return(NULL)
     if (!isTRUE(EHMC_args_as_Rcpp_List$randomize_tau)) return(NULL)
@@ -83,12 +86,14 @@ fn_tau_jitter_burnin_draw <-  function(state, iteration, EHMC_args_as_Rcpp_List)
         }
     }
 
-    main_fraction <-  (fn_tau_jitter_radical_inverse(iteration, 2) + state$main_shift) %% 1
+    main_fraction <-  (fn_tau_jitter_radical_inverse(iteration,
+                                                     2) + state$main_shift) %% 1
     tau_main_ii <-  rep(2 * max(EHMC_args_as_Rcpp_List$tau_main, EHMC_args_as_Rcpp_List$eps_main) * main_fraction,
                          length.out = state$n_chains)
     tau_us_ii <-  tau_main_ii
     if (state$partitioned_HMC) {
-        nuisance_fraction <-  (fn_tau_jitter_radical_inverse(iteration, 3) + state$nuisance_shift) %% 1
+        nuisance_fraction <-  (fn_tau_jitter_radical_inverse(iteration,
+                                                             3) + state$nuisance_shift) %% 1
         tau_us_ii <-  rep(2 * max(EHMC_args_as_Rcpp_List$tau_us, EHMC_args_as_Rcpp_List$eps_us) *
                           nuisance_fraction,
                            length.out = state$n_chains)

@@ -17,11 +17,13 @@
 #' @return An environment containing the shared functions and R6 generators.
 #' @export
 fn_create_model_backend <-  function( provider,
-                                      model_types = "Stan") {
+                                      model_types) {
 
-        stopifnot(is.environment(provider), is.character(model_types), length(model_types) > 0)
+        if (!is.environment(provider)) stop("is.environment(provider) is not TRUE")
+        if (!is.character(model_types)) stop("is.character(model_types) is not TRUE")
+        if (!(length(model_types) > 0)) stop("length(model_types) > 0 is not TRUE")
         core_namespace <-  environment(fn_create_model_backend)
-        backend <-  new.env(parent = core_namespace)
+        backend <-  list2env(list(), parent = core_namespace)
         ##
         ## Provider closures retain their own namespace, including registered .Call symbols.
         ##

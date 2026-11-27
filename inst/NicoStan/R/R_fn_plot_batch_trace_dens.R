@@ -6,8 +6,8 @@
 #' @export
 plot_param_group_batched <- function(draws_array, 
                                      param_prefix, 
-                                     plot_type = c("density", "trace"),
-                                     batch_size = 9) {
+                                     plot_type,
+                                     batch_size) {
 
     
               plot_type <- match.arg(plot_type)
@@ -88,8 +88,8 @@ plot_param_group_batched <- function(draws_array,
 #' @export
 plot_multiple_params_batched <- function(draws_array, 
                                          param_prefixes, 
-                                         plot_type = c("density", "trace"),
-                                         batch_size = 9) {
+                                         plot_type,
+                                         batch_size) {
   
   
               # # Debug prints

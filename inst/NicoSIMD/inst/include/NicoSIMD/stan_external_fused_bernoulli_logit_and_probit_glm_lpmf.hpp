@@ -9,26 +9,26 @@
 //
 // with f = alpha + x * beta (x: N x K matrix; alpha: real, or vector of length N; beta: vector of length K) and
 // s_i = 2 y_i - 1. ONE pass over the rows, in chunks of rows_per_chunk rows: f of the chunk, column by column
-// (each column's rows of the chunk read as one contiguous run), then, for each block of BMVP_LANES rows, the
+//// (each column's rows of the chunk read as one contiguous run), then, for each block of BMVP_LANES rows, the
 // link's log probabilities and partials d_i = d log p_i / d f_i with the BayesMVP SIMD kernels; then, for each
-// column k, the chunk's
-// sum_i x_ik d_i, added to the partial of beta_k (x is read from memory once, then from the cache: Stan's
+//// column k, the chunk's
+//// sum_i x_ik d_i, added to the partial of beta_k (x is read from memory once, then from the cache: Stan's
 // version reads it twice, for x * beta and for x^T d). Partials: beta: x^T d; alpha: sum_i d_i (real) or d
 // (vector); x (when it is a parameter): d_i beta_k, formed in the reverse pass. ONE autodiff node, whose
-// operands are the parameters among x, alpha and beta.
+//// operands are the parameters among x, alpha and beta.
 //
-// Logit link: the kernel of stan_external_fused_bernoulli_logit_lpmf.hpp (one exp, one log1p, one division
+//// Logit link: the kernel of stan_external_fused_bernoulli_logit_lpmf.hpp (one exp, one log1p, one division
 // per row; exact partials). Probit link, with z = s f, a = |z| and BayesMVP's Mills-ratio rational of nico_Phi,
 // M(a) = N(a) / Q(a) (Phi(-a) = exp(-a^2/2) M(a), relative error <= 1.4e-11 for a <= 38.5; beyond, the
-// continued fraction nico_mills_ratio_tail):
+//// continued fraction nico_mills_ratio_tail):
 //
 //     log Phi(z)       = log M(a) - a^2/2              (z < 0: no underflow, relative-accurate lower tail)
 //                      = log(1 - exp(-a^2/2) M(a))     (z >= 0)
 //     d log Phi(z)/dz  = phi(z) / Phi(z) = (z < 0 ? 1 : exp(-a^2/2)) / (sqrt(2 pi) * the argument of the log)
 //
-// i.e. one rational, one exp, one log and one division per row.
+//// i.e. one rational, one exp, one log and one division per row.
 //
-// Checks as in Stan's bernoulli_logit_glm_lpmf, with Stan's check functions (and so the same exceptions):
+//// Checks as in Stan's bernoulli_logit_glm_lpmf, with Stan's check functions (and so the same exceptions):
 // consistent sizes, y in {0, 1}; when the sum is not finite or some f is NaN: beta, alpha and s .* f finite.
 // With every argument of double and propto = true the result is 0, as in Stan.
 //
@@ -42,9 +42,9 @@
 // e.g.  y ~ nico_bernoulli_logit_glm(x, alpha, beta);  in place of  y ~ bernoulli_logit_glm(x, alpha, beta);
 // (Stan's other forms, int y or row_vector x, are not provided: a call with them keeps Stan's function.)
 //
-// Included at the end of stan_external_functions.hpp, after stan_external_fused_bernoulli_logit_lpmf.hpp (whose
+//// Included at the end of stan_external_functions.hpp, after stan_external_fused_bernoulli_logit_lpmf.hpp (whose
 // logit kernel and helpers it uses); it includes both itself (#pragma once). Its helpers are in their own
-// namespace, nico::math::fused_bernoulli_glm.
+//// namespace, nico::math::fused_bernoulli_glm.
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -109,7 +109,9 @@ ALWAYS_INLINE double keep_first_lanes(const double x,
 #elif BMVP_LANES == 8
 
 inline __m512d       set_all_lanes(const double a) { return _mm512_set1_pd(a); }
-ALWAYS_INLINE __m512d multiply_and_add_blocks(const __m512d a, const __m512d b, const __m512d c) {
+ALWAYS_INLINE __m512d multiply_and_add_blocks(const __m512d a,
+                                              const __m512d b,
+                                              const __m512d c) {
 
     ALIGN64  __m512d const a_aligned = a;
     ALIGN64  __m512d const b_aligned = b;
@@ -117,19 +119,22 @@ ALWAYS_INLINE __m512d multiply_and_add_blocks(const __m512d a, const __m512d b, 
     return _mm512_fmadd_pd(a_aligned, b_aligned, c_aligned);
 
 }
-ALWAYS_INLINE __m512d add_blocks(const __m512d a, const __m512d b) {
+ALWAYS_INLINE __m512d add_blocks(const __m512d a,
+                                 const __m512d b) {
 
       ALIGN64  __m512d const a_aligned = a;
 
       ALIGN64  __m512d const b_aligned = b; return _mm512_add_pd(a_aligned, b_aligned); }
 
 // ---- the first count (< 8) values from p, zero in the other lanes; and a block with lanes count, ... set to 0
-ALWAYS_INLINE __m512d load_first_lanes(const double* p, const int count) {
+ALWAYS_INLINE __m512d load_first_lanes(const double* p,
+                                       const int count) {
 
     return _mm512_maskz_loadu_pd(static_cast<__mmask8>((1u << count) - 1u), p);
 
 }
-ALWAYS_INLINE __m512d keep_first_lanes(const __m512d x, const int count) {
+ALWAYS_INLINE __m512d keep_first_lanes(const __m512d x,
+                                       const int count) {
 
     ALIGN64  __m512d const x_aligned = x;
     return _mm512_maskz_mov_pd(static_cast<__mmask8>((1u << count) - 1u), x_aligned);
@@ -138,7 +143,8 @@ ALWAYS_INLINE __m512d keep_first_lanes(const __m512d x, const int count) {
 
 // ---- the probit link for one block: returns log Phi(s f); with compute_partials, writes s phi(s f) / Phi(s f)
 template <bool compute_partials>
-ALWAYS_INLINE __m512d probit_log_probability_and_partial_of_block(const __m512d f, const __m512d s,
+ALWAYS_INLINE __m512d probit_log_probability_and_partial_of_block(const __m512d f,
+                                                                  const __m512d s,
                                                                   __m512d& partial) {
 
     ALIGN64  __m512d const f_aligned = f;
@@ -198,7 +204,9 @@ ALWAYS_INLINE __m512d probit_log_probability_and_partial_of_block(const __m512d 
 #else
 
 inline __m256d       set_all_lanes(const double a) { return _mm256_set1_pd(a); }
-ALWAYS_INLINE __m256d multiply_and_add_blocks(const __m256d a, const __m256d b, const __m256d c) {
+ALWAYS_INLINE __m256d multiply_and_add_blocks(const __m256d a,
+                                              const __m256d b,
+                                              const __m256d c) {
 
     ALIGN32  __m256d const a_aligned = a;
     ALIGN32  __m256d const b_aligned = b;
@@ -206,7 +214,8 @@ ALWAYS_INLINE __m256d multiply_and_add_blocks(const __m256d a, const __m256d b, 
     return _mm256_fmadd_pd(a_aligned, b_aligned, c_aligned);
 
 }
-ALWAYS_INLINE __m256d add_blocks(const __m256d a, const __m256d b) {
+ALWAYS_INLINE __m256d add_blocks(const __m256d a,
+                                 const __m256d b) {
 
       ALIGN32  __m256d const a_aligned = a;
 
@@ -218,12 +227,14 @@ ALWAYS_INLINE __m256i mask_of_first_lanes(const int count) {
     return _mm256_cmpgt_epi64(_mm256_set1_epi64x(count), _mm256_setr_epi64x(0, 1, 2, 3));
 
 }
-ALWAYS_INLINE __m256d load_first_lanes(const double* p, const int count) {
+ALWAYS_INLINE __m256d load_first_lanes(const double* p,
+                                       const int count) {
 
     return _mm256_maskload_pd(p, mask_of_first_lanes(count));
 
 }
-ALWAYS_INLINE __m256d keep_first_lanes(const __m256d x, const int count) {
+ALWAYS_INLINE __m256d keep_first_lanes(const __m256d x,
+                                       const int count) {
 
     ALIGN32  __m256d const x_aligned = x;
     return _mm256_and_pd(x_aligned, _mm256_castsi256_pd(mask_of_first_lanes(count)));
@@ -232,7 +243,8 @@ ALWAYS_INLINE __m256d keep_first_lanes(const __m256d x, const int count) {
 
 // ---- the probit link for one block: returns log Phi(s f); with compute_partials, writes s phi(s f) / Phi(s f)
 template <bool compute_partials>
-ALWAYS_INLINE __m256d probit_log_probability_and_partial_of_block(const __m256d f, const __m256d s,
+ALWAYS_INLINE __m256d probit_log_probability_and_partial_of_block(const __m256d f,
+                                                                  const __m256d s,
                                                                   __m256d& partial) {
 
     ALIGN32  __m256d const f_aligned = f;
@@ -298,7 +310,9 @@ ALWAYS_INLINE __m256d probit_log_probability_and_partial_of_block(const __m256d 
 struct logit_link {
     static constexpr const char* function_name = "nico_bernoulli_logit_glm_lpmf";
     template <bool compute_partials>
-    static ALWAYS_INLINE simd_t log_probability_and_partial(const simd_t f, const simd_t s, simd_t& partial) {
+    static ALWAYS_INLINE simd_t log_probability_and_partial(const simd_t f,
+                                                            const simd_t s,
+                                                            simd_t& partial) {
 
         return fused_logit::log_probability_and_partial_of_block<compute_partials>(f, s, partial);
 
@@ -309,7 +323,9 @@ struct logit_link {
 struct probit_link {
     static constexpr const char* function_name = "nico_bernoulli_probit_glm_lpmf";
     template <bool compute_partials>
-    static ALWAYS_INLINE simd_t log_probability_and_partial(const simd_t f, const simd_t s, simd_t& partial) {
+    static ALWAYS_INLINE simd_t log_probability_and_partial(const simd_t f,
+                                                            const simd_t s,
+                                                            simd_t& partial) {
 
         return probit_log_probability_and_partial_of_block<compute_partials>(f, s, partial);
 
@@ -340,7 +356,10 @@ struct glm_pass {
 
 // ---- x(first, ..., first + BMVP_LANES - 1; k) (count < BMVP_LANES: the first count rows, zero in the others)
 template <bool partial_block>
-ALWAYS_INLINE simd_t x_of_block(const glm_pass& pass, const int first, const int count, const int k) {
+ALWAYS_INLINE simd_t x_of_block(const glm_pass& pass,
+                                const int first,
+                                const int count,
+                                const int k) {
 
     const double* x_of_block_start = pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride + first;
     return partial_block ? load_first_lanes(x_of_block_start, count) : simd_loadu(x_of_block_start);
@@ -350,7 +369,9 @@ ALWAYS_INLINE simd_t x_of_block(const glm_pass& pass, const int first, const int
 // ---- f of one block of rows (count < BMVP_LANES: a final partial block, zero in its spare lanes), summed over
 //      the columns in four independent sums (one chain of K multiply-adds would wait on each one in turn)
 template <bool partial_block>
-ALWAYS_INLINE simd_t f_of_block(const glm_pass& pass, const int first, const int count) {
+ALWAYS_INLINE simd_t f_of_block(const glm_pass& pass,
+                                const int first,
+                                const int count) {
 
     simd_t f_0 = (pass.alpha_vector != nullptr)
                      ? (partial_block ? load_first_lanes(pass.alpha_vector + first, count)
@@ -370,7 +391,7 @@ ALWAYS_INLINE simd_t f_of_block(const glm_pass& pass, const int first, const int
         f_3 = multiply_and_add_blocks(x_of_block<partial_block>(pass, first, count, k + 3),
                                       set_all_lanes(pass.beta[k + 3]), f_3);
     }
-    for (; k < pass.K; ++k) {
+    for (; k < pass.K; k++) {
         f_0 = multiply_and_add_blocks(x_of_block<partial_block>(pass, first, count, k),
                                       set_all_lanes(pass.beta[k]), f_0);
     }
@@ -391,11 +412,13 @@ static_assert(rows_per_chunk % BMVP_LANES == 0, "rows_per_chunk must be a multip
 //      than one SIMD block of each of the K columns in turn (f_of_block: K far-apart cache lines per block, which
 //      the prefetchers do not follow once x no longer fits in the cache); a final partial block has zero x in its
 //      spare lanes, as in f_of_block
-ALWAYS_INLINE void add_column_times_beta_to_f_of_chunk(const double* x_of_column, const simd_t beta_k,
-                                                       const int n_full_blocks, const int count_of_final_block,
+ALWAYS_INLINE void add_column_times_beta_to_f_of_chunk(const double* x_of_column,
+                                                       const simd_t beta_k,
+                                                       const int n_full_blocks,
+                                                       const int count_of_final_block,
                                                        double* f_of_chunk) {
 
-    for (int block = 0; block < n_full_blocks; ++block) {
+    for (int block = 0; block < n_full_blocks; block++) {
         const int row = block * BMVP_LANES;
         simd_store(f_of_chunk + row,
                    multiply_and_add_blocks(simd_loadu(x_of_column + row), beta_k, simd_load(f_of_chunk + row)));
@@ -409,13 +432,15 @@ ALWAYS_INLINE void add_column_times_beta_to_f_of_chunk(const double* x_of_column
 
 }
 
-inline void compute_f_of_chunk_into_buffer(const glm_pass& pass, const int chunk_first, const int chunk_rows,
+inline void compute_f_of_chunk_into_buffer(const glm_pass& pass,
+                                           const int chunk_first,
+                                           const int chunk_rows,
                                            double* f_of_chunk) {
 
     const int n_full_blocks = chunk_rows / BMVP_LANES;
     const int count_of_final_block = chunk_rows - n_full_blocks * BMVP_LANES;
     // ---- f = alpha:
-    for (int block = 0; block < n_full_blocks; ++block) {
+    for (int block = 0; block < n_full_blocks; block++) {
         const int row = block * BMVP_LANES;
         simd_store(f_of_chunk + row, (pass.alpha_vector != nullptr)
                                          ? simd_loadu(pass.alpha_vector + chunk_first + row)
@@ -440,7 +465,7 @@ inline void compute_f_of_chunk_into_buffer(const glm_pass& pass, const int chunk
         const simd_t beta_1 = set_all_lanes(pass.beta[k + 1]);
         const simd_t beta_2 = set_all_lanes(pass.beta[k + 2]);
         const simd_t beta_3 = set_all_lanes(pass.beta[k + 3]);
-        for (int block = 0; block < n_full_blocks; ++block) {
+        for (int block = 0; block < n_full_blocks; block++) {
             const int row = block * BMVP_LANES;
             simd_t f = simd_load(f_of_chunk + row);
             f = multiply_and_add_blocks(simd_loadu(x_of_column_0 + row), beta_0, f);
@@ -460,7 +485,7 @@ inline void compute_f_of_chunk_into_buffer(const glm_pass& pass, const int chunk
             simd_store(f_of_chunk + row, f);
         }
     }
-    for (; k < pass.K; ++k) {
+    for (; k < pass.K; k++) {
         add_column_times_beta_to_f_of_chunk(pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride
                                                 + chunk_first,
                                             set_all_lanes(pass.beta[k]), n_full_blocks, count_of_final_block,
@@ -472,13 +497,17 @@ inline void compute_f_of_chunk_into_buffer(const glm_pass& pass, const int chunk
 // ---- d log p / d f of one block (zero in the spare lanes of a final partial block): kept in the chunk's buffer,
 //      and where the partials of f or of a real alpha are needed
 template <bool partial_block>
-ALWAYS_INLINE void keep_partials_of_block(glm_pass& pass, const int first, const int count, const simd_t d,
-                                          double* partials_of_f_of_chunk, simd_t& alpha_accumulator) {
+ALWAYS_INLINE void keep_partials_of_block(glm_pass& pass,
+                                          const int first,
+                                          const int count,
+                                          const simd_t d,
+                                          double* partials_of_f_of_chunk,
+                                          simd_t& alpha_accumulator) {
 
     simd_store(partials_of_f_of_chunk, d);
     if (pass.partials_of_f != nullptr) {
         if constexpr (partial_block) {
-            for (int lane = 0; lane < count; ++lane) {
+            for (int lane = 0; lane < count; lane++) {
                 pass.partials_of_f[first + lane] = partials_of_f_of_chunk[lane];
             }
         } else {
@@ -491,12 +520,14 @@ ALWAYS_INLINE void keep_partials_of_block(glm_pass& pass, const int first, const
 
 // ---- the chunk's x^T d, added to the partials of beta (four accumulators per column: four independent chains of
 //      multiply-adds)
-inline void add_partials_of_beta_of_chunk(glm_pass& pass, const int chunk_first, const int chunk_rows,
+inline void add_partials_of_beta_of_chunk(glm_pass& pass,
+                                          const int chunk_first,
+                                          const int chunk_rows,
                                           const double* partials_of_f_of_chunk) {
 
     const int n_full_blocks = chunk_rows / BMVP_LANES;
     const int count_of_final_block = chunk_rows - n_full_blocks * BMVP_LANES;
-    for (int k = 0; k < pass.K; ++k) {
+    for (int k = 0; k < pass.K; k++) {
         const double* x_of_column = pass.x + static_cast<std::ptrdiff_t>(k) * pass.x_column_stride + chunk_first;
         simd_t accumulator_0 = fused_logit::zero_block();
         simd_t accumulator_1 = fused_logit::zero_block();
@@ -517,7 +548,7 @@ inline void add_partials_of_beta_of_chunk(glm_pass& pass, const int chunk_first,
                                                     simd_load(partials_of_f_of_chunk + row + 3 * BMVP_LANES),
                                                     accumulator_3);
         }
-        for (; block < n_full_blocks; ++block) {
+        for (; block < n_full_blocks; block++) {
             accumulator_0 = multiply_and_add_blocks(simd_loadu(x_of_column + block * BMVP_LANES),
                                                     simd_load(partials_of_f_of_chunk + block * BMVP_LANES),
                                                     accumulator_0);
@@ -548,7 +579,7 @@ inline double sum_of_glm_log_probabilities(glm_pass& pass) {
     alignas(64) double f_of_chunk[rows_per_chunk];
     if constexpr (compute_partials) {
         if (pass.partials_of_beta != nullptr) {
-            for (int k = 0; k < pass.K; ++k) pass.partials_of_beta[k] = 0.0;
+            for (int k = 0; k < pass.K; k++) pass.partials_of_beta[k] = 0.0;
         }
     }
     for (int chunk_first = 0; chunk_first < pass.N; chunk_first += rows_per_chunk) {
@@ -571,7 +602,7 @@ inline double sum_of_glm_log_probabilities(glm_pass& pass) {
             //      the sum and of the partials
             const int count = chunk_end - first;
             alignas(64) int y_buffer[BMVP_LANES] = {0};
-            for (int lane = 0; lane < count; ++lane) y_buffer[lane] = pass.y[first + lane];
+            for (int lane = 0; lane < count; lane++) y_buffer[lane] = pass.y[first + lane];
             // const simd_t f = f_of_block<true>(pass, first, count);
             const simd_t f = simd_load(f_of_chunk + (first - chunk_first));
             const simd_t s = fused_logit::sign_from_y(y_buffer, bad_y);
@@ -607,7 +638,8 @@ inline double sum_of_glm_log_probabilities(glm_pass& pass) {
 // ---- the address of x(0, 0) and the distance between its columns, when each column of x is contiguous in
 //      memory (a column-major matrix of double, a Map of one, or a block of its rows), else nullptr
 template <typename T_x>
-inline const double* column_major_data_or_nullptr(const T_x& x, int& column_stride) {
+inline const double* column_major_data_or_nullptr(const T_x& x,
+                                                  int& column_stride) {
 
     using plain_t = std::decay_t<T_x>;
     if constexpr (std::is_arithmetic<stan::value_type_t<T_x>>::value
@@ -626,39 +658,39 @@ inline const double* column_major_data_or_nullptr(const T_x& x, int& column_stri
 
 // ---- the autodiff node: the operands among beta and alpha with their partials, and, when x is a parameter, x's
 //      varis (column-major), whose partials d_i beta_k are formed in the reverse pass
-class vari_fused_bernoulli_glm_lpmf final : public vari {
+class vari_fused_bernoulli_glm_lpmf final : public stan::math::vari {
  public:
-    vari** operands_;
+    stan::math::vari** operands_;
     double* partials_;
     int n_operands_;
-    vari** x_operands_;
+    stan::math::vari** x_operands_;
     const double* partials_of_f_;
     const double* beta_values_;
     int N_;
     int K_;
 
-    vari_fused_bernoulli_glm_lpmf(const double value, vari** operands, double* partials, const int n_operands,
-                                  vari** x_operands, const double* partials_of_f, const double* beta_values,
+    vari_fused_bernoulli_glm_lpmf(const double value, stan::math::vari** operands, double* partials, const int n_operands,
+                                  stan::math::vari** x_operands, const double* partials_of_f, const double* beta_values,
                                   const int N, const int K)
-        : vari(value), operands_(operands), partials_(partials), n_operands_(n_operands),
+        : stan::math::vari(value), operands_(operands), partials_(partials), n_operands_(n_operands),
           x_operands_(x_operands), partials_of_f_(partials_of_f), beta_values_(beta_values), N_(N), K_(K) {}
 
     void chain() final {
         const double adjoint = adj_;
         for (int first = 0; first < n_operands_; first += rows_per_chunk) {
             const int count = std::min(rows_per_chunk, n_operands_ - first);
-            for (int i = 0; i < count; ++i) {
+            for (int i = 0; i < count; i++) {
                 const int j = first + i;
                 operands_[j]->adj_ += adjoint * partials_[j];
             }
         }
         if (x_operands_ != nullptr) {
-            for (int k = 0; k < K_; ++k) {
+            for (int k = 0; k < K_; k++) {
                 const double adjoint_times_beta_k = adjoint * beta_values_[k];
-                vari** x_operands_of_column = x_operands_ + static_cast<std::ptrdiff_t>(k) * N_;
+                stan::math::vari** x_operands_of_column = x_operands_ + static_cast<std::ptrdiff_t>(k) * N_;
                 for (int first = 0; first < N_; first += rows_per_chunk) {
                     const int count = std::min(rows_per_chunk, N_ - first);
-                    for (int j = 0; j < count; ++j) {
+                    for (int j = 0; j < count; j++) {
                         const int i = first + j;
                         x_operands_of_column[i]->adj_ += adjoint_times_beta_k * partials_of_f_[i];
                     }
@@ -673,7 +705,8 @@ class vari_fused_bernoulli_glm_lpmf final : public vari {
 
 // ---- both GLMs: the checks, the values, the pass and the node
 template <bool propto, typename link, typename T_y, typename T_x, typename T_alpha, typename T_beta>
-inline stan::return_type_t<T_x, T_alpha, T_beta> fused_bernoulli_glm_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta> fused_bernoulli_glm_lpmf(const T_y& y,
+                                                                          const T_x& x,
                                                                           const T_alpha& alpha,
                                                                           const T_beta& beta) {
 
@@ -729,9 +762,9 @@ inline stan::return_type_t<T_x, T_alpha, T_beta> fused_bernoulli_glm_lpmf(const 
             stan::math::check_finite(function_name, "Weight vector", beta);
             stan::math::check_finite(function_name, "Intercept", alpha);
             Eigen::Matrix<double, -1, 1> s_times_f(N);
-            for (int i = 0; i < N; ++i) {
+            for (int i = 0; i < N; i++) {
                 double f_i = alpha_is_vector ? pass.alpha_vector[i] : pass.alpha_scalar;
-                for (int k = 0; k < K; ++k) {
+                for (int k = 0; k < K; k++) {
                     f_i += x_data[static_cast<std::ptrdiff_t>(k) * x_column_stride + i] * beta_values[k];
                 }
                 s_times_f[i] = (2 * y[i] - 1) * f_i;
@@ -761,29 +794,29 @@ inline stan::return_type_t<T_x, T_alpha, T_beta> fused_bernoulli_glm_lpmf(const 
         }
         const double sum = sum_of_glm_log_probabilities<link, true>(pass);
         fn_checks_after_the_pass(sum);
-        vari** operands = arena.alloc_array<vari*>(n_operands);
+        stan::math::vari** operands = arena.alloc_array<stan::math::vari*>(n_operands);
         int operand = 0;
         if constexpr (beta_is_var) {
-            for (int k = 0; k < K; ++k) operands[operand++] = beta.coeff(k).vi_;
+            for (int k = 0; k < K; k++) operands[operand++] = beta.coeff(k).vi_;
         }
         if constexpr (alpha_is_var) {
             if constexpr (alpha_is_vector) {
-                for (int i = 0; i < N; ++i) operands[operand++] = alpha.coeff(i).vi_;
+                for (int i = 0; i < N; i++) operands[operand++] = alpha.coeff(i).vi_;
             } else {
                 operands[operand++] = alpha.vi_;
             }
         }
-        vari** x_operands = nullptr;
+        stan::math::vari** x_operands = nullptr;
         double* beta_values_on_arena = nullptr;
         if constexpr (x_is_var) {
-            x_operands = arena.alloc_array<vari*>(static_cast<std::size_t>(N) * K);
-            for (int k = 0; k < K; ++k) {
-                for (int i = 0; i < N; ++i) {
+            x_operands = arena.alloc_array<stan::math::vari*>(static_cast<std::size_t>(N) * K);
+            for (int k = 0; k < K; k++) {
+                for (int i = 0; i < N; i++) {
                     x_operands[static_cast<std::ptrdiff_t>(k) * N + i] = x.coeff(i, k).vi_;
                 }
             }
             beta_values_on_arena = arena.alloc_array<double>(K);
-            for (int k = 0; k < K; ++k) beta_values_on_arena[k] = beta_values[k];
+            for (int k = 0; k < K; k++) beta_values_on_arena[k] = beta_values[k];
         }
         return stan::math::var(new vari_fused_bernoulli_glm_lpmf(sum, operands, partials, n_operands, x_operands,
                                                                  pass.partials_of_f, beta_values_on_arena, N, K));
@@ -807,7 +840,8 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_matrix_dynamic_t<T_x>* = nullptr,
           stan::require_any_t<stan::is_stan_scalar<T_alpha>, stan::is_eigen_col_vector<T_alpha>>* = nullptr,
           stan::require_eigen_col_vector_t<T_beta>* = nullptr>
-inline stan::return_type_t<T_x, T_alpha, T_beta> nico_bernoulli_logit_glm_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta> nico_bernoulli_logit_glm_lpmf(const T_y& y,
+                                                                               const T_x& x,
                                                                                const T_alpha& alpha,
                                                                                const T_beta& beta,
                                                                                std::ostream* /*pstream__*/) {
@@ -829,7 +863,8 @@ template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_
           stan::require_eigen_matrix_dynamic_t<T_x>* = nullptr,
           stan::require_any_t<stan::is_stan_scalar<T_alpha>, stan::is_eigen_col_vector<T_alpha>>* = nullptr,
           stan::require_eigen_col_vector_t<T_beta>* = nullptr>
-inline stan::return_type_t<T_x, T_alpha, T_beta> nico_bernoulli_probit_glm_lpmf(const T_y& y, const T_x& x,
+inline stan::return_type_t<T_x, T_alpha, T_beta> nico_bernoulli_probit_glm_lpmf(const T_y& y,
+                                                                                const T_x& x,
                                                                                 const T_alpha& alpha,
                                                                                 const T_beta& beta,
                                                                                 std::ostream* /*pstream__*/) {

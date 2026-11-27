@@ -8,7 +8,7 @@
 //
 //     adjoint of x_j += sum_{k >= j} adjoint of result_k
 //
-// as Stan's cumulative_sum. An integer array is summed exactly, in order.
+//// as Stan's cumulative_sum. An integer array is summed exactly, in order.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
@@ -38,8 +38,6 @@ inline Eigen::Matrix<stan::value_type_t<T_x>, -1, 1> nico_cumulative_sum(const T
 
 
     namespace lcse = nico::math::log_cumulative_sum_exp;
-    using stan::arena_t;
-    using stan::math::var;
 
     const auto& x_ref = stan::math::to_ref(x);
     const int M = static_cast<int>(x_ref.size());
@@ -49,8 +47,8 @@ inline Eigen::Matrix<stan::value_type_t<T_x>, -1, 1> nico_cumulative_sum(const T
     if constexpr (stan::is_constant_all<T_x>::value) {
         return values;
     } else {
-        arena_t<Eigen::Matrix<var, -1, 1>> x_arena = x_ref;
-        arena_t<Eigen::Matrix<var, -1, 1>> result = values;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> x_arena = x_ref;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> result = values;
         stan::math::reverse_pass_callback([x_arena, result, M]() mutable {
 
             if (M == 0) return;
@@ -61,7 +59,7 @@ inline Eigen::Matrix<stan::value_type_t<T_x>, -1, 1> nico_cumulative_sum(const T
             x_arena.adj() += running;
 
         });
-        return Eigen::Matrix<var, -1, 1>(result);
+        return Eigen::Matrix<stan::math::var, -1, 1>(result);
     }
 
 

@@ -20,35 +20,35 @@ namespace nico_lub_constrain_internal {
 ////
 //// ---- The transform, and its log-Jacobian when lp is given ------------------------------------------------------------------------
 ////
-inline Eigen::Matrix<var, -1, -1> fn_lub_constrain(const Eigen::Matrix<var, -1, -1>& x,
+inline Eigen::Matrix<stan::math::var, -1, -1> fn_lub_constrain(const Eigen::Matrix<stan::math::var, -1, -1>& x,
                                                    const double lb_val,
                                                    const double ub_val,
-                                                   var* lp) {
+                                                   stan::math::var* lp) {
 
         check_less("lub_constrain", "lb", lb_val, ub_val);
-        arena_t<Eigen::Matrix<var, -1, -1>> arena_x = x;
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, -1>> arena_x = x;
         const int n = static_cast<int>(arena_x.size());
         const double diff = ub_val - lb_val;
-        arena_t<Eigen::Matrix<double, -1, -1>> inv_logit_x = value_of(arena_x);
+        stan::arena_t<Eigen::Matrix<double, -1, -1>> inv_logit_x = value_of(arena_x);
         ////
         //// ---- log(diff) + (-|x| - 2 log1p_exp(-|x|)), summed (the same terms and order as Stan's) ----------------------------------
         ////
         if (lp != nullptr) {
 
-                Eigen::ArrayXd neg_abs_x = -(inv_logit_x.reshaped().array().abs());
-                Eigen::ArrayXd log1p_exp_of_neg_abs_x = neg_abs_x;
+                Eigen::Array<double, -1, 1> neg_abs_x = -(inv_logit_x.reshaped().array().abs());
+                Eigen::Array<double, -1, 1> log1p_exp_of_neg_abs_x = neg_abs_x;
                 nico::math::k_log1p_exp(log1p_exp_of_neg_abs_x.data(), n);
                 *lp += (std::log(diff) + (neg_abs_x - (2.0 * log1p_exp_of_neg_abs_x))).sum();
 
         }
         nico::math::k_inv_logit(inv_logit_x.data(), n);
-        arena_t<Eigen::Matrix<var, -1, -1>> ret = (diff * inv_logit_x.array() + lb_val).matrix();
+        stan::arena_t<Eigen::Matrix<stan::math::var, -1, -1>> ret = (diff * inv_logit_x.array() + lb_val).matrix();
         ////
         //// ---- Adjoints ------------------------------------------------------------------------------------------------------------
         ////
         if (lp != nullptr) {
 
-                var lp_after = *lp;
+                stan::math::var lp_after = *lp;
                 reverse_pass_callback([arena_x, ret, lp_after, diff, inv_logit_x]() mutable {
 
                         arena_x.adj().array() += ret.adj().array() * diff * inv_logit_x.array()
@@ -67,7 +67,7 @@ inline Eigen::Matrix<var, -1, -1> fn_lub_constrain(const Eigen::Matrix<var, -1, 
                 });
 
         }
-        return Eigen::Matrix<var, -1, -1>(ret);
+        return Eigen::Matrix<stan::math::var, -1, -1>(ret);
 
 }
 
@@ -87,19 +87,19 @@ inline bool fn_both_bounds_finite(const double lb_val,
 //// ---- The overloads Stan's deserializer finds: int or double bounds, with and without lp ------------------------------------------
 ////
 #define NICOSIMD_LUB_CONSTRAIN_OVERLOADS(T_lb, T_ub)                                                             \
-inline Eigen::Matrix<var, -1, -1> lub_constrain(const Eigen::Matrix<var, -1, -1>& x,                             \
+inline Eigen::Matrix<stan::math::var, -1, -1> lub_constrain(const Eigen::Matrix<stan::math::var, -1, -1>& x,                             \
                                                 const T_lb lb,                                                   \
                                                 const T_ub ub,                                                   \
-                                                var& lp) {                                                       \
+                                                stan::math::var& lp) {                                                       \
         if (!nico_lub_constrain_internal::fn_both_bounds_finite(lb, ub))                                         \
-                return lub_constrain<Eigen::Matrix<var, -1, -1>, T_lb, T_ub>(x, lb, ub, lp);                     \
+                return lub_constrain<Eigen::Matrix<stan::math::var, -1, -1>, T_lb, T_ub>(x, lb, ub, lp);                     \
         return nico_lub_constrain_internal::fn_lub_constrain(x, lb, ub, &lp);                                    \
 }                                                                                                                \
-inline Eigen::Matrix<var, -1, -1> lub_constrain(const Eigen::Matrix<var, -1, -1>& x,                             \
+inline Eigen::Matrix<stan::math::var, -1, -1> lub_constrain(const Eigen::Matrix<stan::math::var, -1, -1>& x,                             \
                                                 const T_lb lb,                                                   \
                                                 const T_ub ub) {                                                 \
         if (!nico_lub_constrain_internal::fn_both_bounds_finite(lb, ub))                                         \
-                return lub_constrain<Eigen::Matrix<var, -1, -1>, T_lb, T_ub>(x, lb, ub);                         \
+                return lub_constrain<Eigen::Matrix<stan::math::var, -1, -1>, T_lb, T_ub>(x, lb, ub);                         \
         return nico_lub_constrain_internal::fn_lub_constrain(x, lb, ub, nullptr);                                \
 }
 NICOSIMD_LUB_CONSTRAIN_OVERLOADS(int, int)

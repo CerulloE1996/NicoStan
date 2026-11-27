@@ -22,7 +22,7 @@
 #' chunking alone; each layout is timed in the sampler of the sampling phase
 #' ([fn_time_sampling_of_Stan_model_for_each_layout()]: the chains run independently in one call, as in the
 #' sampling, and the call's setup is not counted), and the layouts are compared by their seconds per draw over all
-#' chains (the seconds per iteration divided by the number of chains), i.e. by their sampling throughput.
+#' chains (the seconds per iteration divided by the number of chains), i.e. by their sampling speed.
 #' When the same model without tape chunking (its original model) is given, the layout of one thread per chain and
 #' N_chunks = 1 is timed with both models - the original model and this model with one chunk - and the faster is
 #' used: one chunk only adds the nested autodiff of reduce_sum_static over the whole data to the original model's
@@ -42,7 +42,7 @@
 #'   given on to every timing (default NULL: NicoStan's own small starting values).
 #' @param init_object The model's initialisation object (default NULL: not timed, and the equations' layout is
 #'   used).
-#' @param time_Paper_1_check TRUE (default): Paper 1's check from the equations' layout; FALSE: the equations'
+#' @param time_Paper_1_check TRUE: Paper 1's check from the equations' layout; FALSE (default): the equations'
 #'   layout.
 #' @param n_timed_iterations No longer used (the burn-in worker's timings; kept so that calls which give it still
 #'   work).
@@ -117,49 +117,58 @@
 fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  function(
         model_so_file,
         Stan_data_list,
+        ## (the number of units the chunks cut: given, never read from the data by a name)
+        N_units,
         ##  a Stan::math library, "nico_math" for a nico::math (AVX) library; no default, every caller passes
         ##  it)
         kind_of_tape,
-        M_bytes_per_chain                         = NULL,
-        n_chains_sampling                         = NULL,
-        init_list                                 = NULL,
-        init_object                               = NULL,
-        initial_values_of_the_chains              = NULL,
-        time_Paper_1_check                        = TRUE,
-        n_timed_iterations                        = 1,
-        minimum_seconds_per_timing                = 0.25,
-        leapfrog_steps_per_timed_iteration        = 10,
-        keep_workers_for_reuse_in_check           = FALSE,
-        fraction_faster_needed_to_move            = 0.03,
-        init_object_of_model_without_chunking     = NULL,
-        Stan_data_list_of_model_without_chunking  = NULL,
-        n_nuisance_owned_by_NicoStan              = NULL,
-        seconds_per_lp_grad_call                  = NULL,
-        JSON_text_of_Stan_data_list                                                = NULL,
-        most_seconds_spent_choosing_the_sampling_layout                            = NULL,
-        n_timed_calls_planned_within_the_budget                                    = 10,
-        seconds_of_start_up_of_a_timed_call_before_one_is_measured                 = 0.05,
-        pass_the_data_to_the_samplers_as_JSON_text_instead_of_files                = FALSE,
-        nuisance_metric_of_the_timings                                             = "identity",
-        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round  = NULL,
+        M_bytes_per_chain = NULL,
+        n_chains_sampling = NULL,
+        init_list = NULL,
+        init_object,
+        initial_values_of_the_chains = NULL,
+        time_Paper_1_check = FALSE,
+        n_timed_iterations = 1,
+        minimum_seconds_per_timing = 0.25,
+        leapfrog_steps_per_timed_iteration = 10,
+        keep_workers_for_reuse_in_check = FALSE,
+        fraction_faster_needed_to_move = 0.03,
+        init_object_of_model_without_chunking = NULL,
+        Stan_data_list_of_model_without_chunking = NULL,
+        n_nuisance_owned_by_NicoStan = NULL,
+        seconds_per_lp_grad_call = NULL,
+        JSON_text_of_Stan_data_list = NULL,
+        most_seconds_spent_choosing_the_sampling_layout = NULL,
+        n_timed_calls_planned_within_the_budget = 10,
+        seconds_of_start_up_of_a_timed_call_before_one_is_measured = 0.05,
+        pass_the_data_to_the_samplers_as_JSON_text_instead_of_files = FALSE,
+        nuisance_metric_of_the_timings = "identity",
+        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round = NULL,
         time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold = TRUE,
         time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster = FALSE,
       # compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1          = FALSE,
-        compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1          = TRUE,
+        compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1 = TRUE,
       # largest_fraction_of_a_typical_fit_without_chunking_spent_searching         = 0.02,
       ##  the 2% skip left the search out at N = 500, where the equations' layout was 57-186% slower)
-        largest_fraction_of_a_typical_fit_without_chunking_spent_searching         = NULL,
-        iterations_of_a_typical_fit_without_chunking                               = 1500
+        largest_fraction_of_a_typical_fit_without_chunking_spent_searching = NULL,
+        iterations_of_a_typical_fit_without_chunking = 1500
 ) {
+        record_of_the_timed_calls <-  list2env(list())
 
-        if (!fn_Stan_data_has_N_and_chunk_size(Stan_data_list = Stan_data_list)) {
+        if (!fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking(Stan_data_list = Stan_data_list,
+                                                                    init_object     = init_object)) {
               stop(paste0("fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model: ",
                           "the Stan data need integer fields N and chunk_size (NicoStan's N / chunk_size data ",
                           "contract for reduce_sum_static)."))
         }
+        ## (an auto-chunking library's unchanged model has no chunk_size: the pickers' data get the fields of one
+        ##  piece, which the model does not read; auto-chunking's own N_chunks is set at each timing)
+        Stan_data_list <-  fn_Stan_data_list_of_the_pickers(Stan_data_list  = Stan_data_list,
+                                                            init_object     = init_object)
         time_choice_start <-  proc.time()[["elapsed"]]
-        N_units <-  Stan_data_list$N
-        CPU_ids <-  fn_read_L3_cache_topology_of_available_CPUs()$CPU_ids_available
+        CPU_ids <-  fn_read_L3_cache_topology_of_available_CPUs(
+                                                                CPU_ids_available = NULL,
+                                                                sysfs_CPU_directory = "/sys/devices/system/cpu")$CPU_ids_available
         CPU_list <-  fn_format_CPU_list(CPU_ids = CPU_ids)
         n_CPUs <-  length(CPU_ids)
         ## (the seconds of each step of this choice, printed at its end: the CPU topology, Paper 1's equations,
@@ -199,6 +208,7 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
               # Stan_data_list_one_piece$chunk_size <-  as.integer(N_units)
               Stan_data_list_one_piece <-  fn_Stan_data_list_with_the_chunks_of_N_chunks(
                                                  Stan_data_list  = Stan_data_list,
+                                                 N               = N_units,
                                                  N_chunks        = 1)
               ## (one fresh-process measurement: the peak memory of one log density and gradient is the same in
               ##  every repeat to 0.1% (the three repeats of every case of the 18 Oct calibration agreed to that),
@@ -209,7 +219,24 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                           Stan_data_list                = Stan_data_list_one_piece,
                                           init_list                     = init_list,
                                           n_repeats                     = 1,
-                                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan)
+                                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
+                                          n_nuisance_of_a_regular_library  =
+                                                fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                                      init_object  = init_object),
+                                          N_and_N_chunks_of_auto_chunking  =
+                                                fn_N_and_N_chunks_of_auto_chunking_or_NULL(
+                                                      init_object  = init_object,
+                                                      N            = N_units,
+                                                      N_chunks     = 1),
+                                                                          json_file_path = NULL,
+                                                                          model_object = NULL,
+                                                                          unconstrained_parameter_vector = NULL,
+                                                                          default_evaluation_point = "zero",
+                                                                          initial_values_seed = 123,
+                                                                          max_attempts_for_finite_log_density = 10,
+                                                                          N_observations = NULL,
+                                                                          propto = TRUE,
+                                                                          jacobian = TRUE)
         }
         if (is.list(M_bytes_per_chain)) M_bytes_per_chain <-  M_bytes_per_chain$M_bytes_per_chain
         ##
@@ -228,11 +255,11 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         ##
         budget_given <-  !is.null(most_seconds_spent_choosing_the_sampling_layout)
         equations_alone_because_of_the_budget <-  FALSE
-        n_timed_calls_made <-  0
-        seconds_of_start_up_of_each_call_made <-  numeric(0)
+        record_of_the_timed_calls$n_timed_calls_made <-  0
+        record_of_the_timed_calls$seconds_of_start_up_of_each_call_made <-  numeric(0)
         ## (the whole timing of the last call made, for the details of each timing given to the search)
-        timing_of_the_last_call <-  NULL
-        seconds_per_iteration_of_the_call_before <-  NA_real_
+        record_of_the_timed_calls$timing_of_the_last_call <-  NULL
+        record_of_the_timed_calls$seconds_per_iteration_of_the_call_before <-  NA_real_
         fewest_iterations_of_a_timed_call <-  3
         fn_seconds_left_of_the_budget <-  function() {
 
@@ -242,16 +269,16 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
 
         fn_seconds_of_start_up_of_a_call <-  function() {
 
-              if (length(seconds_of_start_up_of_each_call_made) == 0) {
+              if (length(record_of_the_timed_calls$seconds_of_start_up_of_each_call_made) == 0) {
                     return(seconds_of_start_up_of_a_timed_call_before_one_is_measured)
               }
-              return(mean(seconds_of_start_up_of_each_call_made))
+              return(mean(record_of_the_timed_calls$seconds_of_start_up_of_each_call_made))
         }
 
         fn_seconds_per_iteration_expected <-  function() {
 
-              if (is.finite(seconds_per_iteration_of_the_call_before)) {
-                    return(seconds_per_iteration_of_the_call_before)
+              if (is.finite(record_of_the_timed_calls$seconds_per_iteration_of_the_call_before)) {
+                    return(record_of_the_timed_calls$seconds_per_iteration_of_the_call_before)
               }
               return(L_of_timed_calls * seconds_per_lp_grad_call)
         }
@@ -275,17 +302,19 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         ##  per iteration of the call before; otherwise N_iter_of_timed_calls, as before)
         ## (the seconds of each timed call, of its timed iterations and of the gap before it, i.e. the work of
         ##  this function between two calls, printed at the end of the choice)
-        time_at_the_end_of_the_last_step <-  NA_real_
-        seconds_of_each_timed_call <-  numeric(0)
-        seconds_of_the_timed_iterations_of_each_call <-  numeric(0)
-        seconds_of_the_gap_before_each_call <-  numeric(0)
-        n_recorded_timed_sampling_attempts <-  0
-        fn_seconds_per_iteration_of_one_layout <-  function(init_object_of_call, Stan_data_list_of_call,
-                                                            layout_timed, JSON_text_of_call) {
+        record_of_the_timed_calls$time_at_the_end_of_the_last_step <-  NA_real_
+        record_of_the_timed_calls$seconds_of_each_timed_call <-  numeric(0)
+        record_of_the_timed_calls$seconds_of_the_timed_iterations_of_each_call <-  numeric(0)
+        record_of_the_timed_calls$seconds_of_the_gap_before_each_call <-  numeric(0)
+        record_of_the_timed_calls$n_recorded_timed_sampling_attempts <-  0
+        fn_seconds_per_iteration_of_one_layout <-  function(init_object_of_call,
+                                                            Stan_data_list_of_call,
+                                                            layout_timed,
+                                                            JSON_text_of_call) {
 
               n_iterations_of_call <-  N_iter_of_timed_calls
               if (budget_given) {
-                    n_timed_calls_left <-  max(1, n_timed_calls_planned_within_the_budget - n_timed_calls_made)
+                    n_timed_calls_left <-  max(1, n_timed_calls_planned_within_the_budget - record_of_the_timed_calls$n_timed_calls_made)
                     seconds_of_timed_iterations_of_call <-  fn_seconds_left_of_the_budget() / n_timed_calls_left -
                                                             fn_seconds_of_start_up_of_a_call()
                     n_iterations_of_call <-  max(fewest_iterations_of_a_timed_call,
@@ -293,9 +322,9 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                                        fn_seconds_per_iteration_expected()))
               }
               time_of_the_call_start <-  proc.time()[["elapsed"]]
-              seconds_of_the_gap_before_each_call <<-  c(seconds_of_the_gap_before_each_call,
+              record_of_the_timed_calls$seconds_of_the_gap_before_each_call <-  c(record_of_the_timed_calls$seconds_of_the_gap_before_each_call,
                                                          time_of_the_call_start -
-                                                         time_at_the_end_of_the_last_step)
+                                                         record_of_the_timed_calls$time_at_the_end_of_the_last_step)
               timing <-  fn_time_sampling_of_Stan_model_for_each_layout(
                                init_object                  = init_object_of_call,
                                initial_values_of_the_chains = initial_values_of_the_chains,
@@ -307,24 +336,30 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                JSON_text_of_Stan_data_list  = JSON_text_of_call,
                                nuisance_metric_of_the_timings  = nuisance_metric_of_the_timings,
                                pass_the_data_to_the_sampler_as_JSON_text_instead_of_a_file =
-                                     pass_the_data_to_the_samplers_as_JSON_text_instead_of_files)
-              time_at_the_end_of_the_last_step <<-  proc.time()[["elapsed"]]
-              seconds_of_each_timed_call <<-  c(seconds_of_each_timed_call,
-                                                time_at_the_end_of_the_last_step - time_of_the_call_start)
+                                     pass_the_data_to_the_samplers_as_JSON_text_instead_of_files,
+                                                                        n_iterations_of_short_call = 1,
+                                                                        n_iterations_of_untimed_warm_up_call = 0,
+                                                                        time_layout_in_one_call = TRUE,
+                                                                        eps_main = 1e-11,
+                                                                        fn_snapshot_hardware_counters = NULL,
+                                                                        L_of_the_untimed_iterations = NULL)
+              record_of_the_timed_calls$time_at_the_end_of_the_last_step <-  proc.time()[["elapsed"]]
+              record_of_the_timed_calls$seconds_of_each_timed_call <-  c(record_of_the_timed_calls$seconds_of_each_timed_call,
+                                                record_of_the_timed_calls$time_at_the_end_of_the_last_step - time_of_the_call_start)
               seconds_of_timed_work_of_call <-  timing$total_seconds_of_timed_sampling_attempts[1]
               if (is.null(seconds_of_timed_work_of_call) || !is.finite(seconds_of_timed_work_of_call)) {
                     seconds_of_timed_work_of_call <-  timing$seconds_per_iteration[1] *
                                                        timing$n_iterations_of_long_call[1]
               }
-              seconds_of_the_timed_iterations_of_each_call <<-  c(seconds_of_the_timed_iterations_of_each_call,
+              record_of_the_timed_calls$seconds_of_the_timed_iterations_of_each_call <-  c(record_of_the_timed_calls$seconds_of_the_timed_iterations_of_each_call,
                                                                   seconds_of_timed_work_of_call)
-              n_timed_calls_made <<-  n_timed_calls_made + 1
-              timing_of_the_last_call <<-  timing
+              record_of_the_timed_calls$n_timed_calls_made <-  record_of_the_timed_calls$n_timed_calls_made + 1
+              record_of_the_timed_calls$timing_of_the_last_call <-  timing
               n_attempts_of_call <-  timing$n_timed_sampling_attempts[1]
               if (is.null(n_attempts_of_call) || !is.finite(n_attempts_of_call)) n_attempts_of_call <-  1
-              n_recorded_timed_sampling_attempts <<-  n_recorded_timed_sampling_attempts + n_attempts_of_call
-              seconds_per_iteration_of_the_call_before <<-  timing$seconds_per_iteration[1]
-              seconds_of_start_up_of_each_call_made <<-  c(seconds_of_start_up_of_each_call_made,
+              record_of_the_timed_calls$n_recorded_timed_sampling_attempts <-  record_of_the_timed_calls$n_recorded_timed_sampling_attempts + n_attempts_of_call
+              record_of_the_timed_calls$seconds_per_iteration_of_the_call_before <-  timing$seconds_per_iteration[1]
+              record_of_the_timed_calls$seconds_of_start_up_of_each_call_made <-  c(record_of_the_timed_calls$seconds_of_start_up_of_each_call_made,
                                                            max(0, timing$seconds_spent_timing[1] -
                                                                   seconds_of_timed_work_of_call))
               return(timing$seconds_per_iteration[1] * L_of_timed_calls /
@@ -371,7 +406,8 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         #                gradient_type           = "autodiff")
         ##  tape)
         L2_cache_and_threads_per_core <-
-              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process()
+              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process(
+                                                                                      sysfs_CPU_directory = "/sys/devices/system/cpu")
         sampling_equation_of_18_Oct <-  fn_sampling_num_chunks_of_Paper_1_equation(
                                               M_bytes_per_chain             = M_bytes_per_chain,
                                               N_units                       = N_units,
@@ -420,6 +456,7 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                     #       as.integer(ceiling(N_units / num_chunks_sampling_from_equations))
                     Stan_data_list_of_lp_grad_timing <-  fn_Stan_data_list_with_the_chunks_of_N_chunks(
                                                                Stan_data_list  = Stan_data_list,
+                                                               N               = N_units,
                                                                N_chunks        =
                                                                      num_chunks_sampling_from_equations)
                     ## seconds_per_lp_grad_call <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(
@@ -476,7 +513,9 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                 target_seconds_of_long_call  = minimum_seconds_per_timing,
                                 L_preferred                  = leapfrog_steps_per_timed_iteration,
                                 L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target =
-                                      !budget_given)
+                                      !budget_given,
+                                                                                                 fewest_iterations_of_long_call = 1,
+                                                                                                 n_iterations_of_short_call = 0)
                           seconds_of_a_typical_fit <-  iterations_of_a_typical_fit_without_chunking *
                                                        leapfrog_steps_per_timed_iteration *
                                                        seconds_per_lp_grad_call_estimated
@@ -494,6 +533,12 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                     # seconds_per_lp_grad_call <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(
                     #                                    ...
                     #                              )$seconds_per_lp_grad_call
+                    ## (a library built with auto_chunking = TRUE: the equations' sampling N_chunks given to
+                    ##  auto-chunking before the lp_grad timing)
+                    fn_set_the_chunks_of_auto_chunking_of_the_library(
+                          init_object  = init_object,
+                          N            = N_units,
+                          N_chunks     = num_chunks_sampling_from_equations)
                     lp_grad_timing <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(
                                              model_so_file                   = model_so_file,
                                              JSON_text_of_Stan_data          =
@@ -510,10 +555,21 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                                                num_chunks_sampling_from_equations),
                                              stop_if_library_already_loaded  = FALSE,
                                              n_nuisance_owned_by_NicoStan    = n_nuisance_owned_by_NicoStan,
+                                             n_nuisance_of_a_regular_library  =
+                                                   fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                                         init_object  = init_object),
+                                             auto_chunking                   = isTRUE(init_object$auto_chunking),
                                              BridgeStan_model_already_built_from_the_same_JSON_text =
                                                    model_of_the_fit,
                                              fn_whether_the_repeated_calls_are_needed =
-                                                   fn_the_search_will_run_at_this_lp_grad_time)
+                                                   fn_the_search_will_run_at_this_lp_grad_time,
+                                             seconds_of_repeated_calls = 0.1,
+                                             n_batches = 5,
+                                             unconstrained_parameter_vector = NULL,
+                                             propto = TRUE,
+                                             jacobian = TRUE,
+                                             seed = 123,
+                                             measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
                     seconds_per_lp_grad_call <-  lp_grad_timing$seconds_per_lp_grad_call
                     data_file_of_the_fit_used <-  if (is.null(data_file_of_init_object)) "no" else "yes"
                     model_of_the_fit_used <-  if (is.null(model_of_the_fit)) "no" else "yes"
@@ -528,7 +584,9 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                      target_seconds_of_long_call  = minimum_seconds_per_timing,
                                      L_preferred                  = leapfrog_steps_per_timed_iteration,
                                      L_may_be_lowered_when_the_fewest_iterations_last_longer_than_the_target =
-                                           !budget_given)
+                                           !budget_given,
+                                                                                                fewest_iterations_of_long_call = 1,
+                                                                                                n_iterations_of_short_call = 0)
               L_of_timed_calls <-  L_and_N_iter$L
               N_iter_of_timed_calls <-  L_and_N_iter$N_iter_of_long_call
         }
@@ -542,9 +600,10 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         ##  fastest; a larger tape whose share of the L3 cache fits on paper can still spill, e.g. the centred SV
         ##  with AVX2 at N = 10,000, 38% slower at N_chunks = 1, so its layout is searched from N_chunks = 1)
         time_before_the_L2_cache_read <-  proc.time()[["elapsed"]]
-        L2_cache_of_the_first_CPU <-  fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process()
+        L2_cache_of_the_first_CPU <-  fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process(
+                                                                                                              sysfs_CPU_directory = "/sys/devices/system/cpu")
         seconds_of_the_L2_cache_read <-  proc.time()[["elapsed"]] - time_before_the_L2_cache_read
-        time_at_the_end_of_the_last_step <-  proc.time()[["elapsed"]]
+        record_of_the_timed_calls$time_at_the_end_of_the_last_step <-  proc.time()[["elapsed"]]
         L2_cache_bytes_per_hardware_thread <-  0
         if (!is.null(L2_cache_of_the_first_CPU)) {
               L2_cache_bytes_per_hardware_thread <-  L2_cache_of_the_first_CPU$L2_cache_size_bytes /
@@ -563,18 +622,16 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         ##
         model_without_chunking_given <-  !is.null(init_object_of_model_without_chunking) &&
                                          !is.null(Stan_data_list_of_model_without_chunking)
-        seconds_per_draw_of_one_chunk_of_this_model <-  c()
-        seconds_per_draw_of_model_without_chunking <-  c()
+        record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model <-  c()
+        record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking <-  c()
         if (model_without_chunking_given) {
-              ## (the timing's data contract, N and chunk_size, which the original model does not read)
-              if (is.null(Stan_data_list_of_model_without_chunking$N)) {
-                    Stan_data_list_of_model_without_chunking$N <-  as.integer(N_units)
-              }
+              ## (the timing's data contract: chunk_size, which the original model does not read; N is given)
               # Stan_data_list_of_model_without_chunking$chunk_size <-
               #       as.integer(Stan_data_list_of_model_without_chunking$N)
               Stan_data_list_of_model_without_chunking <-  fn_Stan_data_list_with_the_chunks_of_N_chunks(
                                                                  Stan_data_list  =
                                                                        Stan_data_list_of_model_without_chunking,
+                                                                 N               = N_units,
                                                                  N_chunks        = 1)
         }
         ## fn_seconds_per_draw_of_model_without_chunking <-  function(n_chains) {
@@ -591,12 +648,12 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         ##       return(seconds_per_iteration / n_chains)
         ## }
         ## (the original model's data as JSON text, written once when it is first timed)
-        JSON_text_of_model_without_chunking <-  NULL
+        record_of_the_timed_calls$JSON_text_of_model_without_chunking <-  NULL
         fn_seconds_per_draw_of_model_without_chunking <-  function(n_chains) {
 
-              if (is.null(JSON_text_of_model_without_chunking) &&
+              if (is.null(record_of_the_timed_calls$JSON_text_of_model_without_chunking) &&
                   isTRUE(pass_the_data_to_the_samplers_as_JSON_text_instead_of_files)) {
-                    JSON_text_of_model_without_chunking <<-  fn_JSON_text_of_Stan_data_list(
+                    record_of_the_timed_calls$JSON_text_of_model_without_chunking <-  fn_JSON_text_of_Stan_data_list(
                                                                    Stan_data_list =
                                                                          Stan_data_list_of_model_without_chunking)
               }
@@ -606,7 +663,7 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                     layout_timed            = data.frame( n_chains       = n_chains,
                                                           n_threads_WCP  = 1,
                                                           num_chunks     = 1),
-                    JSON_text_of_call       = JSON_text_of_model_without_chunking)
+                    JSON_text_of_call       = record_of_the_timed_calls$JSON_text_of_model_without_chunking)
               return(seconds_per_iteration / n_chains)
         }
 
@@ -705,14 +762,14 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
               ##       n_iterations_of_long_call   = N_iter_of_timed_calls,
               ##       L_main                      = L_of_timed_calls
               ## )$seconds_per_iteration[1] / n_chains_with_one_thread_per_chain
-              seconds_per_draw_of_one_chunk_of_this_model <-  fn_seconds_per_iteration_of_one_layout(
+              record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model <-  fn_seconds_per_iteration_of_one_layout(
                     init_object_of_call     = init_object,
                     Stan_data_list_of_call  = Stan_data_list,
                     layout_timed            = data.frame( n_chains       = n_chains_with_one_thread_per_chain,
                                                           n_threads_WCP  = 1,
                                                           num_chunks     = 1),
                     JSON_text_of_call       = JSON_text_of_Stan_data_list) / n_chains_with_one_thread_per_chain
-              seconds_per_draw_of_model_without_chunking <-  fn_seconds_per_draw_of_model_without_chunking(
+              record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking <-  fn_seconds_per_draw_of_model_without_chunking(
                                                                    n_chains = n_chains_with_one_thread_per_chain)
               n_timings <-  2
         }
@@ -720,7 +777,7 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
             !equations_alone_because_of_the_budget) {
               L_main_of_timings <-  L_of_timed_calls
               workers_kept_for_reuse <-  NULL
-              if (isTRUE(keep_workers_for_reuse_in_check)) workers_kept_for_reuse <-  new.env()
+              if (isTRUE(keep_workers_for_reuse_in_check)) workers_kept_for_reuse <-  list2env(list())
               ## (the data's JSON text, written once: each layout's data file only changes its chunk_size)
               ## JSON_text_of_Stan_data_list <-  fn_JSON_text_of_Stan_data_list(Stan_data_list = Stan_data_list)
               ## (written above, or given)
@@ -775,17 +832,17 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                           details_of_each_timing[[index]] <-  data.frame(
                                 n_chains                               = n_chains,
                                 seconds_of_the_call                    =
-                                      timing_of_the_last_call$seconds_spent_timing[1],
+                                      record_of_the_timed_calls$timing_of_the_last_call$seconds_spent_timing[1],
                                 seconds_per_iteration                  = seconds_per_iteration,
                                 seconds_per_iteration_from_wall_seconds_of_the_calls =
-                                      timing_of_the_last_call[[paste0("seconds_per_iteration_from_wall_",
+                                      record_of_the_timed_calls$timing_of_the_last_call[[paste0("seconds_per_iteration_from_wall_",
                                                                       "seconds_of_the_calls")]][1],
                                 timed_by_chains_seconds_of_the_sampler =
-                                      timing_of_the_last_call$timed_by_chains_seconds_of_the_sampler[1],
+                                      record_of_the_timed_calls$timing_of_the_last_call$timed_by_chains_seconds_of_the_sampler[1],
                                 n_iterations_of_long_call              =
-                                      timing_of_the_last_call$n_iterations_of_long_call[1],
+                                      record_of_the_timed_calls$timing_of_the_last_call$n_iterations_of_long_call[1],
                                 n_divergent_transitions_of_timed_calls =
-                                      timing_of_the_last_call$n_divergent_transitions_of_timed_calls[1],
+                                      record_of_the_timed_calls$timing_of_the_last_call$n_divergent_transitions_of_timed_calls[1],
                                 seconds_of_the_model_without_chunking_used  = FALSE)
                           attempt_columns <-  c(
                                 "L_of_the_timed_call",
@@ -803,22 +860,22 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                 "sampling_timing_attempts_URL_encoded_JSON")
                           for (column in attempt_columns) {
                                 details_of_each_timing[[index]][[column]] <-
-                                      timing_of_the_last_call[[column]][1]
+                                      record_of_the_timed_calls$timing_of_the_last_call[[column]][1]
                           }
                           ## (one thread per chain and N_chunks = 1, with the original model given: the original
                           ##  model timed too, and the seconds of the faster of the two models, by the means of
                           ##  their timings at this layout)
                           if (model_without_chunking_given && (layouts$threads_per_chain[index] == 1) &&
                               (layouts$num_chunks[index] == 1)) {
-                                seconds_per_draw_of_one_chunk_of_this_model <<-
-                                      c(seconds_per_draw_of_one_chunk_of_this_model, seconds_per_draw[index])
-                                seconds_per_draw_of_model_without_chunking <<-
-                                      c(seconds_per_draw_of_model_without_chunking,
+                                record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model <-
+                                      c(record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model, seconds_per_draw[index])
+                                record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking <-
+                                      c(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking,
                                         fn_seconds_per_draw_of_model_without_chunking(n_chains = n_chains))
-                                if (mean(seconds_per_draw_of_model_without_chunking) <
-                                    mean(seconds_per_draw_of_one_chunk_of_this_model)) {
+                                if (mean(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking) <
+                                    mean(record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model)) {
                                       seconds_per_draw[index] <-
-                                            utils::tail(seconds_per_draw_of_model_without_chunking, 1)
+                                            utils::tail(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking, 1)
                                       name_of_the_detail <-  "seconds_of_the_model_without_chunking_used"
                                       details_of_each_timing[[index]][[name_of_the_detail]] <-  TRUE
                                 }
@@ -846,12 +903,14 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                   time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster =
                                         doubling_of_num_chunks_first,
                                   also_time_2_threads_per_chain_at_2_chunks_when_the_equations_say_no_chunking =
-                                        FALSE),
+                                        FALSE,
+                                                                                               most_moves = 30,
+                                                                                               timings_already_made = NULL),
                     error = function(condition) {
 
                           message(paste0("Sampling layout not checked (", conditionMessage(condition),
                                          "); Paper 1's equations are used."))
-                          NULL
+                          return(NULL)
                     })
 
               if (!is.null(workers_kept_for_reuse)) {
@@ -864,9 +923,8 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                     num_chunks_sampling <-  layout_search$num_chunks
                     n_timings <-  layout_search$n_timings
                     every_timing_of_the_sampling_search <-  layout_search$every_timing_made
-                    n_chains_of_each_layout_timed <-  vapply(X = layout_search$timings$threads_per_chain,
-                                                             FUN = fn_n_chains_of_threads_per_chain,
-                                                             FUN.VALUE = 0)
+                    n_chains_of_each_layout_timed <-  unlist(sapply(X = layout_search$timings$threads_per_chain,
+                                                                    FUN = fn_n_chains_of_threads_per_chain))
                     timings <-  data.frame(
                           n_chains_sampling                       = n_chains_of_each_layout_timed,
                           n_threads_WCP_sampling                  = layout_search$timings$threads_per_chain,
@@ -920,10 +978,10 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         use_model_without_chunking <-  FALSE
         if (model_without_chunking_given && (n_threads_WCP_sampling == 1) && (num_chunks_sampling == 1)) {
               use_model_without_chunking <-  TRUE
-              if ((length(seconds_per_draw_of_model_without_chunking) > 0) &&
-                  (length(seconds_per_draw_of_one_chunk_of_this_model) > 0)) {
-                    use_model_without_chunking <-  (mean(seconds_per_draw_of_model_without_chunking) <=
-                                                    mean(seconds_per_draw_of_one_chunk_of_this_model))
+              if ((length(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking) > 0) &&
+                  (length(record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model) > 0)) {
+                    use_model_without_chunking <-  (mean(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking) <=
+                                                    mean(record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model))
               }
         }
         fn_mean_or_NA <-  function(seconds) if (length(seconds) == 0) NA else mean(seconds)
@@ -945,26 +1003,26 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         seconds_of_the_equations <-  time_after_the_equations - time_choice_start - seconds_of_the_topology_read
         seconds_of_the_rest <-  seconds_of_the_whole_choice - seconds_of_the_topology_read -
                                 seconds_of_the_equations - seconds_of_the_lp_grad_step -
-                                seconds_of_the_L2_cache_read - sum(seconds_of_each_timed_call) -
-                                sum(seconds_of_the_gap_before_each_call)
+                                seconds_of_the_L2_cache_read - sum(record_of_the_timed_calls$seconds_of_each_timed_call) -
+                                sum(record_of_the_timed_calls$seconds_of_the_gap_before_each_call)
         message(paste0("  the seconds of each step: CPU topology ", round(seconds_of_the_topology_read, 3),
                        ", Paper 1's equations ", round(seconds_of_the_equations, 3),
                        ", the data's JSON text and the lp_grad timing ", round(seconds_of_the_lp_grad_step, 3),
                        " (data file of the fit used: ", data_file_of_the_fit_used, "; its model used: ",
                        model_of_the_fit_used, "; repeated calls made: ",
                        repeated_calls_of_the_lp_grad_timing_made, "), L2 cache read ",
-                       round(seconds_of_the_L2_cache_read, 3), ", ", n_recorded_timed_sampling_attempts,
-                       " recorded timed sampling attempts over ", length(seconds_of_each_timed_call), " layouts: ",
-                       round(sum(seconds_of_each_timed_call), 3), " (their timed iterations ",
-                       round(sum(seconds_of_the_timed_iterations_of_each_call), 3), "), the gaps before them ",
-                       round(sum(seconds_of_the_gap_before_each_call), 3), ", the rest ",
+                       round(seconds_of_the_L2_cache_read, 3), ", ", record_of_the_timed_calls$n_recorded_timed_sampling_attempts,
+                       " recorded timed sampling attempts over ", length(record_of_the_timed_calls$seconds_of_each_timed_call), " layouts: ",
+                       round(sum(record_of_the_timed_calls$seconds_of_each_timed_call), 3), " (their timed iterations ",
+                       round(sum(record_of_the_timed_calls$seconds_of_the_timed_iterations_of_each_call), 3), "), the gaps before them ",
+                       round(sum(record_of_the_timed_calls$seconds_of_the_gap_before_each_call), 3), ", the rest ",
                        round(seconds_of_the_rest, 3), " s"))
-        if (length(seconds_of_each_timed_call) > 0) {
+        if (length(record_of_the_timed_calls$seconds_of_each_timed_call) > 0) {
 
               message(paste0("  each timed call, its timed iterations and the gap before it (s): ",
-                             paste0(round(seconds_of_each_timed_call, 3), " (",
-                                    round(seconds_of_the_timed_iterations_of_each_call, 3), "; gap ",
-                                    round(seconds_of_the_gap_before_each_call, 3), ")", collapse = ", ")))
+                             paste0(round(record_of_the_timed_calls$seconds_of_each_timed_call, 3), " (",
+                                    round(record_of_the_timed_calls$seconds_of_the_timed_iterations_of_each_call, 3), "; gap ",
+                                    round(record_of_the_timed_calls$seconds_of_the_gap_before_each_call, 3), ")", collapse = ", ")))
         }
 
         return(list( n_chains_sampling                       = n_chains_sampling,
@@ -977,9 +1035,9 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                  N_chunks  = num_chunks_sampling)$chunk_size,
                      use_model_without_chunking              = use_model_without_chunking,
                      mean_seconds_per_draw_of_one_chunk_of_this_model =
-                           fn_mean_or_NA(seconds_per_draw_of_one_chunk_of_this_model),
+                           fn_mean_or_NA(record_of_the_timed_calls$seconds_per_draw_of_one_chunk_of_this_model),
                      mean_seconds_per_draw_of_model_without_chunking =
-                           fn_mean_or_NA(seconds_per_draw_of_model_without_chunking),
+                           fn_mean_or_NA(record_of_the_timed_calls$seconds_per_draw_of_model_without_chunking),
                      n_chains_sampling_from_equations        = n_chains_sampling_from_equations,
                      n_threads_WCP_sampling_from_equations   = n_threads_WCP_sampling_from_equations,
                      num_chunks_sampling_from_equations      = num_chunks_sampling_from_equations,
@@ -997,7 +1055,7 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                      sampling_layout_from_the_equations_alone_because_of_the_budget =
                            equations_alone_because_of_the_budget,
                      sampling_search_ended_by_the_budget     = search_ended_by_the_budget,
-                     n_timed_calls_of_the_sampling_choice    = n_timed_calls_made,
+                     n_timed_calls_of_the_sampling_choice    = record_of_the_timed_calls$n_timed_calls_made,
                      seconds_per_lp_grad_call                = if (is.null(seconds_per_lp_grad_call)) NA else
                                                                      seconds_per_lp_grad_call,
                      seconds_of_a_typical_fit_without_chunking  = seconds_of_a_typical_fit_without_chunking,

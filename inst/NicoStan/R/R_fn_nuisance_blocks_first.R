@@ -13,41 +13,56 @@
 R_fn_Stan_model_calls_reduce_sum_or_map_rect <-  function(Stan_model_file_path,
                                                           stanc_args) {
 
-        bridgestan_folder <-  utils::getFromNamespace("get_bridgestan_path", "bridgestan")(download = FALSE)
-        stanc_file_path <-  file.path(bridgestan_folder, "bin", "stanc")
-        ##
-        ## ---- CmdStan's stanc when BridgeStan has none ------------------------------------------------------------------------------
-        ##
+        bridgestan_folder <-  R_fn_bundled_bridgestan_path()
+        stanc_file_path <-  file.path(
+              bridgestan_folder,
+              "bin",
+              if (identical(x = .Platform$OS.type, y = "windows")) "stanc.exe" else "stanc")
         if (!file.exists(stanc_file_path)) {
 
-              stanc_file_path <-  file.path(cmdstanr::cmdstan_path(), "bin", "stanc")
+              stop(
+                    "NicoStan bundled stanc compiler is missing: ",
+                    stanc_file_path)
 
         }
-        ## (stanc --info lists every function of Stan's library the model calls; its JSON is on stdout, its
-        ##  warnings on stderr, kept apart so that a warning never breaks the JSON)
-        stanc_args_as_text <-  as.character(unlist(stanc_args, use.names = FALSE))
-        stderr_file_of_stanc <-  tempfile(fileext = ".txt")
-        on.exit(unlink(stderr_file_of_stanc), add = TRUE)
-        output_of_stanc <-  suppressWarnings(system2(command = stanc_file_path,
-                                                     args    = c("--info",
-                                                                 shQuote(stanc_args_as_text),
-                                                                 shQuote(Stan_model_file_path)),
-                                                     stdout  = TRUE,
-                                                     stderr  = stderr_file_of_stanc))
-        ##
-        ## ---- A model stanc cannot read stops here ----------------------------------------------------------------------------------
-        ##
-        if (!is.null(attr(output_of_stanc, "status"))) {
+        ## (stanc reads the model as NicoStan builds it: its included files in place, and NicoStan's names of
+        ##  Stan's parallel calls given Stan's names, so that nico_reduce_sum_static counts as reduce_sum_static
+        ##  and nico_map_rect as map_rect)
+        code_of_the_model_as_built <-  R_fn_Stan_parallel_call_names(
+                                             code = R_fn_read_Stan_source_with_includes(
+                                                         model_file  = Stan_model_file_path,
+                                                         stanc_args  = stanc_args))
+        file_read_by_stanc <-  tempfile(pattern = "nicostan_parallel_source_", fileext = ".stan")
+        tryCatch({
+            writeLines(text      = code_of_the_model_as_built,
+                       con       = file_read_by_stanc,
+                       useBytes  = TRUE)
+            ## (stanc --info lists every function of Stan's library the model calls; its JSON is on stdout, its
+            ##  warnings on stderr, kept apart so that a warning never breaks the JSON)
+            stanc_args_as_text <-  as.character(unlist(stanc_args, use.names = FALSE))
+            stderr_file_of_stanc <-  tempfile(fileext = ".txt")
+            tryCatch({
+                output_of_stanc <-  suppressWarnings(system2(command = stanc_file_path,
+                                                             args    = c("--info",
+                                                                         shQuote(stanc_args_as_text),
+                                                                         shQuote(file_read_by_stanc)),
+                                                             stdout  = TRUE,
+                                                             stderr  = stderr_file_of_stanc))
+                ##
+                ## ---- A model stanc cannot read stops here ----------------------------------------------------------------------------------
+                ##
+                if (!is.null(attr(output_of_stanc, "status"))) {
 
-              stop(paste0("R_fn_Stan_model_calls_reduce_sum_or_map_rect: stanc --info failed on ",
-                          Stan_model_file_path, ":\n", paste(c(output_of_stanc,
-                                                               readLines(stderr_file_of_stanc, warn = FALSE)),
-                                                             collapse = "\n")))
+                      stop(paste0("R_fn_Stan_model_calls_reduce_sum_or_map_rect: stanc --info failed on ",
+                                  Stan_model_file_path, ":\n", paste(c(output_of_stanc,
+                                                                       readLines(stderr_file_of_stanc, warn = FALSE)),
+                                                                     collapse = "\n")))
 
-        }
-        functions_called <-  jsonlite::fromJSON(paste(output_of_stanc, collapse = "\n"))$functions
-        return(any(c("reduce_sum", "reduce_sum_static", "map_rect") %in% functions_called))
-
+                }
+                functions_called <-  jsonlite::fromJSON(paste(output_of_stanc, collapse = "\n"))$functions
+                return(any(c("reduce_sum", "reduce_sum_static", "map_rect") %in% functions_called))
+            }, finally = unlink(stderr_file_of_stanc))
+        }, finally = unlink(file_read_by_stanc))
 }
 
 
@@ -130,7 +145,7 @@ R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first <-  function(Stan_
                     if ((n_semicolons > 1) || !grepl(";\\s*$", code_of_the_declaration)) {
 
                           stop(paste0("nuisance blocks declared first: more than one statement in \"",
-                                      trimws(code_of_the_declaration), "\" of ", Stan_model_file_path))
+                                      gsub("^\\s+|\\s+$", "", code_of_the_declaration), "\" of ", Stan_model_file_path))
 
                     }
                     name_of_each_declaration[n_declarations] <-  sub(
@@ -183,11 +198,10 @@ R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first <-  function(Stan_
                                                 nuisance_params)
               code_of_the_declaration <-  paste(code_of_each_line[declaration_of_each_line %in% declaration],
                                                 collapse = " ")
-              names_used <-  names_declared_before[vapply(names_declared_before,
-                                                          function(name) grepl(paste0("\\b", name, "\\b"),
-                                                                               code_of_the_declaration,
-                                                                               perl = TRUE),
-                                                          TRUE)]
+              names_used <-  names_declared_before[unlist(sapply(names_declared_before,
+                                                                 function(name) grepl(paste0("\\b", name, "\\b"),
+                                                                                      code_of_the_declaration,
+                                                                                      perl = TRUE)))]
               ##
               ## ---- Stop, naming the block and the parameters it uses ---------------------------------------------------------------
               ##
@@ -220,10 +234,10 @@ R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first <-  function(Stan_
               text_of_the_file <-  paste0(paste(lines, collapse = "\n"), "\n")
               if (file.exists(file) && identical(readChar(con = file, nchars = file.info(file)$size,
                                                           useBytes = TRUE), text_of_the_file)) {
-                    return(invisible(FALSE))
+                    return(value_not_printed <- FALSE)
               }
               writeLines(text = lines, con = file)
-              return(invisible(TRUE))
+              return(value_not_printed <- TRUE)
         }
 
         fn_write_lines_when_they_change(lines  = lines_of_the_copy,

@@ -46,14 +46,18 @@
 #' @param init_list Initial values of one chain (the measurement's point; default NULL: zero on the unconstrained
 #'   scale).
 #' @param n_nuisance_owned_by_NicoStan The size of the nuisance block NicoStan holds (0: none).
+#' @param n_nuisance_of_a_regular_library The size of the nuisance block of an auto-chunking library, its first
+#'   unconstrained values (0: none).
 #' @return A function without arguments, which waits for the child and returns a list: M_bytes_per_chain,
 #'   measurement_method_code and the child's whole result.
 #' @noRd
 fn_start_the_measurement_of_M_bytes_per_chain_in_a_fresh_process_in_the_background <-  function(
         model_so_file,
         JSON_text_of_Stan_data,
-        init_list                     = NULL,
-        n_nuisance_owned_by_NicoStan  = 0
+        init_list,
+        n_nuisance_owned_by_NicoStan,
+        n_nuisance_of_a_regular_library,
+        N_and_N_chunks_of_auto_chunking
 ) {
 
         ##
@@ -86,7 +90,11 @@ fn_start_the_measurement_of_M_bytes_per_chain_in_a_fresh_process_in_the_backgrou
                                                                free_heap_release_function_name      =
                                                                      free_heap_release_location$function_name,
                                                                n_nuisance_owned_by_NicoStan         =
-                                                                     n_nuisance_owned_by_NicoStan),
+                                                                     n_nuisance_owned_by_NicoStan,
+                                                               n_nuisance_of_a_regular_library      =
+                                                                     n_nuisance_of_a_regular_library,
+                                                               N_and_N_chunks_of_auto_chunking      =
+                                                                     N_and_N_chunks_of_auto_chunking),
                                        libpath         = .libPaths(),
                                        env             = c(callr::rcmd_safe_env(), STAN_NUM_THREADS = "1"),
                                        system_profile  = FALSE,
@@ -206,45 +214,49 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
         ##  a Stan::math library, "nico_math" for a nico::math (AVX) library; no default, every caller passes
         ##  it)
         kind_of_tape,
-        n_chains_burnin                                                            = 4,
-        n_chains_sampling                                                          = NULL,
-        budget_of_the_choice_in_lp_grad_calls                                      = 2000,
-        fewest_seconds_of_the_budget_of_the_choice                                 = 0.5,
-        fraction_of_the_budget_left_given_to_the_burnin_layout                     = 0.5,
-        n_timed_calls_planned_for_each_phase_within_the_budget                     = 10,
-        where_M_bytes_per_chain_is_measured                                        =
-              "fresh_process_in_the_background",
-        seconds_of_repeated_calls_of_the_lp_grad_timing                            = 0.03,
-        n_batches_of_the_lp_grad_timing                                            = 3,
-        leapfrog_steps_per_timed_iteration                                         = 10,
-        fraction_faster_needed_to_move                                             = 0.03,
-        reuse_saved_burnin_choice                                                  = FALSE,
-        keep_burnin_workers_for_reuse_in_the_check                                 = TRUE,
-        pass_the_data_to_the_workers_as_JSON_text_instead_of_files                 = TRUE,
-        nuisance_metric_of_the_sampling_timings                                    = "diagonal",
-        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round  = NULL,
-        time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold = TRUE,
-        init_object_of_model_without_chunking                                      = NULL,
-        Stan_data_list_of_model_without_chunking                                   = NULL,
-        n_nuisance_owned_by_NicoStan                                               = NULL,
-        init_list                                                                  = NULL,
-        initial_values_of_the_chains                                               = NULL,
-        fewest_seconds_of_gradient_per_WCP_thread                                  = 1e-5,
-        one_piece_per_thread_when_one_thread_per_chain                             = TRUE,
-        S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core      = TRUE,
-        time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster = TRUE,
-        compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1          = TRUE
+        n_chains_burnin,
+        n_chains_sampling,
+        budget_of_the_choice_in_lp_grad_calls,
+        fewest_seconds_of_the_budget_of_the_choice,
+        fraction_of_the_budget_left_given_to_the_burnin_layout,
+        n_timed_calls_planned_for_each_phase_within_the_budget,
+        where_M_bytes_per_chain_is_measured,
+        seconds_of_repeated_calls_of_the_lp_grad_timing,
+        n_batches_of_the_lp_grad_timing,
+        leapfrog_steps_per_timed_iteration,
+        fraction_faster_needed_to_move,
+        reuse_saved_burnin_choice,
+        keep_burnin_workers_for_reuse_in_the_check,
+        pass_the_data_to_the_workers_as_JSON_text_instead_of_files,
+        nuisance_metric_of_the_sampling_timings,
+        fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round,
+        time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold,
+        init_object_of_model_without_chunking,
+        Stan_data_list_of_model_without_chunking,
+        n_nuisance_owned_by_NicoStan,
+        init_list,
+        initial_values_of_the_chains,
+        fewest_seconds_of_gradient_per_WCP_thread,
+        one_piece_per_thread_when_one_thread_per_chain,
+        S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core,
+        time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster,
+        compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1
 ) {
 
         time_choice_start <-  proc.time()[["elapsed"]]
-        if (!fn_Stan_data_has_N_and_chunk_size(Stan_data_list = Stan_data_list)) {
+        if (!fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking(Stan_data_list = Stan_data_list,
+                                                                    init_object     = init_object)) {
               stop(paste0("fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_",
                           "calls: the Stan data need integer fields N and chunk_size (NicoStan's N / chunk_size ",
                           "data contract for reduce_sum_static)."))
         }
-        stopifnot(where_M_bytes_per_chain_is_measured %in% c("fresh_process_in_the_background", "fresh_process",
-                                                             "this_R_process"))
-        N_units <-  Stan_data_list$N
+        ## (an auto-chunking library's unchanged model has no chunk_size: the pickers' data get the fields of one
+        ##  piece, which the model does not read; auto-chunking's own N_chunks is set at each timing)
+        Stan_data_list <-  fn_Stan_data_list_of_the_pickers(Stan_data_list  = Stan_data_list,
+                                                            init_object     = init_object)
+        if (!all(where_M_bytes_per_chain_is_measured %in% c("fresh_process_in_the_background", "fresh_process",
+                                                             "this_R_process"))) stop("where_M_bytes_per_chain_is_measured %in% c(\"fresh_process_in_the_background\", \"fresh_process\", \"this_R_process\") is not TRUE")
+        N_units <-  fn_N_of_the_model(init_object)
         ##
         ## ---- a library in NicoStan's nuisance-block form: the size of its nuisance block, as in both choices:
         ##
@@ -268,7 +280,9 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
         ##      M_bytes/chain too):
         ##
         saved_burnin_choice <-  NULL
-        CPU_ids_of_this_process <-  fn_read_L3_cache_topology_of_available_CPUs()$CPU_ids_available
+        CPU_ids_of_this_process <-  fn_read_L3_cache_topology_of_available_CPUs(
+                                                                                CPU_ids_available = NULL,
+                                                                                sysfs_CPU_directory = "/sys/devices/system/cpu")$CPU_ids_available
         CPU_list_of_this_process <-  fn_format_CPU_list(CPU_ids = CPU_ids_of_this_process)
         if (isTRUE(reuse_saved_burnin_choice)) {
               saved_burnin_choice <-  fn_read_saved_burnin_choice(
@@ -298,13 +312,25 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
                           model_so_file                 = model_so_file,
                           JSON_text_of_Stan_data        = JSON_text_of_Stan_data_list,
                           init_list                     = init_list,
-                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan)
+                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
+                          n_nuisance_of_a_regular_library  =
+                                fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                      init_object  = init_object),
+                          N_and_N_chunks_of_auto_chunking  =
+                                fn_N_and_N_chunks_of_auto_chunking_or_NULL(
+                                      init_object  = init_object,
+                                      N            = N_units,
+                                      N_chunks     = 1))
         }
         ##
         ## ---- (3) the seconds of one lp_grad call, measured once for both phases (with M_bytes/chain at its
         ##      first gradient, when measured in this R process):
         ##
         time_of_lp_grad_timing_start <-  proc.time()[["elapsed"]]
+        ## (a library built with auto_chunking = TRUE: one piece, as the data's chunk_size = N)
+        fn_set_the_chunks_of_auto_chunking_of_the_library(init_object  = init_object,
+                                                          N            = N_units,
+                                                          N_chunks     = 1)
         lp_grad <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(
                           model_so_file                    = model_so_file,
                           JSON_text_of_Stan_data           = JSON_text_of_Stan_data_list,
@@ -312,10 +338,18 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
                           n_batches                        = n_batches_of_the_lp_grad_timing,
                           stop_if_library_already_loaded   = FALSE,
                           n_nuisance_owned_by_NicoStan     = n_nuisance_owned_by_NicoStan,
+                          n_nuisance_of_a_regular_library  =
+                                fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                      init_object  = init_object),
+                          auto_chunking                    = isTRUE(init_object$auto_chunking),
                           measure_the_memory_of_one_gradient_in_this_R_process =
                                 identical(where_M_bytes_per_chain_was_measured, "this_R_process"),
                           BridgeStan_model_already_built_from_the_same_JSON_text  = NULL,
-                          fn_whether_the_repeated_calls_are_needed                = NULL)
+                          fn_whether_the_repeated_calls_are_needed                = NULL,
+                                                                       unconstrained_parameter_vector = NULL,
+                                                                       propto = TRUE,
+                                                                       jacobian = TRUE,
+                                                                       seed = 123)
         seconds_of_the_lp_grad_timing <-  proc.time()[["elapsed"]] - time_of_lp_grad_timing_start
         seconds_per_lp_grad_call <-  lp_grad$seconds_per_lp_grad_call
         ##
@@ -330,13 +364,28 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
         if (identical(where_M_bytes_per_chain_was_measured, "fresh_process_in_the_background")) {
               M_bytes_per_chain <-  fn_wait_for_M_bytes_per_chain()$M_bytes_per_chain
         } else if (identical(where_M_bytes_per_chain_was_measured, "fresh_process")) {
-              M_bytes_per_chain <-  fn_estimate_initial_M_bytes_per_chain(
-                                          model_so_file                 = model_so_file,
-                                          Stan_data_list                = Stan_data_list_one_piece,
-                                          init_list                     = init_list,
-                                          n_repeats                     = 1,
-                                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan
-                                    )$M_bytes_per_chain
+              M_bytes_per_chain <-  fn_estimate_initial_M_bytes_per_chain( model_so_file                 = model_so_file,
+                                                                           Stan_data_list                = Stan_data_list_one_piece,
+                                                                           init_list                     = init_list,
+                                                                           n_repeats                     = 1,
+                                                                           n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
+                                                                           n_nuisance_of_a_regular_library  =
+                                                fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                                      init_object  = init_object),
+                                                                           N_and_N_chunks_of_auto_chunking  =
+                                                fn_N_and_N_chunks_of_auto_chunking_or_NULL(
+                                                      init_object  = init_object,
+                                                      N            = N_units,
+                                                      N_chunks     = 1),
+                                                                           json_file_path = NULL,
+                                                                           model_object = NULL,
+                                                                           unconstrained_parameter_vector = NULL,
+                                                                           default_evaluation_point = "zero",
+                                                                           initial_values_seed = 123,
+                                                                           max_attempts_for_finite_log_density = 10,
+                                                                           N_observations = NULL,
+                                                                           propto = TRUE,
+                                                                           jacobian = TRUE)$M_bytes_per_chain
         } else if (identical(where_M_bytes_per_chain_was_measured, "this_R_process")) {
               M_bytes_per_chain <-  lp_grad$memory_of_one_gradient$M_bytes_per_chain
         } else {
@@ -389,7 +438,17 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
                     one_piece_per_thread_when_one_thread_per_chain   =
                           one_piece_per_thread_when_one_thread_per_chain,
                     S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core =
-                          S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core)
+                          S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core,
+                                                                                              init_list = NULL,
+                                                                                              n_rounds = 3,
+                                                                                              n_timed_iterations = 1,
+                                                                                              minimum_seconds_per_timing = 0.25,
+                                                                                              n_untimed_iterations_before_timing = 0,
+                                                                                              n_repeats_of_memory_measurement = 1,
+                                                                                              seconds_of_start_up_of_a_timed_call_before_one_is_measured = 0.05,
+                                                                                              seconds_kept_from_the_budget_for_removing_the_workers_kept_for_reuse = 0.1,
+                                                                                              largest_fraction_of_a_typical_fit_without_chunking_spent_searching = NULL,
+                                                                                              iterations_of_a_typical_fit_without_chunking = 1500)
         }
         seconds_spent_choosing_the_burnin_layout <-  proc.time()[["elapsed"]] - time_of_burnin_choice_start
         ##
@@ -399,6 +458,7 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
         sampling_choice <-  fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model(
               model_so_file                                    = model_so_file,
               Stan_data_list                                   = Stan_data_list,
+              N_units                                          = N_units,
               kind_of_tape                                     = kind_of_tape,
               M_bytes_per_chain                                = M_bytes_per_chain,
               n_chains_sampling                                = n_chains_sampling,
@@ -425,7 +485,14 @@ fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_
               time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster =
                     time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster,
               compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1 =
-                    compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1)
+                    compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1,
+                                                                                                     init_list = NULL,
+                                                                                                     n_timed_iterations = 1,
+                                                                                                     minimum_seconds_per_timing = 0.25,
+                                                                                                     keep_workers_for_reuse_in_check = FALSE,
+                                                                                                     seconds_of_start_up_of_a_timed_call_before_one_is_measured = 0.05,
+                                                                                                     largest_fraction_of_a_typical_fit_without_chunking_spent_searching = NULL,
+                                                                                                     iterations_of_a_typical_fit_without_chunking = 1500)
         seconds_spent_choosing_the_sampling_layout <-  proc.time()[["elapsed"]] - time_of_sampling_choice_start
         seconds_spent_choosing <-  proc.time()[["elapsed"]] - time_choice_start
         ##

@@ -208,18 +208,22 @@ struct nicostan_nuisance_block_t {
   std::vector<std::pair<int, double>> adjoints_from_other_chunks;  // (unit, adjoint) of values read by the chunk
   std::mutex mutex_of_the_adjoints_from_other_chunks;              //  of another unit
   std::atomic<bool> read_inside_a_reduce_sum{false};
-  //// Repeated main-tape reads share one leaf per nuisance value within this gradient only.
-  //// No storage is allocated for a model which reads its nuisance values only inside chunks.
-  //// (filled only once the values are read out of order, i.e. in more runs than
-  ////  nicostan_nodes_on_the_main_tape_t::number_of_runs_before_the_node_of_every_value; until then the shared
-  ////  runs of nodes_on_the_main_tape find a value's node; cleared by BridgeStan's gradient)
+  //// Repeated main-tape reads share one leaf per nuisance value within this gradient only: the node of every
+  //// value at its value, nullptr for a value not read (sized to the block at the first main-tape read of the
+  //// thread, kept across its gradient calls, the entries of the values read cleared by BridgeStan's gradient)
   std::vector<vari*> nodes_by_value_on_the_main_tape;
+  //// (the values read on the main tape in this gradient call lie in [first_value_read, end_of_the_values_read):
+  ////  the collection of their adjoints after the gradient walks these entries and clears them)
+  int first_value_read_on_the_main_tape = std::numeric_limits<int>::max();
+  int end_of_the_values_read_on_the_main_tape = 0;
   const ChainableStack::AutodiffStackStorage* identity_of_the_main_tape = nullptr;
   std::size_t nested_depth_of_the_main_tape = std::numeric_limits<std::size_t>::max();
 };
 //// (set by NicoStan's gradient call for its duration, on the chain's thread; set for each chunk on the thread
 ////  that runs it)
-inline thread_local nicostan_nuisance_block_t* nicostan_nuisance_block = nullptr;
+// inline thread_local nicostan_nuisance_block_t* nicostan_nuisance_block = nullptr;
+//// (kept in the chain's workspace made once: nicostan_nuisance_block, read and set by name, and
+////  nicostan_nuisance_block_of_this_chain() are in stan/math/rev/core/chainablestack.hpp)
 //// (the nuisance values used when the model is evaluated outside NicoStan's gradient call, e.g. through
 ////  BridgeStan's own interface: set by nicostan_set_the_nuisance_values_used_outside_NicoStan_R; their gradient
 ////  is not kept)
@@ -227,24 +231,28 @@ inline std::vector<double> nicostan_nuisance_values_used_outside_NicoStan;
 
 //// General vector-output maps retain their own derivative collection and actual output multipliers.
 //// Proven-unit reductions do not allocate a collection; their top-level scalar adjoint remains one.
-inline thread_local std::vector<std::pair<int, double>>* nicostan_nuisance_derivatives_of_the_chunk = nullptr;
+// inline thread_local std::vector<std::pair<int, double>>* nicostan_nuisance_derivatives_of_the_chunk = nullptr;
+//// (kept in the chain's workspace made once: nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() is in
+////  stan/math/rev/core/chainablestack.hpp)
 
 struct nicostan_scope_of_the_nuisance_derivative_collection {
   std::vector<std::pair<int, double>>* previous_collection;
 
   explicit nicostan_scope_of_the_nuisance_derivative_collection(
         std::vector<std::pair<int, double>>& derivatives)
-      : previous_collection(nicostan_nuisance_derivatives_of_the_chunk) {
-    nicostan_nuisance_derivatives_of_the_chunk = &derivatives;
+      : previous_collection(nicostan_nuisance_derivatives_of_the_chunk_of_this_chain()) {
+    nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() = &derivatives;
   }
 
   ~nicostan_scope_of_the_nuisance_derivative_collection() {
-    nicostan_nuisance_derivatives_of_the_chunk = previous_collection;
+    nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() = previous_collection;
   }
 };
 
 struct nicostan_chunk_of_the_nuisance_block_t {
   bool active = false;
+  const ChainableStack::AutodiffStackStorage* identity_of_the_tape = nullptr;
+  std::size_t nested_depth_of_the_tape = std::numeric_limits<std::size_t>::max();
   int first = 0;   // the chunk's own terms (0-based, inclusive): the terms of reduce_sum's sliced argument
   int last = -1;
   //// (value, node on the chunk's own tape) of every value it read: the values of its own terms (each term
@@ -254,34 +262,42 @@ struct nicostan_chunk_of_the_nuisance_block_t {
   std::vector<std::pair<int, vari*>> nodes;
   std::vector<std::pair<int, vari*>> nodes_of_the_values_of_other_terms;
 };
-inline thread_local nicostan_chunk_of_the_nuisance_block_t nicostan_chunk_of_the_nuisance_block;
+// inline thread_local nicostan_chunk_of_the_nuisance_block_t nicostan_chunk_of_the_nuisance_block;
+//// (made once for the chain, the first time it is asked for, in the chain's workspace)
+inline nicostan_chunk_of_the_nuisance_block_t& nicostan_chunk_of_the_nuisance_block_of_this_chain() {
+  return ::nico::made_once_per_chain::object_made_once<nicostan_chunk_of_the_nuisance_block_t,
+                                                       the_chunk_of_the_nuisance_block_of_the_chain>();
+}
 
 //// for the duration of one chunk: the caller's nuisance block and the chunk's own units
 struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
   nicostan_nuisance_block_t* previous_block;
   nicostan_chunk_of_the_nuisance_block_t previous_chunk;
   nicostan_scope_of_a_chunk_of_the_nuisance_block(nicostan_nuisance_block_t* block, int first, int last)
-      : previous_block(nicostan_nuisance_block),
-        previous_chunk(std::move(nicostan_chunk_of_the_nuisance_block)) {
-    nicostan_nuisance_block = block;
-    nicostan_chunk_of_the_nuisance_block = nicostan_chunk_of_the_nuisance_block_t();
-    nicostan_chunk_of_the_nuisance_block.active = (block != nullptr);
-    nicostan_chunk_of_the_nuisance_block.first = first;
-    nicostan_chunk_of_the_nuisance_block.last = last;
+      : previous_block(nicostan_nuisance_block_of_this_chain()),
+        previous_chunk(std::move(nicostan_chunk_of_the_nuisance_block_of_this_chain())) {
+    nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+    nicostan_nuisance_block_of_this_chain() = block;
+    chunk = nicostan_chunk_of_the_nuisance_block_t();
+    chunk.active = (block != nullptr);
+    chunk.identity_of_the_tape = ChainableStack::instance_;
+    chunk.nested_depth_of_the_tape = ChainableStack::instance_->nested_var_stack_sizes_.size();
+    chunk.first = first;
+    chunk.last = last;
   }
   ~nicostan_scope_of_a_chunk_of_the_nuisance_block() {
-    nicostan_nuisance_block = previous_block;
-    nicostan_chunk_of_the_nuisance_block = std::move(previous_chunk);
+    nicostan_nuisance_block_of_this_chain() = previous_block;
+    nicostan_chunk_of_the_nuisance_block_of_this_chain() = std::move(previous_chunk);
   }
 };
 
 //// after the chunk's own gradient (its nodes still hold their adjoints): the adjoints of the values of its own
 //// terms into the nuisance gradient, those of the values of other terms kept for after all the chunks
 inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
-  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block;
-  nicostan_nuisance_block_t* block = nicostan_nuisance_block;
+  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+  nicostan_nuisance_block_t* block = nicostan_nuisance_block_of_this_chain();
   if (!chunk.active || block == nullptr) return;
-  if (nicostan_nuisance_derivatives_of_the_chunk != nullptr) {
+  if (nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() != nullptr) {
     throw std::domain_error("NicoStan's proven-unit reduction cannot run inside a map derivative collection");
   }
   if (chunk.nodes.empty() && chunk.nodes_of_the_values_of_other_terms.empty()) return;

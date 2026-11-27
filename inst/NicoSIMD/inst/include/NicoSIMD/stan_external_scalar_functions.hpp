@@ -12,7 +12,7 @@
 namespace nico::math {
 
 template <typename Value_kernel, typename Derivative>
-inline var nico_apply_scalar_kernel(const var& x,
+inline stan::math::var nico_apply_scalar_kernel(const stan::math::var& x,
                                     Value_kernel value_kernel,
                                     Derivative derivative) {
 
@@ -42,7 +42,7 @@ inline double nico_exp(const double x,
 
 }
 
-inline var nico_exp(const var& x,
+inline stan::math::var nico_exp(const stan::math::var& x,
                     std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -59,7 +59,7 @@ inline double nico_log(const double x,
 
 }
 
-inline var nico_log(const var& x,
+inline stan::math::var nico_log(const stan::math::var& x,
                     std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -76,7 +76,7 @@ inline double nico_log1m(const double x,
 
 }
 
-inline var nico_log1m(const var& x,
+inline stan::math::var nico_log1m(const stan::math::var& x,
                       std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -93,7 +93,7 @@ inline double nico_log1p(const double x,
 
 }
 
-inline var nico_log1p(const var& x,
+inline stan::math::var nico_log1p(const stan::math::var& x,
                       std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -110,7 +110,7 @@ inline double nico_log1p_exp(const double x,
 
 }
 
-inline var nico_log1p_exp(const var& x,
+inline stan::math::var nico_log1p_exp(const stan::math::var& x,
                           std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -127,7 +127,7 @@ inline double nico_log1m_exp(const double x,
 
 }
 
-inline var nico_log1m_exp(const var& x,
+inline stan::math::var nico_log1m_exp(const stan::math::var& x,
                           std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -144,7 +144,7 @@ inline double nico_inv_logit(const double x,
 
 }
 
-inline var nico_inv_logit(const var& x,
+inline stan::math::var nico_inv_logit(const stan::math::var& x,
                           std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -161,7 +161,7 @@ inline double nico_log_inv_logit(const double x,
 
 }
 
-inline var nico_log_inv_logit(const var& x,
+inline stan::math::var nico_log_inv_logit(const stan::math::var& x,
                               std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -178,7 +178,7 @@ inline double nico_log1m_inv_logit(const double x,
 
 }
 
-inline var nico_log1m_inv_logit(const var& x,
+inline stan::math::var nico_log1m_inv_logit(const stan::math::var& x,
                                 std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -195,7 +195,7 @@ inline double nico_Phi(const double x,
 
 }
 
-inline var nico_Phi(const var& x,
+inline stan::math::var nico_Phi(const stan::math::var& x,
                     std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -212,7 +212,7 @@ inline double nico_Phi_approx(const double x,
 
 }
 
-inline var nico_Phi_approx(const var& x,
+inline stan::math::var nico_Phi_approx(const stan::math::var& x,
                            std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -229,7 +229,7 @@ inline double nico_log_Phi(const double x,
 
 }
 
-inline var nico_log_Phi(const var& x,
+inline stan::math::var nico_log_Phi(const stan::math::var& x,
                         std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -246,7 +246,7 @@ inline double nico_log_Phi_approx(const double x,
 
 }
 
-inline var nico_log_Phi_approx(const var& x,
+inline stan::math::var nico_log_Phi_approx(const stan::math::var& x,
                                std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -263,7 +263,7 @@ inline double nico_inv_Phi(const double x,
 
 }
 
-inline var nico_inv_Phi(const var& x,
+inline stan::math::var nico_inv_Phi(const stan::math::var& x,
                         std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -280,7 +280,7 @@ inline double nico_inv_Phi_approx(const double x,
 
 }
 
-inline var nico_inv_Phi_approx(const var& x,
+inline stan::math::var nico_inv_Phi_approx(const stan::math::var& x,
                                std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -297,7 +297,7 @@ inline double nico_inv_Phi_approx_from_logit_prob(const double x,
 
 }
 
-inline var nico_inv_Phi_approx_from_logit_prob(const var& x,
+inline stan::math::var nico_inv_Phi_approx_from_logit_prob(const stan::math::var& x,
                                                std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -314,7 +314,7 @@ inline double nico_logit(const double x,
 
 }
 
-inline var nico_logit(const var& x,
+inline stan::math::var nico_logit(const stan::math::var& x,
                       std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -331,7 +331,7 @@ inline double nico_square(const double x,
 
 }
 
-inline var nico_square(const var& x,
+inline stan::math::var nico_square(const stan::math::var& x,
                        std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -348,7 +348,7 @@ inline double nico_sqrt(const double x,
 
 }
 
-inline var nico_sqrt(const var& x,
+inline stan::math::var nico_sqrt(const stan::math::var& x,
                      std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -365,7 +365,7 @@ inline double nico_expm1(const double x,
 
 }
 
-inline var nico_expm1(const var& x,
+inline stan::math::var nico_expm1(const stan::math::var& x,
                       std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -382,7 +382,7 @@ inline double nico_tanh(const double x,
 
 }
 
-inline var nico_tanh(const var& x,
+inline stan::math::var nico_tanh(const stan::math::var& x,
                      std::ostream* /*pstream__*/) {
 
     return nico_apply_scalar_kernel(
@@ -393,7 +393,7 @@ inline var nico_tanh(const var& x,
 }
 
 template <typename Log_p, typename Log_1m_p>
-inline var nico_apply_scalar_inv_Phi_from_log_p(const Log_p& log_p,
+inline stan::math::var nico_apply_scalar_inv_Phi_from_log_p(const Log_p& log_p,
                                                 const Log_1m_p& log_1m_p,
                                                 const double value) {
 
@@ -437,7 +437,7 @@ inline double nico_inv_Phi_from_log_p(const double log_p,
 
 }
 
-inline var nico_inv_Phi_from_log_p(const var& log_p,
+inline stan::math::var nico_inv_Phi_from_log_p(const stan::math::var& log_p,
                                    const double log_1m_p,
                                    std::ostream* /*pstream__*/) {
 
@@ -446,8 +446,8 @@ inline var nico_inv_Phi_from_log_p(const var& log_p,
 
 }
 
-inline var nico_inv_Phi_from_log_p(const double log_p,
-                                   const var& log_1m_p,
+inline stan::math::var nico_inv_Phi_from_log_p(const double log_p,
+                                   const stan::math::var& log_1m_p,
                                    std::ostream* /*pstream__*/) {
 
     const double value = nico::math::nico_inv_Phi_from_log_p_wo_checks(log_p, log_1m_p.val());
@@ -455,8 +455,8 @@ inline var nico_inv_Phi_from_log_p(const double log_p,
 
 }
 
-inline var nico_inv_Phi_from_log_p(const var& log_p,
-                                   const var& log_1m_p,
+inline stan::math::var nico_inv_Phi_from_log_p(const stan::math::var& log_p,
+                                   const stan::math::var& log_1m_p,
                                    std::ostream* /*pstream__*/) {
 
     const double value = nico::math::nico_inv_Phi_from_log_p_wo_checks(log_p.val(), log_1m_p.val());

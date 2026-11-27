@@ -11,10 +11,10 @@
 //           test_is_binary, n_categories_of_test, test_at_GHK_position, Phi_type, overflow_threshold,
 //           underflow_threshold)
 //
-// The same model, the same value and the same gradient as
-// nico_LC_MVP_MVOP_GHK_log_lik
-// (stan_external_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood.hpp, whose SIMD kernels and
-// rows of each branch are called here unchanged), computed in three different ways:
+//// The same model, the same value and the same gradient as
+//// nico_LC_MVP_MVOP_GHK_log_lik
+//// (stan_external_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood.hpp, whose SIMD kernels and
+//// rows of each branch are called here unchanged), computed in three different ways:
 //   (1) the M subjects of the slice are taken in tiles of at most 128 subjects: the forward pass of every class,
 //       the mixture over the classes and the reverse sweep of one tile are all made before the next tile starts,
 //       so that the buffers of a tile (about 1.5 KB per subject for C = 2 and T = 5, i.e. about 0.2 MB for a
@@ -25,11 +25,11 @@
 //       their partial derivatives written, as one contiguous block of T x 128 numbers per tile;
 //   (3) category, upper_category and covariates are the full data arrays (every subject of the data), read at
 //       the rows first_subject, ..., first_subject + M - 1: no copy of the slice's data is made at each call.
-// The gradients with respect to the intercepts, the coefficients, the cutpoints and L_Omega are summed over the
+//// The gradients with respect to the intercepts, the coefficients, the cutpoints and L_Omega are summed over the
 // tiles; the partial derivatives with respect to the nuisance values and to log_class_probability are written
-// tile by tile, straight into the node's partials.
+//// tile by tile, straight into the node's partials.
 //
-// The arguments are those of the function above, except:
+//// The arguments are those of the function above, except:
 //   u_raw_of_each_test_and_subject   T x M matrix (column m: the nuisance values of the slice's subject m, in
 //                                    GHK order)
 //   first_subject                    the row (1, ..., N) of category, upper_category and covariates of the
@@ -50,12 +50,13 @@
 //           data real overflow_threshold, data real underflow_threshold);
 //
 // This header is the user header of the versions that call it (it includes stan_external_functions.hpp); it is
-// not included by stan_external_functions.hpp, so that no library built with that header changes.
+//// not included by stan_external_functions.hpp, so that no library built with that header changes.
 //
 // -----------------------------------------------------------------------------------------------------------
 
 #include "stan_external_functions.hpp"
 #include "stan_external_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood.hpp"
+#include "nico_L2_cache_bytes_per_thread.hpp"
 
 #include <stan/math/rev.hpp>
 #include <stan/math/prim.hpp>
@@ -71,8 +72,23 @@
 
 namespace nico::math {
 
-//// ---- the largest number of subjects in a tile
-static constexpr int LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE = 128;
+//// ---- active covariate double values touched per subject in a tile (for automatic L2 tile sizing)
+inline std::size_t GHK_active_covariate_doubles_per_subject(
+        const bool there_are_covariates,
+        const std::vector<std::vector<int>>& n_covariates) {
+
+    if (!there_are_covariates) return 0;
+    std::size_t total = 0;
+    for (std::size_t s = 0; s < n_covariates.size(); s++) {
+        for (std::size_t t = 0; t < n_covariates[s].size(); t++) {
+            if (n_covariates[s][t] > 0) {
+                total += static_cast<std::size_t>(n_covariates[s][t]);
+            }
+        }
+    }
+    return total;
+
+}
 
 //// ---- the thread-local buffers of one tile (each grows to the largest tile seen, then is reused); apart from
 ////      those of the function above, so that the two never share a buffer
@@ -141,7 +157,6 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         std::vector<Eigen::Matrix<double, -1, 1>>& gradient_of_cutpoints,
         std::vector<Eigen::Matrix<double, -1, -1>>& gradient_of_L) {
 
-    using stan::math::value_of;
     const double infinity = std::numeric_limits<double>::infinity();
     const int C = static_cast<int>(L_values.size());
     const int T = static_cast<int>(intercept_values.cols());
@@ -192,13 +207,13 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
     //// ---- the nuisance values of the tile (its T x n block of the T x M matrix, contiguous): u, 1 - u, log(u),
     ////      log(1 - u), log |du/du_raw| and the derivative of the log Jacobian (Phi: -u_raw; tanh,
     ////      u = inv_logit(2 u_raw): 2 (1 - 2 u))
-    for (int i = 0; i < n; ++i) {
-        for (int j = 0; j < T; ++j) {
-            u_raw_values[static_cast<std::size_t>(j) * n + i] = value_of(u_raw_ref.coeff(j, first_column + i));
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < T; j++) {
+            u_raw_values[static_cast<std::size_t>(j) * n + i] = stan::math::value_of(u_raw_ref.coeff(j, first_column + i));
         }
     }
     if (nuisance_transformation == 1) {
-        for (std::size_t k = 0; k < nT; ++k) {
+        for (std::size_t k = 0; k < nT; k++) {
             u_values[k] = u_raw_values[k];
             one_minus_u_values[k] = -u_raw_values[k];
             log_u_values[k] = u_raw_values[k];
@@ -211,7 +226,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         k_log_Phi_in_double_precision(log_u_values, static_cast<int>(nT));
         k_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(nT));
     } else {
-        for (std::size_t k = 0; k < nT; ++k) {
+        for (std::size_t k = 0; k < nT; k++) {
             u_values[k] = 2.0 * u_raw_values[k];
             one_minus_u_values[k] = -2.0 * u_raw_values[k];
             log_u_values[k] = 2.0 * u_raw_values[k];
@@ -221,28 +236,28 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         k_inv_logit(one_minus_u_values, static_cast<int>(nT));
         k_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(nT));
         k_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(nT));
-        for (std::size_t k = 0; k < nT; ++k) {
+        for (std::size_t k = 0; k < nT; k++) {
             log_derivative_of_u[k] = LN2 + log_u_values[k] + log_1m_u_values[k];
             derivative_of_log_Jacobian[k] = 2.0 * (one_minus_u_values[k] - u_values[k]);
         }
     }
     double log_Jacobian = 0.0;
-    for (std::size_t k = 0; k < nT; ++k) log_Jacobian += log_derivative_of_u[k];
-    for (std::size_t k = 0; k < nT; ++k) gradient_of_u_raw[k] = 0.0;
+    for (std::size_t k = 0; k < nT; k++) log_Jacobian += log_derivative_of_u[k];
+    for (std::size_t k = 0; k < nT; k++) gradient_of_u_raw[k] = 0.0;
 
     //// ---- the codes of the bounds of each subject and test of the tile, from the data's rows (and the checks
     ////      of the categories); a missing result (category < 0) has both bounds infinite
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int row = first_data_row + i;
         if (static_cast<int>(category[row].size()) != T || static_cast<int>(upper_category[row].size()) != T) {
             stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
                   "every row of category and upper_category must have T values");
         }
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         const int K = n_categories_of_test[t];
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             const int k = category[first_data_row + i][t];
             int lower_code = CODE_OF_AN_INFINITE_BOUND;
             int upper_code = CODE_OF_AN_INFINITE_BOUND;
@@ -272,11 +287,11 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
     }
 
     //// (only missing results use the untruncated draw; the tile's branch buffers hold their inputs)
-    for (int j = 0; j < T; ++j) {
+    for (int j = 0; j < T; j++) {
         const int t = test_at_GHK_position[j] - 1;
         const std::size_t offset = static_cast<std::size_t>(j) * n;
         int n_missing = 0;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             if (category[first_data_row + i][t] >= 0) continue;
             if (nuisance_transformation == 1 && Phi_type == 1) {
                 Z_of_missing_results[offset + i] = u_raw_values[offset + i];
@@ -289,7 +304,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         }
         if (n_missing == 0) continue;
         inverse_of_F_from_the_log_scale(gathered, gathered + n, n_missing, Phi_type, gathered + 2 * n);
-        for (int r = 0; r < n_missing; ++r) {
+        for (int r = 0; r < n_missing; r++) {
             Z_of_missing_results[offset + rows_of_each_branch[r]] = gathered[2 * n + r];
         }
     }
@@ -297,9 +312,9 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
     //// ---- the linear predictors of the covariates of each coefficient set and test, on the tile's rows of the
     ////      data (read in place, no copy)
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             const int s_X = (n_covariate_sets == 1) ? 0 : s;
-            for (int t = 0; t < T; ++t) {
+            for (int t = 0; t < T; t++) {
                 Eigen::Map<Eigen::Matrix<double, -1, 1>> linear_predictor(linear_predictor_of_each_set
                                                              + (static_cast<std::size_t>(s) * T + t) * n, n);
                 const int P = n_covariates[s_X][t];
@@ -311,12 +326,12 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 }
             }
         }
-        for (std::size_t k = 0; k < n_linear_predictors; ++k) gradient_of_linear_predictor[k] = 0.0;
+        for (std::size_t k = 0; k < n_linear_predictors; k++) gradient_of_linear_predictor[k] = 0.0;
     }
 
     //// ---- the forward pass of the GHK recursion of each class: Z, the log masses and the partial derivatives
     ////      of each step, in the buffers of the class
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * nT;   // [j * n + i]
         double* dZ_da_of_class = Z_of_class + nT;
         double* dZ_db_of_class = dZ_da_of_class + nT;
@@ -326,13 +341,13 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         double* finite_a_of_class = dlog_mass_db_of_class + nT;     // a where finite, 0 where infinite
         double* finite_b_of_class = finite_a_of_class + nT;
         double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
-        for (int i = 0; i < n; ++i) {
-            log_mass_sum[i] = value_of(log_class_probability_ref.coeff(first_column + i, c));
+        for (int i = 0; i < n; i++) {
+            log_mass_sum[i] = stan::math::value_of(log_class_probability_ref.coeff(first_column + i, c));
             increment[i] = 0.0;
         }
         const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Z_matrix(Z_of_class, n, T);
 
-        for (int j = 0; j < T; ++j) {
+        for (int j = 0; j < T; j++) {
             const int t = test_at_GHK_position[j] - 1;
             const double s = 1.0 / L_values[c](j, j);
             const std::size_t offset = static_cast<std::size_t>(j) * n;
@@ -353,11 +368,11 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
 
             //// (the linear predictor and the bounds of every subject of the tile)
             const double intercept_of_class_and_test = intercept_values(c, t);
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 eta[i] = intercept_of_class_and_test + increment[i]
                          + (there_are_covariates ? linear_predictor[i] : 0.0);
             }
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 const int lower_code = lower_codes[i];
                 const int upper_code = upper_codes[i];
                 const double lower_cutpoint = (lower_code >= 0) ? cutpoints_of_test[lower_code] : 0.0;
@@ -371,7 +386,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             int n_rows_of_branch[4] = { 0, 0, 0, 0 };
             int* rows_of_branch[4] = { rows_of_each_branch, rows_of_each_branch + n, rows_of_each_branch + 2 * n,
                                        rows_of_each_branch + 3 * n };
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 if (category[first_data_row + i][t] < 0) {
                     Z_of_position[i] = Z_of_missing_results[offset + i];
                     log_mass[i] = 0.0;
@@ -392,7 +407,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 rows_of_branch[branch][n_rows_of_branch[branch]] = i;
                 n_rows_of_branch[branch] += 1;
             }
-            for (int branch = 0; branch < 4; ++branch) {
+            for (int branch = 0; branch < 4; branch++) {
                 const int n_rows = n_rows_of_branch[branch];
                 if (n_rows == 0) continue;
                 const int* rows = rows_of_branch[branch];
@@ -404,7 +419,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 double* gathered_log_1m_u = gathered + 5 * n_rows;
                 double* gathered_Z = gathered + 6 * n_rows;
                 double* gathered_log_mass = gathered + 7 * n_rows;
-                for (int r = 0; r < n_rows; ++r) {
+                for (int r = 0; r < n_rows; r++) {
                     const int i = rows[r];
                     gathered_a[r] = a[i];
                     gathered_b[r] = b[i];
@@ -431,19 +446,19 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                     GHK_rows_of_a_narrow_interval(n_rows, Phi_type, gathered_a, gathered_b, gathered_u,
                                                   gathered_one_minus_u, gathered_Z, gathered_log_mass, work);
                 }
-                for (int r = 0; r < n_rows; ++r) {
+                for (int r = 0; r < n_rows; r++) {
                     Z_of_position[rows[r]] = gathered_Z[r];
                     log_mass[rows[r]] = gathered_log_mass[r];
                 }
             }
-            for (int i = 0; i < n; ++i) log_mass_sum[i] += log_mass[i];
+            for (int i = 0; i < n; i++) log_mass_sum[i] += log_mass[i];
 
             //// (the partial derivatives of the step: only finite bounds enter the exponential packet)
             if constexpr (gradient_is_needed) {
                 double* log_density_of_a = log_density;
                 double* log_density_of_b = log_density + n;
                 double* log_density_of_Z = log_density + 2 * n;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     log_density_of_a[i] = (a[i] == -infinity) ? 0.0 : a[i];
                     log_density_of_b[i] = (b[i] == infinity) ? 0.0 : b[i];
                     log_density_of_Z[i] = Z_of_position[i];
@@ -452,7 +467,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 k_log_density_of_F(log_density_of_b, n, Phi_type, work);
                 k_log_density_of_F(log_density_of_Z, n, Phi_type, work);
                 int n_exponents = 0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     exponent[n_exponents++] = log_mass[i] + log_derivative_of_u_of_position[i]
                                               - log_density_of_Z[i];
                     if (a[i] != -infinity) {
@@ -468,7 +483,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 }
                 k_exp(exponent, n_exponents);
                 int next_exponent = 0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     const bool a_is_finite = (a[i] != -infinity);
                     const bool b_is_finite = (b[i] != infinity);
                     dZ_du_raw_of_class[offset + i] = exponent[next_exponent++];
@@ -497,28 +512,28 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
     {
         double* largest_term = derivative_wrt_a;
         double* sum_of_exponentials = derivative_wrt_b;
-        for (int i = 0; i < n; ++i) largest_term[i] = log_mass_sum_of_each_class[i];
-        for (int c = 1; c < C; ++c) {
+        for (int i = 0; i < n; i++) largest_term[i] = log_mass_sum_of_each_class[i];
+        for (int c = 1; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) largest_term[i] = std::max(largest_term[i], log_mass_sum[i]);
+            for (int i = 0; i < n; i++) largest_term[i] = std::max(largest_term[i], log_mass_sum[i]);
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) weight[i] = log_mass_sum[i] - largest_term[i];
+            for (int i = 0; i < n; i++) weight[i] = log_mass_sum[i] - largest_term[i];
         }
         k_exp(weight_of_each_class, static_cast<int>(nC));
-        for (int i = 0; i < n; ++i) sum_of_exponentials[i] = 0.0;
-        for (int c = 0; c < C; ++c) {
+        for (int i = 0; i < n; i++) sum_of_exponentials[i] = 0.0;
+        for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) sum_of_exponentials[i] += weight[i];
+            for (int i = 0; i < n; i++) sum_of_exponentials[i] += weight[i];
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) weight[i] /= sum_of_exponentials[i];
+            for (int i = 0; i < n; i++) weight[i] /= sum_of_exponentials[i];
         }
         k_log(sum_of_exponentials, n);
-        for (int i = 0; i < n; ++i) value += largest_term[i] + sum_of_exponentials[i];
+        for (int i = 0; i < n; i++) value += largest_term[i] + sum_of_exponentials[i];
     }
 
     if constexpr (!gradient_is_needed) {
@@ -528,7 +543,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         //// ---- the reverse sweep of the GHK recursion of each class, seeded by the class weights: the gradient
         ////      with respect to the tile's nuisance values and linear predictors, and the tile's part of the
         ////      gradients with respect to the intercepts, the cutpoints and L_Omega
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * nT;
             const double* dZ_da_of_class = Z_of_class + nT;
             const double* dZ_db_of_class = dZ_da_of_class + nT;
@@ -541,14 +556,14 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Z_matrix(Z_of_class, n, T);
             Eigen::Map<Eigen::Matrix<double, -1, -1>> adjoint_of_Z_matrix(adjoint_of_Z, n, T);
             adjoint_of_Z_matrix.setZero();
-            for (int j = T - 1; j >= 0; --j) {
+            for (int j = T - 1; j >= 0; j--) {
                 const int t = test_at_GHK_position[j] - 1;
                 const double s = 1.0 / L_values[c](j, j);
                 const std::size_t offset = static_cast<std::size_t>(j) * n;
                 const double* adjoint_of_Z_of_position = adjoint_of_Z + offset;
                 double sum_of_bounds_times_their_derivatives = 0.0;
                 double sum_of_derivatives_wrt_eta = 0.0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     derivative_wrt_a[i] = adjoint_of_Z_of_position[i] * dZ_da_of_class[offset + i]
                                           + weight[i] * dlog_mass_da_of_class[offset + i];
                     derivative_wrt_b[i] = adjoint_of_Z_of_position[i] * dZ_db_of_class[offset + i]
@@ -566,7 +581,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                           gradient_of_cutpoints[cutpoint_set_of_class_and_test[c][t] - 1].data();
                     const int* lower_codes = code_of_lower_bound + static_cast<std::size_t>(t) * n;
                     const int* upper_codes = code_of_upper_bound + static_cast<std::size_t>(t) * n;
-                    for (int i = 0; i < n; ++i) {
+                    for (int i = 0; i < n; i++) {
                         if (lower_codes[i] >= 0) gradient_of_set[lower_codes[i]] += s * derivative_wrt_a[i];
                         if (upper_codes[i] >= 0) gradient_of_set[upper_codes[i]] += s * derivative_wrt_b[i];
                     }
@@ -576,7 +591,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                 if (there_are_covariates) {
                     double* gradient_of_linear_predictor_of_set = gradient_of_linear_predictor
                           + (static_cast<std::size_t>(coefficient_set_of_class_and_test[c][t] - 1) * T + t) * n;
-                    for (int i = 0; i < n; ++i) gradient_of_linear_predictor_of_set[i] += derivative_wrt_eta[i];
+                    for (int i = 0; i < n; i++) gradient_of_linear_predictor_of_set[i] += derivative_wrt_eta[i];
                 }
                 //// (inc = sum_{k < j} L[j, k] Z[k])
                 if (j > 0) {
@@ -593,8 +608,8 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         //// ---- the tile's partial derivatives of its nuisance values, written as its contiguous T x n block of
         ////      the T x M partials
         if (gradient_of_u_raw_of_tile != nullptr) {
-            for (int i = 0; i < n; ++i) {
-                for (int j = 0; j < T; ++j) {
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < T; j++) {
                     const std::size_t k = static_cast<std::size_t>(j) * n + i;
                     gradient_of_u_raw_of_tile[static_cast<std::size_t>(i) * T + j] =
                           gradient_of_u_raw[k] + derivative_of_log_Jacobian[k];
@@ -603,9 +618,9 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         }
         //// ---- the tile's part of the gradients of the coefficients (its rows of the covariates, read in place)
         if (there_are_covariates) {
-            for (int s = 0; s < n_coefficient_sets; ++s) {
+            for (int s = 0; s < n_coefficient_sets; s++) {
                 const int s_X = (n_covariate_sets == 1) ? 0 : s;
-                for (int t = 0; t < T; ++t) {
+                for (int t = 0; t < T; t++) {
                     const int P = n_covariates[s_X][t];
                     if (P == 0) continue;
                     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> gradient_of_linear_predictor_of_set(
@@ -618,11 +633,11 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
         }
         //// ---- the tile's partial derivatives of its log class probabilities (the weights of the classes)
         if (partials_of_log_class_probability != nullptr) {
-            for (int c = 0; c < C; ++c) {
+            for (int c = 0; c < C; c++) {
                 const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
                 double* partials_of_class = partials_of_log_class_probability
                                             + static_cast<std::size_t>(c) * M + first_column;
-                for (int i = 0; i < n; ++i) partials_of_class[i] = weight[i];
+                for (int i = 0; i < n; i++) partials_of_class[i] = weight[i];
             }
         }
         return value;
@@ -661,8 +676,6 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         const double underflow_threshold,
         std::ostream* /*pstream__*/) {
 
-    using namespace nico::math;
-    using stan::math::value_of;
     constexpr bool gradient_is_needed = !stan::is_constant_all<T_u_raw, T_intercept, T_coefficients, T_cutpoints,
                                                                T_L_Omega, T_log_class_probability>::value;
 
@@ -721,7 +734,7 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
               "the sets of each class and test must be C x T");
 
     }
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         if (L_Omega[c].rows() != T || L_Omega[c].cols() != T) {
             stop_with_a_message_about_the_arguments_of_the_function_in_tiles("every L_Omega must be T x T");
         }
@@ -744,12 +757,12 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
             stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
                   "n_covariates must have the sets of covariates");
         }
-        for (int s = 0; s < n_covariate_sets; ++s) {
+        for (int s = 0; s < n_covariate_sets; s++) {
             if (static_cast<int>(covariates[s].size()) != T || static_cast<int>(n_covariates[s].size()) != T) {
                 stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
                       "every set of covariates must have T matrices");
             }
-            for (int t = 0; t < T; ++t) {
+            for (int t = 0; t < T; t++) {
                 const int P = n_covariates[s][t];
                 if (P < 0 || P > covariates[s][t].cols()
                     || (P > 0 && covariates[s][t].rows() < first_data_row + M)) {
@@ -765,15 +778,15 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
     }
     const bool there_are_covariates = (largest_number_of_covariates > 0);
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             if (coefficients[s].cols() != T || coefficients[s].rows() < largest_number_of_covariates) {
                 stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
                       "every coefficient set must be P_max x T");
             }
         }
     }
-    for (int c = 0; c < C; ++c) {
-        for (int t = 0; t < T; ++t) {
+    for (int c = 0; c < C; c++) {
+        for (int t = 0; t < T; t++) {
             if (there_are_covariates && (coefficient_set_of_class_and_test[c][t] < 1
                                          || coefficient_set_of_class_and_test[c][t] > n_coefficient_sets)) {
 
@@ -791,7 +804,7 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         }
     }
     std::vector<int> position_of_test_in_GHK_order(T, -1);
-    for (int j = 0; j < T; ++j) {
+    for (int j = 0; j < T; j++) {
         const int t = test_at_GHK_position[j] - 1;
         if (t < 0 || t >= T || position_of_test_in_GHK_order[t] != -1) {
             stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
@@ -799,10 +812,10 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         }
         position_of_test_in_GHK_order[t] = j;
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         if (test_is_binary[t] == 1) continue;
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int s = 0; s < n_cutpoint_sets; ++s) {
+        for (int s = 0; s < n_cutpoint_sets; s++) {
             if (first < 0 || first + n_categories_of_test[t] - 1 > cutpoints[s].size()) {
                 stop_with_a_message_about_the_arguments_of_the_function_in_tiles(
                       "the cutpoints of an ordinal test are out of range");
@@ -811,33 +824,45 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
     }
 
     //// ---- the values of the parameters, once for every tile:
-    const Eigen::Matrix<double, -1, -1> intercept_values = value_of(intercept_ref);
+    const Eigen::Matrix<double, -1, -1> intercept_values = stan::math::value_of(intercept_ref);
     std::vector<Eigen::Matrix<double, -1, -1>> L_values(C);
-    for (int c = 0; c < C; ++c) L_values[c] = value_of(L_Omega[c]);
+    for (int c = 0; c < C; c++) L_values[c] = stan::math::value_of(L_Omega[c]);
     std::vector<Eigen::Matrix<double, -1, 1>> cutpoint_values(n_cutpoint_sets);
-    for (int s = 0; s < n_cutpoint_sets; ++s) cutpoint_values[s] = value_of(cutpoints[s]);
+    for (int s = 0; s < n_cutpoint_sets; s++) cutpoint_values[s] = stan::math::value_of(cutpoints[s]);
     std::vector<Eigen::Matrix<double, -1, -1>> coefficient_values(there_are_covariates ? n_coefficient_sets : 0);
-    for (int s = 0; s < static_cast<int>(coefficient_values.size()); ++s) {
-        coefficient_values[s] = value_of(coefficients[s]);
+    for (int s = 0; s < static_cast<int>(coefficient_values.size()); s++) {
+        coefficient_values[s] = stan::math::value_of(coefficients[s]);
     }
 
     //// ---- the sums of the gradients over the tiles:
     Eigen::Matrix<double, -1, -1> gradient_of_intercept = Eigen::Matrix<double, -1, -1>::Zero(C, T);
     std::vector<Eigen::Matrix<double, -1, -1>> gradient_of_L(C, Eigen::Matrix<double, -1, -1>::Zero(T, T));
     std::vector<Eigen::Matrix<double, -1, 1>> gradient_of_cutpoints(n_cutpoint_sets);
-    for (int s = 0; s < n_cutpoint_sets; ++s) {
+    for (int s = 0; s < n_cutpoint_sets; s++) {
         gradient_of_cutpoints[s] = Eigen::Matrix<double, -1, 1>::Zero(cutpoints[s].size());
     }
     std::vector<Eigen::Matrix<double, -1, -1>> gradient_of_coefficients(n_coefficient_sets);
-    for (int s = 0; s < n_coefficient_sets; ++s) {
+    for (int s = 0; s < n_coefficient_sets; s++) {
         gradient_of_coefficients[s] = Eigen::Matrix<double, -1, -1>::Zero(coefficients[s].rows(),
                                                                           coefficients[s].cols());
     }
 
+    //// ---- dynamic L2-cache-sized tile length in subjects (composes inside any outer chunking layer)
+    const std::size_t cov_doubles = GHK_active_covariate_doubles_per_subject(there_are_covariates, n_covariates);
+    const std::size_t io_copies = gradient_is_needed ? 2 : 1;
+    const std::size_t doubles_per_subject =
+          static_cast<std::size_t>(9 * T + 8 * C * T + 2 * C + 36 + T)
+          + (there_are_covariates ? static_cast<std::size_t>(2 * n_coefficient_sets * T) : 0)
+          + io_copies * static_cast<std::size_t>(T + C)
+          + cov_doubles;
+    const std::size_t ints_per_subject = static_cast<std::size_t>(2 * T + 4);
+    const std::size_t bytes_per_subject = doubles_per_subject * sizeof(double) + ints_per_subject * sizeof(int);
+    const int subjects_per_tile = std::max(1, nico_GHK_tile_size_from_L2_cache(M, bytes_per_subject));
+
     if constexpr (!gradient_is_needed) {
         double value = 0.0;
-        for (int first_column = 0; first_column < M; first_column += LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE) {
-            const int n = std::min(LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE, M - first_column);
+        for (int first_column = 0; first_column < M; first_column += subjects_per_tile) {
+            const int n = std::min(subjects_per_tile, M - first_column);
             value += GHK_mixture_log_likelihood_of_one_tile_of_subjects<false>(
                            n, first_column, first_data_row + first_column, M, u_raw_ref, nuisance_transformation,
                            intercept_values, coefficient_values, coefficient_set_of_class_and_test, covariates,
@@ -863,8 +888,8 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
             partials_of_log_class_probability = stan::math::partials<5>(partials).data();
         }
         double value = 0.0;
-        for (int first_column = 0; first_column < M; first_column += LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE) {
-            const int n = std::min(LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE, M - first_column);
+        for (int first_column = 0; first_column < M; first_column += subjects_per_tile) {
+            const int n = std::min(subjects_per_tile, M - first_column);
             double* partials_of_u_raw_of_tile = (partials_of_u_raw == nullptr) ? nullptr
                   : partials_of_u_raw + static_cast<std::size_t>(first_column) * T;
             value += GHK_mixture_log_likelihood_of_one_tile_of_subjects<true>(
@@ -881,17 +906,17 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
             stan::math::partials<1>(partials) = gradient_of_intercept;
         }
         if constexpr (!stan::is_constant_all<T_coefficients>::value) {
-            for (int s = 0; s < n_coefficient_sets; ++s) {
+            for (int s = 0; s < n_coefficient_sets; s++) {
                 stan::math::partials_vec<2>(partials)[s] = gradient_of_coefficients[s];
             }
         }
         if constexpr (!stan::is_constant_all<T_cutpoints>::value) {
-            for (int s = 0; s < n_cutpoint_sets; ++s) {
+            for (int s = 0; s < n_cutpoint_sets; s++) {
                 stan::math::partials_vec<3>(partials)[s] = gradient_of_cutpoints[s];
             }
         }
         if constexpr (!stan::is_constant_all<T_L_Omega>::value) {
-            for (int c = 0; c < C; ++c) stan::math::partials_vec<4>(partials)[c] = gradient_of_L[c];
+            for (int c = 0; c < C; c++) stan::math::partials_vec<4>(partials)[c] = gradient_of_L[c];
         }
         return partials.build(value);
     }
@@ -914,10 +939,10 @@ using nico::math::nico_LC_MVP_MVOP_GHK_log_lik_using_tiles;
 //           pattern_of_subject, log_class_probability, category, upper_category, test_is_binary,
 //           n_categories_of_test, test_at_GHK_position, Phi_type, overflow_threshold, underflow_threshold)
 //
-// The GHK recursion of each subject runs over the results it has only (category >= 0): a result it does not have
-// gets no nuisance value, no Jacobian, no Z and no partial derivative. The multivariate probit of a subset of the
-// tests is the one of their correlation block, so each subject's recursion uses the Cholesky factor of the
-// correlations of its own tests (its pattern: its set of tests):
+//// The GHK recursion of each subject runs over the results it has only (category >= 0): a result it does not have
+//// gets no nuisance value, no Jacobian, no Z and no partial derivative. The multivariate probit of a subset of the
+//// tests is the one of their correlation block, so each subject's recursion uses the Cholesky factor of the
+//// correlations of its own tests (its pattern: its set of tests):
 //   u_raw_of_each_observed_result   vector of the slice's observed results, subject by subject and, in each
 //                                   subject, in GHK order (one value per result with category >= 0); or a
 //                                   T x M matrix (column m: subject m, in GHK order) whose values of the
@@ -930,7 +955,7 @@ using nico::math::nico_LC_MVP_MVOP_GHK_log_lik_using_tiles;
 //   pattern_of_subject              the pattern (1, ..., n_patterns) of every subject of the data (read at the
 //                                   rows first_subject, ..., first_subject + M - 1)
 // Every other argument is that of the function above; C is the number of rows of intercept and M the number of
-// rows of log_class_probability.
+//// rows of log_class_probability.
 //
 // Declared in the Stan functions block (no body; stanc --allow-undefined):
 //
@@ -1027,7 +1052,6 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         std::vector<Eigen::Matrix<double, -1, 1>>& gradient_of_cutpoints,
         std::vector<Eigen::Matrix<double, -1, -1>>& gradient_of_L) {
 
-    using stan::math::value_of;
     const double infinity = std::numeric_limits<double>::infinity();
     const int C = static_cast<int>(intercept_values.rows());
     const int T = static_cast<int>(intercept_values.cols());
@@ -1091,7 +1115,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
 
     //// ---- the pattern of each subject of the tile, and the cell of each subject and GHK position (its observed
     ////      results, subject by subject, in GHK order)
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int p = pattern_of_subject[first_data_row + i] - 1;
         if (p < 0 || p >= n_patterns) {
             stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
@@ -1100,9 +1124,9 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
     }
     {
         int k = 0;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             const std::vector<int>& category_of_row = category[first_data_row + i];
-            for (int j = 0; j < T; ++j) {
+            for (int j = 0; j < T; j++) {
                 const int t = test_at_GHK_position[j] - 1;
                 if (category_of_row[t] >= 0) {
                     value_of_cell[k] = u_raw_has_one_value_per_observed_result ? first_cell + k
@@ -1123,11 +1147,11 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
     ////      (u_raw read by its row and column: a block or other expression has no linear order of its own)
     ////      and the derivative of the log Jacobian (Phi: -u_raw; tanh, u = inv_logit(2 u_raw): 2 (1 - 2 u))
     if (nuisance_transformation == 1) {
-        for (std::size_t k = 0; k < n_cells_of_tile; ++k) {
+        for (std::size_t k = 0; k < n_cells_of_tile; k++) {
             const int c = value_of_cell[k];
             const double u_raw = u_raw_has_one_value_per_observed_result
-                                       ? value_of(u_raw_ref.coeff(c, 0))
-                                       : value_of(u_raw_ref.coeff(c % T, c / T));
+                                       ? stan::math::value_of(u_raw_ref.coeff(c, 0))
+                                       : stan::math::value_of(u_raw_ref.coeff(c % T, c / T));
             u_values[k] = u_raw;
             one_minus_u_values[k] = -u_raw;
             log_u_values[k] = u_raw;
@@ -1140,11 +1164,11 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         k_log_Phi_in_double_precision(log_u_values, n_cells);
         k_log_Phi_in_double_precision(log_1m_u_values, n_cells);
     } else {
-        for (std::size_t k = 0; k < n_cells_of_tile; ++k) {
+        for (std::size_t k = 0; k < n_cells_of_tile; k++) {
             const int c = value_of_cell[k];
             const double u_raw = u_raw_has_one_value_per_observed_result
-                                       ? value_of(u_raw_ref.coeff(c, 0))
-                                       : value_of(u_raw_ref.coeff(c % T, c / T));
+                                       ? stan::math::value_of(u_raw_ref.coeff(c, 0))
+                                       : stan::math::value_of(u_raw_ref.coeff(c % T, c / T));
             u_values[k] = 2.0 * u_raw;
             one_minus_u_values[k] = -2.0 * u_raw;
             log_u_values[k] = 2.0 * u_raw;
@@ -1154,28 +1178,28 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         k_inv_logit(one_minus_u_values, n_cells);
         k_log_inv_logit_in_double_precision(log_u_values, n_cells);
         k_log_inv_logit_in_double_precision(log_1m_u_values, n_cells);
-        for (std::size_t k = 0; k < n_cells_of_tile; ++k) {
+        for (std::size_t k = 0; k < n_cells_of_tile; k++) {
             log_derivative_of_u[k] = LN2 + log_u_values[k] + log_1m_u_values[k];
             derivative_of_log_Jacobian[k] = 2.0 * (one_minus_u_values[k] - u_values[k]);
         }
     }
     double log_Jacobian = 0.0;
-    for (std::size_t k = 0; k < n_cells_of_tile; ++k) log_Jacobian += log_derivative_of_u[k];
-    for (std::size_t k = 0; k < n_cells_of_tile; ++k) gradient_of_u_raw[k] = 0.0;
+    for (std::size_t k = 0; k < n_cells_of_tile; k++) log_Jacobian += log_derivative_of_u[k];
+    for (std::size_t k = 0; k < n_cells_of_tile; k++) gradient_of_u_raw[k] = 0.0;
 
     //// ---- the codes of the bounds of each subject and test of the tile, from the data's rows (and the checks
     ////      of the categories); a missing result (category < 0) has both bounds infinite
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int row = first_data_row + i;
         if (static_cast<int>(category[row].size()) != T || static_cast<int>(upper_category[row].size()) != T) {
             stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                   "every row of category and upper_category must have T values");
         }
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         const int K = n_categories_of_test[t];
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             const int k = category[first_data_row + i][t];
             int lower_code = CODE_OF_AN_INFINITE_BOUND;
             int upper_code = CODE_OF_AN_INFINITE_BOUND;
@@ -1207,9 +1231,9 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
     //// ---- the linear predictors of the covariates of each coefficient set and test, on the tile's rows of the
     ////      data (read in place, no copy)
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             const int s_X = (n_covariate_sets == 1) ? 0 : s;
-            for (int t = 0; t < T; ++t) {
+            for (int t = 0; t < T; t++) {
                 Eigen::Map<Eigen::Matrix<double, -1, 1>> linear_predictor(linear_predictor_of_each_set
                                                              + (static_cast<std::size_t>(s) * T + t) * n, n);
                 const int P = n_covariates[s_X][t];
@@ -1221,12 +1245,12 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 }
             }
         }
-        for (std::size_t k = 0; k < n_linear_predictors; ++k) gradient_of_linear_predictor[k] = 0.0;
+        for (std::size_t k = 0; k < n_linear_predictors; k++) gradient_of_linear_predictor[k] = 0.0;
     }
 
     //// ---- the forward pass of the GHK recursion of each class: Z, the log masses and the partial derivatives
     ////      of each step, in the buffers of the class
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * nT;   // [j * n + i]
         double* dZ_da_of_class = Z_of_class + nT;
         double* dZ_db_of_class = dZ_da_of_class + nT;
@@ -1236,14 +1260,14 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         double* finite_a_of_class = dlog_mass_db_of_class + nT;     // a where finite, 0 where infinite
         double* finite_b_of_class = finite_a_of_class + nT;
         double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
-        for (int i = 0; i < n; ++i) {
-            log_mass_sum[i] = value_of(log_class_probability_ref.coeff(first_column + i, c));
+        for (int i = 0; i < n; i++) {
+            log_mass_sum[i] = stan::math::value_of(log_class_probability_ref.coeff(first_column + i, c));
             increment[i] = 0.0;
             L_of_subject[i] = L_values[static_cast<std::size_t>(c) * n_patterns
                                        + (pattern_of_subject[first_data_row + i] - 1)].data();
         }
 
-        for (int j = 0; j < T; ++j) {
+        for (int j = 0; j < T; j++) {
             const int t = test_at_GHK_position[j] - 1;
             const std::size_t offset = static_cast<std::size_t>(j) * n;
             const int* cells = cell_of_position + offset;
@@ -1259,7 +1283,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
 
             //// (the cells of the subjects at this position, the scale of each subject's pattern, the linear
             ////  predictor and the bounds of every subject of the tile)
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 const int k = cells[i];
                 const bool observed = (k >= 0);
                 u_of_position[i] = observed ? u_values[k] : 0.0;
@@ -1270,11 +1294,11 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 s_of_subject[i] = observed ? 1.0 / L_of_subject[i][static_cast<std::size_t>(j) * T + j] : 0.0;
             }
             const double intercept_of_class_and_test = intercept_values(c, t);
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 eta[i] = intercept_of_class_and_test + increment[i]
                          + (there_are_covariates ? linear_predictor[i] : 0.0);
             }
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 const int lower_code = lower_codes[i];
                 const int upper_code = upper_codes[i];
                 const double lower_cutpoint = (lower_code >= 0) ? cutpoints_of_test[lower_code] : 0.0;
@@ -1290,7 +1314,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             int n_rows_of_branch[4] = { 0, 0, 0, 0 };
             int* rows_of_branch[4] = { rows_of_each_branch, rows_of_each_branch + n, rows_of_each_branch + 2 * n,
                                        rows_of_each_branch + 3 * n };
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 if (cells[i] < 0) {
                     Z_of_position[i] = 0.0;
                     log_mass[i] = 0.0;
@@ -1311,7 +1335,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 rows_of_branch[branch][n_rows_of_branch[branch]] = i;
                 n_rows_of_branch[branch] += 1;
             }
-            for (int branch = 0; branch < 4; ++branch) {
+            for (int branch = 0; branch < 4; branch++) {
                 const int n_rows = n_rows_of_branch[branch];
                 if (n_rows == 0) continue;
                 const int* rows = rows_of_branch[branch];
@@ -1323,7 +1347,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 double* gathered_log_1m_u = gathered + 5 * n_rows;
                 double* gathered_Z = gathered + 6 * n_rows;
                 double* gathered_log_mass = gathered + 7 * n_rows;
-                for (int r = 0; r < n_rows; ++r) {
+                for (int r = 0; r < n_rows; r++) {
                     const int i = rows[r];
                     gathered_a[r] = a[i];
                     gathered_b[r] = b[i];
@@ -1350,12 +1374,12 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                     GHK_rows_of_a_narrow_interval(n_rows, Phi_type, gathered_a, gathered_b, gathered_u,
                                                   gathered_one_minus_u, gathered_Z, gathered_log_mass, work);
                 }
-                for (int r = 0; r < n_rows; ++r) {
+                for (int r = 0; r < n_rows; r++) {
                     Z_of_position[rows[r]] = gathered_Z[r];
                     log_mass[rows[r]] = gathered_log_mass[r];
                 }
             }
-            for (int i = 0; i < n; ++i) log_mass_sum[i] += log_mass[i];
+            for (int i = 0; i < n; i++) log_mass_sum[i] += log_mass[i];
 
             //// (the partial derivatives of the step: only the observed results and their finite bounds enter the
             ////  exponential packet; a missing result and an infinite bound take partial 0)
@@ -1363,7 +1387,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 double* log_density_of_a = log_density;
                 double* log_density_of_b = log_density + n;
                 double* log_density_of_Z = log_density + 2 * n;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     log_density_of_a[i] = (a[i] == -infinity) ? 0.0 : a[i];
                     log_density_of_b[i] = (b[i] == infinity) ? 0.0 : b[i];
                     log_density_of_Z[i] = Z_of_position[i];
@@ -1372,7 +1396,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 k_log_density_of_F(log_density_of_b, n, Phi_type, work);
                 k_log_density_of_F(log_density_of_Z, n, Phi_type, work);
                 int n_exponents = 0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     if (cells[i] < 0) continue;
                     exponent[n_exponents++] = log_mass[i] + log_derivative_of_u_of_position[i]
                                               - log_density_of_Z[i];
@@ -1389,7 +1413,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 }
                 k_exp(exponent, n_exponents);
                 int next_exponent = 0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     if (cells[i] < 0) {
                         dZ_du_raw_of_class[offset + i] = 0.0;
                         dZ_da_of_class[offset + i] = 0.0;
@@ -1415,11 +1439,11 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             //// (the increment of the next GHK position: sum_{k <= j} L[j + 1, k] Z[k], by each subject's
             ////  pattern; a missing result has Z = 0)
             if (j + 1 < T) {
-                for (int i = 0; i < n; ++i) increment[i] = 0.0;
-                for (int k = 0; k <= j; ++k) {
+                for (int i = 0; i < n; i++) increment[i] = 0.0;
+                for (int k = 0; k <= j; k++) {
                     const double* Z_of_k = Z_of_class + static_cast<std::size_t>(k) * n;
                     const std::size_t entry = static_cast<std::size_t>(k) * T + (j + 1);
-                    for (int i = 0; i < n; ++i) increment[i] += L_of_subject[i][entry] * Z_of_k[i];
+                    for (int i = 0; i < n; i++) increment[i] += L_of_subject[i][entry] * Z_of_k[i];
                 }
             }
         }
@@ -1432,28 +1456,28 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
     {
         double* largest_term = derivative_wrt_a;
         double* sum_of_exponentials = derivative_wrt_b;
-        for (int i = 0; i < n; ++i) largest_term[i] = log_mass_sum_of_each_class[i];
-        for (int c = 1; c < C; ++c) {
+        for (int i = 0; i < n; i++) largest_term[i] = log_mass_sum_of_each_class[i];
+        for (int c = 1; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) largest_term[i] = std::max(largest_term[i], log_mass_sum[i]);
+            for (int i = 0; i < n; i++) largest_term[i] = std::max(largest_term[i], log_mass_sum[i]);
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* log_mass_sum = log_mass_sum_of_each_class + static_cast<std::size_t>(c) * n;
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) weight[i] = log_mass_sum[i] - largest_term[i];
+            for (int i = 0; i < n; i++) weight[i] = log_mass_sum[i] - largest_term[i];
         }
         k_exp(weight_of_each_class, static_cast<int>(nC));
-        for (int i = 0; i < n; ++i) sum_of_exponentials[i] = 0.0;
-        for (int c = 0; c < C; ++c) {
+        for (int i = 0; i < n; i++) sum_of_exponentials[i] = 0.0;
+        for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) sum_of_exponentials[i] += weight[i];
+            for (int i = 0; i < n; i++) sum_of_exponentials[i] += weight[i];
         }
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) weight[i] /= sum_of_exponentials[i];
+            for (int i = 0; i < n; i++) weight[i] /= sum_of_exponentials[i];
         }
         k_log(sum_of_exponentials, n);
-        for (int i = 0; i < n; ++i) value += largest_term[i] + sum_of_exponentials[i];
+        for (int i = 0; i < n; i++) value += largest_term[i] + sum_of_exponentials[i];
     }
 
     if constexpr (!gradient_is_needed) {
@@ -1463,7 +1487,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         //// ---- the reverse sweep of the GHK recursion of each class, seeded by the class weights: the gradient
         ////      with respect to the tile's nuisance values and linear predictors, and the tile's part of the
         ////      gradients with respect to the intercepts, the cutpoints and the Cholesky factor of each pattern
-        for (int c = 0; c < C; ++c) {
+        for (int c = 0; c < C; c++) {
             const double* Z_of_class = values_of_each_class_subject_and_position + 8 * c * nT;
             const double* dZ_da_of_class = Z_of_class + nT;
             const double* dZ_db_of_class = dZ_da_of_class + nT;
@@ -1473,21 +1497,21 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             const double* finite_a_of_class = dlog_mass_db_of_class + nT;
             const double* finite_b_of_class = finite_a_of_class + nT;
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 const std::size_t index = static_cast<std::size_t>(c) * n_patterns
                                           + (pattern_of_subject[first_data_row + i] - 1);
                 L_of_subject[i] = L_values[index].data();
                 gradient_of_L_of_subject[i] = gradient_of_L[index].data();
             }
-            for (std::size_t k = 0; k < nT; ++k) adjoint_of_Z[k] = 0.0;
-            for (int j = T - 1; j >= 0; --j) {
+            for (std::size_t k = 0; k < nT; k++) adjoint_of_Z[k] = 0.0;
+            for (int j = T - 1; j >= 0; j--) {
                 const int t = test_at_GHK_position[j] - 1;
                 const std::size_t offset = static_cast<std::size_t>(j) * n;
                 const std::size_t diagonal = static_cast<std::size_t>(j) * T + j;
                 const int* cells = cell_of_position + offset;
                 const double* adjoint_of_Z_of_position = adjoint_of_Z + offset;
                 double sum_of_derivatives_wrt_eta = 0.0;
-                for (int i = 0; i < n; ++i) {
+                for (int i = 0; i < n; i++) {
                     const double s = (cells[i] >= 0) ? 1.0 / L_of_subject[i][diagonal] : 0.0;
                     derivative_wrt_a[i] = adjoint_of_Z_of_position[i] * dZ_da_of_class[offset + i]
                                           + weight[i] * dlog_mass_da_of_class[offset + i];
@@ -1511,7 +1535,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                           gradient_of_cutpoints[cutpoint_set_of_class_and_test[c][t] - 1].data();
                     const int* lower_codes = code_of_lower_bound + static_cast<std::size_t>(t) * n;
                     const int* upper_codes = code_of_upper_bound + static_cast<std::size_t>(t) * n;
-                    for (int i = 0; i < n; ++i) {
+                    for (int i = 0; i < n; i++) {
                         if (lower_codes[i] >= 0) {
                             gradient_of_set[lower_codes[i]] += s_of_subject[i] * derivative_wrt_a[i];
                         }
@@ -1524,14 +1548,14 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                 if (there_are_covariates) {
                     double* gradient_of_linear_predictor_of_set = gradient_of_linear_predictor
                           + (static_cast<std::size_t>(coefficient_set_of_class_and_test[c][t] - 1) * T + t) * n;
-                    for (int i = 0; i < n; ++i) gradient_of_linear_predictor_of_set[i] += derivative_wrt_eta[i];
+                    for (int i = 0; i < n; i++) gradient_of_linear_predictor_of_set[i] += derivative_wrt_eta[i];
                 }
                 //// (inc = sum_{k < j} L[j, k] Z[k], by each subject's pattern)
-                for (int k = 0; k < j; ++k) {
+                for (int k = 0; k < j; k++) {
                     const double* Z_of_k = Z_of_class + static_cast<std::size_t>(k) * n;
                     double* adjoint_of_Z_of_k = adjoint_of_Z + static_cast<std::size_t>(k) * n;
                     const std::size_t entry = static_cast<std::size_t>(k) * T + j;
-                    for (int i = 0; i < n; ++i) {
+                    for (int i = 0; i < n; i++) {
                         adjoint_of_Z_of_k[i] += derivative_wrt_eta[i] * L_of_subject[i][entry];
                         gradient_of_L_of_subject[i][entry] += derivative_wrt_eta[i] * Z_of_k[i];
                     }
@@ -1542,16 +1566,16 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         //// ---- the tile's partial derivatives of its nuisance values, written at their elements of the partials
         ////      (those of the missing results stay 0)
         if (gradient_of_u_raw_of_tile != nullptr) {
-            for (std::size_t k = 0; k < n_cells_of_tile; ++k) {
+            for (std::size_t k = 0; k < n_cells_of_tile; k++) {
                 gradient_of_u_raw_of_tile[value_of_cell[k]] = gradient_of_u_raw[k]
                                                               + derivative_of_log_Jacobian[k];
             }
         }
         //// ---- the tile's part of the gradients of the coefficients (its rows of the covariates, read in place)
         if (there_are_covariates) {
-            for (int s = 0; s < n_coefficient_sets; ++s) {
+            for (int s = 0; s < n_coefficient_sets; s++) {
                 const int s_X = (n_covariate_sets == 1) ? 0 : s;
-                for (int t = 0; t < T; ++t) {
+                for (int t = 0; t < T; t++) {
                     const int P = n_covariates[s_X][t];
                     if (P == 0) continue;
                     const Eigen::Map<const Eigen::Matrix<double, -1, 1>> gradient_of_linear_predictor_of_set(
@@ -1564,11 +1588,11 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
         }
         //// ---- the tile's partial derivatives of its log class probabilities (the weights of the classes)
         if (partials_of_log_class_probability != nullptr) {
-            for (int c = 0; c < C; ++c) {
+            for (int c = 0; c < C; c++) {
                 const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
                 double* partials_of_class = partials_of_log_class_probability
                                             + static_cast<std::size_t>(c) * M + first_column;
-                for (int i = 0; i < n; ++i) partials_of_class[i] = weight[i];
+                for (int i = 0; i < n; i++) partials_of_class[i] = weight[i];
             }
         }
         return value;
@@ -1604,8 +1628,6 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         const double underflow_threshold,
         std::ostream* /*pstream__*/) {
 
-    using namespace nico::math;
-    using stan::math::value_of;
     constexpr bool gradient_is_needed = !stan::is_constant_all<T_u_raw, T_intercept, T_coefficients, T_cutpoints,
                                                                T_L, T_log_class_probability>::value;
 
@@ -1668,13 +1690,13 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
               "the sets of each class and test must be C x T");
 
     }
-    for (int l = 0; l < n_L; ++l) {
+    for (int l = 0; l < n_L; l++) {
         if (L_of_each_class_and_pattern[l].rows() != T || L_of_each_class_and_pattern[l].cols() != T) {
             stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                   "every matrix of L_of_each_class_and_pattern must be T x T");
         }
     }
-    for (int c = 0; c < C; ++c) {
+    for (int c = 0; c < C; c++) {
         if (static_cast<int>(coefficient_set_of_class_and_test[c].size()) != T
             || static_cast<int>(cutpoint_set_of_class_and_test[c].size()) != T) {
 
@@ -1694,12 +1716,12 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
             stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                   "n_covariates must have the sets of covariates");
         }
-        for (int s = 0; s < n_covariate_sets; ++s) {
+        for (int s = 0; s < n_covariate_sets; s++) {
             if (static_cast<int>(covariates[s].size()) != T || static_cast<int>(n_covariates[s].size()) != T) {
                 stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                       "every set of covariates must have T matrices");
             }
-            for (int t = 0; t < T; ++t) {
+            for (int t = 0; t < T; t++) {
                 const int P = n_covariates[s][t];
                 if (P < 0 || P > covariates[s][t].cols()
                     || (P > 0 && covariates[s][t].rows() < first_data_row + M)) {
@@ -1715,15 +1737,15 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
     }
     const bool there_are_covariates = (largest_number_of_covariates > 0);
     if (there_are_covariates) {
-        for (int s = 0; s < n_coefficient_sets; ++s) {
+        for (int s = 0; s < n_coefficient_sets; s++) {
             if (coefficients[s].cols() != T || coefficients[s].rows() < largest_number_of_covariates) {
                 stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                       "every coefficient set must be P_max x T");
             }
         }
     }
-    for (int c = 0; c < C; ++c) {
-        for (int t = 0; t < T; ++t) {
+    for (int c = 0; c < C; c++) {
+        for (int t = 0; t < T; t++) {
             if (there_are_covariates && (coefficient_set_of_class_and_test[c][t] < 1
                                          || coefficient_set_of_class_and_test[c][t] > n_coefficient_sets)) {
 
@@ -1741,7 +1763,7 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         }
     }
     std::vector<int> position_of_test_in_GHK_order(T, -1);
-    for (int j = 0; j < T; ++j) {
+    for (int j = 0; j < T; j++) {
         const int t = test_at_GHK_position[j] - 1;
         if (t < 0 || t >= T || position_of_test_in_GHK_order[t] != -1) {
             stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
@@ -1749,31 +1771,45 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         }
         position_of_test_in_GHK_order[t] = j;
     }
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; t++) {
         if (test_is_binary[t] == 1) continue;
         const int first = position_of_first_cutpoint_of_test[t] - 1;
-        for (int s = 0; s < n_cutpoint_sets; ++s) {
+        for (int s = 0; s < n_cutpoint_sets; s++) {
             if (first < 0 || first + n_categories_of_test[t] - 1 > cutpoints[s].size()) {
                 stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                       "the cutpoints of an ordinal test are out of range");
             }
         }
     }
+    //// ---- dynamic L2-cache-sized tile length in subjects (composes inside any outer chunking layer)
+    const std::size_t cov_doubles = GHK_active_covariate_doubles_per_subject(there_are_covariates, n_covariates);
+    const std::size_t io_copies = gradient_is_needed ? 2 : 1;
+    const std::size_t doubles_per_subject =
+          static_cast<std::size_t>(7 * T + 8 * C * T + 2 * C + 42 + T)
+          + (there_are_covariates ? static_cast<std::size_t>(2 * n_coefficient_sets * T) : 0)
+          + io_copies * static_cast<std::size_t>(T + C)
+          + cov_doubles;
+    const std::size_t ints_per_subject = static_cast<std::size_t>(4 * T + 4);
+    const std::size_t bytes_per_subject = doubles_per_subject * sizeof(double)
+                                          + ints_per_subject * sizeof(int)
+                                          + 2 * sizeof(const double*);
+    const int subjects_per_tile = std::max(1, nico_GHK_tile_size_from_L2_cache(M, bytes_per_subject));
+
     //// (the observed results of each tile, and their number against the nuisance values of the slice)
-    const int n_tiles = (M + LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE - 1) / LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE;
+    const int n_tiles = (M + subjects_per_tile - 1) / subjects_per_tile;
     std::vector<int> cells_of_tile(n_tiles, 0);
     int n_cells_of_slice = 0;
-    for (int tile = 0; tile < n_tiles; ++tile) {
-        const int first_column = tile * LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE;
-        const int n = std::min(LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE, M - first_column);
+    for (int tile = 0; tile < n_tiles; tile++) {
+        const int first_column = tile * subjects_per_tile;
+        const int n = std::min(subjects_per_tile, M - first_column);
         int n_cells = 0;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             const std::vector<int>& category_of_row = category[first_data_row + first_column + i];
             if (static_cast<int>(category_of_row.size()) != T) {
                 stop_with_a_message_about_the_arguments_of_the_function_of_the_observed_results(
                       "every row of category and upper_category must have T values");
             }
-            for (int t = 0; t < T; ++t) n_cells += (category_of_row[t] >= 0) ? 1 : 0;
+            for (int t = 0; t < T; t++) n_cells += (category_of_row[t] >= 0) ? 1 : 0;
         }
         cells_of_tile[tile] = n_cells;
         n_cells_of_slice += n_cells;
@@ -1792,25 +1828,25 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
     }
 
     //// ---- the values of the parameters, once for every tile:
-    const Eigen::Matrix<double, -1, -1> intercept_values = value_of(intercept_ref);
+    const Eigen::Matrix<double, -1, -1> intercept_values = stan::math::value_of(intercept_ref);
     std::vector<Eigen::Matrix<double, -1, -1>> L_values(n_L);
-    for (int l = 0; l < n_L; ++l) L_values[l] = value_of(L_of_each_class_and_pattern[l]);
+    for (int l = 0; l < n_L; l++) L_values[l] = stan::math::value_of(L_of_each_class_and_pattern[l]);
     std::vector<Eigen::Matrix<double, -1, 1>> cutpoint_values(n_cutpoint_sets);
-    for (int s = 0; s < n_cutpoint_sets; ++s) cutpoint_values[s] = value_of(cutpoints[s]);
+    for (int s = 0; s < n_cutpoint_sets; s++) cutpoint_values[s] = stan::math::value_of(cutpoints[s]);
     std::vector<Eigen::Matrix<double, -1, -1>> coefficient_values(there_are_covariates ? n_coefficient_sets : 0);
-    for (int s = 0; s < static_cast<int>(coefficient_values.size()); ++s) {
-        coefficient_values[s] = value_of(coefficients[s]);
+    for (int s = 0; s < static_cast<int>(coefficient_values.size()); s++) {
+        coefficient_values[s] = stan::math::value_of(coefficients[s]);
     }
 
     //// ---- the sums of the gradients over the tiles:
     Eigen::Matrix<double, -1, -1> gradient_of_intercept = Eigen::Matrix<double, -1, -1>::Zero(C, T);
     std::vector<Eigen::Matrix<double, -1, -1>> gradient_of_L(n_L, Eigen::Matrix<double, -1, -1>::Zero(T, T));
     std::vector<Eigen::Matrix<double, -1, 1>> gradient_of_cutpoints(n_cutpoint_sets);
-    for (int s = 0; s < n_cutpoint_sets; ++s) {
+    for (int s = 0; s < n_cutpoint_sets; s++) {
         gradient_of_cutpoints[s] = Eigen::Matrix<double, -1, 1>::Zero(cutpoints[s].size());
     }
     std::vector<Eigen::Matrix<double, -1, -1>> gradient_of_coefficients(n_coefficient_sets);
-    for (int s = 0; s < n_coefficient_sets; ++s) {
+    for (int s = 0; s < n_coefficient_sets; s++) {
         gradient_of_coefficients[s] = Eigen::Matrix<double, -1, -1>::Zero(coefficients[s].rows(),
                                                                           coefficients[s].cols());
     }
@@ -1818,9 +1854,9 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
     if constexpr (!gradient_is_needed) {
         double value = 0.0;
         int first_cell = 0;
-        for (int tile = 0; tile < n_tiles; ++tile) {
-            const int first_column = tile * LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE;
-            const int n = std::min(LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE, M - first_column);
+        for (int tile = 0; tile < n_tiles; tile++) {
+            const int first_column = tile * subjects_per_tile;
+            const int n = std::min(subjects_per_tile, M - first_column);
             value += GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_subjects<false>(
                            n, first_column, first_data_row + first_column, M, first_cell, cells_of_tile[tile],
                            u_raw_has_one_value_per_observed_result, u_raw_ref, nuisance_transformation,
@@ -1851,9 +1887,9 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
         }
         double value = 0.0;
         int first_cell = 0;
-        for (int tile = 0; tile < n_tiles; ++tile) {
-            const int first_column = tile * LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE;
-            const int n = std::min(LARGEST_NUMBER_OF_SUBJECTS_IN_A_TILE, M - first_column);
+        for (int tile = 0; tile < n_tiles; tile++) {
+            const int first_column = tile * subjects_per_tile;
+            const int n = std::min(subjects_per_tile, M - first_column);
             //// (the elements of the partials are those of u_raw, so the tile writes into the whole partials)
             double* partials_of_u_raw_of_tile = partials_of_u_raw;
             value += GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_subjects<true>(
@@ -1873,17 +1909,17 @@ nico_LC_MVP_MVOP_GHK_log_lik_using_tiles(
             stan::math::partials<1>(partials) = gradient_of_intercept;
         }
         if constexpr (!stan::is_constant_all<T_coefficients>::value) {
-            for (int s = 0; s < n_coefficient_sets; ++s) {
+            for (int s = 0; s < n_coefficient_sets; s++) {
                 stan::math::partials_vec<2>(partials)[s] = gradient_of_coefficients[s];
             }
         }
         if constexpr (!stan::is_constant_all<T_cutpoints>::value) {
-            for (int s = 0; s < n_cutpoint_sets; ++s) {
+            for (int s = 0; s < n_cutpoint_sets; s++) {
                 stan::math::partials_vec<3>(partials)[s] = gradient_of_cutpoints[s];
             }
         }
         if constexpr (!stan::is_constant_all<T_L>::value) {
-            for (int l = 0; l < n_L; ++l) stan::math::partials_vec<4>(partials)[l] = gradient_of_L[l];
+            for (int l = 0; l < n_L; l++) stan::math::partials_vec<4>(partials)[l] = gradient_of_L[l];
         }
         return partials.build(value);
     }

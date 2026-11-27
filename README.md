@@ -747,7 +747,7 @@ declare it as a tuple of arrays instead (e.g., `tuple(array[N] real, array[N] ve
 
 The multivariate ordered probit (MVOP) model - i.e., a truncated multivariate normal for each subject, whose
 truncation region is set by the subject's binary and ordinal results - can be written in Stan with one of
-NicoSIMD's fused functions, `nico_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood`, which
+NicoSIMD's fused functions, `nico_LC_MVP_MVOP_GHK_log_lik`, which
 computes the [GHK](https://doi.org/10.1016/0304-4076%2894%2901716-6) log likelihood of a chunk of subjects, and
 its gradient, in one autodiff node.
 
@@ -783,14 +783,14 @@ functions {
       ////
       //// ---- NicoSIMD's fused GHK log likelihood, declared without a body (its 20 arguments: the full file)
       ////
-      real nico_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood( ... );
+      real nico_LC_MVP_MVOP_GHK_log_lik( ... );
       ////
       //// ---- the partial sum of reduce_sum_static: the log likelihood of the subjects start, ..., end
       ////
       real partial_sum_of_the_GHK_log_likelihood_lpdf( array[] row_vector u_raw_slice, int start, int end,
                                                        ... ) {
             matrix[end - start + 1, 1] log_class_probability = rep_matrix(0.0, end - start + 1, 1);
-            return nico_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood(
+            return nico_LC_MVP_MVOP_GHK_log_lik(
                          u_raw_slice, 1, intercept, coefficients, set_of_class_and_test,
                          covariates[:, :, start:end], n_covariates, cutpoints, set_of_class_and_test,
                          position_of_first_cutpoint_of_test, L_Omega, log_class_probability,
@@ -920,11 +920,37 @@ function; `"Stan_math"` for a model that does not):
 ```r
 layouts_NicoStan <-
       NicoStan::fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_calls(
-            model_so_file    = model_NicoStan$init_object$model_so_file,
-            Stan_data_list   = Stan_data_list,
-            init_object      = model_NicoStan$init_object,
-            kind_of_tape     = "nico_math",
-            n_chains_burnin  = n_chains_burnin)
+            model_so_file                                                                 = model_NicoStan$init_object$model_so_file,
+            Stan_data_list                                                                = Stan_data_list,
+            init_object                                                                   = model_NicoStan$init_object,
+            kind_of_tape                                                                  = "nico_math",
+            n_chains_burnin                                                               = n_chains_burnin,
+            n_chains_sampling                                                             = NULL,
+            budget_of_the_choice_in_lp_grad_calls                                         = 2000,
+            fewest_seconds_of_the_budget_of_the_choice                                    = 0.5,
+            fraction_of_the_budget_left_given_to_the_burnin_layout                        = 0.5,
+            n_timed_calls_planned_for_each_phase_within_the_budget                        = 10,
+            where_M_bytes_per_chain_is_measured                                           = "fresh_process_in_the_background",
+            seconds_of_repeated_calls_of_the_lp_grad_timing                               = 0.03,
+            n_batches_of_the_lp_grad_timing                                               = 3,
+            leapfrog_steps_per_timed_iteration                                            = 10,
+            fraction_faster_needed_to_move                                                = 0.03,
+            reuse_saved_burnin_choice                                                     = FALSE,
+            keep_burnin_workers_for_reuse_in_the_check                                    = TRUE,
+            pass_the_data_to_the_workers_as_JSON_text_instead_of_files                    = TRUE,
+            nuisance_metric_of_the_sampling_timings                                       = "diagonal",
+            fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round     = NULL,
+            time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold    = TRUE,
+            init_object_of_model_without_chunking                                         = NULL,
+            Stan_data_list_of_model_without_chunking                                      = NULL,
+            n_nuisance_owned_by_NicoStan                                                  = NULL,
+            init_list                                                                     = NULL,
+            initial_values_of_the_chains                                                  = NULL,
+            fewest_seconds_of_gradient_per_WCP_thread                                     = 1e-5,
+            one_piece_per_thread_when_one_thread_per_chain                                = TRUE,
+            S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core         = TRUE,
+            time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster = TRUE,
+            compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1             = TRUE)
 ## (layouts_NicoStan$n_threads_WCP_burnin, $num_chunks_burnin, $n_chains_sampling, $n_threads_WCP_sampling,
 ##  $num_chunks_sampling, and $seconds_spent_choosing_the_burnin_and_sampling_layouts)
 ```
@@ -2169,6 +2195,36 @@ version (local-HPC, N = 500, 10,000 and 50,000), and the AVX2 version 2.97x, 4.5
 rising with N.
 
 
+The same comparison per gradient, with one chain per thread on the full machine (local-HPC 180 x 1, laptop 16 x 1):
+each ratio is the seconds per gradient of the model with Stan's `reduce_sum` over those of the same model (the same
+maths, the same `reduce_sum_static` chunks) with `nico_reduce_sum`, each at its own best number of chunks (in brackets:
+`nico_reduce_sum` / Stan's `reduce_sum`), the median of 2 rounds in which the two models are timed one after the other
+in both orders. "Stan::math" is the model's own Stan functions; "Stan-fused" uses Stan's fused functions (e.g.,
+`poisson_log_glm`); "nico-fused" uses the fused nico_ functions of NicoSIMD.
+
+| Model (N) | Device | Stan::math | Stan-fused | nico-fused |
+|---|---|---:|---:|---:|
+| Two-compartment population PK (50) | laptop | 1.04x (1 / 1) | | 1.10x (1 / 1) |
+| Two-compartment population PK (500) | laptop | 1.14x (4 / 4) | | 1.13x (2 / 2) |
+| Two-compartment population PK (5000) | laptop | 1.10x (64 / 64) | | 1.26x (32 / 32) |
+| Latent diffusion survival (500) | laptop | 1.04x (1 / 1) | 1.03x (1 / 1) | 1.05x (1 / 1) |
+| Latent diffusion survival (10,000) | laptop | 1.04x (4 / 4) | 1.05x (4 / 4) | 1.14x (4 / 4) |
+| Latent diffusion survival (100,000) | laptop | 1.07x (64 / 64) | 1.05x (64 / 64) | 1.16x (64 / 64) |
+| Joint longitudinal and survival (500) | laptop | 1.11x (4 / 8) | 1.01x (4 / 4) | |
+| Joint longitudinal and survival (10,000) | laptop | 1.11x (128 / 128) | 1.03x (64 / 128) | |
+| Joint longitudinal and survival (100,000) | laptop | 1.16x (1024 / 1024) | 1.06x (1024 / 1024) | |
+| Robust Student-t regression (500; 100,000) | local-HPC | | | 1.00x (1 / 1); 1.25x (8 / 8) |
+| Weibull survival (500; 100,000) | local-HPC | | | 0.99x (1 / 1); 1.16x (8 / 8) |
+| Hierarchical logistic regression (500; 100,000) | local-HPC | | | 1.18x (1 / 1); 1.40x (32 / 32) |
+| Graded response IRT (500; 50,000) | local-HPC | | | 0.99x (1 / 1); 1.05x (32 / 32) |
+| Shared-frailty Cox survival (500; 10,000; 100,000) | local-HPC | 1.00x; 1.00x; 1.00x | 1.02x; 1.02x; 1.02x | 0.99x (1 / 1); 1.00x (8 / 8); 1.06x (128 / 128) |
+| 4LC-MVOP (500; 5000; 50,000) | local-HPC | 1.04x (8); 1.02x (64); 1.03x (2048) | | 1.11x (2 / 2); 1.17x (8 / 8); 1.26x (128 / 128) |
+
+An empty cell is a version that model does not have (e.g., the PK model has no Stan-fused version). The Cox Stan::math
+and Stan-fused ratios are at 1 / 1, 4 / 4 and 128 / 128 chunks; with `nico_map_rect` as well as `nico_reduce_sum`, the
+Cox nico-fused model is 1.16x its Stan twin at N = 100,000.
+
+
 The speed-ups of the nico::math (AVX) versions over Stan::math for every benchmark model are in [AVX-512 and AVX2 speed-ups over Stan::math](#avx-512-and-avx2-speed-ups-over-stanmath).
 
 
@@ -3013,9 +3069,9 @@ More specifically, NicoSIMD holds:
 | Reductions and matrix functions | `nico_log_sum_exp`, `nico_sum_log`, `nico_sum_log_square_plus`, `nico_dot_product_exp`, `nico_cholesky_decompose`, `nico_gp_exp_quad_cov` | no |
 | Log densities of whole vectors | `nico_normal_lpdf`, `nico_student_t_lpdf`, `nico_weibull_lpdf`, `nico_weibull_lccdf`, `nico_bernoulli_logit_lpmf`, `nico_binomial_lpmf`, `nico_ordered_logistic_lpmf` | no |
 | GLMs of Stan::math | `nico_normal_id_glm_lpdf`, `nico_bernoulli_logit_glm_lpmf`, `nico_ordered_logistic_glm_lpmf` | yes |
-| Our own fused likelihoods (no Stan built-in) | `nico_bernoulli_probit_glm_lpmf`, `nico_bernoulli_logit_glm_with_coefficients_by_group_lpmf`, `nico_bernoulli_logit_grouped_regression_lpmf`, `nico_bernoulli_logit_glm_with_a_tensor_product_basis_lpmf`, `nico_student_t_id_glm_lpdf`, `nico_weibull_log_glm_lpdf`, `nico_weibull_log_glm_lccdf`, `nico_normal_log_scale_lpdf`, `nico_normal_affine_location_and_log_scale_lpdf`, `nico_normal_affine_recurrence_log_scale_joint_lpdf`, `nico_gp_exp_quad_cov_normal_marginal_lpdf`, `nico_gp_normal_marginal_lpdf` (with a choice of kernel), `nico_finite_mixture_of_multivariate_ordered_probit_GHK_log_likelihood` (the fused GHK), `nico_binomial_counts_above_successive_cutpoints_of_a_cumulative_link_lpmf`, `nico_proportional_hazards_log_likelihood_with_a_piecewise_linear_baseline_hazard_on_a_grid` | yes |
+| Our own fused likelihoods (no Stan built-in) | `nico_bernoulli_probit_glm_lpmf`, `nico_bernoulli_logit_glm_w_coeffs_by_grp_lpmf`, `nico_bernoulli_logit_grouped_regression_lpmf`, `nico_bernoulli_logit_glm_w_tensor_basis_lpmf`, `nico_student_t_id_glm_lpdf`, `nico_weibull_log_glm_lpdf`, `nico_weibull_log_glm_lccdf`, `nico_normal_log_scale_lpdf`, `nico_normal_affine_location_and_log_scale_lpdf`, `nico_normal_affine_recurrence_log_scale_joint_lpdf`, `nico_gp_exp_quad_cov_normal_marginal_lpdf`, `nico_gp_normal_marginal_lpdf` (with a choice of kernel), `nico_LC_MVP_MVOP_GHK_log_lik` (the fused GHK), `nico_binomial_counts_above_cuts_cumul_link_lpmf`, `nico_prop_hazards_log_lik_w_piecewise_baseline` | yes |
 | Our own fused priors | `nico_induced_dirichlet_prior_of_ordered_cutpoints_lpdf` | yes |
-| Our own fused multi-step building blocks | `nico_AR1_recursion`, `nico_stationary_noncentred_AR1_path`, `nico_affine_recurrence_at_positions`, `nico_last_value_of_affine_recurrence`, `nico_log_sum_exp_of_affine_predictor`, `nico_log_cumulative_sum_exp`, `nico_dot_products_of_affine_predictor_and_log_cumulative_sum_exp`, `nico_dot_product_exp_of_affine_predictor_by_column`, `nico_sum_of_exponentials_by_group`, `nico_two_compartment_first_order_input_exponents_and_coefficients`, `nico_rows_of_mean_plus_random_effects_times_transposed_loadings`, `nico_gp_exp_quad_cov_cholesky`, `nico_truncated_normal_quantile_and_log_mass` | yes |
+| Our own fused multi-step building blocks | `nico_AR1_recursion`, `nico_stationary_noncentred_AR1_path`, `nico_affine_recurrence_at_positions`, `nico_last_value_of_affine_recurrence`, `nico_log_sum_exp_of_affine_predictor`, `nico_log_cumulative_sum_exp`, `nico_dot_prods_affine_log_cumul_sum_exp`, `nico_dot_prod_exp_by_col`, `nico_sum_of_exp_by_grp`, `nico_two_cmpt_first_order_exps_and_coeffs`, `nico_rows_mean_plus_effects_times_loadings_t`, `nico_gp_exp_quad_cov_cholesky`, `nico_truncated_normal_quantile_and_log_mass` | yes |
 
 
 ### Mathematical backend and reverse-mode fusion

@@ -73,8 +73,8 @@ fn_build_library_of_Stan_model_for_layout_timings <-  function( source_Stan_mode
                                                                       "include", package = "BayesMVP")) {
 
         ##
-        stopifnot(math_backend %in% c("Stan", "Stan_math_fused", "AVX2", "AVX512"))
-        stopifnot(file.exists(source_Stan_model_file_path))
+        if (!all(math_backend %in% c("Stan", "Stan_math_fused", "AVX2", "AVX512"))) stop("math_backend %in% c(\"Stan\", \"Stan_math_fused\", \"AVX2\", \"AVX512\") is not TRUE")
+        if (!all(file.exists(source_Stan_model_file_path))) stop("file.exists(source_Stan_model_file_path) is not TRUE")
         dir.create(libraries_folder, showWarnings = FALSE, recursive = TRUE)
         compiler_flags_of_this_CPU <-  fn_compiler_flags_of_every_build_on_this_CPU()
         if ((math_backend == "AVX512") && (compiler_flags_of_this_CPU$instruction_set != "AVX512")) {
@@ -96,8 +96,8 @@ fn_build_library_of_Stan_model_for_layout_timings <-  function( source_Stan_mode
         ##
         ## ---- a plain copy of the .stan file, with a fresh date:
         ##
-        stopifnot(file.copy(source_Stan_model_file_path, Stan_model_file_path, overwrite = TRUE,
-                            copy.date = FALSE))
+        if (!all(file.copy(source_Stan_model_file_path, Stan_model_file_path, overwrite = TRUE,
+                            copy.date = FALSE))) stop("file.copy(source_Stan_model_file_path, Stan_model_file_path, overwrite = TRUE, copy.date = FALSE) is not TRUE")
         Sys.setFileTime(Stan_model_file_path, Sys.time())
         ##
         ## ---- the arguments of the build (the compiler flags of this CPU for every math backend):
@@ -116,18 +116,31 @@ fn_build_library_of_Stan_model_for_layout_timings <-  function( source_Stan_mode
               Stan_cpp_user_header <-  system.file("include", "NicoSIMD",
                                                    "stan_external_functions_of_NicoSIMD.hpp",
                                                    package = "NicoSIMD")
-              stopifnot(nzchar(Stan_cpp_user_header), file.exists(Stan_cpp_user_header))
+              if (!all(Stan_cpp_user_header != "")) stop("Stan_cpp_user_header != \"\" is not TRUE")
+              if (!all(file.exists(Stan_cpp_user_header))) stop("file.exists(Stan_cpp_user_header) is not TRUE")
               stanc_args <-  "--allow-undefined"
         }
         if (math_backend == "AVX2") {
               make_args <-  c(make_args, "CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2")
         }
         if (math_backend == "Stan_math_fused") {
-              stopifnot(any(grepl("NICO_SIMD_SCALAR_KERNELS",
+              if (!any(grepl("NICO_SIMD_SCALAR_KERNELS",
                                   readLines(file.path(dirname(Stan_cpp_user_header),
-                                                      "stan_external_functions.hpp")))))
+                                                      "stan_external_functions.hpp"))))) stop("any(grepl(\"NICO_SIMD_SCALAR_KERNELS\", readLines(file.path(dirname(Stan_cpp_user_header), \"stan_external_functions.hpp\")))) is not TRUE")
               make_args <-  c(make_args, "CPPFLAGS_OPTIM=-DNICO_SIMD_SCALAR_KERNELS")
         }
+        ##
+        ## ---- cholesky_factor_corr_LDL (NicoStan's own type, R_fn_cholesky_factor_corr_LDL.R): the library's copy
+        ##      with each declaration written out, and the user header of nico_cholesky_corr_LDL(); a model with none
+        ##      is left as it is:
+        ##
+        outs_LDL <-  R_fn_cholesky_factor_corr_LDL_of_Stan_model( Stan_model_file_path  = Stan_model_file_path,
+                                                                 Stan_cpp_user_header  = Stan_cpp_user_header,
+                                                                 stanc_args            = stanc_args,
+                                                                 path_of_the_copy      = Stan_model_file_path,
+                                                                  header_of_nico_cholesky_corr_LDL = NULL)
+        Stan_cpp_user_header <-  outs_LDL$Stan_cpp_user_header
+        stanc_args <-  outs_LDL$stanc_args
         arguments_of_build <-  list( Stan_model_file_path         = Stan_model_file_path,
                                      Stan_cpp_user_header         = Stan_cpp_user_header,
                                      make_args                    = make_args,
@@ -153,7 +166,22 @@ fn_build_library_of_Stan_model_for_layout_timings <-  function( source_Stan_mode
                                                 stanc_args            = stanc_args,
                                                 make_args             = make_args,
                                                 auto_chunking         = FALSE,
-                                                compile               = TRUE)
+                                                compile               = TRUE,
+                                                stream = NULL,
+                                                n_nuisance_override = NULL,
+                                                nuisance_params = NULL,
+                                                # names_of_the_nuisance_blocks_of_a_regular_library = NULL,
+                                                ## (the build only: the library does not depend on the nuisance blocks,
+                                                ##  which the timings name; get_model_info refuses NULL with
+                                                ##  sample_nuisance = TRUE, R_fns_misc_BayesMVP.R:674-678)
+                                                names_of_the_nuisance_blocks_of_a_regular_library = character(0),
+                                                model_args_list = NULL,
+                                                N = NULL,
+                                                force_recompile = FALSE,
+                                                cmdstanr_model_fit_obj = NULL,
+                                                Stan_cpp_flags = NULL,
+                                                Stan_model_math_functions = "Stan_math",
+                                                BayesMVP_AVX_headers_folder = NULL)
         )[["elapsed"]]
         if (!file.exists(so_file)) stop(paste0("The library ", so_file, " was not built."))
         arguments_of_build$build_seconds <-  build_seconds
@@ -161,25 +189,27 @@ fn_build_library_of_Stan_model_for_layout_timings <-  function( source_Stan_mode
         message(paste0("\033[32mBuilt ", so_file, " in ", round(build_seconds), " s (", math_backend, "; ",
                        compiler_flags_of_this_CPU$compiler_flags, ")\033[0m"))
         ##
-        return(invisible(arguments_of_build))
+        return(value_not_printed <- arguments_of_build)
 ##
 }
 
 ##
-## ---- The AUTO-CHUNKING library of a layout-timing library, from its own record ------------------------------------------------------
+## ---- The auto-chunking library of a layout-timing library, from its own record ------------------------------------------------------
 ##
-#' Builds the AUTO-CHUNKING library of a layout-timing library already built, from the library's own record
+#' Builds the auto-chunking library of a layout-timing library already built, from the library's own record
 #'
-#' The library <stem>_auto_chunked_model.so of the record's own .stan file (<stem>.stan), with the record's user
-#' header, stanc arguments and make arguments and the summation and map options of its build, through
-#' initialise_model(auto_chunking = TRUE). Its record is the library's record with auto_chunking = TRUE.
+#' The library of the record's own .stan file built with auto_chunking = TRUE (the name
+#' R_fn_library_of_Stan_model_file() gives it), with the record's user header, stanc arguments and make arguments
+#' and the summation and map options of its build, through initialise_model(auto_chunking = TRUE). A model with no
+#' reduce_sum or map_rect has its nuisance blocks held by NicoStan inside the chunks (nuisance_params). Its record
+#' is the library's record with auto_chunking = TRUE.
 #' @param file_of_the_arguments_of_build The record (<...>_arguments_of_build.rds) of the library, built beforehand.
 #' @param file_of_the_record_of_the_auto_chunked_library The record to write (<...>_arguments_of_build.rds).
 #' @param n_nuisance_override The size of the nuisance block held by NicoStan (NULL: none), as for the timings.
 #' @param names_of_the_nuisance_blocks_of_a_regular_library The nuisance blocks of a regular library (NULL for a
 #'   library whose nuisance block NicoStan holds), as for the timings.
 #' @param Stan_data_list A data list of the model (any N; used only by initialise_model()).
-#' @return The record of the AUTO-CHUNKING library (invisibly).
+#' @return The record of the auto-chunking library (invisibly).
 #' @noRd
 fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_the_arguments_of_build,
                                                                       file_of_the_record_of_the_auto_chunked_library,
@@ -190,7 +220,8 @@ fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_th
         arguments_of_build <-  readRDS(file_of_the_arguments_of_build)
         if (!grepl("_arguments_of_build[.]rds$", file_of_the_arguments_of_build) ||
             isTRUE(arguments_of_build$auto_chunking)) {
-              stop(paste0(file_of_the_arguments_of_build, " is not the record of a library without AUTO-CHUNKING."))
+              stop(paste0(file_of_the_arguments_of_build,
+                          " is not the record of a library without auto-chunking."))
         }
         Stan_model_file_path <-  arguments_of_build$Stan_model_file_path
         library_of_the_record <-  R_fn_library_of_Stan_model_file(model_file     = Stan_model_file_path,
@@ -206,7 +237,8 @@ fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_th
                       normalizePath(file_of_the_arguments_of_build))) {
               stop(paste0(file_of_the_record, " is not a new record (<...>_arguments_of_build.rds)."))
         }
-        so_file <-  paste0(tools::file_path_sans_ext(Stan_model_file_path), "_auto_chunked_model.so")
+        so_file <-  R_fn_library_of_Stan_model_file(model_file     = Stan_model_file_path,
+                                                    auto_chunking  = TRUE)
         ##
         ## ---- a library already there is moved aside (never deleted):
         ##
@@ -225,41 +257,67 @@ fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_th
               NicoStan.reduce_sum_nuisance_block        = isTRUE(arguments_of_build$reduce_sum_nuisance_block),
               NicoStan.reduce_sum_parallel_bookkeeping  = isTRUE(arguments_of_build$reduce_sum_parallel_bookkeeping),
               NicoStan.map_rect_method                  = arguments_of_build$map_rect_method)
-        on.exit(options(options_before), add = TRUE)
-        ##
-        ## ---- the build, through initialise_model():
-        ##
-        build_seconds <-  system.time(
-              init_object <-  initialise_model( Model_type            = "Stan",
-                                                sample_nuisance       = TRUE,
-                                                Stan_data_list        = Stan_data_list,
-                                                Stan_model_file_path  = Stan_model_file_path,
-                                                Stan_cpp_user_header  = arguments_of_build$Stan_cpp_user_header,
-                                                stanc_args            = arguments_of_build$stanc_args,
-                                                make_args             = arguments_of_build$make_args,
-                                                n_nuisance_override   = n_nuisance_override,
-                                                names_of_the_nuisance_blocks_of_a_regular_library =
-                                                      names_of_the_nuisance_blocks_of_a_regular_library,
-                                                auto_chunking         = TRUE,
-                                                compile               = TRUE)
-        )[["elapsed"]]
-        if (!file.exists(so_file)) {
-              stop(paste0("No AUTO-CHUNKING library of ", Stan_model_file_path, ": the converter found no sum over ",
-                          "rows to chunk (", sub("_model[.]so$", "_auto_chunking_report.rds", so_file), ")."))
-        }
-        receipt <-  R_fn_check_auto_chunked_BridgeStan_library(library = so_file)
-        arguments_of_build$auto_chunking <-  TRUE
-        arguments_of_build$model_so_file <-  so_file
-        arguments_of_build$auto_chunking_receipt <-  sub("_model[.]so$", "_auto_chunking_report.rds", so_file)
-        arguments_of_build$source_md5_at_build <-  receipt$source_md5
-        arguments_of_build$library_md5_at_build <-  receipt$library_md5
-        arguments_of_build$build_seconds <-  build_seconds
-        saveRDS(arguments_of_build, file_of_the_record)
-        message(paste0("\033[32mBuilt ", so_file, " in ", round(build_seconds), " s (AUTO-CHUNKING of ",
-                       basename(Stan_model_file_path), "; record ", basename(file_of_the_record), ")\033[0m"))
-        ##
-        return(invisible(arguments_of_build))
-##
+        tryCatch({
+            ##
+            ## ---- the nuisance blocks: held by NicoStan inside the chunks when the model has no reduce_sum or
+            ##      map_rect (initialise_model() then switches the build's nuisance mode on); as the record gives
+            ##      them otherwise:
+            ##
+            nuisance_params <-  NULL
+            if (length(names_of_the_nuisance_blocks_of_a_regular_library) > 0 &&
+                !R_fn_Stan_model_calls_reduce_sum_or_map_rect(
+                       Stan_model_file_path  = Stan_model_file_path,
+                       stanc_args            = arguments_of_build$stanc_args)) {
+                  nuisance_params <-  names_of_the_nuisance_blocks_of_a_regular_library
+                  names_of_the_nuisance_blocks_of_a_regular_library <-  NULL
+            }
+            ##
+            ## ---- the build, through initialise_model():
+            ##
+            build_seconds <-  system.time(
+                  init_object <-  initialise_model( Model_type            = "Stan",
+                                                    sample_nuisance       = TRUE,
+                                                    Stan_data_list        = Stan_data_list,
+                                                    Stan_model_file_path  = Stan_model_file_path,
+                                                    Stan_cpp_user_header  = arguments_of_build$Stan_cpp_user_header,
+                                                    stanc_args            = arguments_of_build$stanc_args,
+                                                    make_args             = arguments_of_build$make_args,
+                                                    n_nuisance_override   = n_nuisance_override,
+                                                    nuisance_params       = nuisance_params,
+                                                    names_of_the_nuisance_blocks_of_a_regular_library =
+                                                          names_of_the_nuisance_blocks_of_a_regular_library,
+                                                    auto_chunking         = TRUE,
+                                                    compile               = TRUE,
+                                                    stream = NULL,
+                                                    model_args_list = NULL,
+                                                    N = NULL,
+                                                    force_recompile = FALSE,
+                                                    cmdstanr_model_fit_obj = NULL,
+                                                    Stan_cpp_flags = NULL,
+                                                    Stan_model_math_functions = "Stan_math",
+                                                    BayesMVP_AVX_headers_folder = NULL)
+            )[["elapsed"]]
+            ## (the library initialise_model() built: with the nuisance blocks declared first, the stem of that file)
+            so_file <-  init_object$model_so_file
+            if (!isTRUE(init_object$auto_chunking) || !file.exists(so_file) ||
+                (file.info(so_file)$mtime < file.info(init_object$Stan_model_file_path)$mtime)) {
+                  stop(paste0("The auto-chunking library of ", Stan_model_file_path, " was not built: ", so_file,
+                              "."))
+            }
+            arguments_of_build$auto_chunking <-  TRUE
+            arguments_of_build$model_so_file <-  so_file
+            arguments_of_build$Stan_model_file_path_of_the_library <-  init_object$Stan_model_file_path
+            arguments_of_build$nuisance_params <-  nuisance_params
+            arguments_of_build$source_md5_at_build <-  unname(tools::md5sum(init_object$Stan_model_file_path))
+            arguments_of_build$library_md5_at_build <-  unname(tools::md5sum(so_file))
+            arguments_of_build$build_seconds <-  build_seconds
+            saveRDS(arguments_of_build, file_of_the_record)
+            message(paste0("\033[32mBuilt ", so_file, " in ", round(build_seconds), " s (auto-chunking of ",
+                           basename(Stan_model_file_path), "; record ", basename(file_of_the_record), ")\033[0m"))
+            ##
+            return(value_not_printed <- arguments_of_build)
+    ##
+        }, finally = options(options_before))
 }
 
 

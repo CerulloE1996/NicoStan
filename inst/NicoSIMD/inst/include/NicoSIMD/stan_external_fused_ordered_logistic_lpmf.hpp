@@ -3,13 +3,13 @@
 // -| --------- BayesMVP fused ordered logistic log probability (AVX-512 / AVX2), an external Stan lpmf --------
 //
 // nico_ordered_logistic_lpmf(k | eta, c): a drop-in replacement for Stan's ordered_logistic_lpmf (the same
-// arguments, values, argument checks and errors), i.e. the log probability
+//// arguments, values, argument checks and errors), i.e. the log probability
 //
 //     sum_i log( inv_logit(eta_i - c_{k_i - 1}) - inv_logit(eta_i - c_{k_i}) ),    c_0 = -inf,  c_K = +inf,
 //
 // of categories k_i in 1, ..., K with ordered cutpoints c_1 < ... < c_{K-1} (one cutpoint vector for every
 // response, or one per response), computed in ONE fused SIMD pass with the BayesMVP kernels (nico_exp_1,
-// nico_log_1), which gives the value and, for var arguments, every partial (eta and the cutpoints) on ONE
+//// nico_log_1), which gives the value and, for var arguments, every partial (eta and the cutpoints) on ONE
 // autodiff node (one callback vari, one reverse-pass loop).
 //
 // Formulation, per response of category k, with u = eta - c_{k-1} and v = eta - c_k (so u > v):
@@ -35,30 +35,30 @@
 //   * The first and last categories have u = +inf and v = -inf; the exp arguments are clamped at -708 (the
 //     range of nico_exp_1_wo_checks) and t is set to 0 below it, so that these terms are exactly 0.
 //
-// Precision: nico_exp_1 has a relative error of about 2e-14 and nico_log_1 (the log of BayesMVP's kernel
+//// Precision: nico_exp_1 has a relative error of about 2e-14 and nico_log_1 (the log of BayesMVP's kernel
 // files) about 1.6e-8, so the log1p(s) term of each response has an absolute error of at most about 5e-9; the
-// other terms of the value, and all of the partials, are computed in double precision.
+//// other terms of the value, and all of the partials, are computed in double precision.
 //
 // Stan declarations (the signatures of Stan's ordered_logistic_lpmf; in the functions block, no body, and
-// compiled with --allow-undefined):
+//// compiled with --allow-undefined):
 //
 //     real nico_ordered_logistic_lpmf(int k, real eta, vector c);
 //     real nico_ordered_logistic_lpmf(array[] int k, vector eta, vector c);
 //     real nico_ordered_logistic_lpmf(array[] int k, vector eta, array[] vector c);
 //
 // with data or parameters for eta and c; stanc calls them as nico_ordered_logistic_lpmf<propto__>(k, eta, c,
-// pstream__), e.g. for  y ~ nico_ordered_logistic(eta, c)  or  nico_ordered_logistic_lupmf(y | eta, c).
-// The argument checks, errors and values are those of Stan's ordered_logistic_lpmf (the checks of eta and k
+//// pstream__), e.g. for  y ~ nico_ordered_logistic(eta, c)  or  nico_ordered_logistic_lupmf(y | eta, c).
+//// The argument checks, errors and values are those of Stan's ordered_logistic_lpmf (the checks of eta and k
 // run inside the fused pass and throw Stan's own errors afterwards); with propto = true and data eta and c the
-// result is 0, as Stan's. An array of cutpoint vectors holds one vector per response (or ONE vector, used for
-// every response).
+//// result is 0, as Stan's. An array of cutpoint vectors holds one vector per response (or ONE vector, used for
+//// every response).
 //
 // Memory (forward pass, on the arena): one cutpoint vector: per response 8 (eta vari pointer) + 8 (eta
 // partial) bytes, plus K - 1 cutpoint vari pointers and partials; one cutpoint vector per response: also 32
-// bytes per response for its two cutpoints (adjoint pointers and partials). The u, v of the responses go
+//// bytes per response for its two cutpoints (adjoint pointers and partials). The u, v of the responses go
 // through BayesMVP's thread-local scratch. Reverse pass: one callback, adj += adj(result) * partial.
 //
-// Include: at the end of stan_external_functions.hpp (it uses its namespace, SIMD type, lane count, kernels
+//// Include: at the end of stan_external_functions.hpp (it uses its namespace, SIMD type, lane count, kernels
 // and scratch); the include below makes it self-sufficient when it is included on its own.
 //
 // ------------------------------------------------------------------------------------------------------------
@@ -82,7 +82,7 @@ static constexpr int    lanes                      = BMVP_LANES;
 static constexpr double smallest_fast_exp_argument = -708.0;   // nico_exp_1_wo_checks is valid down to -708.39
 static constexpr double positive_infinity          = std::numeric_limits<double>::infinity();
 static constexpr const char* function_name         = "nico_ordered_logistic";
-// one cutpoint vector: up to this K, the per-cutpoint sums and the category counts are accumulated in the SIMD
+//// one cutpoint vector: up to this K, the per-cutpoint sums and the category counts are accumulated in the SIMD
 // pass with category masks (O(K) per block of lanes); above it, in a scalar pass over the responses (O(1) each)
 static constexpr int    largest_K_with_category_masks = 16;
 
@@ -91,41 +91,58 @@ static constexpr int    largest_K_with_category_masks = 16;
 using simd_mask_t     = __mmask8;
 using simd_category_t = __m256i;
 ALWAYS_INLINE simd_t broadcast(const double x)                { return _mm512_set1_pd(x); }
-ALWAYS_INLINE simd_t add(const simd_t a, const simd_t b)      { return _mm512_add_pd(a, b); }
-ALWAYS_INLINE simd_t subtract(const simd_t a, const simd_t b) { return _mm512_sub_pd(a, b); }
-ALWAYS_INLINE simd_t multiply(const simd_t a, const simd_t b) { return _mm512_mul_pd(a, b); }
-ALWAYS_INLINE simd_t divide(const simd_t a, const simd_t b)   { return _mm512_div_pd(a, b); }
-ALWAYS_INLINE simd_t minimum(const simd_t a, const simd_t b)  { return _mm512_min_pd(a, b); }
-ALWAYS_INLINE simd_t maximum(const simd_t a, const simd_t b)  { return _mm512_max_pd(a, b); }
-ALWAYS_INLINE simd_t multiply_add(const simd_t a, const simd_t b, const simd_t c) {
+ALWAYS_INLINE simd_t add(const simd_t a,
+                         const simd_t b)      { return _mm512_add_pd(a, b); }
+ALWAYS_INLINE simd_t subtract(const simd_t a,
+                              const simd_t b) { return _mm512_sub_pd(a, b); }
+ALWAYS_INLINE simd_t multiply(const simd_t a,
+                              const simd_t b) { return _mm512_mul_pd(a, b); }
+ALWAYS_INLINE simd_t divide(const simd_t a,
+                            const simd_t b)   { return _mm512_div_pd(a, b); }
+ALWAYS_INLINE simd_t minimum(const simd_t a,
+                             const simd_t b)  { return _mm512_min_pd(a, b); }
+ALWAYS_INLINE simd_t maximum(const simd_t a,
+                             const simd_t b)  { return _mm512_max_pd(a, b); }
+ALWAYS_INLINE simd_t multiply_add(const simd_t a,
+                                  const simd_t b,
+                                  const simd_t c) {
 
     return _mm512_fmadd_pd(a, b, c);
 
 }
 ALWAYS_INLINE simd_t negative_absolute_value(const simd_t a) { return _mm512_or_pd(a, _mm512_set1_pd(-0.0)); }
-ALWAYS_INLINE simd_mask_t greater_than(const simd_t a, const simd_t b) {
+ALWAYS_INLINE simd_mask_t greater_than(const simd_t a,
+                                       const simd_t b) {
 
     return _mm512_cmp_pd_mask(a, b, _CMP_GT_OQ);
 
 }
-ALWAYS_INLINE simd_mask_t less_than(const simd_t a, const simd_t b) {
+ALWAYS_INLINE simd_mask_t less_than(const simd_t a,
+                                    const simd_t b) {
 
     return _mm512_cmp_pd_mask(a, b, _CMP_LT_OQ);
 
 }
-ALWAYS_INLINE simd_t zero_where_false(const simd_mask_t m, const simd_t a) { return _mm512_maskz_mov_pd(m, a); }
-// m ? factor * a : a
-ALWAYS_INLINE simd_t times_factor_where_true(const simd_mask_t m, const simd_t factor, const simd_t a) {
+ALWAYS_INLINE simd_t zero_where_false(const simd_mask_t m,
+                                      const simd_t a) { return _mm512_maskz_mov_pd(m, a); }
+//// m ? factor * a : a
+ALWAYS_INLINE simd_t times_factor_where_true(const simd_mask_t m,
+                                             const simd_t factor,
+                                             const simd_t a) {
 
     return _mm512_mask_mul_pd(a, m, factor, a);
 
 }
-ALWAYS_INLINE simd_t add_where_true(const simd_t sum, const simd_mask_t m, const simd_t a) {
+ALWAYS_INLINE simd_t add_where_true(const simd_t sum,
+                                    const simd_mask_t m,
+                                    const simd_t a) {
 
     return _mm512_mask_add_pd(sum, m, sum, a);
 
 }
-ALWAYS_INLINE simd_t subtract_where_true(const simd_t sum, const simd_mask_t m, const simd_t a) {
+ALWAYS_INLINE simd_t subtract_where_true(const simd_t sum,
+                                         const simd_mask_t m,
+                                         const simd_t a) {
 
     return _mm512_mask_sub_pd(sum, m, sum, a);
 
@@ -136,13 +153,15 @@ ALWAYS_INLINE simd_category_t load_categories(const int* p) {
     return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
 
 }
-ALWAYS_INLINE simd_mask_t category_equals(const simd_category_t k, const int category) {
+ALWAYS_INLINE simd_mask_t category_equals(const simd_category_t k,
+                                          const int category) {
 
     return _mm256_cmpeq_epi32_mask(k, _mm256_set1_epi32(category));
 
 }
 ALWAYS_INLINE int count_true(const simd_mask_t m) { return __builtin_popcount(static_cast<unsigned>(m)); }
-ALWAYS_INLINE simd_t first_lane_x_other_lanes(const double x, const double other) {
+ALWAYS_INLINE simd_t first_lane_x_other_lanes(const double x,
+                                              const double other) {
 
     return _mm512_mask_blend_pd(0x01, _mm512_set1_pd(other), _mm512_set1_pd(x));
 
@@ -152,33 +171,50 @@ ALWAYS_INLINE double first_lane(const simd_t a) { return _mm512_cvtsd_f64(a); }
 using simd_mask_t     = __m256d;
 using simd_category_t = __m128i;
 ALWAYS_INLINE simd_t broadcast(const double x)                { return _mm256_set1_pd(x); }
-ALWAYS_INLINE simd_t add(const simd_t a, const simd_t b)      { return _mm256_add_pd(a, b); }
-ALWAYS_INLINE simd_t subtract(const simd_t a, const simd_t b) { return _mm256_sub_pd(a, b); }
-ALWAYS_INLINE simd_t multiply(const simd_t a, const simd_t b) { return _mm256_mul_pd(a, b); }
-ALWAYS_INLINE simd_t divide(const simd_t a, const simd_t b)   { return _mm256_div_pd(a, b); }
-ALWAYS_INLINE simd_t minimum(const simd_t a, const simd_t b)  { return _mm256_min_pd(a, b); }
-ALWAYS_INLINE simd_t maximum(const simd_t a, const simd_t b)  { return _mm256_max_pd(a, b); }
-ALWAYS_INLINE simd_t multiply_add(const simd_t a, const simd_t b, const simd_t c) {
+ALWAYS_INLINE simd_t add(const simd_t a,
+                         const simd_t b)      { return _mm256_add_pd(a, b); }
+ALWAYS_INLINE simd_t subtract(const simd_t a,
+                              const simd_t b) { return _mm256_sub_pd(a, b); }
+ALWAYS_INLINE simd_t multiply(const simd_t a,
+                              const simd_t b) { return _mm256_mul_pd(a, b); }
+ALWAYS_INLINE simd_t divide(const simd_t a,
+                            const simd_t b)   { return _mm256_div_pd(a, b); }
+ALWAYS_INLINE simd_t minimum(const simd_t a,
+                             const simd_t b)  { return _mm256_min_pd(a, b); }
+ALWAYS_INLINE simd_t maximum(const simd_t a,
+                             const simd_t b)  { return _mm256_max_pd(a, b); }
+ALWAYS_INLINE simd_t multiply_add(const simd_t a,
+                                  const simd_t b,
+                                  const simd_t c) {
 
     return _mm256_fmadd_pd(a, b, c);
 
 }
 ALWAYS_INLINE simd_t negative_absolute_value(const simd_t a) { return _mm256_or_pd(a, _mm256_set1_pd(-0.0)); }
-ALWAYS_INLINE simd_mask_t greater_than(const simd_t a, const simd_t b) { return _mm256_cmp_pd(a, b, _CMP_GT_OQ); }
-ALWAYS_INLINE simd_mask_t less_than(const simd_t a, const simd_t b)    { return _mm256_cmp_pd(a, b, _CMP_LT_OQ); }
-ALWAYS_INLINE simd_t zero_where_false(const simd_mask_t m, const simd_t a) { return _mm256_and_pd(m, a); }
-// m ? factor * a : a
-ALWAYS_INLINE simd_t times_factor_where_true(const simd_mask_t m, const simd_t factor, const simd_t a) {
+ALWAYS_INLINE simd_mask_t greater_than(const simd_t a,
+                                       const simd_t b) { return _mm256_cmp_pd(a, b, _CMP_GT_OQ); }
+ALWAYS_INLINE simd_mask_t less_than(const simd_t a,
+                                    const simd_t b)    { return _mm256_cmp_pd(a, b, _CMP_LT_OQ); }
+ALWAYS_INLINE simd_t zero_where_false(const simd_mask_t m,
+                                      const simd_t a) { return _mm256_and_pd(m, a); }
+//// m ? factor * a : a
+ALWAYS_INLINE simd_t times_factor_where_true(const simd_mask_t m,
+                                             const simd_t factor,
+                                             const simd_t a) {
 
     return _mm256_blendv_pd(a, _mm256_mul_pd(factor, a), m);
 
 }
-ALWAYS_INLINE simd_t add_where_true(const simd_t sum, const simd_mask_t m, const simd_t a) {
+ALWAYS_INLINE simd_t add_where_true(const simd_t sum,
+                                    const simd_mask_t m,
+                                    const simd_t a) {
 
     return _mm256_add_pd(sum, _mm256_and_pd(m, a));
 
 }
-ALWAYS_INLINE simd_t subtract_where_true(const simd_t sum, const simd_mask_t m, const simd_t a) {
+ALWAYS_INLINE simd_t subtract_where_true(const simd_t sum,
+                                         const simd_mask_t m,
+                                         const simd_t a) {
 
     return _mm256_sub_pd(sum, _mm256_and_pd(m, a));
 
@@ -194,13 +230,15 @@ ALWAYS_INLINE simd_category_t load_categories(const int* p) {
     return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
 
 }
-ALWAYS_INLINE simd_mask_t category_equals(const simd_category_t k, const int category) {
+ALWAYS_INLINE simd_mask_t category_equals(const simd_category_t k,
+                                          const int category) {
 
     return _mm256_castsi256_pd(_mm256_cvtepi32_epi64(_mm_cmpeq_epi32(k, _mm_set1_epi32(category))));
 
 }
 ALWAYS_INLINE int count_true(const simd_mask_t m) { return __builtin_popcount(_mm256_movemask_pd(m)); }
-ALWAYS_INLINE simd_t first_lane_x_other_lanes(const double x, const double other) {
+ALWAYS_INLINE simd_t first_lane_x_other_lanes(const double x,
+                                              const double other) {
 
     return _mm256_blend_pd(_mm256_set1_pd(other), _mm256_set1_pd(x), 0x1);
 
@@ -231,7 +269,8 @@ struct block_result_t {
 };
 
 template <bool with_partials>
-ALWAYS_INLINE block_result_t evaluate_block(const simd_t u, const simd_t v) {
+ALWAYS_INLINE block_result_t evaluate_block(const simd_t u,
+                                            const simd_t v) {
 
     const simd_t one  = broadcast(1.0);
     const simd_t zero = broadcast(0.0);
@@ -275,7 +314,7 @@ struct category_tables_t {
         log1m_exp_of_cutpoint_gap.assign(K + 1, 0.0);
         inverse_expm1_of_cutpoint_gap.assign(K + 1, 0.0);
         n_responses.assign(K + 1, 0);
-        cutpoint_sums.assign(static_cast<size_t>(K > 1 ? K - 1 : 1) * lanes, 0.0);
+        cutpoint_sums.assign(static_cast<std::size_t>(K > 1 ? K - 1 : 1) * lanes, 0.0);
 
     }
 };
@@ -294,8 +333,8 @@ inline std::vector<double>& inverse_expm1_of_gap_of_each_response() {
 // ---- one cutpoint vector per response, and one response: L = log1m_exp(c_lower - c_upper) and
 // A = 1 / expm1(c_upper - c_lower) of each (c_lower, c_upper) pair, kept in a thread-local direct-mapped table
 // keyed by the two values (exact comparison; a pure function of the key, so a stored entry is valid in every
-// later call). When many responses share a few cutpoint vectors (e.g. c[item], or one call per response with
-// the same cutpoints), every pair is computed once instead of once per response.
+//// later call). When many responses share a few cutpoint vectors (e.g. c[item], or one call per response with
+//// the same cutpoints), every pair is computed once instead of once per response.
 struct cutpoint_gap_constants_cache_t {
     static constexpr int n_entries = 1024;
     struct entry_t {
@@ -313,7 +352,8 @@ struct cutpoint_gap_constants_cache_t {
         }
 
     }
-    ALWAYS_INLINE const entry_t& constants_of(const double lower, const double upper) {
+    ALWAYS_INLINE const entry_t& constants_of(const double lower,
+                                              const double upper) {
 
         std::uint64_t lower_bits, upper_bits;
         std::memcpy(&lower_bits, &lower, sizeof(double));
@@ -340,10 +380,12 @@ inline cutpoint_gap_constants_cache_t& cutpoint_gap_constants_cache() {
 
 }
 
-inline void fill_category_tables(const double* cutpoints, const int K, category_tables_t& tables) {
+inline void fill_category_tables(const double* cutpoints,
+                                 const int K,
+                                 category_tables_t& tables) {
 
     tables.resize(K);
-    for (int k = 1; k <= K; ++k) {
+    for (int k = 1; k <= K; k++) {
         if (k >= 2) tables.lower_cutpoint[k] = cutpoints[k - 2];
         if (k <= K - 1) tables.upper_cutpoint[k] = cutpoints[k - 1];
     }
@@ -352,10 +394,11 @@ inline void fill_category_tables(const double* cutpoints, const int K, category_
 
 // L_k and A_k of the interior categories with at least one response (counted by the fused pass); the others
 // stay 0 and are never used (they enter the value and the partials multiplied by the category's responses)
-inline void fill_cutpoint_gap_constants_of_categories_with_responses(const double* cutpoints, const int K,
+inline void fill_cutpoint_gap_constants_of_categories_with_responses(const double* cutpoints,
+                                                                     const int K,
                                                                      category_tables_t& tables) {
 
-    for (int k = 2; k <= K - 1; ++k) {
+    for (int k = 2; k <= K - 1; k++) {
         if (tables.n_responses[k] == 0) continue;
         tables.log1m_exp_of_cutpoint_gap[k]     =
             nico::math::nico_log1m_exp_1(cutpoints[k - 2] - cutpoints[k - 1]);
@@ -367,11 +410,16 @@ inline void fill_cutpoint_gap_constants_of_categories_with_responses(const doubl
 
 // ---- the fused pass over the n responses (u, v, k contiguous), with ONE cutpoint vector. Returns the sum of
 // the log probabilities without the L_k terms; writes F(-u) - F(v) to eta_partials (write_eta_partials);
-// accumulates the cutpoint sums (sum_cutpoint_terms) and counts the responses of the interior categories
-// (K >= 3).
+//// accumulates the cutpoint sums (sum_cutpoint_terms) and counts the responses of the interior categories
+//// (K >= 3).
 template <bool write_eta_partials, bool sum_cutpoint_terms>
-inline double fused_pass(const double* u, const double* v, const int* k, const int n, const int K,
-                         double* eta_partials, category_tables_t& tables) {
+inline double fused_pass(const double* u,
+                         const double* v,
+                         const int* k,
+                         const int n,
+                         const int K,
+                         double* eta_partials,
+                         category_tables_t& tables) {
 
     constexpr bool with_partials = write_eta_partials || sum_cutpoint_terms;
     const bool count_interior = (K >= 3);
@@ -409,7 +457,7 @@ inline double fused_pass(const double* u, const double* v, const int* k, const i
             if constexpr (sum_cutpoint_terms) {
                 // cutpoint m: the upper cutpoint of category m (+F(v)), the lower one of category m + 1 (-F(-u))
                 simd_mask_t is_category_m = category_equals(categories, 1);
-                for (int m = 1; m <= K - 1; ++m) {
+                for (int m = 1; m <= K - 1; m++) {
                     const simd_mask_t is_category_m_plus_1 = category_equals(categories, m + 1);
                     simd_t sum = simd_loadu(cutpoint_sums + (m - 1) * lanes);
                     sum = add_where_true(sum, is_category_m, r.inv_logit_of_v);
@@ -419,7 +467,7 @@ inline double fused_pass(const double* u, const double* v, const int* k, const i
                     is_category_m = is_category_m_plus_1;
                 }
             } else {
-                for (int m = 2; m <= K - 1; ++m) n_responses[m] += count_true(category_equals(categories, m));
+                for (int m = 2; m <= K - 1; m++) n_responses[m] += count_true(category_equals(categories, m));
             }
         }
 
@@ -434,7 +482,7 @@ inline double fused_pass(const double* u, const double* v, const int* k, const i
         alignas(64) double u_padded[lanes], v_padded[lanes], eta_partials_padded[lanes];
         alignas(64) int k_padded[lanes];
         const int n_valid = n - i;
-        for (int j = 0; j < lanes; ++j) {
+        for (int j = 0; j < lanes; j++) {
             const bool valid = (j < n_valid);
             u_padded[j] = valid ? u[i + j] : positive_infinity;
             v_padded[j] = valid ? v[i + j] : -positive_infinity;
@@ -442,18 +490,18 @@ inline double fused_pass(const double* u, const double* v, const int* k, const i
         }
         process_block(u_padded, v_padded, k_padded, eta_partials_padded, i);
         if constexpr (write_eta_partials) {
-            for (int j = 0; j < n_valid; ++j) eta_partials[i + j] = eta_partials_padded[j];
+            for (int j = 0; j < n_valid; j++) eta_partials[i + j] = eta_partials_padded[j];
         }
     }
-    // without category masks (K > largest_K_with_category_masks): the counts and the per-cutpoint sums in a
+    //// without category masks (K > largest_K_with_category_masks): the counts and the per-cutpoint sums in a
     // scalar pass over the responses (the categories are in 1, ..., K here: checked before the fused pass); the
-    // sums go to the first lane of each cutpoint's accumulator
+    //// sums go to the first lane of each cutpoint's accumulator
     if (!use_category_masks) {
         if (count_interior) {
-            for (int r = 0; r < n; ++r) n_responses[k[r]] += 1;
+            for (int r = 0; r < n; r++) n_responses[k[r]] += 1;
         }
         if constexpr (sum_cutpoint_terms) {
-            for (int r = 0; r < n; ++r) {
+            for (int r = 0; r < n; r++) {
                 const int category = k[r];
                 if (category <= K - 1) {
                     cutpoint_sums[(category - 1) * lanes] += inv_logit_of_v_of_each_response[r];
@@ -470,12 +518,15 @@ inline double fused_pass(const double* u, const double* v, const int* k, const i
 
 // ---- the fused pass with ONE CUTPOINT VECTOR PER RESPONSE (u, v and the A of each response contiguous).
 // Returns the sum of the log probabilities without the L terms; writes F(-u) - F(v) to eta_partials
-// (write_eta_partials) and, for the cutpoints (write_cutpoint_partials), A + F(-u) (the minus partial of the
-// lower cutpoint) and A + F(v) (the partial of the upper cutpoint) of each response.
+//// (write_eta_partials) and, for the cutpoints (write_cutpoint_partials), A + F(-u) (the minus partial of the
+//// lower cutpoint) and A + F(v) (the partial of the upper cutpoint) of each response.
 template <bool write_eta_partials, bool write_cutpoint_partials>
-inline double fused_pass_cutpoint_vector_per_response(const double* u, const double* v,
-                                                      const double* inverse_expm1_of_gap, const int n,
-                                                      double* eta_partials, double* minus_lower_partials,
+inline double fused_pass_cutpoint_vector_per_response(const double* u,
+                                                      const double* v,
+                                                      const double* inverse_expm1_of_gap,
+                                                      const int n,
+                                                      double* eta_partials,
+                                                      double* minus_lower_partials,
                                                       double* upper_partials) {
 
     constexpr bool with_partials = write_eta_partials || write_cutpoint_partials;
@@ -505,14 +556,14 @@ inline double fused_pass_cutpoint_vector_per_response(const double* u, const dou
         alignas(64) double u_padded[lanes], v_padded[lanes], A_padded[lanes];
         alignas(64) double eta_partials_padded[lanes], minus_lower_padded[lanes], upper_padded[lanes];
         const int n_valid = n - i;
-        for (int j = 0; j < lanes; ++j) {
+        for (int j = 0; j < lanes; j++) {
             const bool valid = (j < n_valid);
             u_padded[j] = valid ? u[i + j] : positive_infinity;
             v_padded[j] = valid ? v[i + j] : -positive_infinity;
             A_padded[j] = valid ? inverse_expm1_of_gap[i + j] : 0.0;
         }
         process_block(u_padded, v_padded, A_padded, eta_partials_padded, minus_lower_padded, upper_padded);
-        for (int j = 0; j < n_valid; ++j) {
+        for (int j = 0; j < n_valid; j++) {
             if constexpr (write_eta_partials) eta_partials[i + j] = eta_partials_padded[j];
             if constexpr (write_cutpoint_partials) {
                 minus_lower_partials[i + j] = minus_lower_padded[j];
@@ -541,14 +592,16 @@ inline int size_of_eta(const T_eta& eta) {
 
 // the value of response i's eta (and, for var, its vari)
 template <typename T_eta>
-ALWAYS_INLINE double value_of_eta(const T_eta& eta, const int i) {
+ALWAYS_INLINE double value_of_eta(const T_eta& eta,
+                                  const int i) {
 
     if constexpr (stan::is_eigen<T_eta>::value) return stan::math::value_of(eta.coeff(i));
     else return stan::math::value_of(eta);
 
 }
 template <typename T_eta>
-ALWAYS_INLINE vari* vari_of_eta(const T_eta& eta, const int i) {
+ALWAYS_INLINE stan::math::vari* vari_of_eta(const T_eta& eta,
+                                const int i) {
 
     if constexpr (stan::is_eigen<T_eta>::value) return eta.coeff(i).vi_;
     else return eta.vi_;
@@ -557,7 +610,8 @@ ALWAYS_INLINE vari* vari_of_eta(const T_eta& eta, const int i) {
 
 // the categories as a contiguous int array (a single int k: repeated for every response)
 template <typename T_k>
-inline const int* contiguous_categories(const T_k& k, const int n) {
+inline const int* contiguous_categories(const T_k& k,
+                                        const int n) {
 
     if constexpr (std::is_integral<std::decay_t<T_k>>::value) {
         std::vector<int>& repeated = repeated_category();
@@ -581,10 +635,11 @@ constexpr void static_check_that_a_scalar_eta_has_a_single_k() {
 
 // ---- ONE response with one cutpoint vector (Stan's (int k | real eta, vector c), and any call with one
 // response): the same block computation on registers (lane 0; the other lanes are padding), without the tables
-// and buffers of the general path, and with L and A of the response's category from the thread-local table of
-// cutpoint pairs. The checks, errors and value are those of the general path.
+//// and buffers of the general path, and with L and A of the response's category from the thread-local table of
+//// cutpoint pairs. The checks, errors and value are those of the general path.
 template <bool propto, typename T_k, typename T_eta, typename T_c>
-inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_response(const T_k& k, const T_eta& eta,
+inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_response(const T_k& k,
+                                                                     const T_eta& eta,
                                                                      const T_c& c) {
 
     using return_t = stan::return_type_t<T_eta, T_c>;
@@ -595,7 +650,7 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_response(const T_k& 
     if constexpr (std::is_integral<std::decay_t<T_k>>::value) category = static_cast<int>(k);
     else category = k[0];
     const double eta_value = value_of_eta(eta, 0);
-    // Stan's checks, in Stan's order
+    //// Stan's checks, in Stan's order
     stan::math::check_finite(function_name, "Location parameter", eta);
     stan::math::check_bounded(function_name, "Random variable", k, 1, K);
     stan::math::check_ordered(function_name, "Cut-points", c);
@@ -628,9 +683,9 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_response(const T_k& 
         const double eta_partial = inv_logit_of_minus_u - inv_logit_of_v;
         const double lower_partial = -(A + inv_logit_of_minus_u);
         const double upper_partial = A + inv_logit_of_v;
-        vari* eta_vari = nullptr;
-        vari* lower_vari = nullptr;
-        vari* upper_vari = nullptr;
+        stan::math::vari* eta_vari = nullptr;
+        stan::math::vari* lower_vari = nullptr;
+        stan::math::vari* upper_vari = nullptr;
         if constexpr (eta_is_var) eta_vari = vari_of_eta(eta, 0);
         if constexpr (c_is_var) {
             if (has_lower) lower_vari = c.coeff(category - 2).vi_;
@@ -655,7 +710,8 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_response(const T_k& 
 // ---- the whole function for ONE cutpoint vector (Stan's (int | real, vector) and
 // (array[] int | vector, vector))
 template <bool propto, typename T_k, typename T_eta, typename T_c>
-inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(const T_k& k, const T_eta& eta_in,
+inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(const T_k& k,
+                                                                            const T_eta& eta_in,
                                                                             const T_c& c_in) {
 
     using return_t = stan::return_type_t<T_eta, T_c>;
@@ -676,7 +732,7 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
     scratch_t& sc = scratch();
     sc.ensure(n > K ? n : K);
     double* cutpoint_values = sc.c.data();
-    for (int m = 0; m < K - 1; ++m) cutpoint_values[m] = stan::math::value_of(c.coeff(m));
+    for (int m = 0; m < K - 1; m++) cutpoint_values[m] = stan::math::value_of(c.coeff(m));
     const auto check_cutpoints = [&]() {
 
         stan::math::check_ordered(function_name, "Cut-points", c);
@@ -696,24 +752,24 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
     category_tables_t& tables = category_tables();
     fill_category_tables(cutpoint_values, K, tables);
 
-    // the u, v of every response (thread-local scratch), and the eta vari pointers (arena) for var eta
+    //// the u, v of every response (thread-local scratch), and the eta vari pointers (arena) for var eta
     double* u = sc.a.data();
     double* v = sc.b.data();
-    vari** eta_varis = nullptr;
+    stan::math::vari** eta_varis = nullptr;
     if constexpr (eta_is_var) {
-        eta_varis = stan::math::ChainableStack::instance_->memalloc_.alloc_array<vari*>(n);
+        eta_varis = stan::math::ChainableStack::instance_->memalloc_.alloc_array<stan::math::vari*>(n);
     }
     const double* lower_cutpoint = tables.lower_cutpoint.data();
     const double* upper_cutpoint = tables.upper_cutpoint.data();
     unsigned any_category_out_of_range = 0;
     unsigned any_eta_not_finite = 0;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const unsigned category = static_cast<unsigned>(categories[i]);
         const unsigned out_of_range = (category - 1u >= static_cast<unsigned>(K));
         const unsigned table_index = out_of_range ? 0u : category;
         double eta_value;
         if constexpr (eta_is_var) {
-            vari* eta_vari = vari_of_eta(eta, i);
+            stan::math::vari* eta_vari = vari_of_eta(eta, i);
             eta_varis[i] = eta_vari;
             eta_value = eta_vari->val_;
         } else {
@@ -730,7 +786,7 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
     if (any_category_out_of_range) stan::math::check_bounded(function_name, "Random variable", k, 1, K);
     check_cutpoints();
 
-    // the fused pass
+    //// the fused pass
     double* eta_partials = nullptr;
     if constexpr (eta_is_var) {
         eta_partials = stan::math::ChainableStack::instance_->memalloc_.alloc_array<double>(n);
@@ -738,7 +794,7 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
     const double sum_without_L = fused_pass<eta_is_var, c_is_var>(u, v, categories, n, K, eta_partials, tables);
     fill_cutpoint_gap_constants_of_categories_with_responses(cutpoint_values, K, tables);
     double log_probability = sum_without_L;
-    for (int m = 2; m <= K - 1; ++m) {
+    for (int m = 2; m <= K - 1; m++) {
         log_probability += static_cast<double>(tables.n_responses[m]) * tables.log1m_exp_of_cutpoint_gap[m];
     }
     if constexpr (!eta_is_var && !c_is_var) {
@@ -746,20 +802,20 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
     } else {
         // the cutpoint partials: d / d c_m = sum F(v) (category m) - sum F(-u) (category m + 1)
         //                                    + n_m A_m - n_{m+1} A_{m+1}
-        vari** cutpoint_varis = nullptr;
+        stan::math::vari** cutpoint_varis = nullptr;
         double* cutpoint_partials = nullptr;
         const int n_cutpoints = K - 1;
         if constexpr (c_is_var) {
             auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-            cutpoint_varis = arena.alloc_array<vari*>(n_cutpoints);
+            cutpoint_varis = arena.alloc_array<stan::math::vari*>(n_cutpoints);
             cutpoint_partials = arena.alloc_array<double>(n_cutpoints);
             const double* A = tables.inverse_expm1_of_cutpoint_gap.data();
             const long long* n_responses = tables.n_responses.data();
-            for (int m = 1; m <= n_cutpoints; ++m) {
+            for (int m = 1; m <= n_cutpoints; m++) {
                 alignas(64) double lane_sums[lanes];
                 simd_store(lane_sums, simd_loadu(tables.cutpoint_sums.data() + (m - 1) * lanes));
                 double partial = 0.0;
-                for (int j = 0; j < lanes; ++j) partial += lane_sums[j];
+                for (int j = 0; j < lanes; j++) partial += lane_sums[j];
                 partial += static_cast<double>(n_responses[m]) * A[m];
                 if (m + 1 <= K - 1) partial -= static_cast<double>(n_responses[m + 1]) * A[m + 1];
                 cutpoint_partials[m - 1] = partial;
@@ -772,10 +828,10 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
 
                 const double adjoint = result_vari.adj_;
                 if constexpr (eta_is_var) {
-                    for (int i = 0; i < n; ++i) eta_varis[i]->adj_ += adjoint * eta_partials[i];
+                    for (int i = 0; i < n; i++) eta_varis[i]->adj_ += adjoint * eta_partials[i];
                 }
                 if constexpr (c_is_var) {
-                    for (int m = 0; m < n_cutpoints; ++m) {
+                    for (int m = 0; m < n_cutpoints; m++) {
                         cutpoint_varis[m]->adj_ += adjoint * cutpoint_partials[m];
                     }
                 }
@@ -789,7 +845,9 @@ inline stan::return_type_t<T_eta, T_c> ordered_logistic_one_cutpoint_vector(cons
 // an array of one vector is that vector for every response, an empty array gives 0 (as Stan)
 template <bool propto, typename T_k, typename T_eta, typename T_c_array>
 inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_per_response(
-                                                  const T_k& k, const T_eta& eta_in, const T_c_array& c) {
+                                                  const T_k& k,
+                                                  const T_eta& eta_in,
+                                                  const T_c_array& c) {
 
     using return_t = stan::return_type_t<T_eta, T_c_array>;
     constexpr bool eta_is_var = stan::is_var<stan::scalar_type_t<T_eta>>::value;
@@ -810,13 +868,13 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
         return return_t(0.0);
     }
     const int K = static_cast<int>(c[0].size()) + 1;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         stan::math::check_size_match(function_name, "One cutpoint set", c[i].size(), "First cutpoint set", K - 1);
     }
     const int* categories = contiguous_categories(k, n);
     const auto check_cutpoints = [&]() {
 
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < n; i++) {
             stan::math::check_ordered(function_name, "Cut-points", c[i]);
             if (K > 1) {
                 if (K > 2) stan::math::check_finite(function_name, "Final cut-point", c[i].coeff(K - 2));
@@ -832,7 +890,7 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
         return return_t(0.0);
     }
 
-    // per response: u, v (scratch), A (thread-local), L (summed), and the adjoint addresses of its two cutpoints
+    //// per response: u, v (scratch), A (thread-local), L (summed), and the adjoint addresses of its two cutpoints
     // (arena; the first / last category: a sink on the arena)
     scratch_t& sc = scratch();
     sc.ensure(n);
@@ -842,8 +900,8 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
     if (static_cast<int>(A_buffer.size()) < n) A_buffer.resize(n);
     double* A = A_buffer.data();
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** eta_varis = nullptr;
-    if constexpr (eta_is_var) eta_varis = arena.alloc_array<vari*>(n);
+    stan::math::vari** eta_varis = nullptr;
+    if constexpr (eta_is_var) eta_varis = arena.alloc_array<stan::math::vari*>(n);
     double** lower_cutpoint_adjoints = nullptr;
     double** upper_cutpoint_adjoints = nullptr;
     double* adjoint_sink = nullptr;
@@ -856,14 +914,14 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
     double sum_of_L = 0.0;
     unsigned any_category_out_of_range = 0;
     unsigned any_eta_not_finite = 0;
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const int category = categories[i];
         const unsigned out_of_range = (static_cast<unsigned>(category) - 1u >= static_cast<unsigned>(K));
         const bool has_lower = !out_of_range && (category >= 2);
         const bool has_upper = !out_of_range && (category <= K - 1);
         double eta_value;
         if constexpr (eta_is_var) {
-            vari* eta_vari = vari_of_eta(eta, i);
+            stan::math::vari* eta_vari = vari_of_eta(eta, i);
             eta_varis[i] = eta_vari;
             eta_value = eta_vari->val_;
         } else {
@@ -912,10 +970,10 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
 
                 const double adjoint = result_vari.adj_;
                 if constexpr (eta_is_var) {
-                    for (int i = 0; i < n; ++i) eta_varis[i]->adj_ += adjoint * eta_partials[i];
+                    for (int i = 0; i < n; i++) eta_varis[i]->adj_ += adjoint * eta_partials[i];
                 }
                 if constexpr (c_is_var) {
-                    for (int i = 0; i < n; ++i) {
+                    for (int i = 0; i < n; i++) {
                         *lower_cutpoint_adjoints[i] -= adjoint * minus_lower_partials[i];
                         *upper_cutpoint_adjoints[i] += adjoint * upper_partials[i];
                     }
@@ -930,15 +988,17 @@ inline stan::return_type_t<T_eta, T_c_array> ordered_logistic_cutpoint_vector_pe
 }  // namespace nico::math
 
 // ---- the Stan-facing functions (global scope; stanc calls nico_ordered_logistic_lpmf<propto__>(k, eta, c,
-// pstream__)): one cutpoint vector, and one cutpoint vector per response
+//// pstream__)): one cutpoint vector, and one cutpoint vector per response
 namespace nico::math {
 
 template <bool propto, typename T_k, typename T_eta, typename T_c,
           stan::require_t<std::is_integral<stan::scalar_type_t<T_k>>>* = nullptr,
           stan::require_t<nico::math::fused_ordered_logistic::is_eta_argument<T_eta>>* = nullptr,
           stan::require_eigen_col_vector_t<T_c>* = nullptr>
-inline stan::return_type_t<T_eta, T_c> nico_ordered_logistic_lpmf(const T_k& k, const T_eta& eta, const T_c& c,
-                                                                   std::ostream* /*pstream__*/) {
+inline stan::return_type_t<T_eta, T_c> nico_ordered_logistic_lpmf(const T_k& k,
+                                                                  const T_eta& eta,
+                                                                  const T_c& c,
+                                                                  std::ostream* /*pstream__*/) {
 
     return nico::math::fused_ordered_logistic::ordered_logistic_one_cutpoint_vector<propto>(k, eta, c);
 
@@ -954,9 +1014,10 @@ template <bool propto, typename T_k, typename T_eta, typename T_c_array,
           stan::require_t<std::is_integral<stan::scalar_type_t<T_k>>>* = nullptr,
           stan::require_t<nico::math::fused_ordered_logistic::is_eta_argument<T_eta>>* = nullptr,
           stan::require_std_vector_vt<stan::is_eigen_col_vector, T_c_array>* = nullptr>
-inline stan::return_type_t<T_eta, T_c_array> nico_ordered_logistic_lpmf(const T_k& k, const T_eta& eta,
-                                                                         const T_c_array& c,
-                                                                         std::ostream* /*pstream__*/) {
+inline stan::return_type_t<T_eta, T_c_array> nico_ordered_logistic_lpmf(const T_k& k,
+                                                                        const T_eta& eta,
+                                                                        const T_c_array& c,
+                                                                        std::ostream* /*pstream__*/) {
 
     return nico::math::fused_ordered_logistic::ordered_logistic_cutpoint_vector_per_response<propto>(k, eta,
                                                                                                        c);

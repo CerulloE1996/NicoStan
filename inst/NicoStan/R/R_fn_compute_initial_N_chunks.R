@@ -37,9 +37,9 @@
 #' @noRd
 fn_parse_sysfs_CPU_list <-  function( CPU_list_string ) {
 
-        CPU_list_string <-  trimws(x = CPU_list_string)
+        CPU_list_string <-  gsub("^\\s+|\\s+$", "", CPU_list_string)
         ##
-        if (is.na(x = CPU_list_string) || !nzchar(x = CPU_list_string)) {
+        if (is.na(x = CPU_list_string) || CPU_list_string == "") {
               return(numeric(0))
         }
         ##
@@ -48,7 +48,7 @@ fn_parse_sysfs_CPU_list <-  function( CPU_list_string ) {
         CPU_ids <-  unlist(x = lapply( X   = CPU_list_parts,
                                        FUN = function(CPU_list_part) {
 
-                                             range_ends <-  as.numeric(strsplit( x = trimws(x = CPU_list_part),
+                                             range_ends <-  as.numeric(strsplit( x = gsub("^\\s+|\\s+$", "", CPU_list_part),
                                                                                  split = "-",
                                                                                  fixed = TRUE)[[1]])
                                              ##
@@ -74,11 +74,11 @@ fn_parse_sysfs_CPU_list <-  function( CPU_list_string ) {
 #' @noRd
 fn_parse_sysfs_cache_size_bytes <-  function( cache_size_string ) {
 
-        cache_size_string <-  toupper(x = trimws(x = cache_size_string))
+        cache_size_string <-  toupper(x = gsub("^\\s+|\\s+$", "", cache_size_string))
         ##
         size_unit <-  sub(pattern = "^[0-9.]+[[:space:]]*", replacement = "", x = cache_size_string)
         size_unit <-  sub(pattern = "I?B$", replacement = "", x = size_unit)
-        if (!nzchar(x = size_unit)) size_unit <-  "bytes"
+        if (size_unit == "") size_unit <-  "bytes"
         ##
         size_number <-  suppressWarnings(as.numeric(sub( pattern = "^([0-9.]+).*$",
                                                          replacement = "\\1",
@@ -137,7 +137,7 @@ fn_most_common_value <-  function( values ) {
 ## (read once per R process: each read walks the cache directories of every CPU of the machine, about 0.1 s on the
 ##  192 CPUs of the local-HPC, and Paper 1's pickers read it for every layout's equations; the copy read first is
 ##  returned again, for the same sysfs directory)
-environment_of_the_CPU_cache_topology_read_from_sysfs_in_this_R_process <-  new.env()
+environment_of_the_CPU_cache_topology_read_from_sysfs_in_this_R_process <-  list2env(list())
 fn_read_CPU_cache_topology_from_sysfs <-  function( sysfs_CPU_directory = "/sys/devices/system/cpu" ) {
 
         saved_copy <-  get0(x = sysfs_CPU_directory, inherits = FALSE,
@@ -151,7 +151,7 @@ fn_read_CPU_cache_topology_from_sysfs <-  function( sysfs_CPU_directory = "/sys/
 
 }
 ## (the reading itself, from sysfs, each time it is called)
-fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_directory = "/sys/devices/system/cpu" ) {
+fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_directory ) {
 
         if (!identical(x = Sys.info()[["sysname"]], y = "Linux") || !dir.exists(paths = sysfs_CPU_directory)) {
               stop(paste0("fn_read_CPU_cache_topology_from_sysfs: the cache topology is read from Linux sysfs (", sysfs_CPU_directory,
@@ -442,14 +442,14 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 #' @export
 fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                                           N_chains,
-                                          N_threads_per_chain  = 1,
-                                          gradient_type        = "autodiff",
-                                          N_L3_caches          = NULL,
-                                          N_cores_per_L3       = NULL,
-                                          N_threads_per_core   = NULL,
-                                          L3_cache_size_bytes  = NULL,
-                                          L2_cache_size_bytes  = NULL,
-                                          sysfs_CPU_directory  = "/sys/devices/system/cpu"
+                                          N_threads_per_chain,
+                                          gradient_type,
+                                          N_L3_caches = NULL,
+                                          N_cores_per_L3 = NULL,
+                                          N_threads_per_core = NULL,
+                                          L3_cache_size_bytes = NULL,
+                                          L2_cache_size_bytes = NULL,
+                                          sysfs_CPU_directory = "/sys/devices/system/cpu"
 ) {
 
         ##
@@ -459,14 +459,16 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
               M_bytes_per_chain <-  M_bytes_per_chain$M_bytes_per_chain
         }
         ##
-        fn_check_positive_number <-  function(value, value_name, whole_number = FALSE) {
+        fn_check_positive_number <-  function(value,
+                                              value_name,
+                                              whole_number = FALSE) {
 
               if (!is.numeric(value) || length(x = value) != 1 || !is.finite(x = value) || value <= 0 ||
                   (whole_number && value != round(x = value))) {
                     stop(paste0("fn_compute_initial_N_chunks: ", value_name, " must be a single positive ",
                                 if (whole_number) "whole number" else "number", "; got: ", paste(as.character(value), collapse = ", ")))
               }
-              invisible(TRUE)
+              value_not_printed <- TRUE
         }
 
         ##
@@ -598,11 +600,13 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                                                                                format = "f",
                                                                                digits = 3),
                                  " MiB = ", S_target_description, "; ceil(M_bytes/chain / S_target) = ",
-                                 N_chunks_for_one_chunk_to_fit_S_target, ")"), "cyan"))
+                                 N_chunks_for_one_chunk_to_fit_S_target, ")"), "cyan",
+                          bg = NULL))
         ##
         if (length(x = topology_notes) > 0) {
               message(colourise( paste0("CPU cache topology notes: ", paste(topology_notes, collapse = "; ")),
-                                 "cyan"))
+                                 "cyan",
+                                 bg = NULL))
         }
         ##
         return(list( N_chunks                                = N_chunks,

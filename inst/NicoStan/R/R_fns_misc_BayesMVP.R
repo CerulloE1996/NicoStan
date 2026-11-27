@@ -10,7 +10,7 @@
 #'        message survives into warnings() / worker error handling
 #' @export
 big_warning_banner <-  function(title,
-                               body = character(0),
+                               body,
                                warn = TRUE) {
 
         rule <-  paste(rep("!", 100), collapse = "")
@@ -32,7 +32,7 @@ big_warning_banner <-  function(title,
           warning(title, call. = FALSE, immediate. = TRUE)
         }
         ##
-        invisible(NULL)
+        value_not_printed <- NULL
 
 }
 
@@ -42,7 +42,7 @@ big_warning_banner <-  function(title,
 remove_duplicates_by_name <- function(my_list) {
   
       if (is.null(names(my_list))) return(my_list)
-      my_list[!duplicated(names(my_list))]
+      return(my_list[!duplicated(names(my_list))])
   
 }
 
@@ -108,7 +108,7 @@ transform_stan_path <- function(stan_path) {
         } else { 
           
           model_name <- sub("\\.stan$", "_model.so", filename)
-          final_path <- if (startsWith(x = dir_path, prefix = "/")) {
+          final_path <- if (substr(dir_path, 1, 1) == "/") {
                             file.path(dir_path, model_name)
                         } else {
                             file.path("/", dir_path, model_name)
@@ -247,9 +247,9 @@ if_null_then_set_to <- function(x,
 #' @param stanc_args optional stanc arguments (e.g. list(include_paths = ...))
 #' @export
 detect_n_nuisance_from_stan_model <- function(bs_model, 
-                                              sample_nuisance = TRUE,
-                                              Stan_model_file_path = NULL,
-                                              stanc_args = NULL) {
+                                              sample_nuisance,
+                                              Stan_model_file_path,
+                                              stanc_args) {
   
         if (!isTRUE(sample_nuisance)) {
           return(as.integer(0))
@@ -272,8 +272,8 @@ detect_n_nuisance_from_stan_model <- function(bs_model,
 #' detect_n_nuisance_from_stan_model() for the conventions.
 #' @export
 detect_nuisance_block_info_from_stan_model <- function(bs_model,
-                                                       Stan_model_file_path = NULL,
-                                                       stanc_args = NULL) {
+                                                       Stan_model_file_path,
+                                                       stanc_args) {
   
         bs_names <- bs_model$param_names()
         bs_unc_names <- bs_model$param_unc_names()
@@ -303,9 +303,10 @@ detect_nuisance_block_info_from_stan_model <- function(bs_model,
         ##
         if (!is.null(Stan_model_file_path) && file.exists(Stan_model_file_path)) {
           
-              stanc_bin <- file.path( cmdstanr::cmdstan_path(),
-                                      "bin",
-                                      "stanc")
+              stanc_bin <- file.path(
+                    R_fn_bundled_bridgestan_path(),
+                    "bin",
+                    if (identical(x = .Platform$OS.type, y = "windows")) "stanc.exe" else "stanc")
               ##
               if (file.exists(stanc_bin)) {
                 
@@ -319,7 +320,7 @@ detect_nuisance_block_info_from_stan_model <- function(bs_model,
                     ## character/list flags. Preserve include paths when inspecting metadata.
                     include_paths <- if (is.list(stanc_args)) stanc_args$include_paths else NULL
                     raw_stanc_args <-  as.character(unlist(stanc_args, use.names = FALSE))
-                    include_flags <-  raw_stanc_args[startsWith(raw_stanc_args, "--include-paths=")]
+                    include_flags <-  raw_stanc_args[substr(raw_stanc_args, 1, 16) == "--include-paths="]
                     if (length(include_flags) > 0) {
                       include_paths <- c(include_paths, sub("^--include-paths=", "", include_flags))
                     }
@@ -401,7 +402,7 @@ detect_nuisance_block_info_from_stan_model <- function(bs_model,
 get_n_params_main_from_n_nuisance_using_Stan_bs_model <- function(  n_nuisance, 
                                                                  Stan_data_list,
                                                                  Stan_model_file_path,
-                                                                 stanc_args = NULL,
+                                                                 stanc_args,
                                                                  auto_chunking
 ) { 
   
@@ -411,14 +412,19 @@ get_n_params_main_from_n_nuisance_using_Stan_bs_model <- function(  n_nuisance,
                                            compile = FALSE,
                                            force_recompile = FALSE,
                                            Stan_model_file_path = Stan_model_file_path,
-                                           auto_chunking = auto_chunking)
+                                           auto_chunking = auto_chunking,
+                                           stream = NULL,
+                                           stanc_args = NULL,
+                                           make_args = NULL)
         } else { 
           outs <- init_bs_model_external(  Stan_data_list = Stan_data_list,
                                           compile = FALSE,
                                           force_recompile = FALSE,
                                           Stan_model_file_path = Stan_model_file_path,
                                           stanc_args = stanc_args,
-                                          auto_chunking = auto_chunking)
+                                          auto_chunking = auto_chunking,
+                                           stream = NULL,
+                                           make_args = NULL)
         }
         ##
         bs_model <- outs$bs_model
@@ -509,13 +515,13 @@ check_stan_data <- function(stan_model,
         message("✓ All required Stan data variables are present!")
         
         # Return summary
-        invisible(list(
+        value_not_printed <- list(
           required = required_vars,
           provided = provided_vars,
           missing = missing_vars,
           extra = extra_vars,
           check_passed = length(missing_vars) == 0
-        ))
+        )
         
 }
 
@@ -536,17 +542,17 @@ get_model_info <- function(  Model_type,
                              ##
                              stream,
                              ##
-                             Stan_model_name = NULL,
+                             Stan_model_name,
                              ##
-                             Stan_data_list = NULL,
-                             Stan_model_file_path = NULL,
-                             stanc_args = NULL,
-                             make_args = NULL,
+                             Stan_data_list,
+                             Stan_model_file_path,
+                             stanc_args,
+                             make_args,
                              auto_chunking,
                              ##
-                             sample_nuisance = NULL,
-                             n_nuisance_override = NULL,
-                             names_of_the_nuisance_blocks_of_a_regular_library = NULL,
+                             sample_nuisance,
+                             n_nuisance_override,
+                             names_of_the_nuisance_blocks_of_a_regular_library,
                              ##
                              model_args_list
 ) {
@@ -642,8 +648,8 @@ get_model_info <- function(  Model_type,
                           ## (an element of an array, vector or matrix is named "block.", an element of a tuple
                           ##  "block:" (a tuple of nuisance blocks, e.g. tuple(matrix[N, K], vector[N]) block))
                           is_coordinate_of_block <- (unconstrained_names == name_of_block) |
-                                                    startsWith(unconstrained_names, paste0(name_of_block, ".")) |
-                                                    startsWith(unconstrained_names, paste0(name_of_block, ":"))
+                                                    substr(unconstrained_names, 1, nchar(paste0(name_of_block, "."))) == paste0(name_of_block, ".") |
+                                                    substr(unconstrained_names, 1, nchar(paste0(name_of_block, ":"))) == paste0(name_of_block, ":")
                           is_declared <- grepl(paste0("\\b", name_of_block, "\\s*;"), parameters_block_text,
                                                perl = TRUE)
                           if (!any(is_coordinate_of_block) && !isTRUE(is_declared)) {
@@ -740,7 +746,8 @@ get_model_info <- function(  Model_type,
                 ##
                 n_tests <- ncol(y)
                 N <- nrow(y)
-                n_class <- ifelse(Model_type %in% c("LC_MVP", "LC_MVOP", "latent_trait"), 2, 1)
+                n_class <- ifelse(Model_type %in% c("CLC_MVOP", "CLC-MVOP"), 4,
+                                  ifelse(Model_type %in% c("LC_MVP", "LC_MVOP", "latent_trait"), 2, 1))
                 n_pops <- model_args_list$n_pops
                 n_pops
                 ##
@@ -769,7 +776,7 @@ get_model_info <- function(  Model_type,
                 ##
                 n_corrs <- choose(n_tests, 2)
                 ##
-                if (Model_type %in% c("LC_MVOP", "MVOP")) {
+                if (Model_type %in% c("LC_MVOP", "MVOP", "CLC_MVOP", "CLC-MVOP")) {
                   
                       ##
                       ## ---- n_cat_per_ord_test MUST be user-supplied (see get_dims_for_internal_models):
@@ -783,15 +790,20 @@ get_model_info <- function(  Model_type,
                       }
                       ##
                       n_cat_per_ord_test <- as.integer(n_cat_per_ord_test)
-                      n_thr_per_ord_test <- n_cat_per_ord_test - 1
+                      n_thr_per_ord_test <- if (length(n_cat_per_ord_test) > 0L) n_cat_per_ord_test - 1L else integer(0L)
                       ##
-                      if (Model_type == "LC_MVOP") {
-                        n_params_main <- n_pops + n_covariates_total + n_class*n_corrs + n_class*sum(n_thr_per_ord_test)
+                      if (Model_type %in% c("LC_MVOP", "CLC_MVOP", "CLC-MVOP")) {
+                        if (Model_type == "LC_MVOP") {
+                          n_params_main <- n_pops + n_covariates_total + n_class*n_corrs + n_class*sum(n_thr_per_ord_test)
+                          n_nuisance <- n_tests * N
+                        } else {
+                          n_params_main <- as.integer(outs_bs_model$bs_model$param_unc_num())
+                          n_nuisance <- if (!is.null(model_args_list$n_nuisance)) as.integer(model_args_list$n_nuisance) else n_tests * N
+                        }
                       } else {  ## MVOP
-                        n_params_main <- n_covariates_total + n_corrs + sum(n_thr_per_ord_test)   ## FIXED: was "n_thr_per_ord_t"
+                        n_params_main <- n_covariates_total + n_corrs + sum(n_thr_per_ord_test)
+                        n_nuisance <- n_tests * N
                       }
-                      ##
-                      n_nuisance <- n_tests * N
                   
                 }
                 ##
@@ -833,7 +845,7 @@ validate_rcpp_list <- function(Model_args_as_Rcpp_List,
           "model_so_file", "json_file_path"
         )
         
-        if (Model_type %in% c("MVP", "LC_MVP", "latent_trait", "MVOP", "LC_MVOP")) {
+        if (Model_type %in% c("MVP", "LC_MVP", "latent_trait", "MVOP", "LC_MVOP", "CLC_MVOP", "CLC-MVOP")) {
           required_fields <- c(required_fields,
                                "Model_args_bools", "Model_args_ints", "Model_args_doubles",
                                "Model_args_strings", "Model_args_mats_double", "Model_args_mats_int"
@@ -936,26 +948,26 @@ compute_equivalent_ESS <- function(N,
         
         # Create nice output
         cat(paste0("Original: N = ", formatC(x = N, format = "d"), " studies, ESS = ",
-                   trimws(formatC(x = ESS_observed, format = "f", digits = 0)), "\n"))
+                   gsub("^\\s+|\\s+$", "", formatC(x = ESS_observed, format = "f", digits = 0)), "\n"))
         cat(paste0("New:      N = ", formatC(x = N_new, format = "d"), " studies\n"))
         cat("\nEquivalent ESS for same MC error:\n")
         cat(paste0("  Conservative (SD ∝ 1/N^0.33): ESS ≈ ",
-                   trimws(formatC(x = equivalent_ESS[1], format = "f", digits = 0)), "\n"))
+                   gsub("^\\s+|\\s+$", "", formatC(x = equivalent_ESS[1], format = "f", digits = 0)), "\n"))
         cat(paste0("  Typical      (SD ∝ 1/N^0.50): ESS ≈ ",
-                   trimws(formatC(x = equivalent_ESS[2], format = "f", digits = 0)), "\n"))
+                   gsub("^\\s+|\\s+$", "", formatC(x = equivalent_ESS[2], format = "f", digits = 0)), "\n"))
         cat(paste0("  Optimistic   (SD ∝ 1/N^1.00): ESS ≈ ",
-                   trimws(formatC(x = equivalent_ESS[3], format = "f", digits = 0)), "\n"))
-        cat(paste0("\nRange: ", trimws(formatC(x = min(equivalent_ESS), format = "f", digits = 0)), " - ",
-                   trimws(formatC(x = max(equivalent_ESS), format = "f", digits = 0)), "\n"))
+                   gsub("^\\s+|\\s+$", "", formatC(x = equivalent_ESS[3], format = "f", digits = 0)), "\n"))
+        cat(paste0("\nRange: ", gsub("^\\s+|\\s+$", "", formatC(x = min(equivalent_ESS), format = "f", digits = 0)), " - ",
+                   gsub("^\\s+|\\s+$", "", formatC(x = max(equivalent_ESS), format = "f", digits = 0)), "\n"))
         
         # Return invisibly for programmatic use
-        invisible(list(
+        value_not_printed <- list(
           N = N,
           N_new = N_new,
           ESS_observed = ESS_observed,
           equivalent_ESS = equivalent_ESS,
           range = c(min = min(equivalent_ESS), max = max(equivalent_ESS))
-        ))
+        )
   
 }
 
@@ -976,12 +988,12 @@ validate_and_extrapolate_ESS <- function(N1,
         # Extrapolate
         ESS_target <- ESS1 * (N1/N_target)^(2*p)
         
-        cat(paste0("Observed scaling: SD ∝ 1/N^", trimws(formatC(x = p, format = "f", digits = 2)), "\n"))
+        cat(paste0("Observed scaling: SD ∝ 1/N^", gsub("^\\s+|\\s+$", "", formatC(x = p, format = "f", digits = 2)), "\n"))
         cat(paste0("Target ESS for N=", formatC(x = N_target, format = "d"), ": ",
-                   trimws(formatC(x = ESS_target, format = "f", digits = 0)), "\n"))
+                   gsub("^\\s+|\\s+$", "", formatC(x = ESS_target, format = "f", digits = 0)), "\n"))
         
         # Add safety margin
-        cat(paste0("With 20% safety margin: ", trimws(formatC(x = ESS_target * 0.8, format = "f", digits = 0)),
+        cat(paste0("With 20% safety margin: ", gsub("^\\s+|\\s+$", "", formatC(x = ESS_target * 0.8, format = "f", digits = 0)),
                    "\n"))
         
         return(list(p = p,

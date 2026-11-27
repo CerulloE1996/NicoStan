@@ -2,15 +2,15 @@
 
 // nico_affine_recurrence_at_positions_of_the_nuisance_block(positions, initial_value, coefficient, scale,
 //                                                           first_scale):
-// BayesMVP's nico_affine_recurrence_at_positions with NicoStan's nuisance block as its innovations (a model in
-// NicoStan's nuisance-block form, e.g. the boundary pass of any AR / state-space model whose latent block is
-// its innovations): the values of
+//// BayesMVP's nico_affine_recurrence_at_positions with NicoStan's nuisance block as its innovations (a model in
+//// NicoStan's nuisance-block form, e.g. the boundary pass of any AR / state-space model whose latent block is
+//// its innovations): the values of
 //     s[i] = a s[i - 1] + c[i] z[i]  (c[0] = first_scale, c[i] = scale), s[-1] = initial_value,
-// at the given positions, with z the nuisance values read straight from NicoStan's array (no node and no copy on
-// the main tape for them), and, in the reverse pass, their adjoints added straight into NicoStan's array of the
+//// at the given positions, with z the nuisance values read straight from NicoStan's array (no node and no copy on
+//// the main tape for them), and, in the reverse pass, their adjoints added straight into NicoStan's array of the
 // nuisance gradient (SIMD, a register at a time). Outside NicoStan's gradient call the values set for use
-// outside NicoStan are read and their gradient is not kept. The same SIMD scans as BayesMVP's function
-// (include after BayesMVP's stan_external_simd_affine_recurrence_scans.hpp). Declared in the Stan functions
+//// outside NicoStan are read and their gradient is not kept. The same SIMD scans as BayesMVP's function
+//// (include after BayesMVP's stan_external_simd_affine_recurrence_scans.hpp). Declared in the Stan functions
 // block (no body):
 //     vector nico_affine_recurrence_at_positions_of_the_nuisance_block(array[] int positions, real initial_value,
 //                                                                      real coefficient, real scale,
@@ -26,24 +26,28 @@
 #include <stdexcept>
 #include <vector>
 
-namespace nico::math {
-
-inline std::vector<double>& buffer_of_the_nuisance_block_of_affine_recurrence() {
-
-    static thread_local std::vector<double> values;
-    return values;
-
-}
-
-}  // namespace nico::math
+//// (no buffer: the innovations are read in place from NicoStan's array, below)
+// namespace nico::math {
+//
+// inline std::vector<double>& buffer_of_the_nuisance_block_of_affine_recurrence() {
+//
+//     static thread_local std::vector<double> values;
+//     return values;
+//
+// }
+//
+// }  // namespace nico::math
 
 template <typename T_initial, typename T_coefficient, typename T_scale, typename T_first_scale>
 inline auto nico_affine_recurrence_at_positions_of_the_nuisance_block(
-        const std::vector<int>& positions, const T_initial& initial_value, const T_coefficient& coefficient,
-        const T_scale& scale, const T_first_scale& first_scale, std::ostream* /*pstream__*/ = nullptr) {
+        const std::vector<int>& positions,
+        const T_initial& initial_value,
+        const T_coefficient& coefficient,
+        const T_scale& scale,
+        const T_first_scale& first_scale,
+        std::ostream* /*pstream__*/) {
 
     using scalar = stan::return_type_t<T_initial, T_coefficient, T_scale, T_first_scale>;
-    using nico::math::simd_t;
     static const char* function = "nico_affine_recurrence_at_positions_of_the_nuisance_block";
     //// ---- the nuisance values: NicoStan's block inside its gradient call, otherwise the values set for use
     ////      outside NicoStan
@@ -187,22 +191,21 @@ inline auto nico_affine_recurrence_at_positions_of_the_nuisance_block(
     if constexpr (!need_derivatives) {
         return values;
     } else {
-        Eigen::Matrix<scalar, Eigen::Dynamic, 1> result(count);
+        Eigen::Matrix<scalar, -1, 1> result(count);
         if (count == 0) return result;
-        using stan::math::vari;
         auto& arena = stan::math::ChainableStack::instance_->memalloc_;
         int* selected_positions = arena.alloc_array<int>(count);
         std::copy(positions.begin(), positions.end(), selected_positions);
         stan::arena_t<Eigen::Matrix<double, -1, -1>> saved_derivatives = derivatives;
-        vari* result_nodes = arena.alloc_array<vari>(count);
-        for (Eigen::Index i = 0; i < count; ++i) {
-            ::new (static_cast<void*>(result_nodes + i)) vari(values[i], false);
+        stan::math::vari* result_nodes = arena.alloc_array<stan::math::vari>(count);
+        for (Eigen::Index i = 0; i < count; i++) {
+            ::new (static_cast<void*>(result_nodes + i)) stan::math::vari(values[i], false);
             result[i] = stan::math::var(result_nodes + i);
         }
-        vari* initial_parent = nullptr;
-        vari* a_parent = nullptr;
-        vari* b_parent = nullptr;
-        vari* first_scale_parent = nullptr;
+        stan::math::vari* initial_parent = nullptr;
+        stan::math::vari* a_parent = nullptr;
+        stan::math::vari* b_parent = nullptr;
+        stan::math::vari* first_scale_parent = nullptr;
         if constexpr (!stan::is_constant_all<T_initial>::value) initial_parent = initial_value.vi_;
         if constexpr (!stan::is_constant_all<T_coefficient>::value) a_parent = coefficient.vi_;
         if constexpr (!stan::is_constant_all<T_scale>::value) b_parent = scale.vi_;
@@ -212,7 +215,7 @@ inline auto nico_affine_recurrence_at_positions_of_the_nuisance_block(
 //            initial_parent, a_parent, b_parent, first_scale_parent, a, b, b_first, length, n_padded,
             initial_parent, a_parent, b_parent, first_scale_parent, a, b, b_first, length,
             count]() mutable {
-            for (Eigen::Index i = 0; i < count; ++i) {
+            for (Eigen::Index i = 0; i < count; i++) {
                 const double adjoint = result_nodes[i].adj_;
                 if (initial_parent) initial_parent->adj_ += saved_derivatives(0, i) * adjoint;
                 if (a_parent) a_parent->adj_ += saved_derivatives(1, i) * adjoint;
@@ -263,7 +266,7 @@ inline auto nico_affine_recurrence_at_positions_of_the_nuisance_block(
             ////  selected values as impulses, added into NicoStan's nuisance gradient: NicoSIMD's, the same
             ////  code moved there)
             std::vector<double> adjoints_of_the_values(count);
-            for (Eigen::Index i = 0; i < count; ++i) adjoints_of_the_values[i] = result_nodes[i].adj_;
+            for (Eigen::Index i = 0; i < count; i++) adjoints_of_the_values[i] = result_nodes[i].adj_;
             nico::math::nico_add_the_adjoints_of_the_innovations_of_an_affine_recurrence_at_positions(
                   selected_positions, adjoints_of_the_values.data(), count, a, b, b_first, length,
                   nuisance_gradient);

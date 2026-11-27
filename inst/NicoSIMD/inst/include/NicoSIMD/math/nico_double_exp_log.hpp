@@ -5,7 +5,7 @@
 #include <cstring>
 #include <limits>
 #if defined(__SSE4_1__)
-#include <immintrin.h>
+#include "../nico_simd_intrinsics.hpp"
 #endif
 
 namespace nico::math {
@@ -48,7 +48,7 @@ inline double nico_ldexp(const double a,
 inline double nico_round_to_nearest_even(const double value) {
 
 #if defined(__SSE4_1__)
-    // one rounding instruction, nearest with ties to even whatever the rounding mode
+    //// one rounding instruction, nearest with ties to even whatever the rounding mode
     const __m128d v = _mm_set_sd(value);
     return _mm_cvtsd_f64(_mm_round_sd(v, v, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC));
 #else
@@ -114,7 +114,7 @@ inline double nico_exp_over_the_full_double_range(const double argument) {
     remainder = std::fma(exponent, -1.42860682030941723212e-6, remainder);
 
     double polynomial = nico_exp_full_range_coefficients[0];
-    for (int degree = 1; degree < 10; ++degree) {
+    for (int degree = 1; degree < 10; degree++) {
         polynomial = std::fma(polynomial, remainder,
                               nico_exp_full_range_coefficients[degree]);
     }
@@ -153,7 +153,7 @@ inline double nico_exp_1(const double x) {
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline double nico_log_1_wo_checks(const double a) {
 //
 //     const std::uint64_t bits = nico_double_to_bits(a);
@@ -230,7 +230,7 @@ inline double nico_log_1_double_precision_wo_checks(const double a) {
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline double nico_log_1(const double a) {
 //
 //     if (a >= std::numeric_limits<double>::min() &&
@@ -253,7 +253,7 @@ inline double nico_log_1_double_precision(const double a) {
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline double nico_log1p_1_wo_checks(const double x) {
 //
 //     if (std::fabs(x) > 1e-4) return nico_log_1_wo_checks(1.0 + x);
@@ -281,7 +281,7 @@ inline double nico_log1p_1_double_precision_wo_checks(const double x) {
 
 }
 
-// single-precision log, commented out: every caller uses the double-precision kernel
+//// single-precision log, commented out: every caller uses the double-precision kernel
 // inline double nico_log1p_1(const double x) {
 //
 //     if (x > -1.0 && x < std::numeric_limits<double>::infinity()) {
@@ -526,7 +526,7 @@ inline double nico_expm1_value(const double x) {
     if (std::abs(x) <= 0.5) {
 
         double series = nico_expm1_inverse_factorials[0];
-        for (int k = 1; k < 15; ++k) {
+        for (int k = 1; k < 15; k++) {
             series = std::fma(series, x, nico_expm1_inverse_factorials[k]);
         }
         return series * x;
@@ -554,7 +554,7 @@ inline double nico_tanh_value(const double x) {
 
         const double squared = x * x;
         double series = nico_tanh_coefficients[0];
-        for (int k = 1; k < 8; ++k) {
+        for (int k = 1; k < 8; k++) {
             series = std::fma(series, squared, nico_tanh_coefficients[k]);
         }
         return series * x;

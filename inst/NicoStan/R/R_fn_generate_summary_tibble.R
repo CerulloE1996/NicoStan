@@ -4,7 +4,7 @@
 #' generate_summary_tibble
 #' @keywords internal
 #' @export
-generate_summary_tibble <- function(n_threads = NULL,
+generate_summary_tibble <- function(n_threads,
                                     trace, 
                                     param_names, 
                                     n_to_compute, 
@@ -140,7 +140,7 @@ generate_summary_tibble <- function(n_threads = NULL,
               posterior_draws_centred_squared <-  lapply(X = posterior_draws_as_std_vec_of_mats,
                                                          FUN = function(draws_matrix) {
 
-                    (draws_matrix - mean(draws_matrix))^2
+                    return((draws_matrix - mean(draws_matrix))^2)
               })
 
               outs <-  (Rcpp_compute_MCMC_diagnostics(  posterior_draws_centred_squared,
@@ -182,7 +182,8 @@ generate_summary_tibble <- function(n_threads = NULL,
                             nested_rhat_grouping <-  fn_prepare_nested_rhat_grouping(
                                 superchain_ids = create_superchain_ids(n_chains = n_chains,
                                                                        n_superchains = n_superchains),
-                                source = "caller_supplied_nominal_groups")
+                                source = "caller_supplied_nominal_groups",
+                                common_initial_states = TRUE)
                         }
                         summary_df$n_Rhat[seq_len(length.out = n_to_compute)] <-  fn_nested_rhat_from_draws_array(
                             draws_array = aperm(a = trace[seq_len(length.out = n_to_compute), , , drop = FALSE],

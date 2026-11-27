@@ -35,7 +35,8 @@ fn_trajectory_joint_metric_factor <-  function( mass_main,
         if (length(mass_us_vec) != n_us || any(!is.finite(mass_us_vec)) || any(mass_us_vec <= 0)) {
                 stop("The nuisance mass diagonal must be positive, finite and match the nuisance block.")
         }
-        return(list(main = fn_trajectory_metric_factor(mass_main, n_main),
+        return(list(main = fn_trajectory_metric_factor(mass_main,
+                                                       n_main),
                     us = sqrt(c(mass_us_vec)),
                     n_main = as.integer(n_main)))
 
@@ -50,8 +51,10 @@ fn_apply_trajectory_metric <-  function( metric_factor,
                 if (nrow(values) != metric_factor$n_main + length(metric_factor$us)) {
                         stop("Joint metric factor and position/velocity dimensions do not agree.")
                 }
-                return(rbind(fn_apply_trajectory_metric(metric_factor$main, values[main_rows, , drop = FALSE]),
-                             fn_apply_trajectory_metric(metric_factor$us, values[-main_rows, , drop = FALSE])))
+                return(rbind(fn_apply_trajectory_metric(metric_factor$main,
+                                                        values[main_rows, , drop = FALSE]),
+                             fn_apply_trajectory_metric(metric_factor$us,
+                                                        values[-main_rows, , drop = FALSE])))
         }
         if (is.matrix(metric_factor)) {
                 if (ncol(metric_factor) != if (is.matrix(values)) nrow(values) else length(values)) {
@@ -176,20 +179,20 @@ fn_metric_position_criterion <-  function( algorithm,
                                            metric_factor,
                                            tau_values,
                                            ## direction = NULL) {
-                                           direction = NULL,
+                                           direction,
                                            ##
                                            ## ---- burnin_algorithm = "CHESSR_time" / "SNAPER_time" only (see
                                            ##      R_fn_time_criterion.R); the other criteria ignore them. With
                                            ##      both at 0 the "_time" criteria are CHESSR / SNAPER exactly:
-                                           tau_offset_from_sampling_overhead      = 0,
+                                           tau_offset_from_sampling_overhead,
                                            ## burnin_to_sampling_leapfrog_time_ratio = 0) {
-                                           burnin_to_sampling_leapfrog_time_ratio = 0,
+                                           burnin_to_sampling_leapfrog_time_ratio,
                                            ##
                                            ## ---- "CHESSR_time" / "SNAPER_time" only: MALT's exponent, the
                                            ##      penalty times (1 + lag_one_autocorrelation_rho) / 2
                                            ##      (R_fn_time_criterion.R, "MALT exponent"); 1 (default) leaves
                                            ##      the penalty unchanged bit for bit:
-                                           lag_one_autocorrelation_rho            = 1,
+                                           lag_one_autocorrelation_rho,
                                            ##
                                            ## ---- the trajectory cost offset (tau units): eps x (0.5 + the
                                            ##      gradient evaluations per iteration beyond the leapfrog steps),
@@ -199,17 +202,17 @@ fn_metric_position_criterion <-  function( algorithm,
                                            ##      behaviour, valid only when L is large). The _time criteria add
                                            ##      it to tau_offset_from_sampling_overhead:
                                            ## tau_cost_offset                        = 0) {
-                                           tau_cost_offset                        = 0,
+                                           tau_cost_offset,
                                            ##
                                            ## ---- interest_only: the rows over which the statistic is computed
                                            ##      (fn_rows_of_the_tau_criterion_statistic); NULL = every row.
                                            ##      Ignored by "LQ_ESSR" and the length-response criteria (their
                                            ##      own selection):
                                            ## interest_rows                          = NULL) {
-                                           interest_rows                          = NULL,
+                                           interest_rows,
                                            ## SpESS-R with a diagonal metric only: the threads of its
                                            ## statistics in C++
-                                           n_threads_for_spectral_LQ_ESSR_statistics = 1) {
+                                           n_threads_for_spectral_LQ_ESSR_statistics) {
 
         theta_initial <-  as.matrix(theta_initial)
         theta_proposed <-  as.matrix(theta_proposed)
@@ -265,7 +268,8 @@ fn_metric_position_criterion <-  function( algorithm,
                               tau_offset_from_sampling_overhead = tau_offset_from_sampling_overhead,
                               burnin_to_sampling_leapfrog_time_ratio = burnin_to_sampling_leapfrog_time_ratio,
                               lag_one_autocorrelation_rho = lag_one_autocorrelation_rho,
-                              tau_cost_offset = tau_cost_offset, interest_rows = interest_rows)
+                              tau_cost_offset = tau_cost_offset, interest_rows = interest_rows,
+                                                     n_threads_for_spectral_LQ_ESSR_statistics = 1)
                 }
 
                 return(lapply(X = c(ESJD = "ESJD", CHESSR = "CHESSR", SNAPER = "SNAPER"),
@@ -286,9 +290,12 @@ fn_metric_position_criterion <-  function( algorithm,
                                                    max(1, floor(n_threads_for_spectral_LQ_ESSR_statistics))))
                 }
         }
-        initial <-  fn_apply_trajectory_metric(metric_factor, theta_initial - mean_initial)
-        proposed <-  fn_apply_trajectory_metric(metric_factor, theta_proposed - mean_proposed)
-        velocity <-  fn_apply_trajectory_metric(metric_factor, velocity_proposed)
+        initial <-  fn_apply_trajectory_metric(metric_factor,
+                                               theta_initial - mean_initial)
+        proposed <-  fn_apply_trajectory_metric(metric_factor,
+                                                theta_proposed - mean_proposed)
+        velocity <-  fn_apply_trajectory_metric(metric_factor,
+                                                velocity_proposed)
         ## velocity already equals d(theta)/dt. No additional M_inv belongs here.
         ##
         ## ---- interest_only: the statistic over the interest rows only (every criterion below except "LQ_ESSR"
@@ -296,10 +303,14 @@ fn_metric_position_criterion <-  function( algorithm,
         restrict_to_interest_rows <-  !is.null(interest_rows) &&
                                       !fn_tau_criterion_algorithm_selects_interest_rows_itself(algorithm)
         if (restrict_to_interest_rows) {
-                initial <-  fn_rows_of_the_tau_criterion_statistic(initial, interest_rows)
-                proposed <-  fn_rows_of_the_tau_criterion_statistic(proposed, interest_rows)
-                velocity <-  fn_rows_of_the_tau_criterion_statistic(velocity, interest_rows)
-                direction <-  fn_snaper_direction_on_the_interest_rows(direction, interest_rows)
+                initial <-  fn_rows_of_the_tau_criterion_statistic(initial,
+                                                                   interest_rows)
+                proposed <-  fn_rows_of_the_tau_criterion_statistic(proposed,
+                                                                    interest_rows)
+                velocity <-  fn_rows_of_the_tau_criterion_statistic(velocity,
+                                                                    interest_rows)
+                direction <-  fn_snaper_direction_on_the_interest_rows(direction,
+                                                                       interest_rows)
         }
         ##
         ## ---- LQ_ESSR: per chain (columns) and monitored coordinate (rows), in the metric coordinates z = B
@@ -368,7 +379,8 @@ fn_metric_position_criterion <-  function( algorithm,
                                     nrow(values) == metric_factor$n_main + length(metric_factor$us)) {
                                         return(c(metric_factor$main, metric_factor$us) * values)
                                 }
-                                fn_apply_trajectory_metric(metric_factor, values)
+                                fn_apply_trajectory_metric(metric_factor,
+                                                           values)
                         }
 
                         jump_in_metric_coordinates <-  fn_metric_times(theta_proposed - theta_initial)
@@ -568,13 +580,13 @@ fn_metric_position_criterion_from_reductions <-  function( algorithm,
                                                            ##
                                                            ## ---- CHESSR_time / SNAPER_time only (as in
                                                            ##      fn_metric_position_criterion):
-                                                           tau_offset_from_sampling_overhead      = 0,
+                                                           tau_offset_from_sampling_overhead,
                                                            ## burnin_to_sampling_leapfrog_time_ratio = 0) {
-                                                           burnin_to_sampling_leapfrog_time_ratio = 0,
-                                                           lag_one_autocorrelation_rho            = 1,
+                                                           burnin_to_sampling_leapfrog_time_ratio,
+                                                           lag_one_autocorrelation_rho,
                                                            ## the trajectory cost offset (as
                                                            ## fn_metric_position_criterion):
-                                                           tau_cost_offset                        = 0) {
+                                                           tau_cost_offset) {
 
         ##
         ## ---- ESJD / ESJD_CHESSR need ||z_t - z_0||^2 and (z_t - z_0) . dz_t/dt, i.e. the cross products z_0 .
@@ -679,7 +691,7 @@ fn_metric_tau_block_update <-  function( algorithm,
                                          beta1,
                                          beta2,
                                          adam_epsilon,
-                                         criterion_ema = NA_real_,
+                                         criterion_ema,
                                          ##
                                          ## ---- number of tau ADAM updates actually performed on these moments,
                                          ##      counting this one; used ONLY for the ADAM bias correction
@@ -1119,7 +1131,11 @@ fn_metric_tau_block_update <-  function( algorithm,
                                     SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective =
                                           SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective,
                                     SpESS_R_measured_integrated_autocorrelation_times =
-                                          SpESS_R_measured_integrated_autocorrelation_times))
+                                          SpESS_R_measured_integrated_autocorrelation_times,
+                                    minimum_bin_count = 2,
+                                    n_bootstrap_draws = 32,
+                                    grid_step_in_doublings = 1/16,
+                                    upper_end_zone_in_doublings = 1/8))
                         update_formals <-  formals(fn_spectral_ESS_soft_minimum_tau_update)
                         arguments_at_default <-  setdiff(names(update_formals),
                                                          c("criterion", names(spectral_update_arguments)))
@@ -1192,7 +1208,11 @@ fn_metric_tau_block_update <-  function( algorithm,
                         SpESS_R_target_tau_is_shortest_within_fraction_of_best_objective =
                               spectral_target_tau_is_shortest_within_fraction_of_best_objective,
                         SpESS_R_measured_integrated_autocorrelation_times =
-                              spectral_measured_integrated_autocorrelation_times))
+                              spectral_measured_integrated_autocorrelation_times,
+                        minimum_bin_count = 2,
+                        n_bootstrap_draws = 32,
+                        grid_step_in_doublings = 1/16,
+                        upper_end_zone_in_doublings = 1/8))
         }
         if (algorithm %in% c("L_ESSR_length_response", "LQ_ESSR_length_response")) {
                 length_response_state <-  if (is.list(component_criterion_ema)) component_criterion_ema else NULL
@@ -1253,7 +1273,7 @@ fn_metric_tau_block_update <-  function( algorithm,
                 fn_weighted_chain_mean <-  function(statistic) {
 
                         statistic[, !valid] <-  0
-                        c(statistic %*% weights) / n_chains
+                        return(c(statistic %*% weights) / n_chains)
                 }
 
                 fn_valid_chain_mean <-  function(statistic) {
@@ -1277,20 +1297,20 @@ fn_metric_tau_block_update <-  function( algorithm,
                 ##      lengths):
                 previous_is_usable <-  is.list(component_criterion_ema) &&
                                        all(names(current) %in% names(component_criterion_ema)) &&
-                                       all(vapply(names(current), function(field) {
+                                       all(unlist(sapply(names(current), function(field) {
 
-                                               length(component_criterion_ema[[field]]) ==
-                                               length(current[[field]]) &&
-                                               all(is.finite(component_criterion_ema[[field]]))
-                                       }, logical(1)))
+                                                      return(length(component_criterion_ema[[field]]) ==
+                                                      length(current[[field]]) &&
+                                                      all(is.finite(component_criterion_ema[[field]])))
+                                              })))
 
                 component_criterion_ema_updated <-  if (!any(valid)) {
                         if (previous_is_usable) component_criterion_ema else NULL
                 } else if (previous_is_usable) {
-                        stats::setNames(lapply(names(current), function(field) {
+                        structure(lapply(names(current), function(field) {
 
-                                0.9 * component_criterion_ema[[field]] + 0.1 * current[[field]]
-                        }), names(current))
+                          return(0.9 * component_criterion_ema[[field]] + 0.1 * current[[field]])
+                  }), names = names(current))
 
                 } else current
                 ##
@@ -1373,7 +1393,9 @@ fn_metric_tau_block_update <-  function( algorithm,
                                                                 learning_rate_schedule_iteration =
                                                                     learning_rate_schedule_iteration,
                                                                 learning_rate_schedule_length    =
-                                                                    learning_rate_schedule_length)
+                                                                    learning_rate_schedule_length,
+                                                                debug = FALSE,
+                                                                weights_per_chain = NULL)
                 }
                 ##
                 return(list(updated                            = updated,
@@ -1389,7 +1411,7 @@ fn_metric_tau_block_update <-  function( algorithm,
                 ##
                 component_names <-  if (algorithm == "ESJD_SNAPER") c("ESJD", "SNAPER") else c("ESJD", "CHESSR")
                 if (is.null(component_criterion_ema))
-                    component_criterion_ema <-  stats::setNames(rep(NA_real_, 2), component_names)
+                    component_criterion_ema <-  structure(rep(NA_real_, 2), names = component_names)
                 if (!is.numeric(component_criterion_ema) ||
                     !all(component_names %in% names(component_criterion_ema))) {
                         stop(paste0("component_criterion_ema must be a numeric vector named ESJD and ",
@@ -1410,11 +1432,16 @@ fn_metric_tau_block_update <-  function( algorithm,
                 weights <-  if (use_proposals) pmin(1, pmax(0, probabilities)) else rep(1, length(probabilities))
                 weights[!is.finite(weights) | !valid] <-  0
                 ##
-                component_gradient_chain_mean <-  stats::setNames(rep(NA_real_, 2), component_names)
-                component_criterion_chain_mean <-  stats::setNames(rep(NA_real_, 2), component_names)
-                component_criterion_ema_updated <-  stats::setNames(rep(NA_real_, 2), component_names)
-                component_log_tau_derivative <-  stats::setNames(rep(NA_real_, 2), component_names)
-                component_informative <-  stats::setNames(rep(FALSE, 2), component_names)
+                component_gradient_chain_mean <- rep(NA_real_, 2)
+                names(component_gradient_chain_mean) <- component_names
+                component_criterion_chain_mean <- rep(NA_real_, 2)
+                names(component_criterion_chain_mean) <- component_names
+                component_criterion_ema_updated <- rep(NA_real_, 2)
+                names(component_criterion_ema_updated) <- component_names
+                component_log_tau_derivative <- rep(NA_real_, 2)
+                names(component_log_tau_derivative) <- component_names
+                component_informative <- rep(FALSE, 2)
+                names(component_informative) <- component_names
                 for (component_name in component_names) {
                         ##
                         component_gradients <-  criterion[[component_name]]$gradient
@@ -1480,7 +1507,9 @@ fn_metric_tau_block_update <-  function( algorithm,
                                                                 learning_rate_schedule_iteration =
                                                                     learning_rate_schedule_iteration,
                                                                 learning_rate_schedule_length    =
-                                                                    learning_rate_schedule_length)
+                                                                    learning_rate_schedule_length,
+                                                                debug = FALSE,
+                                                                weights_per_chain = NULL)
                 }
                 ##
                 return(list(updated                        = updated,
@@ -1516,15 +1545,16 @@ fn_metric_tau_block_update <-  function( algorithm,
                 } else c(ESJD = 0.5, CHESSR = 0.25, SNAPER = 0.25)
                 component_names <-  names(component_weights)
                 if (is.null(component_criterion_ema)) {
-                        component_criterion_ema <-  stats::setNames(rep(NA_real_, 3), component_names)
+                        component_criterion_ema <- rep(NA_real_, 3)
+                        names(component_criterion_ema) <- component_names
                 }
                 if (!is.numeric(component_criterion_ema) ||
                     !all(component_names %in% names(component_criterion_ema))) {
                         stop(paste0("component_criterion_ema must be a numeric vector named ESJD, CHESSR and ",
                                     "SNAPER (NA = no moving average yet)."))
                 }
-                if (!all(vapply(X = component_names, FUN.VALUE = logical(1),
-                                FUN = function(component_name) is.list(criterion[[component_name]])))) {
+                if (!all(unlist(sapply(X = component_names,
+                                       FUN = function(component_name) is.list(criterion[[component_name]]))))) {
 
                         stop(paste0("burnin_algorithm = '", algorithm, "' needs the ESJD, CHESSR and SNAPER ",
                                     "criteria of fn_metric_position_criterion()."))
@@ -1539,11 +1569,16 @@ fn_metric_tau_block_update <-  function( algorithm,
                 weights <-  if (use_proposals) pmin(1, pmax(0, probabilities)) else rep(1, length(probabilities))
                 weights[!is.finite(weights) | !valid] <-  0
                 ##
-                component_gradient_chain_mean <-  stats::setNames(rep(NA_real_, 3), component_names)
-                component_criterion_chain_mean <-  stats::setNames(rep(NA_real_, 3), component_names)
-                component_criterion_ema_updated <-  stats::setNames(rep(NA_real_, 3), component_names)
-                component_log_tau_derivative <-  stats::setNames(rep(NA_real_, 3), component_names)
-                component_informative <-  stats::setNames(rep(FALSE, 3), component_names)
+                component_gradient_chain_mean <- rep(NA_real_, 3)
+                names(component_gradient_chain_mean) <- component_names
+                component_criterion_chain_mean <- rep(NA_real_, 3)
+                names(component_criterion_chain_mean) <- component_names
+                component_criterion_ema_updated <- rep(NA_real_, 3)
+                names(component_criterion_ema_updated) <- component_names
+                component_log_tau_derivative <- rep(NA_real_, 3)
+                names(component_log_tau_derivative) <- component_names
+                component_informative <- rep(FALSE, 3)
+                names(component_informative) <- component_names
                 for (component_name in component_names) {
                         ##
                         component_gradients <-  criterion[[component_name]]$gradient
@@ -1591,7 +1626,9 @@ fn_metric_tau_block_update <-  function( algorithm,
                               beta2_adam = beta2, eps_adam = adam_epsilon,
                               bias_correction_step = bias_correction_step, aggregation = "weighted_mean",
                               learning_rate_schedule_iteration = learning_rate_schedule_iteration,
-                              learning_rate_schedule_length = learning_rate_schedule_length)
+                              learning_rate_schedule_length = learning_rate_schedule_length,
+                              debug = FALSE,
+                              weights_per_chain = NULL)
                 }
                 ##
                 return(list(updated                        = updated,
@@ -1624,7 +1661,8 @@ fn_metric_tau_block_update <-  function( algorithm,
                                                     criteria = values,
                                                     tau_values = tau_values,
                                                     criterion_ema = criterion_ema,
-                                                    weights = weights)
+                                                    weights = weights,
+                                                    criterion_ema_decay = 0.9)
                 gradient_used <-  rate$gradient
                 criterion_updated <-  rate$criterion_ema
         }
@@ -1644,7 +1682,9 @@ fn_metric_tau_block_update <-  function( algorithm,
                     ## aggregation = "weighted_mean")
                     aggregation = "weighted_mean",
                     learning_rate_schedule_iteration = learning_rate_schedule_iteration,
-                    learning_rate_schedule_length = learning_rate_schedule_length)
+                    learning_rate_schedule_length = learning_rate_schedule_length,
+                    debug = FALSE,
+                    weights_per_chain = NULL)
         }
         ##
         ## ---- CHESSR_time / SNAPER_time: also return the chain-mean estimate of ESS_elasticity_wrt_log_tau that

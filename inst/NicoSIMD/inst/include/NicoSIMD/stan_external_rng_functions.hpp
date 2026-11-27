@@ -19,9 +19,9 @@
 
 namespace nico::math {
 
-// The random generators of Stan's normal_rng, multi_normal_rng, student_t_rng and weibull_rng (boost's ziggurat
+//// The random generators of Stan's normal_rng, multi_normal_rng, student_t_rng and weibull_rng (boost's ziggurat
 // normal and exponential, gamma by rejection, weibull by inversion), with the same draws in the same order; exp,
-// log and tan go to the nico kernels, pow and sqrt stay on the standard library.
+//// log and tan go to the nico kernels, pow and sqrt stay on the standard library.
 
 // one exponential(1) draw: the ziggurat of boost's unit_exponential_distribution, its density exp(-x) on nico_exp
 template <class RNG>
@@ -55,7 +55,7 @@ inline double nico_unit_exponential_draw(RNG& rng) {
 
 }
 
-// the tail of the normal ziggurat: exponential(x_1) draws shifted by x_1, accepted when 2 y > x^2
+//// the tail of the normal ziggurat: exponential(x_1) draws shifted by x_1, accepted when 2 y > x^2
 template <class RNG>
 inline double nico_normal_tail_draw(RNG& rng) {
 
@@ -70,7 +70,7 @@ inline double nico_normal_tail_draw(RNG& rng) {
 
 }
 
-// one standard normal draw: the ziggurat of boost's unit_normal_distribution, its density exp(-x^2 / 2) on nico_exp
+//// one standard normal draw: the ziggurat of boost's unit_normal_distribution, its density exp(-x^2 / 2) on nico_exp
 template <class RNG>
 inline double nico_unit_normal_draw(RNG& rng) {
 
@@ -171,13 +171,13 @@ inline typename stan::VectorBuilder<true, double, T_loc, T_scale>::type nico_nor
     stan::math::check_positive_finite(function, "Scale parameter", sigma_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_loc>> mu_vec(mu_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_scale>> sigma_vec(sigma_ref);
-    const size_t N = stan::math::max_size(mu, sigma);
+    const std::size_t N = stan::math::max_size(mu, sigma);
     stan::VectorBuilder<true, double, T_loc, T_scale> output(N);
-    constexpr size_t chunk_size = 4096;
-    for (size_t first = 0; first < N; first += chunk_size) {
+    constexpr std::size_t chunk_size = 4096;
+    for (std::size_t first = 0; first < N; first += chunk_size) {
 
-        const size_t end = std::min(N, first + chunk_size);
-        for (size_t n = first; n < end; ++n) {
+        const std::size_t end = std::min(N, first + chunk_size);
+        for (std::size_t n = first; n < end; n++) {
 
             output[n] = nico_unit_normal_draw(rng) * double(sigma_vec[n]) + double(mu_vec[n]);
 
@@ -189,22 +189,22 @@ inline typename stan::VectorBuilder<true, double, T_loc, T_scale>::type nico_nor
 }
 
 template <typename T_loc, class RNG>
-inline typename stan::StdVectorBuilder<true, Eigen::VectorXd, T_loc>::type nico_multi_normal_rng(
+inline typename stan::StdVectorBuilder<true, Eigen::Matrix<double, -1, 1>, T_loc>::type nico_multi_normal_rng(
     const T_loc& mu,
-    const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic>& S,
+    const Eigen::Matrix<double, -1, -1>& S,
     RNG& rng,
     std::ostream* /*pstream__*/) {
 
     static constexpr const char* function = "nico_multi_normal_rng";
     stan::math::check_positive(function, "Covariance matrix rows", S.rows());
     stan::vector_seq_view<T_loc> mu_vec(mu);
-    const size_t size_mu = mu_vec[0].size();
-    const size_t N = stan::math::size_mvt(mu);
-    constexpr size_t chunk_size = 4096;
-    for (size_t first = 1; first < N; first += chunk_size) {
+    const std::size_t size_mu = mu_vec[0].size();
+    const std::size_t N = stan::math::size_mvt(mu);
+    constexpr std::size_t chunk_size = 4096;
+    for (std::size_t first = 1; first < N; first += chunk_size) {
 
-        const size_t end = std::min(N, first + chunk_size);
-        for (size_t i = first; i < end; ++i) {
+        const std::size_t end = std::min(N, first + chunk_size);
+        for (std::size_t i = first; i < end; i++) {
 
             stan::math::check_size_match(function, "Size of one of the vectors of the location variable",
                                          mu_vec[i].size(), "Size of the first vector of the location variable",
@@ -213,10 +213,10 @@ inline typename stan::StdVectorBuilder<true, Eigen::VectorXd, T_loc>::type nico_
         }
 
     }
-    for (size_t first = 0; first < N; first += chunk_size) {
+    for (std::size_t first = 0; first < N; first += chunk_size) {
 
-        const size_t end = std::min(N, first + chunk_size);
-        for (size_t i = first; i < end; ++i) {
+        const std::size_t end = std::min(N, first + chunk_size);
+        for (std::size_t i = first; i < end; i++) {
 
             stan::math::check_finite(function, "Location parameter", mu_vec[i]);
 
@@ -226,19 +226,19 @@ inline typename stan::StdVectorBuilder<true, Eigen::VectorXd, T_loc>::type nico_
     const auto& S_ref = stan::math::to_ref(S);
     stan::math::check_not_nan(function, "Covariance matrix", S_ref);
     stan::math::check_symmetric(function, "Covariance matrix", S_ref);
-    Eigen::LLT<Eigen::MatrixXd> llt_of_S = S_ref.llt();
+    Eigen::LLT<Eigen::Matrix<double, -1, -1>> llt_of_S = S_ref.llt();
     stan::math::check_pos_definite(function, "covariance matrix argument", llt_of_S);
-    stan::StdVectorBuilder<true, Eigen::VectorXd, T_loc> output(N);
-    for (size_t first = 0; first < N; first += chunk_size) {
+    stan::StdVectorBuilder<true, Eigen::Matrix<double, -1, 1>, T_loc> output(N);
+    for (std::size_t first = 0; first < N; first += chunk_size) {
 
-        const size_t end = std::min(N, first + chunk_size);
-        for (size_t n = first; n < end; ++n) {
+        const std::size_t end = std::min(N, first + chunk_size);
+        for (std::size_t n = first; n < end; n++) {
 
-            Eigen::VectorXd z(S.cols());
+            Eigen::Matrix<double, -1, 1> z(S.cols());
             for (Eigen::Index first_row = 0; first_row < S.cols(); first_row += chunk_size) {
 
                 const Eigen::Index end_row = std::min<Eigen::Index>(S.cols(), first_row + chunk_size);
-                for (Eigen::Index i = first_row; i < end_row; ++i) {
+                for (Eigen::Index i = first_row; i < end_row; i++) {
 
                     z(i) = nico_unit_normal_draw(rng) * 1.0 + 0.0;
 
@@ -274,15 +274,15 @@ inline typename stan::VectorBuilder<true, double, T_deg, T_loc, T_scale>::type n
     stan::scalar_seq_view<stan::ref_type_t<T_deg>> nu_vec(nu_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_loc>> mu_vec(mu_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_scale>> sigma_vec(sigma_ref);
-    const size_t N = stan::math::max_size(nu, mu, sigma);
+    const std::size_t N = stan::math::max_size(nu, mu, sigma);
     stan::VectorBuilder<true, double, T_deg, T_loc, T_scale> output(N);
-    constexpr size_t chunk_size = 4096;
-    for (size_t first = 0; first < N; first += chunk_size) {
+    constexpr std::size_t chunk_size = 4096;
+    for (std::size_t first = 0; first < N; first += chunk_size) {
 
-        const size_t end = std::min(N, first + chunk_size);
-        for (size_t n = first; n < end; ++n) {
+        const std::size_t end = std::min(N, first + chunk_size);
+        for (std::size_t n = first; n < end; n++) {
 
-            // A standard normal over sqrt(chi-squared(nu) / nu), with chi-squared(nu) = 2 gamma(nu / 2, 1).
+            //// A standard normal over sqrt(chi-squared(nu) / nu), with chi-squared(nu) = 2 gamma(nu / 2, 1).
             const double nu_n = double(nu_vec[n]);
             const double numerator = nico_unit_normal_draw(rng) * 1.0 + 0.0;
             const double chi_squared = 2 * nico_gamma_draw(nu_n / 2, 1.0, rng);
@@ -310,24 +310,24 @@ inline typename stan::VectorBuilder<true, double, T_shape, T_scale>::type nico_w
     stan::math::check_positive_finite(function, "Scale parameter", sigma_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_shape>> alpha_vec(alpha_ref);
     stan::scalar_seq_view<stan::ref_type_t<T_scale>> sigma_vec(sigma_ref);
-    const size_t N = stan::math::max_size(alpha, sigma);
+    const std::size_t N = stan::math::max_size(alpha, sigma);
     stan::VectorBuilder<true, double, T_shape, T_scale> output(N);
-    // Draw uniforms in order and transform one chunk at a time.
-    constexpr size_t chunk_size = 4096;
-    Eigen::VectorXd one_minus_u(std::min(N, chunk_size));
-    for (size_t first = 0; first < N; first += chunk_size) {
+    //// Draw uniforms in order and transform one chunk at a time.
+    constexpr std::size_t chunk_size = 4096;
+    Eigen::Matrix<double, -1, 1> one_minus_u(std::min(N, chunk_size));
+    for (std::size_t first = 0; first < N; first += chunk_size) {
 
-        const size_t count = std::min(chunk_size, N - first);
+        const std::size_t count = std::min(chunk_size, N - first);
         one_minus_u.resize(count);
-        for (size_t row = 0; row < count; ++row) {
+        for (std::size_t row = 0; row < count; row++) {
 
             one_minus_u.coeffRef(row) = 1 - boost::random::uniform_01<double>()(rng);
 
         }
-        const Eigen::VectorXd log_one_minus_u = nico_log(one_minus_u, nullptr);
-        for (size_t row = 0; row < count; ++row) {
+        const Eigen::Matrix<double, -1, 1> log_one_minus_u = nico_log(one_minus_u, nullptr);
+        for (std::size_t row = 0; row < count; row++) {
 
-            const size_t n = first + row;
+            const std::size_t n = first + row;
             output[n] = double(sigma_vec[n]) * std::pow(-log_one_minus_u.coeff(row), 1 / double(alpha_vec[n]));
 
         }

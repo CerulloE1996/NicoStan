@@ -26,7 +26,7 @@ get_OMP <- function() {
                             ## new_ld_path <- omp_path_vec[i]
                             # new_ld_path <- if (current_ld_path == "") omp_path_vec[i] else paste0(omp_path_vec[i], ":", current_ld_path)
                             ##Sys.setenv(LD_LIBRARY_PATH = new_ld_path)
-                            return(writeLines(as.character(omp_path_vec[i])))
+                            return(as.character(omp_path_vec[i]))
                         }
                   }
               }
@@ -48,16 +48,17 @@ get_OMP <- function() {
                                                     error = function(e) character(0))
               if ((length(omp_path_of_the_compiler) == 1) && (dirname(omp_path_of_the_compiler) != ".") &&
                   file.exists(omp_path_of_the_compiler)) {
-                    return(writeLines(as.character(omp_path_of_the_compiler)))
+                    return(as.character(omp_path_of_the_compiler))
               }
         }
 
-        return(writeLines("-fopenmp"))
+        return("-fopenmp")   ## no libgomp file found: the compiler's own OpenMP flag, which links its library
 
 }
 
-
-get_OMP()
+## the only output make reads: one line, the library path or the flag; never an auto-printed value such as "[1] 0",
+## which went into PKG_LIBS and broke the link on a machine without the paths above
+writeLines(get_OMP())
 
 ## writeLines(as.character(Sys.getenv("LD_LIBRARY_PATH")))
 

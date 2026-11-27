@@ -30,12 +30,12 @@
 #' supplied).
 #' @return invisible(TRUE) if nothing was supplied (or the model is not a Stan model).
 fn_stop_if_sample_math_settings_supplied_for_Stan_model <-  function( Model_type,
-                                                                     vect_type    = NULL,
-                                                                     Phi_type     = NULL,
-                                                                     inv_Phi_type = NULL) {
+                                                                     vect_type,
+                                                                     Phi_type,
+                                                                     inv_Phi_type) {
 
         ##
-        if (!identical(x = Model_type, y = "Stan")) return(invisible(TRUE))
+        if (!identical(x = Model_type, y = "Stan")) return(value_not_printed <- TRUE)
         ##
         requested_math_settings_list <-  list( vect_type    = vect_type,
                                               Phi_type     = Phi_type,
@@ -45,17 +45,15 @@ fn_stop_if_sample_math_settings_supplied_for_Stan_model <-  function( Model_type
         ##
         if (length(supplied_math_setting_names) > 0) {
 
-              supplied_math_settings_as_text <-  paste0( vapply(
-                  X = supplied_math_setting_names,
-                  FUN = function(math_setting_name) {
+              supplied_math_settings_as_text <-  paste0( unlist(sapply(
+                         X = supplied_math_setting_names,
+                         FUN = function(math_setting_name) {
 
-                    paste0( math_setting_name, " = '",
-                            paste(as.character(
-                                requested_math_settings_list[[math_setting_name]]), collapse = ", "),
-                            "'")
-                  },
-
-                  FUN.VALUE = character(1)),
+                           paste0( math_setting_name, " = '",
+                                   paste(as.character(
+                                       requested_math_settings_list[[math_setting_name]]), collapse = ", "),
+                                   "'")
+                         })),
                                                         collapse = ", ")
               ##
               stop(paste0( "$sample() / R_fn_sample_model: ", supplied_math_settings_as_text,
@@ -71,7 +69,7 @@ fn_stop_if_sample_math_settings_supplied_for_Stan_model <-  function( Model_type
 
         }
         ##
-        return(invisible(TRUE))
+        return(value_not_printed <- TRUE)
 
 }
 
@@ -91,12 +89,12 @@ fn_stop_if_sample_math_settings_supplied_for_Stan_model <-  function( Model_type
 #' @return invisibly, a named list of the effective values (NULL for Stan models).
 fn_check_sample_math_settings_match_native_model_args <-  function( Model_type,
                                                                    model_args_list_in_effect,
-                                                                   vect_type    = NULL,
-                                                                   Phi_type     = NULL,
-                                                                   inv_Phi_type = NULL) {
+                                                                   vect_type,
+                                                                   Phi_type,
+                                                                   inv_Phi_type) {
 
         ##
-        if (identical(x = Model_type, y = "Stan")) return(invisible(NULL))
+        if (identical(x = Model_type, y = "Stan")) return(value_not_printed <- NULL)
         ##
         requested_math_settings_list <-  list( vect_type    = vect_type,
                                               Phi_type     = Phi_type,
@@ -148,15 +146,14 @@ fn_check_sample_math_settings_match_native_model_args <-  function( Model_type,
               message(paste0( "$sample() math settings match the initialised model (Model_type = '", Model_type,
                               "'): ",
                               paste0( supplied_math_setting_names, " = '",
-                                      vapply( X = supplied_math_setting_names,
-                                              FUN = function(math_setting_name) as.character(
-                                                  effective_math_settings_list[[math_setting_name]]),
-                                              FUN.VALUE = character(1)),
+                                      unlist(sapply( X = supplied_math_setting_names,
+                                                     FUN = function(math_setting_name) as.character(
+                                                         effective_math_settings_list[[math_setting_name]]))),
                                       "'",
                                       collapse = ", ")))
         }
         ##
-        return(invisible(effective_math_settings_list))
+        return(value_not_printed <- effective_math_settings_list)
 
 }
 

@@ -128,7 +128,7 @@ fn_save_sampling_choice <-  function( model_so_file,
                                     fileext = ".rds.tmp")
         saveRDS(object = saved_choices, file = temporary_file)
         file.rename(from = temporary_file, to = saved_choices_file)
-        invisible(saved_choices_file)
+        value_not_printed <- saved_choices_file
 ##
 }
 ##
@@ -154,8 +154,8 @@ fn_save_sampling_choice <-  function( model_so_file,
 #'   unconstrained scale).
 #' @param init_object The model's initialisation object (default NULL: the chunk counts are not timed, and the
 #'   rule's chunk count is used).
-#' @param time_Paper_1_check_of_num_chunks TRUE (default): Paper 1's check of the rule's chunk count (doubling
-#'   or halving while it gets faster), and the fastest value timed is used; FALSE: Paper 1's equations alone
+#' @param time_Paper_1_check_of_num_chunks TRUE: Paper 1's check of the rule's chunk count (doubling
+#'   or halving while it gets faster), and the fastest value timed is used; FALSE (default): Paper 1's equations alone
 #'   (the rule's chunk count).
 #' @param fraction_slower_counted_as_tie A chunk count at most this fraction slower than the fastest is a near-tie
 #'   (default 0.01, i.e. 1%).
@@ -172,30 +172,39 @@ fn_save_sampling_choice <-  function( model_so_file,
 #' @export
 fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
                                                            Stan_data_list,
+                                                           ## (the number of units the chunks cut: given,
+                                                           ##  never read from the data by a name)
+                                                           N_units,
                                                            ## (the kind of autodiff tape of the library, for
                                                            ##  Paper 1's equations: "Stan_math"
                                                            ##  or "nico_math"; no default)
                                                            kind_of_tape,
                                                            n_chains_sampling,
-                                                           n_threads_WCP_sampling          = 1,
-                                                           M_bytes_per_chain               = NULL,
-                                                           init_list                       = NULL,
-                                                           init_object                     = NULL,
-                                                           time_Paper_1_check_of_num_chunks = TRUE,
-                                                           fraction_slower_counted_as_tie  = 0.01,
-                                                           reuse_saved_choice              = TRUE,
-                                                           n_rounds                        = 3,
-                                                           n_timed_iterations              = 3,
-                                                           minimum_seconds_per_timing      = 0.2,
+                                                           n_threads_WCP_sampling = 1,
+                                                           M_bytes_per_chain = NULL,
+                                                           init_list = NULL,
+                                                           init_object,
+                                                           time_Paper_1_check_of_num_chunks = FALSE,
+                                                           fraction_slower_counted_as_tie = 0.01,
+                                                           reuse_saved_choice,
+                                                           n_rounds = 3,
+                                                           n_timed_iterations = 3,
+                                                           minimum_seconds_per_timing = 0.2,
                                                            leapfrog_steps_per_timed_iteration = 20
 ) {
         ##
-        if (!fn_Stan_data_has_N_and_chunk_size(Stan_data_list = Stan_data_list)) {
+        if (!fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking(Stan_data_list = Stan_data_list,
+                                                                    init_object     = init_object)) {
               stop(paste0("fn_compute_sampling_num_chunks_for_Stan_model: the Stan data need integer fields N ",
                           "and chunk_size (NicoStan's N / chunk_size data contract for reduce_sum_static)."))
         }
-        N_units <-  Stan_data_list$N
-        CPU_list <-  fn_format_CPU_list(CPU_ids = fn_read_L3_cache_topology_of_available_CPUs()$CPU_ids_available)
+        ## (an auto-chunking library's unchanged model has no chunk_size: the pickers' data get the fields of one
+        ##  piece, which the model does not read; auto-chunking's own N_chunks is set at each timing)
+        Stan_data_list <-  fn_Stan_data_list_of_the_pickers(Stan_data_list  = Stan_data_list,
+                                                            init_object     = init_object)
+        CPU_list <-  fn_format_CPU_list(CPU_ids = fn_read_L3_cache_topology_of_available_CPUs(
+                                                                                              CPU_ids_available = NULL,
+                                                                                              sysfs_CPU_directory = "/sys/devices/system/cpu")$CPU_ids_available)
         ##
         ## ---- the choice saved for the same model file, N, sampling chains, threads and CPUs, reused as it is:
         ##
@@ -238,6 +247,7 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
               # Stan_data_list_one_piece$chunk_size <-  as.integer(N_units)
               Stan_data_list_one_piece <-  fn_Stan_data_list_with_the_chunks_of_N_chunks(
                                                  Stan_data_list  = Stan_data_list,
+                                                 N               = N_units,
                                                  N_chunks        = 1)
               n_nuisance_owned_by_NicoStan <-  0
               if (!is.null(init_object) && length(init_object$nuisance_blocks_held_by_NicoStan) > 0 &&
@@ -248,7 +258,25 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
                                           model_so_file                 = model_so_file,
                                           Stan_data_list                = Stan_data_list_one_piece,
                                           init_list                     = init_list,
-                                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan)
+                                          n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
+                                          n_nuisance_of_a_regular_library  =
+                                                fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(
+                                                      init_object  = init_object),
+                                          N_and_N_chunks_of_auto_chunking  =
+                                                fn_N_and_N_chunks_of_auto_chunking_or_NULL(
+                                                      init_object  = init_object,
+                                                      N            = N_units,
+                                                      N_chunks     = 1),
+                                                                          json_file_path = NULL,
+                                                                          model_object = NULL,
+                                                                          unconstrained_parameter_vector = NULL,
+                                                                          default_evaluation_point = "zero",
+                                                                          initial_values_seed = 123,
+                                                                          max_attempts_for_finite_log_density = 10,
+                                                                          n_repeats = 3,
+                                                                          N_observations = NULL,
+                                                                          propto = TRUE,
+                                                                          jacobian = TRUE)
         }
         ## (the measurement's list, as fn_estimate_initial_M_bytes_per_chain() returns it: its number of bytes)
         if (is.list(M_bytes_per_chain)) M_bytes_per_chain <-  M_bytes_per_chain$M_bytes_per_chain
@@ -262,7 +290,8 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
         #                gradient_type           = "autodiff")
         ## (Paper 1's sampling equation, from the L2 cache per hardware thread and the kind of tape)
         L2_cache_and_threads_per_core <-
-              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process()
+              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process(
+                                                                                      sysfs_CPU_directory = "/sys/devices/system/cpu")
         sampling_equation_of_18_Oct <-  fn_sampling_num_chunks_of_Paper_1_equation(
                                               M_bytes_per_chain             = M_bytes_per_chain,
                                               N_units                       = N_units,
@@ -322,7 +351,8 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
                                 n_threads_WCP               = n_threads_WCP_sampling,
                                 num_chunks                  = num_chunks_sampling_from_rule,
                                 n_timed_iterations          = n_timed_iterations,
-                                minimum_seconds_per_timing  = minimum_seconds_per_timing)
+                                minimum_seconds_per_timing  = minimum_seconds_per_timing,
+                                                                                                        most_leapfrog_steps = 20)
               }
               ## (the data's JSON text, written once: each chunk count's data file only changes its chunk_size)
               JSON_text_of_Stan_data_list <-  fn_JSON_text_of_Stan_data_list(Stan_data_list = Stan_data_list)
@@ -349,23 +379,32 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
                                                     n_chains       = n_chains_sampling,
                                                     n_threads_WCP  = n_threads_WCP_sampling,
                                                     num_chunks     = num_chunks_candidates)
-                                              fn_time_sampling_of_Stan_model_for_each_layout(
-                                                    init_object                  = init_object,
-                                                    Stan_data_list               = Stan_data_list,
-                                                    layouts                      = layouts_timed,
-                                                    minimum_seconds_per_timing   = minimum_seconds_per_timing,
-                                                    L_main                       = L_main_of_timings,
-                                                    JSON_text_of_Stan_data_list  = JSON_text_of_Stan_data_list
-                                              )$seconds_per_iteration_at_requested_L
+                                              return(fn_time_sampling_of_Stan_model_for_each_layout( init_object                  = init_object,
+                                                                                              Stan_data_list               = Stan_data_list,
+                                                                                              layouts                      = layouts_timed,
+                                                                                              minimum_seconds_per_timing   = minimum_seconds_per_timing,
+                                                                                              L_main                       = L_main_of_timings,
+                                                                                              JSON_text_of_Stan_data_list  = JSON_text_of_Stan_data_list,
+                                                                                              n_iterations_of_short_call = 1,
+                                                                                              n_iterations_of_untimed_warm_up_call = 0,
+                                                                                              n_iterations_of_long_call = NULL,
+                                                                                              time_layout_in_one_call = TRUE,
+                                                                                              eps_main = 1e-11,
+                                                                                              fn_snapshot_hardware_counters = NULL,
+                                                                                              initial_values_of_the_chains = NULL,
+                                                                                              nuisance_metric_of_the_timings = "identity",
+                                                                                              pass_the_data_to_the_sampler_as_JSON_text_instead_of_a_file = FALSE,
+                                                                                              L_of_the_untimed_iterations = NULL)$seconds_per_iteration_at_requested_L)
                                         },
                                   fewest_num_chunks       = max(1, n_threads_WCP_sampling),
                                   most_num_chunks         = most_num_chunks,
                                   multiple_of_num_chunks  = n_threads_WCP_sampling,
-                                  powers_of_two           = TRUE),
+                                  powers_of_two           = TRUE,
+                                  fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed = 0.03),
                     error = function(condition) {
                           message(paste0("Sampling chunk counts not timed (", conditionMessage(condition),
                                          "); the rule's chunk count is used."))
-                          NULL
+                          return(NULL)
                     })
               if (!is.null(check)) timings <-  check$timings
         }

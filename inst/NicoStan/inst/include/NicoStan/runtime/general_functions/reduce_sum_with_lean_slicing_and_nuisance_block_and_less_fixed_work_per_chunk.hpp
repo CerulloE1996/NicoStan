@@ -39,7 +39,7 @@
 //         reading is a system call), and never beside pmc_stat (the core has 6 counters, all taken by pmc_stat:
 //         a 7th event makes the kernel share the counters in turns, and both counts would be wrong).
 //
-// The two NicoStan descriptions below (the lean slicing and the nuisance block) are those of the runtime.
+//// The two NicoStan descriptions below (the lean slicing and the nuisance block) are those of the runtime.
 //
 // ===============================================================================================================
 
@@ -64,13 +64,13 @@
 #include <vector>
 #include <sstream>
 
-// NicoStan patch of stan/math/rev/functor/reduce_sum.hpp, "lean slicing" (applied by
-// R_fn_bridge_memory_patch_reduce_sum_lean_slicing to NicoStan's private BridgeStan runtime when
+//// NicoStan patch of stan/math/rev/functor/reduce_sum.hpp, "lean slicing" (applied by
+//// R_fn_bridge_memory_patch_reduce_sum_lean_slicing to NicoStan's private BridgeStan runtime when
 // options(NicoStan.reduce_sum_lean_slicing = TRUE); never to a user's own Stan): reduce_sum's own bookkeeping of
-// the sliced terms is done inside the chunks, in N_chunks blocks, instead of in passes over all N terms on the
-// main thread. For every sliced term Stan's reduce_sum (1) writes a pointer to its node into a list on the main
-// tape, (2) zero-fills its partial, both in passes over all N terms before the chunks, and (3) after the chunks
-// adds the adjoints through the pointer list. Here:
+//// the sliced terms is done inside the chunks, in N_chunks blocks, instead of in passes over all N terms on the
+//// main thread. For every sliced term Stan's reduce_sum (1) writes a pointer to its node into a list on the main
+//// tape, (2) zero-fills its partial, both in passes over all N terms before the chunks, and (3) after the chunks
+//// adds the adjoints through the pointer list. Here:
 //   (1) each chunk writes the pointers of its own terms into the list, from the same terms it is copying onto its
 //       own tape (so they are already in cache), in place of the pass over all N on the main thread;
 //   (2) each chunk zeroes its own partials just before it accumulates them (each term belongs to exactly one
@@ -78,15 +78,15 @@
 //   (3) the adjoints are added by Stan's own precomputed_gradients_vari, through the same pointer list in the
 //       same order, so the gradient is identical.
 // General: any sliced argument (arrays of scalars, of vectors or row_vectors, of arrays; data or parameters) and
-// any shared arguments. The same runtime for every math backend (Stan math, AVX2, AVX-512).
+//// any shared arguments. The same runtime for every math backend (Stan math, AVX2, AVX-512).
 #include <algorithm>
 
-// NicoStan patch of stan/math/rev/functor/reduce_sum.hpp, "the nuisance block owned by NicoStan" (applied by
-// R_fn_bridge_memory_patch_reduce_sum_nuisance_block to NicoStan's private BridgeStan runtime when
+//// NicoStan patch of stan/math/rev/functor/reduce_sum.hpp, "the nuisance block owned by NicoStan" (applied by
+//// R_fn_bridge_memory_patch_reduce_sum_nuisance_block to NicoStan's private BridgeStan runtime when
 // options(NicoStan.reduce_sum_nuisance_block = TRUE), on top of the lean slicing; never to a user's own Stan).
 // A model written in this form declares only its main parameters in its parameters block; its N-sized nuisance
 // block (one or more latent values per unit, e.g. the latent path of a state-space model) is NicoStan's, and the
-// model reads its values with nicostan_nuisance_values(first, last, type) inside the chunks of a reduce_sum. So:
+//// model reads its values with nicostan_nuisance_values(first, last, type) inside the chunks of a reduce_sum. So:
 //   - no node of the main tape, no copy in the model and no entry of reduce_sum's lists is made for the nuisance
 //     values: each chunk makes nodes of its own values on its own tape, from NicoStan's array of values;
 //   - after the chunk's own gradient, the adjoints of its own values are added straight into NicoStan's array of
@@ -95,8 +95,8 @@
 //     all the chunks;
 //   - the sum returned by reduce_sum must be added to the target as it is (its adjoint is then exactly 1): any
 //     other use stops the gradient with an error, since the chunks' adjoints were added with a factor of 1.
-// The gradient is the same as that of the model with the nuisance block declared as parameters, up to the
-// order of the additions of the few values read outside their own chunk.
+//// The gradient is the same as that of the model with the nuisance block declared as parameters, up to the
+//// order of the additions of the few values read outside their own chunk.
 #include <atomic>
 #include <cstddef>
 #include <limits>
@@ -123,19 +123,25 @@ struct nicostan_nuisance_block_t {
   const double* values = nullptr;   // NicoStan's array of the nuisance values (0-based)
   double* gradient = nullptr;       // NicoStan's array of their gradient, zeroed before the gradient call
   int size = 0;
-  std::vector<std::pair<int, vari*>> nodes_on_the_main_tape;     // (unit, node) of values read on the main tape
+  std::vector<std::pair<int, stan::math::vari*>> nodes_on_the_main_tape;     // (unit, node) of values read on the main tape
   std::vector<std::pair<int, double>> adjoints_from_other_chunks;  // (unit, adjoint) of values read by the chunk
   std::mutex mutex_of_the_adjoints_from_other_chunks;              //  of another unit
   std::atomic<bool> read_inside_a_reduce_sum{false};
   //// Repeated main-tape reads share one leaf per nuisance value within this gradient only.
   //// No storage is allocated for a model which reads its nuisance values only inside chunks.
-  std::vector<vari*> nodes_by_value_on_the_main_tape;
+  std::vector<stan::math::vari*> nodes_by_value_on_the_main_tape;
+  //// (the values read on the main tape in this gradient call lie in [first_value_read, end_of_the_values_read):
+  ////  the collection of their adjoints after the gradient walks these entries and clears them)
+  int first_value_read_on_the_main_tape = std::numeric_limits<int>::max();
+  int end_of_the_values_read_on_the_main_tape = 0;
   const ChainableStack::AutodiffStackStorage* identity_of_the_main_tape = nullptr;
   std::size_t nested_depth_of_the_main_tape = std::numeric_limits<std::size_t>::max();
 };
 //// (set by NicoStan's gradient call for its duration, on the chain's thread; set for each chunk on the thread
 ////  that runs it)
-inline thread_local nicostan_nuisance_block_t* nicostan_nuisance_block = nullptr;
+// inline thread_local nicostan_nuisance_block_t* nicostan_nuisance_block = nullptr;
+//// (kept in the chain's workspace made once: nicostan_nuisance_block, read and set by name, and
+////  nicostan_nuisance_block_of_this_chain() are in stan/math/rev/core/chainablestack.hpp)
 //// (the nuisance values used when the model is evaluated outside NicoStan's gradient call, e.g. through
 ////  BridgeStan's own interface: set by nicostan_set_the_nuisance_values_used_outside_NicoStan_R; their gradient
 ////  is not kept)
@@ -143,22 +149,24 @@ inline std::vector<double> nicostan_nuisance_values_used_outside_NicoStan;
 
 //// ---- Numeric nuisance derivatives of one reduce_sum call:
 ////
-inline thread_local std::vector<std::pair<int, double>>* nicostan_nuisance_derivatives_of_the_chunk = nullptr;
+// inline thread_local std::vector<std::pair<int, double>>* nicostan_nuisance_derivatives_of_the_chunk = nullptr;
+//// (kept in the chain's workspace made once: nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() is in
+////  stan/math/rev/core/chainablestack.hpp)
 
 struct nicostan_scope_of_the_nuisance_derivative_collection {
   std::vector<std::pair<int, double>>* previous_collection;
 
   explicit nicostan_scope_of_the_nuisance_derivative_collection(
         std::vector<std::pair<int, double>>& derivatives)
-      : previous_collection(nicostan_nuisance_derivatives_of_the_chunk) {
+      : previous_collection(nicostan_nuisance_derivatives_of_the_chunk_of_this_chain()) {
 
-    nicostan_nuisance_derivatives_of_the_chunk = &derivatives;
+    nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() = &derivatives;
 
   }
 
   ~nicostan_scope_of_the_nuisance_derivative_collection() {
 
-    nicostan_nuisance_derivatives_of_the_chunk = previous_collection;
+    nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() = previous_collection;
 
   }
 };
@@ -171,14 +179,19 @@ struct nicostan_chunk_of_the_nuisance_block_t {
   ////  belongs to exactly one chunk, so only this chunk adds into their gradient), and the values of other terms
   ////  (e.g. the previous term of a recursion), whose adjoints are added after all the chunks; the readers
   ////  decide which is which, from the term of each value
-  std::vector<std::pair<int, vari*>> nodes;
-  std::vector<std::pair<int, vari*>> nodes_of_the_values_of_other_terms;
+  std::vector<std::pair<int, stan::math::vari*>> nodes;
+  std::vector<std::pair<int, stan::math::vari*>> nodes_of_the_values_of_other_terms;
   //// (used with NICOSTAN_REDUCE_SUM_WITH_LESS_FIXED_WORK_PER_CHUNK = 1: where the chunk's own entries of the two
   ////  lists begin; the entries before them belong to the chunk of an outer reduce_sum on the same thread)
   std::size_t first_node = 0;
   std::size_t first_node_of_the_values_of_other_terms = 0;
 };
-inline thread_local nicostan_chunk_of_the_nuisance_block_t nicostan_chunk_of_the_nuisance_block;
+// inline thread_local nicostan_chunk_of_the_nuisance_block_t nicostan_chunk_of_the_nuisance_block;
+//// (made once for the chain, the first time it is asked for, in the chain's workspace)
+inline nicostan_chunk_of_the_nuisance_block_t& nicostan_chunk_of_the_nuisance_block_of_this_chain() {
+  return ::nico::made_once_per_chain::object_made_once<nicostan_chunk_of_the_nuisance_block_t,
+                                                       the_chunk_of_the_nuisance_block_of_the_chain>();
+}
 
 #if NICOSTAN_REDUCE_SUM_WITH_LESS_FIXED_WORK_PER_CHUNK
 
@@ -193,8 +206,8 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
   std::size_t previous_first_node;
   std::size_t previous_first_node_of_the_values_of_other_terms;
   nicostan_scope_of_a_chunk_of_the_nuisance_block(nicostan_nuisance_block_t* block, int first, int last)
-      : chunk_of_this_thread(&nicostan_chunk_of_the_nuisance_block),
-        previous_block(nicostan_nuisance_block) {
+      : chunk_of_this_thread(&nicostan_chunk_of_the_nuisance_block_of_this_chain()),
+        previous_block(nicostan_nuisance_block_of_this_chain()) {
 
     nicostan_chunk_of_the_nuisance_block_t& chunk = *chunk_of_this_thread;
     previous_active = chunk.active;
@@ -202,7 +215,7 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
     previous_last = chunk.last;
     previous_first_node = chunk.first_node;
     previous_first_node_of_the_values_of_other_terms = chunk.first_node_of_the_values_of_other_terms;
-    nicostan_nuisance_block = block;
+    nicostan_nuisance_block_of_this_chain() = block;
     chunk.active = (block != nullptr);
     chunk.first = first;
     chunk.last = last;
@@ -221,7 +234,7 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
     chunk.last = previous_last;
     chunk.first_node = previous_first_node;
     chunk.first_node_of_the_values_of_other_terms = previous_first_node_of_the_values_of_other_terms;
-    nicostan_nuisance_block = previous_block;
+    nicostan_nuisance_block_of_this_chain() = previous_block;
 
   }
 };
@@ -231,19 +244,19 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
 //// additions, in the same order, as the runtime of now)
 inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
 
-  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block;
-  nicostan_nuisance_block_t* block = nicostan_nuisance_block;
+  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+  nicostan_nuisance_block_t* block = nicostan_nuisance_block_of_this_chain();
   if (!chunk.active || block == nullptr) return;
   const std::size_t end_of_the_nodes = chunk.nodes.size();
   const std::size_t end_of_the_other_nodes = chunk.nodes_of_the_values_of_other_terms.size();
   if (end_of_the_nodes == chunk.first_node &&
       end_of_the_other_nodes == chunk.first_node_of_the_values_of_other_terms) return;
-  if (nicostan_nuisance_derivatives_of_the_chunk != nullptr) {
-    auto& derivatives = *nicostan_nuisance_derivatives_of_the_chunk;
-    for (std::size_t i = chunk.first_node; i < end_of_the_nodes; ++i) {
+  if (nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() != nullptr) {
+    auto& derivatives = *nicostan_nuisance_derivatives_of_the_chunk_of_this_chain();
+    for (std::size_t i = chunk.first_node; i < end_of_the_nodes; i++) {
       derivatives.emplace_back(chunk.nodes[i].first, chunk.nodes[i].second->adj_);
     }
-    for (std::size_t i = chunk.first_node_of_the_values_of_other_terms; i < end_of_the_other_nodes; ++i) {
+    for (std::size_t i = chunk.first_node_of_the_values_of_other_terms; i < end_of_the_other_nodes; i++) {
       derivatives.emplace_back(chunk.nodes_of_the_values_of_other_terms[i].first,
                                chunk.nodes_of_the_values_of_other_terms[i].second->adj_);
     }
@@ -251,7 +264,7 @@ inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
     chunk.nodes_of_the_values_of_other_terms.resize(chunk.first_node_of_the_values_of_other_terms);
     return;
   }
-  for (std::size_t i = chunk.first_node; i < end_of_the_nodes; ++i) {
+  for (std::size_t i = chunk.first_node; i < end_of_the_nodes; i++) {
     block->gradient[chunk.nodes[i].first] += chunk.nodes[i].second->adj_;
   }
   chunk.nodes.resize(chunk.first_node);
@@ -259,7 +272,7 @@ inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
   if (end_of_the_other_nodes == chunk.first_node_of_the_values_of_other_terms) return;
   std::vector<std::pair<int, double>> other_values;
   other_values.reserve(end_of_the_other_nodes - chunk.first_node_of_the_values_of_other_terms);
-  for (std::size_t i = chunk.first_node_of_the_values_of_other_terms; i < end_of_the_other_nodes; ++i) {
+  for (std::size_t i = chunk.first_node_of_the_values_of_other_terms; i < end_of_the_other_nodes; i++) {
     other_values.emplace_back(chunk.nodes_of_the_values_of_other_terms[i].first,
                               chunk.nodes_of_the_values_of_other_terms[i].second->adj_);
   }
@@ -276,7 +289,8 @@ struct nicostan_message_streams_of_this_thread_t {
   std::vector<std::unique_ptr<std::ostringstream>> streams;
   std::size_t depth = 0;
 };
-inline thread_local nicostan_message_streams_of_this_thread_t nicostan_message_streams_of_this_thread;
+// inline thread_local nicostan_message_streams_of_this_thread_t nicostan_message_streams_of_this_thread;
+//// (made once for the chain, in the chain's workspace, the first time a chunk asks for them)
 
 #else
 
@@ -285,20 +299,21 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
   nicostan_nuisance_block_t* previous_block;
   nicostan_chunk_of_the_nuisance_block_t previous_chunk;
   nicostan_scope_of_a_chunk_of_the_nuisance_block(nicostan_nuisance_block_t* block, int first, int last)
-      : previous_block(nicostan_nuisance_block),
-        previous_chunk(std::move(nicostan_chunk_of_the_nuisance_block)) {
+      : previous_block(nicostan_nuisance_block_of_this_chain()),
+        previous_chunk(std::move(nicostan_chunk_of_the_nuisance_block_of_this_chain())) {
 
-    nicostan_nuisance_block = block;
-    nicostan_chunk_of_the_nuisance_block = nicostan_chunk_of_the_nuisance_block_t();
-    nicostan_chunk_of_the_nuisance_block.active = (block != nullptr);
-    nicostan_chunk_of_the_nuisance_block.first = first;
-    nicostan_chunk_of_the_nuisance_block.last = last;
+    nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+    nicostan_nuisance_block_of_this_chain() = block;
+    chunk = nicostan_chunk_of_the_nuisance_block_t();
+    chunk.active = (block != nullptr);
+    chunk.first = first;
+    chunk.last = last;
 
   }
   ~nicostan_scope_of_a_chunk_of_the_nuisance_block() {
 
-    nicostan_nuisance_block = previous_block;
-    nicostan_chunk_of_the_nuisance_block = std::move(previous_chunk);
+    nicostan_nuisance_block_of_this_chain() = previous_block;
+    nicostan_chunk_of_the_nuisance_block_of_this_chain() = std::move(previous_chunk);
 
   }
 };
@@ -307,12 +322,12 @@ struct nicostan_scope_of_a_chunk_of_the_nuisance_block {
 //// terms into the nuisance gradient, those of the values of other terms kept for after all the chunks
 inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
 
-  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block;
-  nicostan_nuisance_block_t* block = nicostan_nuisance_block;
+  nicostan_chunk_of_the_nuisance_block_t& chunk = nicostan_chunk_of_the_nuisance_block_of_this_chain();
+  nicostan_nuisance_block_t* block = nicostan_nuisance_block_of_this_chain();
   if (!chunk.active || block == nullptr) return;
   if (chunk.nodes.empty() && chunk.nodes_of_the_values_of_other_terms.empty()) return;
-  if (nicostan_nuisance_derivatives_of_the_chunk != nullptr) {
-    auto& derivatives = *nicostan_nuisance_derivatives_of_the_chunk;
+  if (nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() != nullptr) {
+    auto& derivatives = *nicostan_nuisance_derivatives_of_the_chunk_of_this_chain();
     for (const auto& value_and_node : chunk.nodes) {
       derivatives.emplace_back(value_and_node.first, value_and_node.second->adj_);
     }
@@ -343,32 +358,34 @@ inline void nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block() {
 
 #endif
 
-//// reduce_sum's node of the sum: the chunks added their adjoints with a factor of 1, so the sum must be added
-//// to the target as it is
-//// Active reducers instead collect numeric derivatives and defer every nuisance-gradient addition to this
-//// returned node. Its reverse pass applies the actual multiplier; nested calls add to the outer collection.
+//// the derivatives of the nuisance values read by the chunks of one reduce_sum call: one list per chunk, each
+//// of the size of its chunk, moved (never copied) from the chunks to the node of the sum; freed with the tape
+struct nicostan_nuisance_derivatives_of_the_chunks_t : public chainable_alloc {
+  std::vector<std::vector<std::pair<int, double>>> of_each_chunk;
+
+  explicit nicostan_nuisance_derivatives_of_the_chunks_t(
+        std::vector<std::vector<std::pair<int, double>>>&& derivatives_of_each_chunk)
+      : of_each_chunk(std::move(derivatives_of_each_chunk)) {
+
+  }
+};
+
+//// reduce_sum's node of the sum: the derivatives of the nuisance values, chunk by chunk, times the actual
+//// multiplier in the reverse pass; nested calls add to the outer collection
 class nicostan_precomputed_gradients_vari_of_the_nuisance_block : public precomputed_gradients_vari {
   nicostan_nuisance_block_t* block_;
-  std::size_t number_of_nuisance_derivatives_;
-  int* nuisance_indices_;
-  double* nuisance_derivatives_;
+  nicostan_nuisance_derivatives_of_the_chunks_t* derivatives_of_the_chunks_;
 
  public:
   nicostan_precomputed_gradients_vari_of_the_nuisance_block(
-        double val, std::size_t size, vari** varis, double* gradients, nicostan_nuisance_block_t* block,
-        const std::vector<std::pair<int, double>>& derivatives)
+        double val, std::size_t size, stan::math::vari** varis, double* gradients, nicostan_nuisance_block_t* block,
+        std::vector<std::vector<std::pair<int, double>>>&& derivatives_of_each_chunk)
       : precomputed_gradients_vari(val, size, varis, gradients), block_(block),
-        number_of_nuisance_derivatives_(derivatives.size()), nuisance_indices_(nullptr),
-        nuisance_derivatives_(nullptr) {
+        derivatives_of_the_chunks_(nullptr) {
 
-    if (number_of_nuisance_derivatives_ == 0) return;
-    nuisance_indices_ = ChainableStack::instance_->memalloc_.alloc_array<int>(number_of_nuisance_derivatives_);
-    nuisance_derivatives_ =
-        ChainableStack::instance_->memalloc_.alloc_array<double>(number_of_nuisance_derivatives_);
-    for (std::size_t i = 0; i < number_of_nuisance_derivatives_; ++i) {
-      nuisance_indices_[i] = derivatives[i].first;
-      nuisance_derivatives_[i] = derivatives[i].second;
-    }
+    if (derivatives_of_each_chunk.empty()) return;
+    derivatives_of_the_chunks_ = new nicostan_nuisance_derivatives_of_the_chunks_t(
+        std::move(derivatives_of_each_chunk));
 
   }
 
@@ -376,12 +393,16 @@ class nicostan_precomputed_gradients_vari_of_the_nuisance_block : public precomp
 
     if (adj_ == 0.0) return;
     precomputed_gradients_vari::chain();
-    for (std::size_t i = 0; i < number_of_nuisance_derivatives_; ++i) {
-      const double derivative = adj_ == 1.0 ? nuisance_derivatives_[i] : adj_ * nuisance_derivatives_[i];
-      if (nicostan_nuisance_derivatives_of_the_chunk != nullptr) {
-        nicostan_nuisance_derivatives_of_the_chunk->emplace_back(nuisance_indices_[i], derivative);
-      } else if (block_ != nullptr) {
-        block_->gradient[nuisance_indices_[i]] += derivative;
+    if (derivatives_of_the_chunks_ == nullptr) return;
+    for (const auto& derivatives_of_the_chunk : derivatives_of_the_chunks_->of_each_chunk) {
+      for (const auto& unit_and_derivative : derivatives_of_the_chunk) {
+        const double derivative = adj_ == 1.0 ? unit_and_derivative.second : adj_ * unit_and_derivative.second;
+        if (nicostan_nuisance_derivatives_of_the_chunk_of_this_chain() != nullptr) {
+          nicostan_nuisance_derivatives_of_the_chunk_of_this_chain()->emplace_back(unit_and_derivative.first,
+                                                                                   derivative);
+        } else if (block_ != nullptr) {
+          block_->gradient[unit_and_derivative.first] += derivative;
+        }
       }
     }
 
@@ -456,13 +477,13 @@ struct nicostan_instructions_of_the_parts_of_every_thread_t {
       if (thread->file_descriptor_of_the_counter < 0) continue;
       sum_of_the_instructions_of_one_reading += thread->instructions_of_one_reading;
       number_of_threads_with_a_counter += 1;
-      for (int part = 0; part < nicostan_number_of_parts_of_reduce_sum; ++part) {
+      for (int part = 0; part < nicostan_number_of_parts_of_reduce_sum; part++) {
         instructions[part] += thread->instructions[part];
         number_of_times[part] += thread->number_of_times[part];
       }
     }
     std::fprintf(file, "part,instructions,number_of_times,instructions_of_one_reading,threads\n");
-    for (int part = 0; part < nicostan_number_of_parts_of_reduce_sum; ++part) {
+    for (int part = 0; part < nicostan_number_of_parts_of_reduce_sum; part++) {
       std::fprintf(file, "%s,%llu,%llu,%.1f,%d\n", nicostan_names_of_the_parts_of_reduce_sum[part],
                    instructions[part], number_of_times[part],
                    (number_of_threads_with_a_counter > 0)
@@ -487,7 +508,13 @@ inline unsigned long long nicostan_reading_of_the_counter(int file_descriptor) {
 //// and the instructions of one reading of it, measured over 64 readings in a row
 inline nicostan_instructions_of_the_parts_of_one_thread_t& nicostan_instructions_of_the_parts_of_this_thread() {
 
-  thread_local nicostan_instructions_of_the_parts_of_one_thread_t* parts_of_this_thread = [] {
+  // thread_local nicostan_instructions_of_the_parts_of_one_thread_t* parts_of_this_thread = [] {
+  //// (the block of this thread, kept in its chain's workspace: made at the thread's first use)
+  nicostan_instructions_of_the_parts_of_one_thread_t*& parts_of_this_thread =
+        ::nico::made_once_per_chain::object_made_once<nicostan_instructions_of_the_parts_of_one_thread_t*,
+                                                      nicostan_instructions_of_the_parts_of_one_thread_t>();
+  if (parts_of_this_thread != nullptr) return *parts_of_this_thread;
+  parts_of_this_thread = [] {
     auto* parts = new nicostan_instructions_of_the_parts_of_one_thread_t();
     perf_event_attr attributes;
     std::memset(&attributes, 0, sizeof(attributes));
@@ -501,7 +528,7 @@ inline nicostan_instructions_of_the_parts_of_one_thread_t& nicostan_instructions
     if (parts->file_descriptor_of_the_counter >= 0) {
       const unsigned long long first = nicostan_reading_of_the_counter(parts->file_descriptor_of_the_counter);
       unsigned long long last = first;
-      for (int i = 0; i < 64; ++i) last = nicostan_reading_of_the_counter(parts->file_descriptor_of_the_counter);
+      for (int i = 0; i < 64; i++) last = nicostan_reading_of_the_counter(parts->file_descriptor_of_the_counter);
       parts->instructions_of_one_reading = static_cast<double>(last - first) / 64.0;
     }
     std::lock_guard<std::mutex> lock(nicostan_instructions_of_the_parts_of_every_thread.mutex);
@@ -608,8 +635,8 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 #if NICOSTAN_COUNT_THE_INSTRUCTIONS_OF_EACH_PART_OF_REDUCE_SUM
     nicostan_readings_of_a_body nicostan_readings_of_this_body_;
 #endif
-    const size_t num_vars_per_term_;
-    const size_t num_vars_shared_terms_;  // Number of vars in shared arguments
+    const std::size_t num_vars_per_term_;
+    const std::size_t num_vars_shared_terms_;  // Number of vars in shared arguments
     double* sliced_partials_;  // Points to adjoints of the partial calculations
     Vec vmapped_;
     std::tuple<Args...> args_tuple_;
@@ -621,13 +648,14 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
     //// (made only when a chunk of this body wrote a message)
     std::unique_ptr<std::stringstream> msgs_;
     double sum_{0.0};
-    vari** nicostan_sliced_varis_{nullptr};  // (NicoStan: each chunk writes its own terms' nodes here)
+    stan::math::vari** nicostan_sliced_varis_{nullptr};  // (NicoStan: each chunk writes its own terms' nodes here)
     nicostan_nuisance_block_t* nicostan_nuisance_block_of_the_caller_{nicostan_nuisance_block};
-    std::vector<std::pair<int, double>> nicostan_nuisance_derivatives_;
+    //// (the derivatives of the nuisance values: one list per chunk, each of the size of its chunk)
+    std::vector<std::vector<std::pair<int, double>>> nicostan_nuisance_derivatives_of_each_chunk_;
     Eigen::Matrix<double, -1, 1> args_adjoints_{0};
 
     template <typename VecT, typename... ArgsT>
-    recursive_reducer(size_t num_vars_per_term, size_t num_vars_shared_terms,
+    recursive_reducer(std::size_t num_vars_per_term, std::size_t num_vars_shared_terms,
                       double* sliced_partials, VecT&& vmapped, ArgsT&&... args)
         : num_vars_per_term_(num_vars_per_term),
           num_vars_shared_terms_(num_vars_shared_terms),
@@ -668,7 +696,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
      * One chunk (the terms of r): the value and the Jacobian of `ReduceFunction` over r, on a nested tape of
      *  this thread, added to sum_ and args_adjoints_ (and the partials of the chunk's own sliced terms).
      */
-    inline void operator()(const tbb::blocked_range<size_t>& r) {
+    inline void operator()(const tbb::blocked_range<std::size_t>& r) {
 
       if (r.empty()) {
         return;
@@ -684,13 +712,14 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       }
 
       if (copy_the_shared_arguments_in_each_chunk_) {
-        // Initialize nested autodiff stack
+        //// Initialize nested autodiff stack
         const nested_rev_autodiff begin_nest;
         nicostan_scope_of_a_chunk_of_the_nuisance_block nicostan_scope(
             nicostan_nuisance_block_of_the_caller_, static_cast<int>(r.begin()),
             static_cast<int>(r.end()) - 1);
+        nicostan_nuisance_derivatives_of_each_chunk_.emplace_back();
         nicostan_scope_of_the_nuisance_derivative_collection nicostan_derivative_scope(
-            nicostan_nuisance_derivatives_);
+            nicostan_nuisance_derivatives_of_each_chunk_.back());
         nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nested_tape_started_and_sliced_terms_copied,
                                                     nicostan_reading);
         //// (copies of the shared arguments on the chunk's own nested tape: the same copies, of the same
@@ -715,9 +744,9 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
         local_args_tuple_scope_ = std::make_unique<scoped_args_tuple>();
       }
       if (!local_args_tuple_scope_->args_tuple_holder_) {
-        // shared arguments need to be copied to reducer-specific
-        // scope. In this case no need for zeroing adjoints, since the
-        // fresh copy has all adjoints set to zero.
+        //// shared arguments need to be copied to reducer-specific
+        //// scope. In this case no need for zeroing adjoints, since the
+        //// fresh copy has all adjoints set to zero.
         local_args_tuple_scope_->stack_.execute([&]() {
 
           math::apply(
@@ -732,7 +761,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 
         });
       } else {
-        // set adjoints of shared arguments to zero
+        //// set adjoints of shared arguments to zero
         local_args_tuple_scope_->stack_.execute([] { set_zero_all_adjoints(); });
       }
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_shared_arguments_copied_or_their_adjoints_zeroed,
@@ -740,13 +769,14 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 
       auto& args_tuple_local = *(local_args_tuple_scope_->args_tuple_holder_);
 
-      // Initialize nested autodiff stack
+      //// Initialize nested autodiff stack
       const nested_rev_autodiff begin_nest;
       nicostan_scope_of_a_chunk_of_the_nuisance_block nicostan_scope(
           nicostan_nuisance_block_of_the_caller_, static_cast<int>(r.begin()),
           static_cast<int>(r.end()) - 1);
+      nicostan_nuisance_derivatives_of_each_chunk_.emplace_back();
       nicostan_scope_of_the_nuisance_derivative_collection nicostan_derivative_scope(
-          nicostan_nuisance_derivatives_);
+          nicostan_nuisance_derivatives_of_each_chunk_.back());
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nested_tape_started_and_sliced_terms_copied,
                                                   nicostan_reading);
       nicostan_reading = nicostan_run_the_chunk_on_its_nested_tape(r, args_tuple_local, nicostan_reading);
@@ -762,23 +792,25 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
      *  last reading of the instruction counter (0 when nothing is counted).
      */
     template <typename ArgsTupleLocal>
-    inline unsigned long long nicostan_run_the_chunk_on_its_nested_tape(const tbb::blocked_range<size_t>& r,
+    inline unsigned long long nicostan_run_the_chunk_on_its_nested_tape(const tbb::blocked_range<std::size_t>& r,
                                                                         ArgsTupleLocal& args_tuple_local,
                                                                         unsigned long long nicostan_reading) {
 
-      // Create nested autodiff copies of sliced argument that do not point
+      //// Create nested autodiff copies of sliced argument that do not point
       //   back to main autodiff stack
       std::decay_t<Vec> local_sub_slice;
       local_sub_slice.reserve(r.size());
-      vari** nicostan_next_vari = nicostan_sliced_varis_ + r.begin() * num_vars_per_term_;
-      for (size_t i = r.begin(); i < r.end(); ++i) {
+      stan::math::vari** nicostan_next_vari = nicostan_sliced_varis_ + r.begin() * num_vars_per_term_;
+      for (std::size_t i = r.begin(); i < r.end(); i++) {
         nicostan_next_vari = save_varis(nicostan_next_vari, vmapped_[i]);
         local_sub_slice.emplace_back(deep_copy_vars(vmapped_[i]));
       }
 
       //// (the stream of this thread at this depth of nested reduce_sum calls, emptied if an earlier chunk
       ////  stopped with an exception before its messages were taken)
-      nicostan_message_streams_of_this_thread_t& message_streams = nicostan_message_streams_of_this_thread;
+      nicostan_message_streams_of_this_thread_t& message_streams =
+            ::nico::made_once_per_chain::object_made_once<nicostan_message_streams_of_this_thread_t,
+                                                          nicostan_message_streams_of_this_thread_t>();
       if (message_streams.streams.size() <= message_streams.depth) {
         message_streams.streams.emplace_back(new std::ostringstream());
       }
@@ -800,8 +832,8 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nested_tape_started_and_sliced_terms_copied,
                                                   nicostan_reading);
 
-      // Perform calculation
-      var sub_sum_v = [&]() {
+      //// Perform calculation
+      stan::math::var sub_sum_v = [&]() {
 
         const one_depth_deeper_for_the_duration_of_the_call one_depth_deeper(message_streams);
         return math::apply(
@@ -824,22 +856,22 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       }
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_chunk_function_forward_pass, nicostan_reading);
 
-      // Compute Jacobian
+      //// Compute Jacobian
       sub_sum_v.grad();
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_chunk_function_reverse_pass, nicostan_reading);
       nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block();
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nuisance_adjoints_added, nicostan_reading);
 
-      // Accumulate value of reduce_sum
+      //// Accumulate value of reduce_sum
       sum_ += sub_sum_v.val();
 
-      // Accumulate adjoints of sliced_arguments
+      //// Accumulate adjoints of sliced_arguments
       std::fill(sliced_partials_ + r.begin() * num_vars_per_term_,
                 sliced_partials_ + r.end() * num_vars_per_term_, 0.0);
       accumulate_adjoints(sliced_partials_ + r.begin() * num_vars_per_term_,
                           std::move(local_sub_slice));
 
-      // Accumulate adjoints of shared_arguments
+      //// Accumulate adjoints of shared_arguments
       math::apply(
           [&](auto&&... args) {
 
@@ -864,8 +896,10 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       unsigned long long nicostan_reading = NICOSTAN_INSTRUCTIONS_NOW();
       (void) nicostan_reading;
       sum_ += rhs.sum_;
-      nicostan_nuisance_derivatives_.insert(nicostan_nuisance_derivatives_.end(),
-          rhs.nicostan_nuisance_derivatives_.begin(), rhs.nicostan_nuisance_derivatives_.end());
+      for (auto& derivatives_of_a_chunk : const_cast<recursive_reducer&>(rhs)
+                                              .nicostan_nuisance_derivatives_of_each_chunk_) {
+        nicostan_nuisance_derivatives_of_each_chunk_.emplace_back(std::move(derivatives_of_a_chunk));
+      }
       if (args_adjoints_.size() != 0 && rhs.args_adjoints_.size() != 0) {
         args_adjoints_ += rhs.args_adjoints_;
       } else if (args_adjoints_.size() == 0 && rhs.args_adjoints_.size() != 0) {
@@ -890,7 +924,8 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
    *  left.join(right) after both halves are done). The sum and the adjoints are added in exactly the same order.
    */
   static inline void nicostan_reduce_in_the_tree_of_tbbs_deterministic_reduce_on_this_thread(
-      tbb::blocked_range<std::size_t>& range, recursive_reducer& body) {
+      tbb::blocked_range<std::size_t>& range,
+      recursive_reducer& body) {
 
     if (range.is_divisible()) {
       //// (the range keeps the first half; right_range is the second half)
@@ -920,21 +955,22 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 #if NICOSTAN_COUNT_THE_INSTRUCTIONS_OF_EACH_PART_OF_REDUCE_SUM
     nicostan_readings_of_a_body nicostan_readings_of_this_body_;
 #endif
-    const size_t num_vars_per_term_;
-    const size_t num_vars_shared_terms_;  // Number of vars in shared arguments
+    const std::size_t num_vars_per_term_;
+    const std::size_t num_vars_shared_terms_;  // Number of vars in shared arguments
     double* sliced_partials_;  // Points to adjoints of the partial calculations
     Vec vmapped_;
     std::stringstream msgs_;
     std::tuple<Args...> args_tuple_;
     scoped_args_tuple local_args_tuple_scope_;
     double sum_{0.0};
-    vari** nicostan_sliced_varis_{nullptr};  // (NicoStan: each chunk writes its own terms' nodes here)
+    stan::math::vari** nicostan_sliced_varis_{nullptr};  // (NicoStan: each chunk writes its own terms' nodes here)
     nicostan_nuisance_block_t* nicostan_nuisance_block_of_the_caller_{nicostan_nuisance_block};
-    std::vector<std::pair<int, double>> nicostan_nuisance_derivatives_;
+    //// (the derivatives of the nuisance values: one list per chunk, each of the size of its chunk)
+    std::vector<std::vector<std::pair<int, double>>> nicostan_nuisance_derivatives_of_each_chunk_;
     Eigen::Matrix<double, -1, 1> args_adjoints_{0};
 
     template <typename VecT, typename... ArgsT>
-    recursive_reducer(size_t num_vars_per_term, size_t num_vars_shared_terms,
+    recursive_reducer(std::size_t num_vars_per_term, std::size_t num_vars_shared_terms,
                       double* sliced_partials, VecT&& vmapped, ArgsT&&... args)
         : num_vars_per_term_(num_vars_per_term),
           num_vars_shared_terms_(num_vars_shared_terms),
@@ -985,7 +1021,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
      *
      * @param r Range over which to compute reduce_sum
      */
-    inline void operator()(const tbb::blocked_range<size_t>& r) {
+    inline void operator()(const tbb::blocked_range<std::size_t>& r) {
 
       if (r.empty()) {
         return;
@@ -1000,14 +1036,14 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
         args_adjoints_ = Eigen::Matrix<double, -1, 1>::Zero(num_vars_shared_terms_);
       }
 
-      // Obtain reference to a local copy of all shared arguments that do
-      // not point
+      //// Obtain reference to a local copy of all shared arguments that do
+      //// not point
       //   back to main autodiff stack
 
       if (!local_args_tuple_scope_.args_tuple_holder_) {
-        // shared arguments need to be copied to reducer-specific
-        // scope. In this case no need for zeroing adjoints, since the
-        // fresh copy has all adjoints set to zero.
+        //// shared arguments need to be copied to reducer-specific
+        //// scope. In this case no need for zeroing adjoints, since the
+        //// fresh copy has all adjoints set to zero.
         local_args_tuple_scope_.stack_.execute([&]() {
 
           math::apply(
@@ -1022,7 +1058,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 
         });
       } else {
-        // set adjoints of shared arguments to zero
+        //// set adjoints of shared arguments to zero
         local_args_tuple_scope_.stack_.execute([] { set_zero_all_adjoints(); });
       }
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_shared_arguments_copied_or_their_adjoints_zeroed,
@@ -1030,28 +1066,29 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
 
       auto& args_tuple_local = *(local_args_tuple_scope_.args_tuple_holder_);
 
-      // Initialize nested autodiff stack
+      //// Initialize nested autodiff stack
       const nested_rev_autodiff begin_nest;
       nicostan_scope_of_a_chunk_of_the_nuisance_block nicostan_scope(
           nicostan_nuisance_block_of_the_caller_, static_cast<int>(r.begin()),
           static_cast<int>(r.end()) - 1);
+      nicostan_nuisance_derivatives_of_each_chunk_.emplace_back();
       nicostan_scope_of_the_nuisance_derivative_collection nicostan_derivative_scope(
-          nicostan_nuisance_derivatives_);
+          nicostan_nuisance_derivatives_of_each_chunk_.back());
 
-      // Create nested autodiff copies of sliced argument that do not point
+      //// Create nested autodiff copies of sliced argument that do not point
       //   back to main autodiff stack
       std::decay_t<Vec> local_sub_slice;
       local_sub_slice.reserve(r.size());
-      vari** nicostan_next_vari = nicostan_sliced_varis_ + r.begin() * num_vars_per_term_;
-      for (size_t i = r.begin(); i < r.end(); ++i) {
+      stan::math::vari** nicostan_next_vari = nicostan_sliced_varis_ + r.begin() * num_vars_per_term_;
+      for (std::size_t i = r.begin(); i < r.end(); i++) {
         nicostan_next_vari = save_varis(nicostan_next_vari, vmapped_[i]);
         local_sub_slice.emplace_back(deep_copy_vars(vmapped_[i]));
       }
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nested_tape_started_and_sliced_terms_copied,
                                                   nicostan_reading);
 
-      // Perform calculation
-      var sub_sum_v = math::apply(
+      //// Perform calculation
+      stan::math::var sub_sum_v = math::apply(
           [&](auto&&... args) {
 
             return ReduceFunction()(local_sub_slice, r.begin(), r.end() - 1,
@@ -1061,22 +1098,22 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
           args_tuple_local);
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_chunk_function_forward_pass, nicostan_reading);
 
-      // Compute Jacobian
+      //// Compute Jacobian
       sub_sum_v.grad();
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_chunk_function_reverse_pass, nicostan_reading);
       nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block();
       nicostan_reading = NICOSTAN_ADD_TO_THE_PART(nicostan_part_nuisance_adjoints_added, nicostan_reading);
 
-      // Accumulate value of reduce_sum
+      //// Accumulate value of reduce_sum
       sum_ += sub_sum_v.val();
 
-      // Accumulate adjoints of sliced_arguments
+      //// Accumulate adjoints of sliced_arguments
       std::fill(sliced_partials_ + r.begin() * num_vars_per_term_,
                 sliced_partials_ + r.end() * num_vars_per_term_, 0.0);
       accumulate_adjoints(sliced_partials_ + r.begin() * num_vars_per_term_,
                           std::move(local_sub_slice));
 
-      // Accumulate adjoints of shared_arguments
+      //// Accumulate adjoints of shared_arguments
       math::apply(
           [&](auto&&... args) {
 
@@ -1103,8 +1140,10 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       unsigned long long nicostan_reading = NICOSTAN_INSTRUCTIONS_NOW();
       (void) nicostan_reading;
       sum_ += rhs.sum_;
-      nicostan_nuisance_derivatives_.insert(nicostan_nuisance_derivatives_.end(),
-          rhs.nicostan_nuisance_derivatives_.begin(), rhs.nicostan_nuisance_derivatives_.end());
+      for (auto& derivatives_of_a_chunk : const_cast<recursive_reducer&>(rhs)
+                                              .nicostan_nuisance_derivatives_of_each_chunk_) {
+        nicostan_nuisance_derivatives_of_each_chunk_.emplace_back(std::move(derivatives_of_a_chunk));
+      }
       if (args_adjoints_.size() != 0 && rhs.args_adjoints_.size() != 0) {
         args_adjoints_ += rhs.args_adjoints_;
       } else if (args_adjoints_.size() == 0 && rhs.args_adjoints_.size() != 0) {
@@ -1158,11 +1197,11 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
    * @param args Shared arguments used in every sum term
    * @return Summation of all terms
    */
-  inline var operator()(Vec&& vmapped, bool auto_partitioning, int chunk_size,
+  inline stan::math::var operator()(Vec&& vmapped, bool auto_partitioning, int chunk_size,
                         std::ostream* msgs, Args&&... args) const {
 
     if (vmapped.empty()) {
-      return var(0.0);
+      return stan::math::var(0.0);
     }
     unsigned long long nicostan_reading_at_the_start_of_the_call = NICOSTAN_INSTRUCTIONS_NOW();
     (void) nicostan_reading_at_the_start_of_the_call;
@@ -1172,7 +1211,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
     const std::size_t num_vars_sliced_terms = num_terms * num_vars_per_term;
     const std::size_t num_vars_shared_terms = count_vars(args...);
 
-    vari** varis = ChainableStack::instance_->memalloc_.alloc_array<vari*>(
+    stan::math::vari** varis = ChainableStack::instance_->memalloc_.alloc_array<stan::math::vari*>(
         num_vars_sliced_terms + num_vars_shared_terms);
     double* partials = ChainableStack::instance_->memalloc_.alloc_array<double>(
         num_vars_sliced_terms + num_vars_shared_terms);
@@ -1185,7 +1224,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
     ////
 
     //// (the worker in its own block, so that its destruction is inside the instructions of the call)
-    var nicostan_sum_of_the_chunks;
+    stan::math::var nicostan_sum_of_the_chunks;
     {
       recursive_reducer worker(num_vars_per_term, num_vars_shared_terms, partials,
                                std::forward<Vec>(vmapped),
@@ -1199,11 +1238,11 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
         nicostan_reduce_in_the_tree_of_tbbs_deterministic_reduce_on_this_thread(range, worker);
       } else {
 #endif
-      // we must use task isolation as described here:
-      // https://software.intel.com/content/www/us/en/develop/documentation/tbb-documentation/top/intel-threading-building-blocks-developer-guide/task-isolation.html
-      // this is to ensure that the thread local AD tape ressource is
-      // not being modified from a different task which may happen
-      // whenever this function is being used itself in a parallel
+      //// we must use task isolation as described here:
+      //// https://software.intel.com/content/www/us/en/develop/documentation/tbb-documentation/top/intel-threading-building-blocks-developer-guide/task-isolation.html
+      //// this is to ensure that the thread local AD tape ressource is
+      //// not being modified from a different task which may happen
+      //// whenever this function is being used itself in a parallel
       // context (like running multiple chains for Stan)
       tbb::this_task_arena::isolate([&] {
         if (auto_partitioning) {
@@ -1220,7 +1259,7 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       }
 #endif
 
-      for (size_t i = 0; i < num_vars_shared_terms; ++i) {
+      for (std::size_t i = 0; i < num_vars_shared_terms; i++) {
         partials[num_vars_sliced_terms + i] = worker.args_adjoints_.coeff(i);
       }
 
@@ -1234,9 +1273,10 @@ struct reduce_sum_impl<ReduceFunction, require_var_t<ReturnType>, ReturnType,
       }
 #endif
 
-      nicostan_sum_of_the_chunks = var(new nicostan_precomputed_gradients_vari_of_the_nuisance_block(
+      nicostan_sum_of_the_chunks = stan::math::var(new nicostan_precomputed_gradients_vari_of_the_nuisance_block(
           worker.sum_, num_vars_sliced_terms + num_vars_shared_terms, varis,
-          partials, worker.nicostan_nuisance_block_of_the_caller_, worker.nicostan_nuisance_derivatives_));
+          partials, worker.nicostan_nuisance_block_of_the_caller_,
+          std::move(worker.nicostan_nuisance_derivatives_of_each_chunk_)));
     }
     NICOSTAN_ADD_TO_THE_PART(nicostan_part_whole_reduce_sum_call, nicostan_reading_at_the_start_of_the_call);
     return nicostan_sum_of_the_chunks;

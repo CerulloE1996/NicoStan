@@ -3,15 +3,15 @@
 // -| --------- BayesMVP AVX-512 / AVX2 squared exponential covariance, exposed to Stan as an external function --
 //
 // nico_gp_exp_quad_cov(x, sigma, length_scale) and nico_gp_exp_quad_cov(x1, x2, sigma, length_scale): drop-in
-// replacements for Stan's gp_exp_quad_cov with array[] real data points and real sigma and length_scale (each
-// data or a parameter):
+//// replacements for Stan's gp_exp_quad_cov with array[] real data points and real sigma and length_scale (each
+//// data or a parameter):
 //
 //     K_ij = sigma^2 exp(-(x_i - x_j)^2 / (2 length_scale^2))
 //
-// The exponentials are BayesMVP's exp kernel (k_exp of stan_external_functions.hpp: 8 lanes with the AVX-512
-// kernels, 4 with the AVX2 kernels, including -DBAYESMVP_FORCE_AVX2), one column segment at a time. With one x, K
+//// The exponentials are BayesMVP's exp kernel (k_exp of stan_external_functions.hpp: 8 lanes with the AVX-512
+//// kernels, 4 with the AVX2 kernels, including -DBAYESMVP_FORCE_AVX2), one column segment at a time. With one x, K
 // is symmetric: only the entries below the diagonal are computed (the segment below the diagonal of each column),
-// each is shared by K_ij and K_ji, as in Stan, and the diagonal is sigma^2.
+//// each is shared by K_ij and K_ji, as in Stan, and the diagonal is sigma^2.
 //
 // Reverse mode (sigma or length_scale a parameter): every distinct entry is a vari on the nochain stack (its
 // chain() is empty), as in Stan's own gp_exp_quad_cov, and ONE callback adds, over the distinct entries,
@@ -19,12 +19,12 @@
 //     adj(sigma)        += sum adj(K_ij) 2 K_ij / sigma
 //     adj(length_scale) += sum adj(K_ij) K_ij (x_i - x_j)^2 / length_scale^3
 //
-// with the squared distances recomputed from the points, which are copied on the arena. Arena per distinct entry:
+//// with the squared distances recomputed from the points, which are copied on the arena. Arena per distinct entry:
 // 24 bytes (vari); nothing else.
 //
-// Checks, as Stan's gp_exp_quad_cov: sigma positive, length_scale positive and finite, no point NaN.
+//// Checks, as Stan's gp_exp_quad_cov: sigma positive, length_scale positive and finite, no point NaN.
 //
-// Declared in the Stan functions block (no body) as
+//// Declared in the Stan functions block (no body) as
 //
 //     matrix nico_gp_exp_quad_cov(data array[] real x, real sigma, real length_scale);
 //     matrix nico_gp_exp_quad_cov(data array[] real x1, data array[] real x2, real sigma, real length_scale);
@@ -58,14 +58,15 @@ static constexpr const char* function_name = "nico_gp_exp_quad_cov";
 //// sizeof(vari), rather than assuming a particular node size or copying the fields into another array.
 //// count is the number of valid entries in this packet, from one to BMVP_LANES.
 ////
-inline simd_t nico_gp_covariance_products_of_values_and_adjoints(const vari* nodes, const int count) {
+inline simd_t nico_gp_covariance_products_of_values_and_adjoints(const stan::math::vari* nodes,
+                                                                 const int count) {
 
 #if defined(NICO_SIMD_SCALAR_KERNELS)
     return nodes[0].val_ * nodes[0].adj_;
 #elif BMVP_LANES == 8
-    const __m512i byte_offsets = _mm512_set_epi64(7 * sizeof(vari), 6 * sizeof(vari),
-                                                5 * sizeof(vari), 4 * sizeof(vari),
-                                                3 * sizeof(vari), 2 * sizeof(vari), sizeof(vari), 0);
+    const __m512i byte_offsets = _mm512_set_epi64(7 * sizeof(stan::math::vari), 6 * sizeof(stan::math::vari),
+                                                5 * sizeof(stan::math::vari), 4 * sizeof(stan::math::vari),
+                                                3 * sizeof(stan::math::vari), 2 * sizeof(stan::math::vari), sizeof(stan::math::vari), 0);
     const __mmask8 valid_lanes = count == 8 ? static_cast<__mmask8>(0xFF)
                                            : static_cast<__mmask8>((1u << count) - 1u);
     const simd_t values = _mm512_mask_i64gather_pd(_mm512_setzero_pd(), valid_lanes, byte_offsets,
@@ -74,7 +75,7 @@ inline simd_t nico_gp_covariance_products_of_values_and_adjoints(const vari* nod
                                                     &nodes[0].adj_, 1);
     return _mm512_mul_pd(values, adjoints);
 #else
-    const __m256i byte_offsets = _mm256_set_epi64x(3 * sizeof(vari), 2 * sizeof(vari), sizeof(vari), 0);
+    const __m256i byte_offsets = _mm256_set_epi64x(3 * sizeof(stan::math::vari), 2 * sizeof(stan::math::vari), sizeof(stan::math::vari), 0);
     const __m256i valid_lanes = _mm256_set_epi64x(count > 3 ? -1 : 0, count > 2 ? -1 : 0,
                                                  count > 1 ? -1 : 0, -1);
     const simd_t mask = _mm256_castsi256_pd(valid_lanes);
@@ -107,8 +108,11 @@ inline double nico_gp_covariance_sum_of_packet(const simd_t values) {
 
 
 // ---- one column segment: out[i] = sigma^2 exp(-0.5 (x_rows[i] - x_column)^2 / length_scale^2), i < n
-inline void column_segment(const double* x_rows, const int n, const double x_column,
-                           const double minus_half_inverse_squared_length_scale, const double squared_sigma,
+inline void column_segment(const double* x_rows,
+                           const int n,
+                           const double x_column,
+                           const double minus_half_inverse_squared_length_scale,
+                           const double squared_sigma,
                            double* out) {
 
     ////
@@ -118,7 +122,7 @@ inline void column_segment(const double* x_rows, const int n, const double x_col
     //// The squared distance is formed before multiplication by the length-scale coefficient.
     ////
 #if defined(NICO_SIMD_SCALAR_KERNELS)
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double distance = x_rows[i] - x_column;
         const double argument = distance * distance * minus_half_inverse_squared_length_scale;
         out[i] = NICO_GP_COVARIANCE_EXP(argument) * squared_sigma;
@@ -163,7 +167,8 @@ inline void column_segment(const double* x_rows, const int n, const double x_col
 }
 
 template <typename T_sigma, typename T_length_scale>
-inline void check_arguments(const std::vector<double>& x, const T_sigma& sigma,
+inline void check_arguments(const std::vector<double>& x,
+                            const T_sigma& sigma,
                             const T_length_scale& length_scale) {
 
     stan::math::check_positive(function_name, "magnitude", sigma);
@@ -179,10 +184,10 @@ struct reverse_pass_of_covariance {
     int           n_rows      = 0;
     int           n_columns   = 0;
     bool          symmetric   = false;         // one x: the entries below the diagonal, then the diagonal
-    vari*         entries     = nullptr;       // the distinct entries, column by column
-    vari*         diagonal    = nullptr;       // (symmetric only)
-    vari*         sigma_node  = nullptr;       // nullptr: data
-    vari*         length_scale_node = nullptr; // nullptr: data
+    stan::math::vari*         entries     = nullptr;       // the distinct entries, column by column
+    stan::math::vari*         diagonal    = nullptr;       // (symmetric only)
+    stan::math::vari*         sigma_node  = nullptr;       // nullptr: data
+    stan::math::vari*         length_scale_node = nullptr; // nullptr: data
     double        sigma_value = 0.0;
     double        length_scale_value = 0.0;
 
@@ -207,7 +212,7 @@ struct reverse_pass_of_covariance {
 #endif
         std::ptrdiff_t position = 0;
 
-        for (int j = 0; j < n_columns; ++j) {
+        for (int j = 0; j < n_columns; j++) {
             const int first_row = symmetric ? j + 1 : 0;
 
             for (int i = first_row; i < n_rows; i += BMVP_LANES) {
@@ -275,8 +280,11 @@ struct reverse_pass_of_covariance {
 
 template <typename T_sigma, typename T_length_scale>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale>, -1, -1>
-covariance(const std::vector<double>& x_rows, const std::vector<double>& x_columns, const bool symmetric,
-           const T_sigma& sigma, const T_length_scale& length_scale) {
+covariance(const std::vector<double>& x_rows,
+           const std::vector<double>& x_columns,
+           const bool symmetric,
+           const T_sigma& sigma,
+           const T_length_scale& length_scale) {
 
     using return_t = stan::return_type_t<T_sigma, T_length_scale>;
     constexpr bool any_var = stan::is_var<return_t>::value;
@@ -290,16 +298,16 @@ covariance(const std::vector<double>& x_rows, const std::vector<double>& x_colum
     if (n_rows == 0 || n_columns == 0) return result;
 
     if constexpr (!any_var) {
-        for (int j = 0; j < n_columns; ++j) {
+        for (int j = 0; j < n_columns; j++) {
             const int first_row = symmetric ? j + 1 : 0;
             column_segment(x_rows.data() + first_row, n_rows - first_row, x_columns[j],
                            minus_half_inverse_squared_length_scale, squared_sigma,
                            result.data() + static_cast<std::ptrdiff_t>(j) * n_rows + first_row);
         }
         if (symmetric) {
-            for (int j = 0; j < n_columns; ++j) {
+            for (int j = 0; j < n_columns; j++) {
                 result(j, j) = squared_sigma;
-                for (int i = j + 1; i < n_rows; ++i) result(j, i) = result(i, j);
+                for (int i = j + 1; i < n_rows; i++) result(j, i) = result(i, j);
             }
         }
         return result;
@@ -321,8 +329,8 @@ covariance(const std::vector<double>& x_rows, const std::vector<double>& x_colum
         reverse_pass.n_rows      = n_rows;
         reverse_pass.n_columns   = n_columns;
         reverse_pass.symmetric   = symmetric;
-        reverse_pass.entries     = arena.alloc_array<vari>(n_distinct_entries > 0 ? n_distinct_entries : 1);
-        reverse_pass.diagonal    = symmetric ? arena.alloc_array<vari>(n_rows) : nullptr;
+        reverse_pass.entries     = arena.alloc_array<stan::math::vari>(n_distinct_entries > 0 ? n_distinct_entries : 1);
+        reverse_pass.diagonal    = symmetric ? arena.alloc_array<stan::math::vari>(n_rows) : nullptr;
         reverse_pass.sigma_value = sigma_value;
         reverse_pass.length_scale_value = length_scale_value;
         if constexpr (stan::is_var<T_sigma>::value)        reverse_pass.sigma_node = sigma.vi_;
@@ -353,7 +361,7 @@ covariance(const std::vector<double>& x_rows, const std::vector<double>& x_colum
         buffers.ensure(static_cast<int>(n_distinct_entries > 0 ? n_distinct_entries : 1));
         double* values_of_entries = buffers.a.data();
         std::ptrdiff_t position = 0;
-        for (int j = 0; j < n_columns; ++j) {
+        for (int j = 0; j < n_columns; j++) {
             const int first_row = symmetric ? j + 1 : 0;
             const int count     = n_rows - first_row;
             column_segment(x_rows.data() + first_row, count, x_columns[j],
@@ -361,25 +369,25 @@ covariance(const std::vector<double>& x_rows, const std::vector<double>& x_colum
             position += count;
         }
         // ---- (2) the nodes of the entries, in a loop of their own (as in rev_apply)
-        for (std::ptrdiff_t p = 0; p < n_distinct_entries; ++p) {
-            ::new (static_cast<void*>(reverse_pass.entries + p)) vari(values_of_entries[p],
+        for (std::ptrdiff_t p = 0; p < n_distinct_entries; p++) {
+            ::new (static_cast<void*>(reverse_pass.entries + p)) stan::math::vari(values_of_entries[p],
                    false); // nochain stack
         }
         // ---- (3) the returned matrix: with two sets of points, column by column; with one, in blocks of
         //      size_of_block x size_of_block (as Stan's gp_exp_quad_cov), so that the writes of K_ij and of its
         //      mirror K_ji stay in nearby memory
         if (!symmetric) {
-            for (int j = 0; j < n_columns; ++j) {
-                var* column = result.data() + static_cast<std::ptrdiff_t>(j) * n_rows;
-                vari* nodes_of_column = reverse_pass.entries + static_cast<std::ptrdiff_t>(j) * n_rows;
-                for (int i = 0; i < n_rows; ++i) column[i] = var(nodes_of_column + i);
+            for (int j = 0; j < n_columns; j++) {
+                stan::math::var* column = result.data() + static_cast<std::ptrdiff_t>(j) * n_rows;
+                stan::math::vari* nodes_of_column = reverse_pass.entries + static_cast<std::ptrdiff_t>(j) * n_rows;
+                for (int i = 0; i < n_rows; i++) column[i] = stan::math::var(nodes_of_column + i);
             }
         } else {
             constexpr int size_of_block = 16;
-            for (int j = 0; j < n_columns; ++j) {
-                vari* node = reverse_pass.diagonal + j;
-                ::new (static_cast<void*>(node)) vari(squared_sigma, false);                 // nochain stack
-                result.coeffRef(j, j) = var(node);
+            for (int j = 0; j < n_columns; j++) {
+                stan::math::vari* node = reverse_pass.diagonal + j;
+                ::new (static_cast<void*>(node)) stan::math::vari(squared_sigma, false);                 // nochain stack
+                result.coeffRef(j, j) = stan::math::var(node);
             }
             for (int first_column_of_block = 0; first_column_of_block < n_columns;
                  first_column_of_block += size_of_block) {
@@ -389,14 +397,14 @@ covariance(const std::vector<double>& x_rows, const std::vector<double>& x_colum
                      first_row_of_block += size_of_block) {
 
                     const int end_row_of_block = std::min(n_rows, first_row_of_block + size_of_block);
-                    for (int j = first_column_of_block; j < end_column_of_block; ++j) {
+                    for (int j = first_column_of_block; j < end_column_of_block; j++) {
                         // (column j's entries start after those of columns 0, ..., j - 1: n_rows - 1 - c each)
                         const std::ptrdiff_t start_of_column = static_cast<std::ptrdiff_t>(j) * (n_rows - 1)
                                                                - static_cast<std::ptrdiff_t>(j) * (j - 1) / 2;
-                        for (int i = std::max(first_row_of_block, j + 1); i < end_row_of_block; ++i) {
-                            vari* node = reverse_pass.entries + start_of_column + (i - j - 1);
-                            result.coeffRef(i, j) = var(node);
-                            result.coeffRef(j, i) = var(node);
+                        for (int i = std::max(first_row_of_block, j + 1); i < end_row_of_block; i++) {
+                            stan::math::vari* node = reverse_pass.entries + start_of_column + (i - j - 1);
+                            result.coeffRef(i, j) = stan::math::var(node);
+                            result.coeffRef(j, i) = stan::math::var(node);
                         }
                     }
 
@@ -421,7 +429,9 @@ namespace nico::math {
 template <typename T_x, typename T_sigma, typename T_length_scale,
           stan::require_all_stan_scalar_t<T_sigma, T_length_scale>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale>, -1, -1>
-nico_gp_exp_quad_cov(const std::vector<T_x>& x, const T_sigma& sigma, const T_length_scale& length_scale,
+nico_gp_exp_quad_cov(const std::vector<T_x>& x,
+                     const T_sigma& sigma,
+                     const T_length_scale& length_scale,
                      std::ostream* /*pstream__*/) {
 
     static_assert(std::is_arithmetic<T_x>::value, "nico_gp_exp_quad_cov: the points x must be data");
@@ -440,8 +450,11 @@ namespace nico::math {
 template <typename T_x1, typename T_x2, typename T_sigma, typename T_length_scale,
           stan::require_all_stan_scalar_t<T_sigma, T_length_scale>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_sigma, T_length_scale>, -1, -1>
-nico_gp_exp_quad_cov(const std::vector<T_x1>& x1, const std::vector<T_x2>& x2, const T_sigma& sigma,
-                     const T_length_scale& length_scale, std::ostream* /*pstream__*/) {
+nico_gp_exp_quad_cov(const std::vector<T_x1>& x1,
+                     const std::vector<T_x2>& x2,
+                     const T_sigma& sigma,
+                     const T_length_scale& length_scale,
+                     std::ostream* /*pstream__*/) {
 
     static_assert(std::is_arithmetic<T_x1>::value && std::is_arithmetic<T_x2>::value,
                   "nico_gp_exp_quad_cov: the points x1 and x2 must be data");

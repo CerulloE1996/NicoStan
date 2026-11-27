@@ -180,7 +180,7 @@ fn_write_NicoSIMD_fused_HSGP_Stan_model <-  function(
             "                                beta, weights);")
       fn_one_fixed_match(sum_call_text)
 
-      operation_name <-  "nico_bernoulli_logit_glm_with_a_tensor_product_basis_lpmf"
+      operation_name <-  "nico_bernoulli_logit_glm_w_tensor_basis_lpmf"
       declaration <-  paste0(
             "\n    real ",
             operation_name,
@@ -192,7 +192,7 @@ fn_write_NicoSIMD_fused_HSGP_Stan_model <-  function(
             "           data matrix basis_2,\n",
             "           matrix weights);\n")
       replacement <-  paste0(
-            "return nico_bernoulli_logit_glm_with_a_tensor_product_basis_lupmf(\n",
+            "return nico_bernoulli_logit_glm_w_tensor_basis_lupmf(\n",
             "              y_slice | covariates[start:end], alpha, beta,\n",
             "              basis_1[start:end], basis_2[start:end], weights);")
       edits <-  list(list(span = operation,
@@ -224,24 +224,24 @@ fn_write_NicoSIMD_fused_HSGP_Stan_model <-  function(
                                    tmpdir = output_directory)
       output_connection <-  file(temporary_path,
                                   open = "wb")
-      on.exit({
+      tryCatch({
+          writeBin(output_bytes,
+                    output_connection)
+          close(output_connection)
+          if (!file.link(temporary_path,
+                         output_path)) {
+                stop("The generated source could not be written without replacing a file.")
+          }
+          return(list(source_Stan_model_file_path = source_path,
+                      source_Stan_model_md5 = unname(tools::md5sum(source_path)),
+                      NicoSIMD_fused_Stan_model_file_path = output_path,
+                      fused_calls = operation_name,
+                      source_for_remaining_backend_conversion = output_path))
+      }, finally = {
             try(close(output_connection),
                  silent = TRUE)
             if (file.exists(temporary_path)) unlink(temporary_path)
-      }, add = TRUE)
-      writeBin(output_bytes,
-                output_connection)
-      close(output_connection)
-      if (!file.link(temporary_path,
-                     output_path)) {
-            stop("The generated source could not be written without replacing a file.")
-      }
-      return(list(source_Stan_model_file_path = source_path,
-                  source_Stan_model_md5 = unname(tools::md5sum(source_path)),
-                  NicoSIMD_fused_Stan_model_file_path = output_path,
-                  fused_calls = operation_name,
-                  source_for_remaining_backend_conversion = output_path))
-
+      })
 }
 
 

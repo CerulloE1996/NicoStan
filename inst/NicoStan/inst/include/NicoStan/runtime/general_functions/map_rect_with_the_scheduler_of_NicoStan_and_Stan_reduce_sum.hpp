@@ -8,6 +8,12 @@
 #include <stan/math/rev.hpp>
 #include "map_rect_with_the_nuisance_block_owned_by_NicoStan.hpp"
 
+//// (a library with this map holds no nuisance block: NicoStan's sampler and timings read this export and give
+////  it the gradient call of the whole theta, never the call with the nuisance block first)
+extern "C" __attribute__((visibility("default"), weak)) int nicostan_the_library_holds_no_nuisance_block() {
+  return 1;
+}
+
 namespace stan {
 namespace math {
 
@@ -17,10 +23,10 @@ namespace math {
 //// nicostan_nuisance_block == nullptr branches.
 
 template <typename T_model, int call_id, typename F, typename T_shared, typename T_job>
-Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, Eigen::Dynamic, 1>
+Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, -1, 1>
 nicostan_map_rect_chunked_auto(
       const T_shared& shared_parameters,
-      const std::vector<Eigen::Matrix<T_job, Eigen::Dynamic, 1>>& job_parameters,
+      const std::vector<Eigen::Matrix<T_job, -1, 1>>& job_parameters,
       const std::vector<std::vector<double>>& real_data,
       const std::vector<std::vector<int>>& integer_data,
       std::ostream* messages) {
@@ -36,13 +42,13 @@ nicostan_map_rect_chunked_auto(
 }
 
 template <typename T_model, int call_id, typename F, typename T_shared, typename T_job>
-Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, Eigen::Dynamic, 1>
+Eigen::Matrix<return_type_t<T_model, T_shared, T_job>, -1, 1>
 nicostan_map_rect_chunked_in_observation_chunks_auto(
       const int chunk_size,
       const std::vector<int>& first_observation,
       const std::vector<int>& last_observation,
       const T_shared& shared_parameters,
-      const std::vector<Eigen::Matrix<T_job, Eigen::Dynamic, 1>>& job_parameters,
+      const std::vector<Eigen::Matrix<T_job, -1, 1>>& job_parameters,
       const std::vector<std::vector<double>>& real_data,
       const std::vector<std::vector<int>>& integer_data,
       std::ostream* messages) {

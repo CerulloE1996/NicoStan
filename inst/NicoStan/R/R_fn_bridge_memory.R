@@ -3,7 +3,7 @@
 ## compiled with the OpenMP reduce_sum links the same OpenMP runtime
 R_fn_bridge_memory_libomp_of_NicoStan <-  function() {
       nicostan_so <-  system.file("libs", "NicoStan.so", package = "NicoStan")
-      if (!nzchar(x = nicostan_so) || Sys.which("ldd") == "") return(NULL)
+      if (nicostan_so == "" || Sys.which("ldd") == "") return(NULL)
       ldd_lines <-  tryCatch(system2(command = "ldd", args = shQuote(string = nicostan_so), stdout = TRUE,
                                      stderr = FALSE), error = function(e) character(0))
       omp_line <-  grep(pattern = "libomp\\.so", x = ldd_lines, value = TRUE)
@@ -13,9 +13,52 @@ R_fn_bridge_memory_libomp_of_NicoStan <-  function() {
       normalizePath(path = path, mustWork = TRUE)
 }
 
-R_fn_bridge_memory_compile_options <-  function(model_file, make_args = NULL,
-                                               stanc_args = NULL,
-                                               release_header = NULL) {
+##
+## ---- The thread-local flag of Stan's tape in every model library -------------------------------------------------------------------
+##
+## (Stan's tape is the thread-local pointer ChainableStack::instance_: in a library loaded with dlopen every read
+##  of it is a call to __tls_get_addr, about a tenth of a gradient at 180 chains. With TLS descriptors
+##  (-mtls-dialect=gnu2) a read is one load while the library's thread-local values fit in glibc's static block,
+##  and the call otherwise, so a library always loads, however many libraries the session holds; initial-exec
+##  would fail to load the third library of a session. Linux x86-64 only, and only with a compiler that has the
+##  flag; a build that sets its own thread-local model keeps it; every other build is left as it is)
+R_fn_bridge_memory_add_the_thread_local_flag_of_the_tape <-  function(make_args) {
+
+      flag <-  "-mtls-dialect=gnu2"
+      if (!identical(x = unname(obj = Sys.info()[["sysname"]]), y = "Linux") ||
+          !identical(x = unname(obj = Sys.info()[["machine"]]), y = "x86_64")) {
+            return(make_args)
+      }
+      if (any(grepl(pattern = "-mtls-dialect=|-ftls-model=", x = make_args))) return(make_args)
+      ## (make's own compiler: a CXX make argument or an inherited CXX is refused by the build controls)
+      compiler_has_the_flag <-  tryCatch(
+            identical(x = suppressWarnings(system2(command = "g++",
+                                                   args = c(flag, "-fPIC", "-x", "c++", "-c", "-o", "/dev/null",
+                                                            "-"),
+                                                   input = "int check_of_the_thread_local_flag;",
+                                                   stdout = FALSE,
+                                                   stderr = FALSE)),
+                      y = 0L),
+            error = function(e) FALSE)
+      if (!compiler_has_the_flag) return(make_args)
+      optimisation_entries <-  grep(pattern = "^CXXFLAGS_OPTIM=", x = make_args)
+      if (length(optimisation_entries) == 0) return(c(make_args, paste0("CXXFLAGS_OPTIM=", flag)))
+      last <-  optimisation_entries[length(optimisation_entries)]
+      value <-  sub(pattern = "^CXXFLAGS_OPTIM=", replacement = "", x = make_args[last])
+      ## (inside the quotes of a quoted value, as CXXFLAGS_OPTIM='...' is: make receives one argument)
+      make_args[last] <-  if (grepl(pattern = "^(['\"]).*\\1$", x = value, perl = TRUE)) {
+            paste0("CXXFLAGS_OPTIM=", substr(x = value, start = 1, stop = nchar(value) - 1), " ", flag,
+                   substr(x = value, start = nchar(value), stop = nchar(value)))
+      } else {
+            paste0("CXXFLAGS_OPTIM=", value, " ", flag)
+      }
+      return(make_args)
+
+}
+R_fn_bridge_memory_compile_options <-  function(model_file,
+                                                make_args,
+                                                stanc_args,
+                                                release_header) {
       if (is.null(x = release_header)) {
             # release_header <-  system.file("include", "NicoStan", "runtime",
             #                               "general_functions", "bridge_memory.hpp",
@@ -29,6 +72,7 @@ R_fn_bridge_memory_compile_options <-  function(model_file, make_args = NULL,
       release_header <-  normalizePath(path = release_header, mustWork = TRUE)
       wrapper_file <-  paste0(tools::file_path_sans_ext(x = model_file), "_nicostan_user_header.hpp")
       make_args <-  as.character(x = unlist(x = make_args))
+      make_args <-  R_fn_bridge_memory_add_the_thread_local_flag_of_the_tape(make_args = make_args)
       user_header_entries <-  grep(pattern = "^USER_HEADER=", x = make_args)
       if (length(user_header_entries) > 1) stop("Multiple USER_HEADER arguments are ambiguous.")
       wrapper_lines <-  c("#pragma once",
@@ -40,7 +84,7 @@ R_fn_bridge_memory_compile_options <-  function(model_file, make_args = NULL,
             if (identical(x = original_header, y = normalizePath(path = wrapper_file, mustWork = FALSE))) {
                   existing_lines <-  readLines(con = original_header, warn = FALSE)
                   if (length(existing_lines) < 2 || existing_lines[1] != "#pragma once" ||
-                      !startsWith(x = existing_lines[2], prefix = "#include ")) {
+                      substr(existing_lines[2], 1, 9) != "#include ") {
                         stop("Cannot safely reuse an unrecognised generated user header: ", original_header)
                   }
                   ## Keep its original custom includes, replacing only the cleanup include.
@@ -70,7 +114,7 @@ R_fn_bridge_memory_compile_options <-  function(model_file, make_args = NULL,
            release_header_md5 = unname(obj = tools::md5sum(files = release_header)))
 }
 
-R_fn_bridge_memory_page_release_patch_lines <-  function(allocator_methods = NULL) {
+R_fn_bridge_memory_page_release_patch_lines <-  function(allocator_methods) {
       if (is.null(x = allocator_methods)) {
             # allocator_methods <-  system.file("include", "NicoStan", "runtime",
             #                                  "general_functions",
@@ -95,12 +139,14 @@ R_fn_bridge_memory_page_release_patch_lines <-  function(allocator_methods = NUL
 
 R_fn_bridge_memory_patch_md5 <-  function(patch_lines) {
       patch_file <-  tempfile(pattern = "nicostan_page_release_patch_")
-      on.exit(unlink(x = patch_file, force = TRUE), add = TRUE)
-      writeLines(text = patch_lines, con = patch_file, useBytes = TRUE)
-      unname(obj = tools::md5sum(files = patch_file))
+      tryCatch({
+          writeLines(text = patch_lines, con = patch_file, useBytes = TRUE)
+          unname(obj = tools::md5sum(files = patch_file))
+      }, finally = unlink(x = patch_file, force = TRUE))
 }
 
-R_fn_bridge_memory_patch_stack_alloc <-  function(stack_alloc_file, patch_lines) {
+R_fn_bridge_memory_patch_stack_alloc <-  function(stack_alloc_file,
+                                                  patch_lines) {
       stack_lines <-  readLines(con = stack_alloc_file, warn = FALSE)
       if (any(grepl(pattern = "nicostan_discard_pages", x = stack_lines, fixed = TRUE))) {
             stop("BridgeStan stack_alloc.hpp already contains page-release methods: ", stack_alloc_file)
@@ -116,7 +162,126 @@ R_fn_bridge_memory_patch_stack_alloc <-  function(stack_alloc_file, patch_lines)
       stack_lines <-  append(x = stack_lines, values = patch_lines[-(1:4)],
                             after = public_anchor)
       writeLines(text = stack_lines, con = stack_alloc_file, useBytes = TRUE)
-      invisible(stack_alloc_file)
+      value_not_printed <- stack_alloc_file
+}
+
+##
+## ---- The workspace of each chain, in Stan's autodiff storage ---------------------------------------------------------------------
+##
+## (every value NicoStan's runtime patches keep from one call to the next lives in the workspace of the chain that
+##  runs them: made once with the chain's own autodiff storage (stan::math's AutodiffStackStorage, one for each chain,
+##  made before its sampling starts), reused by every gradient and freed with that storage; the same workspace as
+##  the auto-chunking tree. The storage takes a third template parameter, with a default, so that its symbols are
+##  its own: a library built on Stan's own stack and loaded in the same process (NicoStan.so) never shares its
+##  instance_ or init()'s flag. The C++ is workspace_of_the_chain_made_once_per_chain.inc (written as
+##  NicoStan/auto_chunking_in_var/made_once_per_chain.hpp), workspace_of_the_chain_in_chainablestack.inc and
+##  workspace_of_the_chain_vectors.inc (written as stan/math/rev/core/vectors_of_the_chain_workspace.hpp))
+R_fn_bridge_memory_workspace_of_the_chain_patch_lines <-  function(made_once_per_chain_inc,
+                                                                   chainablestack_inc,
+                                                                   vectors_inc) {
+
+      list(made_once_per_chain = readLines(con = normalizePath(path = made_once_per_chain_inc, mustWork = TRUE),
+                                           warn = FALSE),
+           chainablestack      = readLines(con = normalizePath(path = chainablestack_inc, mustWork = TRUE),
+                                           warn = FALSE),
+           vectors             = readLines(con = normalizePath(path = vectors_inc, mustWork = TRUE),
+                                           warn = FALSE))
+
+}
+
+R_fn_bridge_memory_patch_the_workspace_of_the_chain <-  function(stan_math_path,
+                                                                 patch_lines) {
+
+      core_path <-  file.path(stan_math_path, "stan", "math", "rev", "core")
+      storage_file <-  file.path(core_path, "autodiffstackstorage.hpp")
+      stack_file <-  file.path(core_path, "chainablestack.hpp")
+      vectors_file <-  file.path(core_path, "vectors_of_the_chain_workspace.hpp")
+      core_file <-  file.path(stan_math_path, "stan", "math", "rev", "core.hpp")
+      made_once_per_chain_file <-  file.path(stan_math_path, "NicoStan", "auto_chunking_in_var",
+                                             "made_once_per_chain.hpp")
+      storage_lines <-  readLines(con = storage_file, warn = FALSE)
+      stack_lines <-  readLines(con = stack_file, warn = FALSE)
+      core_lines <-  readLines(con = core_file, warn = FALSE)
+      ## (written once: a copy that already carries the workspace is never patched again)
+      if (any(grepl(pattern = "made_once_per_chain", x = c(storage_lines, stack_lines), fixed = TRUE)) ||
+          any(grepl(pattern = "vectors_of_the_chain_workspace", x = core_lines, fixed = TRUE)) ||
+          file.exists(vectors_file) || file.exists(made_once_per_chain_file)) {
+            stop("BridgeStan's Stan Math already carries the workspace of each chain: ", stan_math_path)
+      }
+      ##
+      ## ---- autodiffstackstorage.hpp: the workspace as a member of the storage, and the third template parameter
+      include_anchor <-  which(storage_lines == "#include <stan/math/memory/stack_alloc.hpp>")
+      template_anchor <-  which(storage_lines == "template <typename ChainableT, typename ChainableAllocT>")
+      alias_anchor <-  which(storage_lines == "      = AutodiffStackSingleton<ChainableT, ChainableAllocT>;")
+      member_anchor <-  which(storage_lines == "    std::vector<size_t> nested_var_alloc_stack_starts_;")
+      definition_anchor <-  which(storage_lines == paste0("                                    ",
+                                                          "ChainableAllocT>::AutodiffStackStorage"))
+      if (length(x = include_anchor) != 1 || length(x = template_anchor) != 2 || length(x = alias_anchor) != 1 ||
+          length(x = member_anchor) != 1 || length(x = definition_anchor) != 1 ||
+          storage_lines[template_anchor[1] + 1] != "struct AutodiffStackSingleton {" ||
+          storage_lines[definition_anchor + 1] !=
+                "        *AutodiffStackSingleton<ChainableT, ChainableAllocT>::instance_;") {
+            stop("Unexpected BridgeStan autodiffstackstorage.hpp anchors: ", storage_file)
+      }
+      ## (every replacement is in place, so that every anchor still points at its line)
+      storage_lines[include_anchor] <-  paste0(storage_lines[include_anchor], "\n",
+            "#include <NicoStan/auto_chunking_in_var/made_once_per_chain.hpp>")
+      storage_lines[template_anchor[1]] <-  paste0(
+            "//// (the third parameter gives this stack, whose storage holds the chain's workspace, symbols of ",
+            "its own: a library\n",
+            "////  built on Stan's own stack and loaded in the same process never shares its instance_ or ",
+            "init()'s flag)\n",
+            "template <typename ChainableT, typename ChainableAllocT, int stack_that_holds_the_workspace_of_the_",
+            "chain = 1>")
+      storage_lines[alias_anchor] <-  paste0("      = AutodiffStackSingleton<ChainableT, ChainableAllocT, ",
+                                             "stack_that_holds_the_workspace_of_the_chain>;")
+      storage_lines[member_anchor] <-  paste0(storage_lines[member_anchor], "\n",
+            "\n",
+            "    //// (the engine's workspace of this chain: made once with this storage, reused by every ",
+            "gradient)\n",
+            "    ::nico::made_once_per_chain::state_of_a_chain nico_state_of_the_chain_;")
+      storage_lines[template_anchor[2]] <-  paste0("template <typename ChainableT, typename ChainableAllocT, ",
+                                                   "int stack_that_holds_the_workspace_of_the_chain>")
+      storage_lines[definition_anchor] <-  paste0(
+            "                                    ChainableAllocT,\n",
+            "                                    stack_that_holds_the_workspace_of_the_chain>",
+            "::AutodiffStackStorage")
+      storage_lines[definition_anchor + 1] <-  paste0(
+            "        *AutodiffStackSingleton<ChainableT, ChainableAllocT, ",
+            "stack_that_holds_the_workspace_of_the_chain>::instance_;")
+      ##
+      ## ---- chainablestack.hpp: the workspace's accessors, after Stan's ChainableStack
+      stack_include_anchor <-  which(stack_lines == "#include <stan/math/rev/core/autodiffstackstorage.hpp>")
+      stack_alias_anchor <-  which(stack_lines ==
+                                   "using ChainableStack = AutodiffStackSingleton<vari_base, chainable_alloc>;")
+      if (length(x = stack_include_anchor) != 1 || length(x = stack_alias_anchor) != 1 ||
+          stack_lines[stack_alias_anchor + 1] != "" ||
+          stack_lines[stack_alias_anchor + 2] != "}  // namespace math") {
+            stop("Unexpected BridgeStan chainablestack.hpp anchors: ", stack_file)
+      }
+      stack_lines <-  append(x = stack_lines, values = patch_lines$chainablestack, after = stack_alias_anchor + 1)
+      stack_lines <-  append(x = stack_lines, values = c("#include <atomic>", "#include <cstddef>",
+                                                         "#include <stdexcept>"),
+                             after = stack_include_anchor)
+      ##
+      ## ---- core.hpp: the vectors of the chain's workspace, after Stan's own headers
+      core_anchor <-  which(core_lines == "#include <stan/math/rev/core/zero_adjoints.hpp>")
+      if (length(x = core_anchor) != 1) {
+            stop("Unexpected BridgeStan rev/core.hpp anchor: ", core_file)
+      }
+      core_lines <-  append(x = core_lines,
+                            values = "#include <stan/math/rev/core/vectors_of_the_chain_workspace.hpp>",
+                            after = core_anchor)
+      ##
+      ## ---- every file written only once every anchor was found
+      dir.create(path = dirname(made_once_per_chain_file), recursive = TRUE, showWarnings = FALSE)
+      writeLines(text = patch_lines$made_once_per_chain, con = made_once_per_chain_file, useBytes = TRUE)
+      writeLines(text = patch_lines$vectors, con = vectors_file, useBytes = TRUE)
+      writeLines(text = storage_lines, con = storage_file, useBytes = TRUE)
+      writeLines(text = stack_lines, con = stack_file, useBytes = TRUE)
+      writeLines(text = core_lines, con = core_file, useBytes = TRUE)
+      value_not_printed <- c(storage_file, stack_file, vectors_file, core_file, made_once_per_chain_file)
+
 }
 
 ##      terms, the adjoint adds of precomputed_gradients_vari) done in parallel on the chain's TBB threads; the
@@ -140,7 +305,8 @@ R_fn_bridge_memory_reduce_sum_patch_lines <-  function(patch_inc = NULL) {
 ##
 Stan_name_of_the_chunk_size <-  paste0("grain", "size")
 
-R_fn_bridge_memory_patch_reduce_sum <-  function(reduce_sum_file, patch_lines) {
+R_fn_bridge_memory_patch_reduce_sum <-  function(reduce_sum_file,
+                                                 patch_lines) {
       lines <-  readLines(con = reduce_sum_file, warn = FALSE)
       if (any(grepl(pattern = "nicostan_parallel_precomputed_gradients_vari", x = lines, fixed = TRUE))) {
             stop("BridgeStan reduce_sum.hpp already carries NicoStan's parallel bookkeeping: ", reduce_sum_file)
@@ -173,7 +339,7 @@ R_fn_bridge_memory_patch_reduce_sum <-  function(reduce_sum_file, patch_lines) {
       lines <-  gsub(pattern = Stan_name_of_the_chunk_size, replacement = "chunk_size", x = lines, fixed = TRUE)
       lines <-  append(x = lines, values = patch_lines, after = namespace_anchor - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 }
 
 ## ---- NicoStan's third runtime patch: reduce_sum's lean slicing (its bookkeeping of the sliced terms done inside
@@ -195,7 +361,8 @@ R_fn_bridge_memory_reduce_sum_lean_slicing_patch_lines <-  function(patch_inc = 
       readLines(con = normalizePath(path = patch_inc, mustWork = TRUE), warn = FALSE)
 }
 
-R_fn_bridge_memory_patch_reduce_sum_lean_slicing <-  function(reduce_sum_file, patch_lines) {
+R_fn_bridge_memory_patch_reduce_sum_lean_slicing <-  function(reduce_sum_file,
+                                                              patch_lines) {
       lines <-  readLines(con = reduce_sum_file, warn = FALSE)
       if (any(grepl(pattern = "nicostan_sliced_varis_", x = lines, fixed = TRUE))) {
             stop("BridgeStan reduce_sum.hpp already carries NicoStan's lean slicing: ", reduce_sum_file)
@@ -232,10 +399,19 @@ R_fn_bridge_memory_patch_reduce_sum_lean_slicing <-  function(reduce_sum_file, p
                                      "      nicostan_sliced_varis_ = other.nicostan_sliced_varis_;\n",
                                      "    }")
       ##
-      ## ---- each chunk: the pointers of its own terms, from the terms it copies onto its own tape
+      ## ---- each chunk: the pointers of its own terms, from the terms it copies onto its own tape; terms without
+      ##      autodiff variables (e.g. data) are copied in one piece
       lines[copy_loop_anchor] <-  paste0("      vari** nicostan_next_vari = nicostan_sliced_varis_",
                                          " + r.begin() * num_vars_per_term_;\n",
-                                         "      for (size_t i = r.begin(); i < r.end(); ++i) {")
+                                         "      size_t nicostan_first_term_copied_one_by_one = r.begin();\n",
+                                         "      if constexpr (is_constant_all<typename std::decay_t<Vec>",
+                                         "::value_type>::value) {\n",
+                                         "        local_sub_slice.assign(vmapped_.begin() + r.begin(), ",
+                                         "vmapped_.begin() + r.end());\n",
+                                         "        nicostan_first_term_copied_one_by_one = r.end();\n",
+                                         "      }\n",
+                                         "      for (size_t i = nicostan_first_term_copied_one_by_one; ",
+                                         "i < r.end(); ++i) {")
       lines[copy_loop_anchor + 1] <-  paste0("        nicostan_next_vari = save_varis(nicostan_next_vari, ",
                                              "vmapped_[i]);\n",
                                              "        local_sub_slice.emplace_back(deep_copy_vars(vmapped_[i]));")
@@ -256,41 +432,129 @@ R_fn_bridge_memory_patch_reduce_sum_lean_slicing <-  function(reduce_sum_file, p
                                       "    worker.nicostan_sliced_varis_ = varis;")
       lines <-  append(x = lines, values = patch_lines, after = namespace_anchor - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 }
 
 ## ---- part of the lean slicing patch: BridgeStan's gradient call without a copy of the parameters and without
 ##      a heap allocation per gradient (BridgeStan copies the N unconstrained values into a new vector and
 ##      stan::math::gradient makes a new vector of N nodes on every call); the nodes of the parameters live in a
 ##      per-thread vector reused across calls, with the same arithmetic as stan::math::gradient
+##
+## ---- Separate bridge objects by the enabled input and autodiff paths -----------------------------------------------------------------
+##
+R_fn_bridge_memory_patch_bridge_object_modes <-  function(makefile) {
+
+      lines <-  readLines(con = makefile, warn = FALSE)
+      anchor <-  "BRIDGE_O = $(patsubst %.cpp,%$(STAN_FLAGS).o,$(SRC)bridgestan.cpp)"
+      position <-  which(lines == anchor)
+      if (length(position) != 1) {
+            stop("Unexpected BridgeStan bridge-object rule: ", makefile)
+      }
+      ## (the compiler writes every header the bridge object includes into its .d file, which make reads back:
+      ##  the object is built again when any of them changes, the overlay and NicoStan's headers included)
+      recipe <-  "\t$(COMPILE.cpp) $(OUTPUT_OPTION) $(LDLIBS) $<"
+      recipe_position <-  which(lines == recipe)
+      if (length(recipe_position) != 1 || recipe_position < position) {
+            stop("Unexpected BridgeStan bridge-object recipe: ", makefile)
+      }
+      lines[recipe_position] <-  paste("\t$(COMPILE.cpp) -MMD -MP $(OUTPUT_OPTION) $(LDLIBS) $<",
+                                       "",
+                                       "-include $(BRIDGE_O:.o=.d)",
+                                       sep = "\n")
+      lines[position] <-  paste(
+            "NICOSTAN_BRIDGE_FLAGS = $(CPPFLAGS) $(CXXFLAGS)",
+            paste0("NICOSTAN_BRIDGE_AUTO = $(if $(filter -DNICOSTAN_AUTO_CHUNKING%,",
+                   "$(NICOSTAN_BRIDGE_FLAGS)),_auto_chunking,)"),
+            paste0("NICOSTAN_BRIDGE_INPUT = $(if $(filter -DNICOSTAN_NUISANCE_INPUT_ENABLED%,",
+                   "$(NICOSTAN_BRIDGE_FLAGS)),_nuisance_input,)"),
+            paste0("BRIDGE_O = $(patsubst %.cpp,%$(STAN_FLAGS)",
+                   "$(NICOSTAN_BRIDGE_AUTO)$(NICOSTAN_BRIDGE_INPUT).o,$(SRC)bridgestan.cpp)"),
+            sep = "\n")
+      writeLines(text = lines, con = makefile, useBytes = TRUE)
+      value_not_printed <- makefile
+
+}
+
 R_fn_bridge_memory_patch_bridgestan_gradient_without_copies <-  function(model_rng_file) {
       lines <-  readLines(con = model_rng_file, warn = FALSE)
+      ## (NicoStan's bundled BridgeStan already carries this patch in its model_rng.cpp, so every copy of it does:
+      ##  the file is left as it is, and the later patches find their anchors in it)
       if (any(grepl(pattern = "nicostan_parameters", x = lines, fixed = TRUE))) {
-            stop("BridgeStan model_rng.cpp already carries NicoStan's gradient without copies: ", model_rng_file)
+            return(value_not_printed <- model_rng_file)
       }
-      copy_anchor <-  which(lines == "  Eigen::VectorXd params_unc = Eigen::VectorXd::Map(theta_unc, N);")
+      copy_anchor <-  which(lines == "  Eigen::Matrix<double, -1, 1> params_unc = Eigen::Matrix<double, -1, 1>::Map(theta_unc, N);")
       gradient_anchor <-  which(lines == "  stan::math::gradient(logp, params_unc, *val, grad, grad + N);")
       if (length(x = copy_anchor) != 1 || length(x = gradient_anchor) != 1 ||
           gradient_anchor != copy_anchor + 1 || lines[copy_anchor - 1] != "  int N = param_unc_num_;") {
             stop("Unexpected BridgeStan model_rng.cpp gradient anchors: ", model_rng_file)
       }
-      lines[copy_anchor] <-  paste0("  //// (NicoStan lean slicing: no copy of the parameters and no heap ",
+      lines[copy_anchor] <-  paste0(
+                                    "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED\n",
+                                    "  stan::math::nested_rev_autodiff nicostan_nested;\n",
+                                    "  auto* nicostan_input = ",
+                                    "nico::chunked_var::current_nuisance_gradient_input_of_this_chain_if_any();\n",
+                                    "  const bool nicostan_input_matches = nicostan_input != nullptr\n",
+                                    "      && nicostan_input->values == theta_unc\n",
+                                    "      && nicostan_input->gradient == grad;\n",
+                                    "  const int nicostan_prefix = nicostan_input_matches\n",
+                                    "      ? nicostan_input->nuisance_size : 0;\n",
+                                    "  if (nicostan_prefix < 0 || nicostan_prefix > N)\n",
+                                    "    throw std::invalid_argument(\"invalid nuisance input size\");\n",
+                                    "  if (nicostan_input_matches) nicostan_input->consumed = true;\n",
+                                    "  nico::chunked_var::nuisance_gradient_scope ",
+                                    "nicostan_mask_input(nullptr, nullptr, 0);\n",
+                                    "  const int nicostan_main_size = N - nicostan_prefix;\n",
+                                    "  Eigen::Matrix<stan::math::var, -1, 1>& nicostan_parameters\n",
+                                    "      = ::nico::made_once_per_chain::vector_of_the_chain<stan::math::var,\n",
+                                    "            ::nico::made_once_per_chain::the_parameters_of_the_gradient_of_the_chain>",
+                                    "(nicostan_main_size);\n",
+                                    "  for (int i = 0; i < nicostan_main_size; ++i) {\n",
+                                    "    nicostan_parameters.coeffRef(i) = ",
+                                    "stan::math::var(theta_unc[nicostan_prefix + i]);\n",
+                                    "  }\n",
+                                    "  nico::chunked_var::nuisance_deserializer_scope nicostan_read_scope(\n",
+                                    "      nicostan_parameters.data(), nicostan_main_size, nicostan_prefix,\n",
+                                    "      &nicostan_parameters);\n",
+                                    "#ifndef NICOSTAN_AUTO_CHUNKING\n",
+                                    "  std::fill(grad, grad + nicostan_prefix, 0.0);\n",
+                                    "#endif\n",
+                                    "#else\n",
+                                    "  //// (NicoStan lean slicing: no copy of the parameters and no heap ",
                                     "allocation per gradient)\n",
                                     "  stan::math::nested_rev_autodiff nicostan_nested;\n",
-                                    "  static thread_local Eigen::Matrix<stan::math::var, -1, 1> ",
-                                    "nicostan_parameters;\n",
-                                    "  if (nicostan_parameters.size() != N) nicostan_parameters.resize(N);\n",
+                                    "  Eigen::Matrix<stan::math::var, -1, 1>& nicostan_parameters\n",
+                                    "      = ::nico::made_once_per_chain::vector_of_the_chain<stan::math::var,\n",
+                                    "            ::nico::made_once_per_chain::the_parameters_of_the_gradient_of_the_chain>",
+                                    "(N);\n",
                                     "  for (int i = 0; i < N; ++i) {\n",
                                     "    nicostan_parameters.coeffRef(i) = stan::math::var(theta_unc[i]);\n",
-                                    "  }")
+                                    "  }\n",
+                                    "#endif")
       lines[gradient_anchor] <-  paste0("  stan::math::var nicostan_log_density = logp(nicostan_parameters);\n",
+                                        "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED\n",
+                                        "  if (nicostan_prefix > 0 && !nicostan_read_scope.claimed)\n",
+                                        "    throw std::logic_error(\"nuisance deserializer was not connected\");\n",
+                                        "#endif\n",
                                         "  *val = nicostan_log_density.val();\n",
                                         "  stan::math::grad(nicostan_log_density.vi_);\n",
+                                        "#ifdef NICOSTAN_AUTO_CHUNKING\n",
+                                        "  stan::math::internal::nicostan_zero_the_rest_of_the_nuisance_gradient(",
+                                        "stan::math::internal::nicostan_nuisance_block);\n",
+                                        "#endif\n",
+                                        "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED\n",
+                                        "  for (int i = 0; i < nicostan_main_size; ++i) {\n",
+                                        "    grad[nicostan_prefix + i] = nicostan_parameters.coeff(i).adj();\n",
+                                        "  }\n",
+                                        "#else\n",
                                         "  for (int i = 0; i < N; ++i) {\n",
                                         "    grad[i] = nicostan_parameters.coeff(i).adj();\n",
-                                        "  }")
+                                        "  }\n",
+                                        "#endif")
+      lines <-  c("#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+                  "#include <NicoStan/auto_chunking_in_var/nuisance_deserializer_input.hpp>",
+                  "#endif", lines)
       writeLines(text = lines, con = model_rng_file, useBytes = TRUE)
-      invisible(model_rng_file)
+      value_not_printed <- model_rng_file
 }
 
 ## ---- NicoStan's fourth runtime patch: the nuisance block owned by NicoStan (on top of the lean slicing, which
@@ -316,7 +580,8 @@ R_fn_bridge_memory_build_controls_allow_unit_proof <-  function(make_args) {
                         "-mavx512dq", "-fopenmp", "-pthread", "-fPIC", "-fpic", "-pipe",
                         "-std=c++14", "-std=c++17", "-std=c++20", "-Wall", "-Wextra",
                         "-Wno-deprecated-declarations", "-Wno-ignored-attributes", "-Wno-sign-compare",
-                        "-fno-math-errno", "-fno-signed-zeros", "-fno-trapping-math")
+                        "-fno-math-errno", "-fno-signed-zeros", "-fno-trapping-math",
+                        "-mtls-dialect=gnu2", "-ftls-model=initial-exec")
       known_defines <-  c("BAYESMVP_FORCE_AVX2", "_REENTRANT", "NICOSTAN_REDUCE_SUM_OPENMP", "NDEBUG",
                           "BOOST_DISABLE_ASSERTS", "NICO_GPC_COVARIANCE_EXP_DEGREE_13")
       known_flags <-  c(known_flags, paste0("-D", known_defines), paste0("-D", known_defines, "=1"))
@@ -328,15 +593,15 @@ R_fn_bridge_memory_build_controls_allow_unit_proof <-  function(make_args) {
             if (keys[index] == "STAN_THREADS" && identical(value, "true")) next
             if (keys[index] == "PRECOMPILED_HEADERS" && identical(value, "false")) next
             if (keys[index] == "LDLIBS_OS" && identical(value, "-lomp")) next
-            if (keys[index] == "LDLIBS_OS" && startsWith(value, "/") && file.exists(value)) {
+            if (keys[index] == "LDLIBS_OS" && substr(value, 1, 1) == "/" && file.exists(value)) {
                   libomp <-  R_fn_bridge_memory_libomp_of_NicoStan()
                   if (!is.null(libomp) && identical(normalizePath(value), normalizePath(libomp))) next
             }
             if (!(keys[index] %in% c("CXXFLAGS_OPTIM", "CPPFLAGS_OPTIM", "CXXFLAGS_OS", "CXXFLAGS"))) {
                   return(denied(paste0("uninspected make value: ", arguments[index])))
             }
-            tokens <-  strsplit(trimws(value), "[[:space:]]+")[[1]]
-            unknown_tokens <-  tokens[!(tokens %in% known_flags) & nzchar(tokens)]
+            tokens <-  strsplit(gsub("^\\s+|\\s+$", "", value), "[[:space:]]+")[[1]]
+            unknown_tokens <-  tokens[!(tokens %in% known_flags) & tokens != ""]
             if (length(unknown_tokens) > 0) {
                   return(denied(paste0("uninspected compiler flag: ", unknown_tokens[1])))
             }
@@ -346,25 +611,26 @@ R_fn_bridge_memory_build_controls_allow_unit_proof <-  function(make_args) {
                      "CPPFLAGS_OPTIM", "CPPFLAGS_OS", "CXXFLAGS_OPTIM", "CXXFLAGS_OS", "LDFLAGS", "LDLIBS_OS",
                      "USER_HEADER", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "COMPILER_PATH",
                      "GCC_EXEC_PREFIX")
-      inherited <-  controls[nzchar(Sys.getenv(controls))]
+      inherited <-  controls[Sys.getenv(controls) != ""]
       if (length(inherited) > 0) {
             return(denied(paste0("uninspected inherited build control: ", inherited[1])))
       }
-      original <-  tryCatch(utils::getFromNamespace("get_bridgestan_path", "bridgestan")(download = FALSE),
-                            error = function(e) NULL)
+      original <-  tryCatch(
+            R_fn_bundled_bridgestan_path(),
+            error = function(e) NULL)
       if (is.null(original)) return(denied("the original BridgeStan make/local could not be inspected"))
       local_file <-  file.path(original, "make", "local")
       if (file.exists(local_file)) {
-            local_lines <-  trimws(sub(pattern = "#.*$", replacement = "",
+            local_lines <-  gsub("^\\s+|\\s+$", "", sub(pattern = "#.*$", replacement = "",
                                        x = readLines(local_file, warn = FALSE)))
-            for (line in local_lines[nzchar(local_lines)]) {
+            for (line in local_lines[local_lines != ""]) {
                   if (identical(line, "STAN_THREADS=true")) next
                   assignment <-  regmatches(line, regexec(
                         pattern = "^(CXXFLAGS|CPPFLAGS)\\s*\\+=\\s*(.*)$", text = line, perl = TRUE))[[1]]
                   if (length(assignment) != 3) {
                         return(denied(paste0("uninspected local build assignment: ", local_file)))
                   }
-                  tokens <-  strsplit(trimws(assignment[3]), "[[:space:]]+")[[1]]
+                  tokens <-  strsplit(gsub("^\\s+|\\s+$", "", assignment[3]), "[[:space:]]+")[[1]]
                   if (any(!(tokens %in% known_flags))) {
                         return(denied(paste0("uninspected local compiler flag: ", local_file)))
                   }
@@ -388,7 +654,7 @@ R_fn_bridge_memory_external_functions_of_the_build <-  function(make_args) {
       }
       root <-  tryCatch(fn_file_of_the_one_NicoStan_install("include", "NicoSIMD", package = "NicoSIMD",
                                                             mustWork = FALSE), error = function(e) "")
-      if (!nzchar(root) || !dir.exists(root)) return(result)
+      if (root == "" || !dir.exists(root)) return(result)
       root <-  normalizePath(root, mustWork = TRUE)
       roots <-  root
       parent <-  dirname(normalizePath(header, mustWork = TRUE))
@@ -427,17 +693,17 @@ R_fn_bridge_memory_external_functions_of_the_build <-  function(make_args) {
             visited <-  c(visited, path)
             lines <-  readLines(path, warn = FALSE)
             matching_runtime_files <-  runtime_files[basename(runtime_files) == basename(path)]
-            if (length(matching_runtime_files) > 0 && any(vapply(matching_runtime_files,
-                  function(known_file) identical(lines, readLines(known_file, warn = FALSE)), logical(1)))) {
+            if (length(matching_runtime_files) > 0 && any(unlist(sapply(matching_runtime_files,
+                         function(known_file) identical(lines, readLines(known_file, warn = FALSE)))))) {
                   next
             }
             code <-  paste(lines, collapse = "\n")
             code <-  gsub(pattern = "/\\*[\\s\\S]*?\\*/|//[^\\n]*", replacement = " ",
                            x = code, perl = TRUE)
-            matched_roots <-  roots[startsWith(path, paste0(roots, "/"))]
+            matched_roots <-  roots[substr(path, 1, nchar(paste0(roots, "/"))) == paste0(roots, "/")]
             selected_root <-  if (length(matched_roots) > 0) matched_roots[which.max(nchar(matched_roots))] else
                               root
-            relative <-  if (startsWith(path, paste0(selected_root, "/"))) {
+            relative <-  if (substr(path, 1, nchar(paste0(selected_root, "/"))) == paste0(selected_root, "/")) {
                                substring(path, nchar(selected_root) + 2)
                          } else
                          sub(pattern = "^.*[/]NicoSIMD[/]", replacement = "", x = path)
@@ -471,7 +737,7 @@ R_fn_bridge_memory_external_functions_of_the_build <-  function(make_args) {
                                                        "__has_include\\([^\\n]*|",
                                                        "^\\s*#\\s*(?:else|endif)\\s*$"),
                                       replacement = "", x = remainder, perl = TRUE)
-                  if (nzchar(trimws(remainder))) {
+                  if (gsub("^\\s+|\\s+$", "", remainder) != "") {
                         result$reason <-  paste0("external code is not a canonical NicoSIMD definition: ", path)
                         return(result)
                   }
@@ -483,9 +749,9 @@ R_fn_bridge_memory_external_functions_of_the_build <-  function(make_args) {
                   ##  this exact canonical header includes it on ARM, similarly to Eigen's numeric headers)
                   if (is_canonical && relative == "nico_simd_intrinsics.hpp" &&
                       name %in% c("../simde/x86/avx2.h", "../simde/x86/fma.h")) next
-                  if (startsWith(name, "NicoSIMD/")) {
+                  if (substr(name, 1, 9) == "NicoSIMD/") {
                         candidate <-  file.path(dirname(selected_root), name)
-                  } else if (startsWith(name, "/")) {
+                  } else if (substr(name, 1, 1) == "/") {
                         candidate <-  name
                   } else if (grepl(pattern = "\"", x = include, fixed = TRUE)) {
                         candidate <-  file.path(dirname(path), name)
@@ -527,7 +793,8 @@ R_fn_bridge_memory_external_functions_of_the_build <-  function(make_args) {
       return(result)
 }
 
-R_fn_bridge_memory_proof_of_unit_upstream <-  function(model_file, make_args) {
+R_fn_bridge_memory_proof_of_unit_upstream <-  function(model_file,
+                                                       make_args) {
       code <-  paste(readLines(con = model_file, warn = FALSE), collapse = "\n")
       code <-  R_fn_Stan_parallel_call_names(code = code)
       protected <-  "\"(?:[^\"\\\\]|\\\\.)*\"|/\\*[\\s\\S]*?\\*/|//[^\\n]*"
@@ -551,7 +818,7 @@ R_fn_bridge_memory_proof_of_unit_upstream <-  function(model_file, make_args) {
       }
       if (grepl(pattern = "#", x = code, fixed = TRUE) || length(calls) == 0) return(proof)
       external <-  NULL
-      if (any(startsWith(as.character(unlist(make_args)), "USER_HEADER="))) {
+      if (any(substr(as.character(unlist(make_args)), 1, 12) == "USER_HEADER=")) {
             external <-  R_fn_bridge_memory_external_functions_of_the_build(make_args = make_args)
             proof$external <-  external
             if (!isTRUE(external$closure_proven)) {
@@ -655,7 +922,8 @@ R_fn_bridge_memory_proof_of_unit_upstream <-  function(model_file, make_args) {
       return(proof)
 }
 
-R_fn_bridge_memory_patch_reduce_sum_with_proven_unit_upstream <-  function(reduce_sum_file, patch_lines) {
+R_fn_bridge_memory_patch_reduce_sum_with_proven_unit_upstream <-  function(reduce_sum_file,
+                                                                           patch_lines) {
       lines <-  readLines(con = reduce_sum_file, warn = FALSE)
       if (any(grepl(pattern = "nicostan_nuisance_block_of_the_caller_", x = lines, fixed = TRUE))) {
             stop("BridgeStan reduce_sum.hpp already carries NicoStan's nuisance block: ", reduce_sum_file)
@@ -688,7 +956,7 @@ R_fn_bridge_memory_patch_reduce_sum_with_proven_unit_upstream <-  function(reduc
             "                  nicostan_nuisance_block->read_inside_a_reduce_sum));")
       lines <-  append(x = lines, values = patch_lines, after = namespace_anchor - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 }
 
 R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines <-  function(patch_inc = NULL) {
@@ -705,7 +973,8 @@ R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines <-  function(patch_inc 
       readLines(con = normalizePath(path = patch_inc, mustWork = TRUE), warn = FALSE)
 }
 
-R_fn_bridge_memory_patch_reduce_sum_nuisance_block <-  function(reduce_sum_file, patch_lines) {
+R_fn_bridge_memory_patch_reduce_sum_nuisance_block <-  function(reduce_sum_file,
+                                                                patch_lines) {
       lines <-  readLines(con = reduce_sum_file, warn = FALSE)
       if (any(grepl(pattern = "nicostan_nuisance_block_of_the_caller_", x = lines, fixed = TRUE))) {
             stop("BridgeStan reduce_sum.hpp already carries NicoStan's nuisance block: ", reduce_sum_file)
@@ -730,39 +999,48 @@ R_fn_bridge_memory_patch_reduce_sum_nuisance_block <-  function(reduce_sum_file,
       ## (every replacement is in place, so that every anchor still points at its line; then the insertion)
       ##
       ## ---- the caller's nuisance block, taken by the reducer on the caller's thread and handed to every split
+      ## (the derivatives of the nuisance values: one list per chunk, each of the size of its chunk)
       lines[member_anchor] <-  paste0(lines[member_anchor], "\n",
                                       "    nicostan_nuisance_block_t* nicostan_nuisance_block_of_the_caller_",
                                       "{nicostan_nuisance_block};\n",
-                                      "    std::vector<std::pair<int, double>> nicostan_nuisance_derivatives_;")
+                                      "    std::vector<std::vector<std::pair<int, double>>> ",
+                                      "nicostan_nuisance_derivatives_of_each_chunk_;")
       lines[split_anchor] <-  paste0(lines[split_anchor], "\n",
                                      "      nicostan_nuisance_block_of_the_caller_ = ",
                                      "other.nicostan_nuisance_block_of_the_caller_;")
       ##
       ## ---- each chunk: the caller's nuisance block and its own units, for its duration; after its own gradient,
       ##      the adjoints of the values it read
+      ## (each chunk collects into a list of its own)
       lines[nest_anchor] <-  paste0(lines[nest_anchor], "\n",
                                     "      nicostan_scope_of_a_chunk_of_the_nuisance_block nicostan_scope(\n",
                                     "          nicostan_nuisance_block_of_the_caller_, ",
                                     "static_cast<int>(r.begin()),\n",
                                     "          static_cast<int>(r.end()) - 1);\n",
+                                    "      nicostan_nuisance_derivatives_of_each_chunk_.emplace_back();\n",
                                     "      nicostan_scope_of_the_nuisance_derivative_collection ",
                                     "nicostan_derivative_scope(\n",
-                                    "          nicostan_nuisance_derivatives_);")
+                                    "          nicostan_nuisance_derivatives_of_each_chunk_.back());")
       lines[gradient_anchor] <-  paste0(lines[gradient_anchor], "\n",
                                         "      nicostan_add_the_adjoints_of_the_chunk_of_the_nuisance_block();")
+      ## (the lists of the right body's chunks moved after the left's, in the order of the chunks; never copied)
       lines[join_anchor] <-  paste0(lines[join_anchor], "\n",
-            "      nicostan_nuisance_derivatives_.insert(nicostan_nuisance_derivatives_.end(),\n",
-            "          rhs.nicostan_nuisance_derivatives_.begin(), rhs.nicostan_nuisance_derivatives_.end());")
+            "      for (auto& derivatives_of_a_chunk : const_cast<recursive_reducer&>(rhs)\n",
+            "                                              .nicostan_nuisance_derivatives_of_each_chunk_) {\n",
+            "        nicostan_nuisance_derivatives_of_each_chunk_.emplace_back(\n",
+            "            std::move(derivatives_of_a_chunk));\n",
+            "      }")
       ##
       ## ---- the node of the sum: an error if a sum whose chunks read the nuisance block is not added to the
       ##      target as it is
       ##      The returned numeric payload now applies the actual multiplier in the reverse pass.
       lines[return_anchor] <-  "    return var(new nicostan_precomputed_gradients_vari_of_the_nuisance_block("
       lines[return_anchor + 2] <-  paste0("        partials, worker.nicostan_nuisance_block_of_the_caller_,\n",
-                                          "        worker.nicostan_nuisance_derivatives_));")
+                                          "        std::move(\n",
+                                          "            worker.nicostan_nuisance_derivatives_of_each_chunk_)));")
       lines <-  append(x = lines, values = patch_lines, after = namespace_anchor - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 }
 
 ## ---- nico_map_rect with Stan's reduce_sum: the declarations of reduce_sum_nuisance_block_owned_by_NicoStan.inc
@@ -781,7 +1059,7 @@ R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block 
       }
       lines <-  append(x = lines, values = patch_lines, after = namespace_anchor - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 
 }
 
@@ -811,11 +1089,18 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block <-  functio
             "  if (stan::math::internal::nicostan_nuisance_block != nullptr) {\n",
             "    stan::math::internal::nicostan_nuisance_block_t* nicostan_block =\n",
             "        stan::math::internal::nicostan_nuisance_block;\n",
-            "    for (const auto& unit_and_node : nicostan_block->nodes_on_the_main_tape) {\n",
-            "      nicostan_block->gradient[unit_and_node.first] += unit_and_node.second->adj_;\n",
+            "    std::vector<stan::math::vari*>& nicostan_node_of_every_value =\n",
+            "        nicostan_block->nodes_by_value_on_the_main_tape;\n",
+            "    const int nicostan_end = nicostan_block->end_of_the_values_read_on_the_main_tape;\n",
+            paste0("    for (int value = nicostan_block->first_value_read_on_the_main_tape; ",
+                   "value < nicostan_end; ++value) {\n"),
+            "      stan::math::vari*& node = nicostan_node_of_every_value[value];\n",
+            "      if (node == nullptr) continue;\n",
+            "      nicostan_block->gradient[value] += node->adj_;\n",
+            "      node = nullptr;\n",
             "    }\n",
-            "    nicostan_block->nodes_on_the_main_tape.clear();\n",
-            "    nicostan_block->nodes_by_value_on_the_main_tape.clear();\n",
+            "    nicostan_block->first_value_read_on_the_main_tape = std::numeric_limits<int>::max();\n",
+            "    nicostan_block->end_of_the_values_read_on_the_main_tape = 0;\n",
             "    nicostan_block->identity_of_the_main_tape = nullptr;\n",
             "    nicostan_block->nested_depth_of_the_main_tape =\n",
             "        std::numeric_limits<std::size_t>::max();\n",
@@ -823,6 +1108,12 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block <-  functio
       writeLines(text = lines, con = model_rng_file, useBytes = TRUE)
       ##
       lines <-  readLines(con = bridgestan_file, warn = FALSE)
+      if (any(grepl(
+                pattern = "NICOSTAN_BUNDLED_BRIDGESTAN_ABI",
+                x = lines,
+                fixed = TRUE))) {
+            return(value_not_printed <- c(model_rng_file, bridgestan_file))
+      }
       if (any(grepl(pattern = "nicostan_bs_log_density_gradient_with_the_nuisance_block", x = lines,
                     fixed = TRUE))) {
             stop("BridgeStan bridgestan.cpp already exports NicoStan's nuisance block gradient: ",
@@ -837,10 +1128,17 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block <-  functio
             "    const bs_model* m, bool propto, bool jacobian, const double* theta_unc,",
             "    const double* nuisance_values, double* nuisance_gradient, int n_nuisance, double* val,",
             "    double* grad, char** error_msg) {",
-            "  stan::math::internal::nicostan_nuisance_block_t block;",
+            "  //// (the chain's own block, made once in the chain's workspace and kept across its gradient calls: its",
+            "  ////  node table is sized once, its lists keep their storage)",
+            "  BRIDGESTAN_PREPARE_AD_FOR_THREADING();",
+            "  stan::math::internal::nicostan_nuisance_block_t& block",
+            "      = ::nico::made_once_per_chain::object_made_once<stan::math::internal::nicostan_nuisance_block_t,",
+            "            ::nico::made_once_per_chain::the_nuisance_block_of_the_gradient_call_of_the_chain>();",
             "  block.values = nuisance_values;",
             "  block.gradient = nuisance_gradient;",
             "  block.size = n_nuisance;",
+            "  block.adjoints_from_other_chunks.clear();",
+            "  block.read_inside_a_reduce_sum.store(false, std::memory_order_relaxed);",
             "  for (int i = 0; i < n_nuisance; ++i) nuisance_gradient[i] = 0.0;",
             "  stan::math::internal::nicostan_nuisance_block_t* previous_block =",
             "      stan::math::internal::nicostan_nuisance_block;",
@@ -865,14 +1163,75 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block <-  functio
             "  *err_ptr = static_cast<void*>(*err_msg);",
             "}",
             "",
+            "//// the same for a regular library whose nuisance blocks are its first n_nuisance unconstrained",
+            "//// values (an unchanged model, its nuisance blocks declared first): theta_unc and grad hold all",
+            "//// the parameters, the nuisance values first; the nuisance values are read from theta_unc, and",
+            "//// their gradient, kept in NicoStan's own array, is added into the first n_nuisance values of",
+            "//// grad",
+            "extern \"C\" BS_PUBLIC int nicostan_bs_log_density_gradient_with_the_nuisance_block_first(",
+            "    const bs_model* m, bool propto, bool jacobian, const double* theta_unc, int n_nuisance,",
+            "    double* val, double* grad, char** error_msg) {",
+            "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+            "  nico::chunked_var::nuisance_gradient_scope nicostan_input(theta_unc, grad, n_nuisance);",
+            "#else",
+            "  std::vector<double> nuisance_gradient(static_cast<std::size_t>(n_nuisance), 0.0);",
+            "#endif",
+            "  //// (the block is set in the chain's workspace, which the autodiff storage of this thread holds)",
+            "  BRIDGESTAN_PREPARE_AD_FOR_THREADING();",
+            "  stan::math::internal::nicostan_nuisance_block_t block;",
+            "  block.values = theta_unc;",
+            "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+            "  block.gradient = grad;",
+            "#else",
+            "  block.gradient = nuisance_gradient.data();",
+            "#endif",
+            "  block.size = n_nuisance;",
+            "  stan::math::internal::nicostan_nuisance_block_t* previous_block =",
+            "      stan::math::internal::nicostan_nuisance_block;",
+            "  stan::math::internal::nicostan_nuisance_block = &block;",
+            paste0("  const int result = bs_log_density_gradient(m, propto, jacobian, theta_unc, val, grad, ",
+                   "error_msg);"),
+            "  stan::math::internal::nicostan_nuisance_block = previous_block;",
+            "  if (result != 0) return result;",
+            "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+            "  if (!nicostan_input.consumed) {",
+            "    if (error_msg) *error_msg = strdup(\"nuisance gradient input was not connected\");",
+            "    return -1;",
+            "  }",
+            "#endif",
+            "  for (const auto& unit_and_adjoint : block.adjoints_from_other_chunks) {",
+            "#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+            "    grad[unit_and_adjoint.first] += unit_and_adjoint.second;",
+            "#else",
+            "    nuisance_gradient[unit_and_adjoint.first] += unit_and_adjoint.second;",
+            "#endif",
+            "  }",
+            "#ifndef NICOSTAN_NUISANCE_INPUT_ENABLED",
+            "  for (int i = 0; i < n_nuisance; ++i) grad[i] += nuisance_gradient[i];",
+            "#endif",
+            "  return result;",
+            "}",
+            "",
+            "//// (the same for R's .C)",
+            "extern \"C\" BS_PUBLIC void nicostan_bs_log_density_gradient_with_the_nuisance_block_first_R(",
+            "    bs_model** model, int* propto, int* jacobian, const double* theta_unc, int* n_nuisance,",
+            "    double* val, double* grad, int* return_code, char** err_msg, void** err_ptr) {",
+            "  *return_code = nicostan_bs_log_density_gradient_with_the_nuisance_block_first(",
+            "      *model, (*propto != 0), (*jacobian != 0), theta_unc, *n_nuisance, val, grad, err_msg);",
+            "  *err_ptr = static_cast<void*>(*err_msg);",
+            "}",
+            "",
             "//// the nuisance values used when the model is evaluated outside NicoStan's gradient call (R's .C)",
             "extern \"C\" BS_PUBLIC void nicostan_set_the_nuisance_values_used_outside_NicoStan_R(",
             "    const double* nuisance_values, int* n_nuisance) {",
             "  stan::math::internal::nicostan_nuisance_values_used_outside_NicoStan.assign(",
             "      nuisance_values, nuisance_values + *n_nuisance);",
             "}")
+      lines <-  c("#ifdef NICOSTAN_NUISANCE_INPUT_ENABLED",
+                  "#include <NicoStan/auto_chunking_in_var/nuisance_deserializer_input.hpp>",
+                  "#endif", lines)
       writeLines(text = lines, con = bridgestan_file, useBytes = TRUE)
-      invisible(c(model_rng_file, bridgestan_file))
+      value_not_printed <- c(model_rng_file, bridgestan_file)
 }
 
 ## ---- NicoStan's fifth runtime patch: the chunk-local leapfrog step (on top of the nuisance block owned by
@@ -974,7 +1333,7 @@ R_fn_bridge_memory_patch_reduce_sum_chunk_local_leapfrog_step <-  function(reduc
       lines <-  append(x = lines, values = patch_lines,
                        after = first_line_of_nuisance_block_patch + length(x = nuisance_block_patch_lines) - 1)
       writeLines(text = lines, con = reduce_sum_file, useBytes = TRUE)
-      invisible(reduce_sum_file)
+      value_not_printed <- reduce_sum_file
 }
 
 ## ---- part of the chunk-local leapfrog step patch: BridgeStan's gradient zeroes the gradient of the values no
@@ -988,7 +1347,7 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_chunk_local_leapfrog_step 
                                                                                            bridgestan_file) {
       lines <-  readLines(con = model_rng_file, warn = FALSE)
       main_tape_anchor <-  which(lines ==
-                                 "    for (const auto& unit_and_node : nicostan_block->nodes_on_the_main_tape) {")
+                                 "    std::vector<stan::math::vari*>& nicostan_node_of_every_value =")
       if (length(x = main_tape_anchor) != 1 ||
           any(grepl(pattern = "nicostan_before_the_adjoints_of_the_values_read_on_the_main_tape", x = lines,
                     fixed = TRUE))) {
@@ -1023,8 +1382,11 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_chunk_local_leapfrog_step 
             "  block.size = n_nuisance;",
             "  //// (no pass zeroing the whole nuisance gradient: each chunk zeroes its own values, and the",
             "  ////  values no chunk owns are zeroed after the chunks)",
-            "  static thread_local stan::math::internal::nicostan_chunk_local_leapfrog_step_in_the_model_t",
-            "      chunk_local_step;",
+            "  BRIDGESTAN_PREPARE_AD_FOR_THREADING();",
+            "  stan::math::internal::nicostan_chunk_local_leapfrog_step_in_the_model_t& chunk_local_step",
+            "      = ::nico::made_once_per_chain::object_made_once<",
+            "            stan::math::internal::nicostan_chunk_local_leapfrog_step_in_the_model_t,",
+            "            ::nico::made_once_per_chain::the_chunk_local_leapfrog_step_of_the_chain>();",
             "  chunk_local_step.step = step;",
             "  chunk_local_step.number_of_reduce_sum_calls.store(0);",
             "  chunk_local_step.reduce_sum_call_whose_chunks_own_the_values.store(0);",
@@ -1077,10 +1439,12 @@ R_fn_bridge_memory_patch_bridgestan_gradient_with_the_chunk_local_leapfrog_step 
             "  return result;",
             "}")
       writeLines(text = lines, con = bridgestan_file, useBytes = TRUE)
-      invisible(c(model_rng_file, bridgestan_file))
+      value_not_printed <- c(model_rng_file, bridgestan_file)
 }
 
-R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automatic_header, Stan_source_code) {
+R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file,
+                                                          automatic_header,
+                                                          Stan_source_code) {
       lines <-  readLines(con = generated_file, warn = FALSE)
       include <-  which(lines == "#include <stan/model/model_header.hpp>")
       if (length(include) != 1) stop("Unrecognised generated model header; no map change made.")
@@ -1101,10 +1465,10 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
             "array[N_blocks-1]vector[chunk_size]log_frailty_raw_of_blocks_before_the_last")
       ## Syntax recognition is bounded to this block layout; it is not a general proof against reassignment.
       ## Observation/job correspondence also requires review of the actual unchanged model at the call site.
-      observation_blocks_match_the_inspected_source <-  all(vapply(
-            required_block_construction, function(statement) {
-            grepl(pattern = statement, x = Stan_compact, fixed = TRUE)
-      }, logical(1)))
+      observation_blocks_match_the_inspected_source <-  all(unlist(sapply(
+                   required_block_construction, function(statement) {
+                   grepl(pattern = statement, x = Stan_compact, fixed = TRUE)
+             })))
       mapped_jobs_read_the_held_nuisance_block <-  observation_blocks_match_the_inspected_source &&
             grepl(pattern = "nicostan_offset_of_log_frailty_raw", x = Stan_compact, fixed = TRUE)
       if (mapped_jobs_read_the_held_nuisance_block) {
@@ -1288,7 +1652,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                                     previous <-  previous - 1
                               }
                               candidate <-  substr(text, previous + 1, last)
-                              if (nzchar(candidate) &&
+                              if (candidate != "" &&
                                   !grepl("\\s", substr(text, index + 1, index + 1))) {
                                     template_close <-  fn_template_closing_angle(text, index, closing - 1)
                                     if (!is.na(template_close) &&
@@ -1348,7 +1712,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                               if (depth == 0L) return(opening + index)
                         }
                   }
-                  NA_integer_
+                  return(NA_integer_)
             }
             fn_target_call_opening <-  function(text,
                                                  name_end) {
@@ -1367,7 +1731,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         }
                   }
                   if (substr(text, position, position) != "(") return(NA_integer_)
-                  position
+                  return(position)
             }
             fn_definition_ranges <-  function(function_names,
                                                text) {
@@ -1390,7 +1754,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                                     fn_closing_bracket(text, after) - 1)
                         }
                   }
-                  ranges
+                  return(ranges)
             }
             fn_token_replacements <-  function(function_names,
                                                 scope,
@@ -1417,7 +1781,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         following <-  substr(visible_text, after_call, after_call)
                         arguments <-  fn_argument_ranges(visible_text, opening, closing)
                         last_argument <-  if (length(arguments) == 0) "" else
-                              trimws(substr(visible_text, arguments[[length(arguments)]][1],
+                              gsub("^\\s+|\\s+$", "", substr(visible_text, arguments[[length(arguments)]][1],
                                             arguments[[length(arguments)]][2]))
                         if (following == "{" || (following == ";" &&
                             grepl("(?:std::)?ostream\\s*\\*", last_argument))) next
@@ -1432,8 +1796,8 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         if (length(arguments) < length(arguments_after_the_marker) + 1) {
                               stop("Generated map type-carrier call has no marker argument.")
                         }
-                        last_arguments <-  vapply(utils::tail(arguments, length(arguments_after_the_marker)),
-                              function(range) trimws(substr(visible_text, range[1], range[2])), character(1))
+                        last_arguments <-  unlist(sapply(utils::tail(arguments, length(arguments_after_the_marker)),
+                                     function(range) gsub("^\\s+|\\s+$", "", substr(visible_text, range[1], range[2]))))
                         if (!identical(unname(last_arguments), arguments_after_the_marker)) {
                               stop("Generated map type-carrier call lacks its pstream argument.")
                         }
@@ -1447,7 +1811,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         replacements[[length(replacements) + 1]] <-  list(
                               first = marker[1], last = marker[2], text = replacement)
                   }
-                  replacements
+                  return(replacements)
             }
             ## (a helper given to reduce_sum is called through its functor, as stan::math::reduce_sum<
             ##  helper_lpdf_rsfunctor__<propto__>>(slice, chunk_size, pstream__, ..., marker): the marker is its
@@ -1471,7 +1835,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         closing <-  fn_closing_bracket(visible_text, opening)
                         arguments <-  fn_argument_ranges(visible_text, opening, closing)
                         if (length(arguments) < 4 ||
-                            !identical(trimws(substr(visible_text, arguments[[3]][1], arguments[[3]][2])),
+                            !identical(gsub("^\\s+|\\s+$", "", substr(visible_text, arguments[[3]][1], arguments[[3]][2])),
                                        "pstream__")) {
                               stop("Generated reduce_sum type-carrier call has no marker argument.")
                         }
@@ -1485,7 +1849,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                         replacements[[length(replacements) + 1]] <-  list(
                               first = marker[1], last = marker[2], text = replacement)
                   }
-                  replacements
+                  return(replacements)
             }
             callback_ranges <-  fn_definition_ranges(type_carriers$map_callbacks, visible)
             if (length(type_carriers$map_callbacks) > 0 && length(callback_ranges) == 0) {
@@ -1502,8 +1866,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                     fn_reduce_sum_callback_replacements(type_carriers$helper_functions, scope, code, visible))
             }), recursive = FALSE)
             if (length(replacements) > 0) {
-                  order_of_replacements <-  order(vapply(replacements, function(entry) entry$first,
-                        numeric(1)), decreasing = TRUE)
+                  order_of_replacements <-  order(unlist(sapply(replacements, function(entry) entry$first)), decreasing = TRUE)
                   for (index in order_of_replacements) {
                         replacement <-  replacements[[index]]
                         code <-  paste0(substr(code, 1, replacement$first - 1), replacement$text,
@@ -1527,7 +1890,7 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
             if (!identical(code, paste(lines, collapse = "\n"))) {
                   writeLines(text = code, con = generated_file, useBytes = TRUE)
             }
-            return(invisible(generated_file))
+            return(value_not_printed <- generated_file)
       }
       model_class <-  regexpr(pattern = paste0("class\\s+[[:alnum:]_]+\\s+final\\s*:\\s*public\\s+",
                                                "(?:stan::model::)?model_base_crtp\\s*<"),
@@ -1564,10 +1927,11 @@ R_fn_bridge_memory_patch_generated_map_calls <-  function(generated_file, automa
                       " generated calls use their enclosing scalar type automatically: ", generated_file))
       message(paste0("map_rect_chunked: ", observation_calls,
                       " calls carry explicit observation boundaries and the model's exact chunk_size."))
-      invisible(generated_file)
+      value_not_printed <- generated_file
 }
 
-R_fn_bridge_memory_generate_Stan_model <-  function(arguments, automatic_header) {
+R_fn_bridge_memory_generate_Stan_model <-  function(arguments,
+                                                    automatic_header) {
       if (length(arguments) < 3) stop("Stan generation needs the source, output and compiler paths.")
       source_file <-  normalizePath(arguments[1], mustWork = TRUE)
       generated_file <-  arguments[2]
@@ -1580,13 +1944,15 @@ R_fn_bridge_memory_generate_Stan_model <-  function(arguments, automatic_header)
       if (!dir.create(private_directory)) stop("Cannot create the private Stan generation directory.")
       private_source <-  file.path(private_directory, basename(source_file))
       writeLines(code, private_source, useBytes = TRUE)
-      status <-  system2(command = compiler, args = c(vapply(flags, shQuote, character(1)),
+      status <-  system2(command = compiler, args = c(unlist(sapply(flags, shQuote)),
             shQuote(paste0("--o=", generated_file)), shQuote(private_source)))
       if (status != 0) stop(paste0("Stan generation failed with exit ", status, "."))
       if (!is.null(automatic_header)) {
-            R_fn_bridge_memory_patch_generated_map_calls(generated_file, automatic_header, code)
+            R_fn_bridge_memory_patch_generated_map_calls(generated_file,
+                                                         automatic_header,
+                                                         code)
       }
-      invisible(generated_file)
+      value_not_printed <- generated_file
 }
 
 ## ---- R_fn_bridge_memory_patch_generated_map_calls with Stan's own map_rect (options(NicoStan.map_rect_method =
@@ -1594,7 +1960,8 @@ R_fn_bridge_memory_generate_Stan_model <-  function(arguments, automatic_header)
 ##      preparation, the map call rewrite, the map header include and the two map messages
 R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls <-  function(patch_generated_map_calls) {
 
-      changes <-  c(job_preparation = 0, map_calls = 0, map_include = 0, messages = 0)
+      record_of_the_changes <-  list2env(list())
+      record_of_the_changes$changes <-  c(job_preparation = 0, map_calls = 0, map_include = 0, messages = 0)
       fn_retain_the_Stan_map <-  function(expression) {
 
             if (!is.call(expression)) return(expression)
@@ -1602,23 +1969,23 @@ R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls <-  functi
             if (assignment && identical(expression[[2]], as.name("code")) &&
                 is.call(expression[[3]]) && identical(expression[[3]][[1]], as.name("gsub")) &&
                 identical(expression[[3]]$pattern, as.name("eager_jobs"))) {
-                  changes[["job_preparation"]] <<-  changes[["job_preparation"]] + 1
-                  return(quote(invisible(NULL)))
+                  record_of_the_changes$changes[["job_preparation"]] <-  record_of_the_changes$changes[["job_preparation"]] + 1
+                  return(quote(NULL))
             }
             if (identical(expression[[1]], as.name("for")) &&
                 identical(expression[[3]], quote(rev(seq_along(calls))))) {
-                  changes[["map_calls"]] <<-  changes[["map_calls"]] + 1
-                  return(quote(invisible(NULL)))
+                  record_of_the_changes$changes[["map_calls"]] <-  record_of_the_changes$changes[["map_calls"]] + 1
+                  return(quote(NULL))
             }
             if (assignment && identical(expression[[2]], as.name("lines")) &&
                 is.call(expression[[3]]) && identical(expression[[3]][[1]], as.name("append")) &&
                 any(grepl("automatic_header", deparse(expression[[3]]), fixed = TRUE))) {
-                  changes[["map_include"]] <<-  changes[["map_include"]] + 1
-                  return(quote(invisible(NULL)))
+                  record_of_the_changes$changes[["map_include"]] <-  record_of_the_changes$changes[["map_include"]] + 1
+                  return(quote(NULL))
             }
             if (identical(expression[[1]], as.name("message"))) {
-                  changes[["messages"]] <<-  changes[["messages"]] + 1
-                  return(quote(invisible(NULL)))
+                  record_of_the_changes$changes[["messages"]] <-  record_of_the_changes$changes[["messages"]] + 1
+                  return(quote(NULL))
             }
             for (index in seq_along(expression)[-1]) {
                   expression[[index]] <-  fn_retain_the_Stan_map(expression[[index]])
@@ -1628,15 +1995,16 @@ R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls <-  functi
       }
       modified <-  patch_generated_map_calls
       body(modified) <-  fn_retain_the_Stan_map(body(modified))
-      stopifnot(identical(unname(changes), c(1, 1, 1, 2)))
+      if (!identical(unname(record_of_the_changes$changes), c(1, 1, 1, 2))) stop("identical(unname(record_of_the_changes$changes), c(1, 1, 1, 2)) is not TRUE")
       return(modified)
 
 }
 
-R_fn_bridge_memory_patch_map_generation <-  function(runtime_path, automatic_header) {
+R_fn_bridge_memory_patch_map_generation <-  function(runtime_path,
+                                                     automatic_header) {
       make_file <-  file.path(runtime_path, "Makefile")
       lines <-  readLines(con = make_file, warn = FALSE)
-      recipe <-  which(startsWith(lines, "\t$(STANC) $(STANCFLAGS) --o="))
+      recipe <-  which(substr(lines, 1, 28) == "\t$(STANC) $(STANCFLAGS) --o=")
       if (length(recipe) != 1) stop("Unrecognised private Stan generation recipe; no map change made.")
       script_file <-  file.path(runtime_path, "src", "nicostan_map_rect_generated_calls.R")
       functions <-  list(R_fn_Stan_parallel_call_names = R_fn_Stan_parallel_call_names,
@@ -1651,22 +2019,28 @@ R_fn_bridge_memory_patch_map_generation <-  function(runtime_path, automatic_hea
       }), use.names = FALSE)
       header <-  if (is.null(automatic_header)) "NULL" else encodeString(automatic_header, quote = '"')
       script <-  c(script, paste0("R_fn_bridge_memory_generate_Stan_model(",
-            "arguments = commandArgs(trailingOnly = TRUE), automatic_header = ", header, ")"))
+            "arguments = Filter(function(x) x != \"\", c(Sys.getenv(\"NICOSTAN_STANC_SOURCE\"), ",
+            "Sys.getenv(\"NICOSTAN_STANC_OUTPUT\"), Sys.getenv(\"NICOSTAN_STANC\"), ",
+            "strsplit(Sys.getenv(\"NICOSTAN_STANCFLAGS\"), \"[[:space:]]+\")[[1]])), ",
+            "automatic_header = ", header, ")"))
       writeLines(text = script, con = script_file, useBytes = TRUE)
       Rscript <-  Sys.which("Rscript")
-      if (!nzchar(Rscript)) stop("Rscript is required for automatic map scalar types.")
-      command <-  paste0("\t", shQuote(Rscript), " --vanilla ",
-            '"$(BS_ROOT)/src/nicostan_map_rect_generated_calls.R" ',
-            '"$(subst  \\,/,$<)" "$(subst  \\,/,$@)" "$(STANC)" $(STANCFLAGS)')
+      if (Rscript == "") stop("Rscript is required for automatic map scalar types.")
+      command <-  paste0("\t",
+            'NICOSTAN_STANC_SOURCE="$(subst  \\,/,$<)" NICOSTAN_STANC_OUTPUT="$(subst  \\,/,$@)" ',
+            'NICOSTAN_STANC="$(STANC)" NICOSTAN_STANCFLAGS=\'$(STANCFLAGS)\' ',
+            shQuote(Rscript), " --vanilla ",
+            '"$(BS_ROOT)/src/nicostan_map_rect_generated_calls.R"')
       lines[recipe] <-  command
       writeLines(text = lines, con = make_file, useBytes = TRUE)
-      invisible(make_file)
+      value_not_printed <- make_file
 }
 
-R_fn_bridge_memory_patch_map_rect_chunked <-  function(map_rect_file, runtime_header) {
+R_fn_bridge_memory_patch_map_rect_chunked <-  function(map_rect_file,
+                                                       runtime_header) {
       lines <-  readLines(con = map_rect_file, warn = FALSE)
-      start <-  which(trimws(lines) == "using ReduceF")
-      finish <-  which(trimws(lines) == "return combine(world_output, world_f_out);")
+      start <-  which(gsub("^\\s+|\\s+$", "", lines) == "using ReduceF")
+      finish <-  which(gsub("^\\s+|\\s+$", "", lines) == "return combine(world_output, world_f_out);")
       include <-  which(lines == "#include <stan/math/rev/core/chainablestack.hpp>")
       if (length(start) != 1 || length(finish) != 1 || length(include) != 1 || finish <= start) {
             stop("Unrecognised private map_rect_concurrent.hpp; no map change made.")
@@ -1682,16 +2056,17 @@ R_fn_bridge_memory_patch_map_rect_chunked <-  function(map_rect_file, runtime_he
       include_lines <-  paste0("#include ", encodeString(x = runtime_header, quote = '"'))
       lines <-  append(x = lines, values = include_lines, after = include)
       writeLines(text = lines, con = map_rect_file, useBytes = TRUE)
-      invisible(map_rect_file)
+      value_not_printed <- map_rect_file
 }
 
 R_fn_bridge_memory_prepare_runtime <-  function(
       unit_upstream_proof,
-      release_header = NULL,
-      original_bridgestan_path = NULL,
-      original_runtime_path = NULL,
-      allocator_methods = NULL,
-      runtime_cache_dir = tools::R_user_dir("NicoStan", "cache")) {
+      make_args,
+      release_header,
+      original_bridgestan_path,
+      original_runtime_path,
+      allocator_methods,
+      runtime_cache_dir) {
       if (!identical(x = Sys.info()[["sysname"]], y = "Linux")) {
             stop("The page-release BridgeStan runtime currently supports Linux only.")
       }
@@ -1700,11 +2075,7 @@ R_fn_bridge_memory_prepare_runtime <-  function(
       }
       if (is.null(x = original_bridgestan_path)) original_bridgestan_path <-  original_runtime_path
       if (is.null(x = original_bridgestan_path)) {
-            if (!requireNamespace(package = "bridgestan", quietly = TRUE)) {
-                  stop("The bridgestan package is required to locate BridgeStan.")
-            }
-            original_bridgestan_path <-  utils::getFromNamespace("get_bridgestan_path", "bridgestan")(
-                  download = FALSE)
+            original_bridgestan_path <-  R_fn_bundled_bridgestan_path()
       }
       original_bridgestan_path <-  normalizePath(path = original_bridgestan_path, mustWork = TRUE)
       if (is.null(x = release_header)) {
@@ -1724,6 +2095,16 @@ R_fn_bridge_memory_prepare_runtime <-  function(
             stop("Configured BridgeStan source has no stack_alloc.hpp: ", stack_alloc_file)
       }
       original_stack_alloc_md5 <-  unname(obj = tools::md5sum(files = stack_alloc_file))
+      ## (BridgeStan's own sources, bridgestan.cpp, model_rng.cpp and their headers, are part of the runtime's key too:
+      ##  left out, a runtime copied before these sources changed was reused after they did, and a model built against
+      ##  it crashed the sampler with "double free or corruption")
+      bridge_source_files <-  sort(list.files(path = file.path(original_bridgestan_path, "src"),
+                                              pattern = "[.](cpp|h|hpp)$",
+                                              full.names = TRUE),
+                                   method = "radix")
+      original_bridge_sources_md5 <-  unname(obj = tools::md5sum(files = bridge_source_files))
+      original_bridge_sources_md5 <-  paste(basename(bridge_source_files), original_bridge_sources_md5,
+                                            sep = "=", collapse = ";")
       Cox_generation <- NULL
       ##
       ## ---- Select the checked constructor for its source ---------------------------------------------------------------------------
@@ -1736,6 +2117,21 @@ R_fn_bridge_memory_prepare_runtime <-  function(
       }
       patch_lines <-  R_fn_bridge_memory_page_release_patch_lines(
             allocator_methods = allocator_methods)
+      ## (the workspace of each chain, written into every runtime: every per-thread value of the runtime patches
+      ##  lives in it)
+      workspace_of_the_chain_patch_lines <-  R_fn_bridge_memory_workspace_of_the_chain_patch_lines(
+            made_once_per_chain_inc = fn_file_of_the_one_NicoStan_install(
+                  "include", "NicoStan", "runtime", "general_functions",
+                  "workspace_of_the_chain_made_once_per_chain.inc",
+                  package = "NicoStan", mustWork = TRUE),
+            chainablestack_inc      = fn_file_of_the_one_NicoStan_install(
+                  "include", "NicoStan", "runtime", "general_functions",
+                  "workspace_of_the_chain_in_chainablestack.inc",
+                  package = "NicoStan", mustWork = TRUE),
+            vectors_inc             = fn_file_of_the_one_NicoStan_install(
+                  "include", "NicoStan", "runtime", "general_functions",
+                  "workspace_of_the_chain_vectors.inc",
+                  package = "NicoStan", mustWork = TRUE))
       ## (the reduce_sum patch is applied when options(NicoStan.reduce_sum_parallel_bookkeeping = TRUE); OFF by
       ##  default until its gradient checks (old runtime against new, PK and the aliased-terms model) and the
       apply_reduce_sum_patch <-  isTRUE(x = getOption("NicoStan.reduce_sum_parallel_bookkeeping", FALSE))
@@ -1838,7 +2234,8 @@ R_fn_bridge_memory_prepare_runtime <-  function(
                                                          reduce_sum_patch_lines))
       } else if (apply_lean_slicing_patch) {
             lean_slicing_R_functions <-  c(deparse(R_fn_bridge_memory_patch_reduce_sum_lean_slicing),
-                                           deparse(R_fn_bridge_memory_patch_bridgestan_gradient_without_copies))
+                                           deparse(R_fn_bridge_memory_patch_bridgestan_gradient_without_copies),
+                                           deparse(R_fn_bridge_memory_patch_bridge_object_modes))
             nuisance_block_lines <-  if (apply_nuisance_block_patch) {
                   c("---- reduce_sum nuisance block ----", nuisance_block_patch_lines,
                     if (isTRUE(unit_upstream_proof$proven)) {
@@ -1875,8 +2272,7 @@ R_fn_bridge_memory_prepare_runtime <-  function(
                   package = "NicoStan", mustWork = TRUE), mustWork = TRUE)
             paths_of_the_headers_outside_the_one_install <-  c(release_header, map_rect_header, automatic_map_header)
             paths_of_the_headers_outside_the_one_install <-  paths_of_the_headers_outside_the_one_install[
-                  !startsWith(x = paths_of_the_headers_outside_the_one_install,
-                              prefix = folder_of_the_headers_of_the_one_install)]
+                  substr(paths_of_the_headers_outside_the_one_install, 1, nchar(folder_of_the_headers_of_the_one_install)) != folder_of_the_headers_of_the_one_install]
             patch_md5 <-  R_fn_bridge_memory_patch_md5(patch_lines = c(
                   patch_md5, paths_of_the_headers_outside_the_one_install,
                   if (apply_map_rect_patch) readLines(con = map_rect_header, warn = FALSE),
@@ -1898,8 +2294,26 @@ R_fn_bridge_memory_prepare_runtime <-  function(
                           R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines(),
                           deparse(
                                 R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block))
-                  }))
+                  },
+                  ## (the workspace of each chain: in every runtime, so every runtime made before it gets a key of
+                  ##  its own)
+                  "---- the workspace of each chain ----",
+                  unlist(x = workspace_of_the_chain_patch_lines, use.names = FALSE),
+                  deparse(R_fn_bridge_memory_patch_the_workspace_of_the_chain)))
       }
+      ## ---- bridgestan.cpp uses the nuisance block in every runtime: when no other patch declares it
+      ##      (the nuisance block patch, or nico_map_rect with Stan's reduce_sum), reduce_sum.hpp gets its
+      ##      declarations only, and the runtime gets a key of its own
+      apply_the_declarations_of_the_nuisance_block_only <-  !apply_nuisance_block_patch &&
+                                                            !apply_nico_map_rect_with_Stan_reduce_sum
+      if (apply_the_declarations_of_the_nuisance_block_only) {
+            patch_md5 <-  R_fn_bridge_memory_patch_md5(patch_lines = c(
+                  patch_md5,
+                  "---- the declarations of the nuisance block only ----",
+                  R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines(),
+                  deparse(R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block)))
+      }
+      ##
       ##
       ## ---- Separate only the checked model runtime ---------------------------------------------------------------------------------
       ##
@@ -1913,6 +2327,24 @@ R_fn_bridge_memory_prepare_runtime <-  function(
                         deparse(R_fn_Cox_checked_indices_in_generated_model),
                         deparse(R_fn_Cox_checked_generation_hooks),
                         deparse(R_fn_Cox_source_uses_checked_indices)))
+      }
+      ## (the thread-local flag of the build is compiled into the runtime's own objects too: a runtime built with
+      ##  another flag, or with none, is never reused)
+      pattern_of_the_thread_local_flags <-  "-mtls-dialect=[^ ']+|-ftls-model=[^ ']+"
+      thread_local_flags <-  unlist(x = regmatches(x = unlist(x = make_args),
+                                                   m = gregexpr(pattern = pattern_of_the_thread_local_flags,
+                                                                text = unlist(x = make_args))))
+      if (length(thread_local_flags) > 0) {
+            patch_md5 <-  R_fn_bridge_memory_patch_md5(patch_lines = c(patch_md5, "---- thread-local flag ----",
+                                                                       thread_local_flags))
+      }
+      ## (every compiler flag of the build is compiled into the runtime's own objects too: -march / -mavx512f change
+      ##  Eigen's alignment, so a runtime built with other flags frees the model's Eigen memory with the other allocator
+      ##  and crashes in free(), e.g. a built-in BayesMVP model with its flags on a runtime built for a Stan model)
+      compiler_flag_entries <-  grep(pattern = "^(CXXFLAGS|CPPFLAGS|STAN_THREADS)", x = unlist(x = make_args), value = TRUE)
+      if (length(compiler_flag_entries) > 0) {
+            patch_md5 <-  R_fn_bridge_memory_patch_md5(patch_lines = c(patch_md5, "---- compiler flags ----",
+                                                                       compiler_flag_entries))
       }
       existing_marker_path <-  file.path(original_bridgestan_path,
                                         ".nicostan_page_release_ready")
@@ -1930,148 +2362,172 @@ R_fn_bridge_memory_prepare_runtime <-  function(
             }
       }
       identity_file <-  tempfile(pattern = "nicostan_page_release_identity_")
-      on.exit(unlink(x = identity_file, force = TRUE), add = TRUE)
-      writeLines(text = c(original_bridgestan_path, original_stack_alloc_md5, patch_md5),
-                 con = identity_file, useBytes = TRUE)
-      runtime_key <-  unname(obj = tools::md5sum(files = identity_file))
-      dir.create(path = runtime_cache_dir, recursive = TRUE, showWarnings = FALSE)
-      runtime_path <-  file.path(runtime_cache_dir,
-                                paste0("nicostan_page_release_bridgestan_", runtime_key))
-      marker_path <-  file.path(runtime_path, ".nicostan_page_release_ready")
-      marker_lines <-  c("nicostan_page_release_runtime_v1",
-                        paste0("original_bridgestan_path=", original_bridgestan_path),
-                        paste0("original_stack_alloc_md5=", original_stack_alloc_md5),
-                        paste0("patch_md5=", patch_md5))
-      if (file.exists(marker_path) &&
-          identical(x = readLines(con = marker_path, warn = FALSE), y = marker_lines)) {
-            message(paste0("Reusing private page-release BridgeStan runtime: ", runtime_path))
-            return(list(bridgestan_path = normalizePath(path = runtime_path, mustWork = TRUE),
-                        original_bridgestan_path = original_bridgestan_path,
-                        runtime_key = runtime_key,
-                        release_header = release_header,
-                        patch_md5 = patch_md5))
-      }
-      temporary_path <-  tempfile(pattern = ".nicostan_page_release_", tmpdir = runtime_cache_dir)
-      if (!dir.create(path = temporary_path, recursive = TRUE, showWarnings = FALSE)) {
-            stop("Could not create temporary private BridgeStan runtime: ", temporary_path)
-      }
-      keep_temporary <-  TRUE
-      on.exit(if (keep_temporary) unlink(x = temporary_path, recursive = TRUE, force = TRUE),
-              add = TRUE)
-      source_entries <-  list.files(path = original_bridgestan_path, all.files = TRUE,
-                                   full.names = TRUE, no.. = TRUE)
-      for (source_entry in source_entries) {
-            if (!isTRUE(x = file.copy(from = source_entry, to = temporary_path,
-                                      recursive = TRUE, copy.date = TRUE))) {
-                  stop("Could not copy BridgeStan source entry: ", source_entry)
-            }
-      }
-      copied_stack_alloc_file <-  file.path(temporary_path, "stan", "lib", "stan_math",
-                                           "stan", "math", "memory", "stack_alloc.hpp")
-      if (!file.exists(copied_stack_alloc_file)) {
-            stop("Copied BridgeStan runtime has no stack_alloc.hpp: ", copied_stack_alloc_file)
-      }
-      R_fn_bridge_memory_patch_stack_alloc(stack_alloc_file = copied_stack_alloc_file,
-                                           patch_lines = patch_lines)
-      copied_reduce_sum_file <-  file.path(temporary_path, "stan", "lib", "stan_math",
-                                          "stan", "math", "rev", "functor", "reduce_sum.hpp")
-      if (!file.exists(copied_reduce_sum_file)) {
-            stop("Copied BridgeStan runtime has no reduce_sum.hpp: ", copied_reduce_sum_file)
-      }
-      if (apply_reduce_sum_patch) {
-            R_fn_bridge_memory_patch_reduce_sum(reduce_sum_file = copied_reduce_sum_file,
-                                                patch_lines = reduce_sum_patch_lines)
-      }
-      if (apply_nico_map_rect_with_Stan_reduce_sum) {
-            R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block(
-                  reduce_sum_file = copied_reduce_sum_file,
-                  patch_lines     = R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines())
-      }
-      if (apply_lean_slicing_patch) {
-            R_fn_bridge_memory_patch_reduce_sum_lean_slicing(reduce_sum_file = copied_reduce_sum_file,
-                                                             patch_lines = lean_slicing_patch_lines)
-            copied_model_rng_file <-  file.path(temporary_path, "src", "model_rng.cpp")
-            if (!file.exists(copied_model_rng_file)) {
-                  stop("Copied BridgeStan runtime has no model_rng.cpp: ", copied_model_rng_file)
-            }
-            R_fn_bridge_memory_patch_bridgestan_gradient_without_copies(model_rng_file = copied_model_rng_file)
-            if (apply_nuisance_block_patch) {
-                  if (isTRUE(unit_upstream_proof$proven)) {
-                        R_fn_bridge_memory_patch_reduce_sum_with_proven_unit_upstream(
-                              reduce_sum_file = copied_reduce_sum_file, patch_lines = nuisance_block_patch_lines)
-                  } else {
-                        R_fn_bridge_memory_patch_reduce_sum_nuisance_block(
-                              reduce_sum_file = copied_reduce_sum_file, patch_lines = nuisance_block_patch_lines)
-                  }
-                  R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block(
-                        model_rng_file = copied_model_rng_file,
-                        bridgestan_file = file.path(temporary_path, "src", "bridgestan.cpp"))
-            }
-            if (apply_chunk_local_leapfrog_step_patch) {
-                  R_fn_bridge_memory_patch_reduce_sum_chunk_local_leapfrog_step(
-                        reduce_sum_file             = copied_reduce_sum_file,
-                        patch_lines                 = chunk_local_leapfrog_step_patch_lines,
-                        nuisance_block_patch_lines  = nuisance_block_patch_lines)
-                  R_fn_bridge_memory_patch_bridgestan_gradient_with_the_chunk_local_leapfrog_step(
-                        model_rng_file = copied_model_rng_file,
-                        bridgestan_file = file.path(temporary_path, "src", "bridgestan.cpp"))
-            }
-      }
-      ##
-      ## ---- Retain the existing generator for other sources -------------------------------------------------------------------------
-      ##
-      if (is.null(Cox_generation)) {
-            R_fn_bridge_memory_patch_map_generation(
-                  runtime_path = temporary_path,
-                  automatic_header = automatic_map_header)
-      } else {
-            Cox_generation$patch_map_generation(
-                  runtime_path = temporary_path,
-                  automatic_header = automatic_map_header)
-      }
-      ## (Stan's map_rect with the nuisance block: the generation script uses the Stan map_rect version of the
-      ##  map call patch; map_rect_concurrent.hpp stays BridgeStan's own)
-      if (apply_Stan_map_rect_with_the_nuisance_block) {
-            script_file <-  file.path(temporary_path, "src", "nicostan_map_rect_generated_calls.R")
-            script <-  readLines(con = script_file, warn = FALSE)
-            call_line <-  length(script)
-            if (!startsWith(script[call_line], "R_fn_bridge_memory_generate_Stan_model(")) {
-                  stop("Unrecognised private Stan generation script; no map change made.")
-            }
-            Stan_map_lines <-  deparse(R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls)
-            Stan_map_lines[1] <-  paste0("R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls",
-                                         " <- ", Stan_map_lines[1])
-            script <-  append(x = script, values = c(Stan_map_lines, "",
-                  paste0("R_fn_bridge_memory_patch_generated_map_calls <- ",
-                         "R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls(\n",
-                         "      patch_generated_map_calls = R_fn_bridge_memory_patch_generated_map_calls)"), ""),
-                  after = call_line - 1)
-            writeLines(text = script, con = script_file, useBytes = TRUE)
-      }
-      if (apply_map_rect_patch) {
-            R_fn_bridge_memory_patch_map_rect_chunked(
-                  map_rect_file = file.path(temporary_path, "stan", "lib", "stan_math", "stan", "math",
-                                            "rev", "functor", "map_rect_concurrent.hpp"),
-                  runtime_header = map_rect_header)
-      }
-      copied_objects <-  list.files(path = file.path(temporary_path, "src"),
-                                   pattern = "\\.o$", full.names = TRUE,
-                                   recursive = FALSE)
-      if (length(x = copied_objects) > 0) unlink(x = copied_objects, force = TRUE)
-      writeLines(text = marker_lines, con = file.path(temporary_path,
-                                                       ".nicostan_page_release_ready"),
-                 useBytes = TRUE)
-      if (dir.exists(runtime_path)) unlink(x = runtime_path, recursive = TRUE, force = TRUE)
-      if (!isTRUE(x = file.rename(from = temporary_path, to = runtime_path))) {
-            stop("Could not publish private page-release BridgeStan runtime: ", runtime_path)
-      }
-      keep_temporary <-  FALSE
-      message(paste0("Prepared private page-release BridgeStan runtime: ", runtime_path))
-      list(bridgestan_path = normalizePath(path = runtime_path, mustWork = TRUE),
-           original_bridgestan_path = original_bridgestan_path,
-           runtime_key = runtime_key,
-           release_header = release_header,
-           patch_md5 = patch_md5)
+      tryCatch({
+          writeLines(text = c(original_bridgestan_path, original_stack_alloc_md5, original_bridge_sources_md5, patch_md5),
+                     con = identity_file, useBytes = TRUE)
+          runtime_key <-  unname(obj = tools::md5sum(files = identity_file))
+          dir.create(path = runtime_cache_dir, recursive = TRUE, showWarnings = FALSE)
+          runtime_path <-  file.path(runtime_cache_dir,
+                                    paste0("nicostan_page_release_bridgestan_", runtime_key))
+          marker_path <-  file.path(runtime_path, ".nicostan_page_release_ready")
+          marker_lines <-  c("nicostan_page_release_runtime_v1",
+                            paste0("original_bridgestan_path=", original_bridgestan_path),
+                            paste0("original_stack_alloc_md5=", original_stack_alloc_md5),
+                            paste0("original_bridge_sources_md5=", original_bridge_sources_md5),
+                            paste0("patch_md5=", patch_md5))
+          if (file.exists(marker_path) &&
+              identical(x = readLines(con = marker_path, warn = FALSE), y = marker_lines)) {
+                message(paste0("Reusing private page-release BridgeStan runtime: ", runtime_path))
+                return(list(bridgestan_path = normalizePath(path = runtime_path, mustWork = TRUE),
+                            original_bridgestan_path = original_bridgestan_path,
+                            runtime_key = runtime_key,
+                            release_header = release_header,
+                            patch_md5 = patch_md5))
+          }
+          temporary_path <-  tempfile(pattern = ".nicostan_page_release_", tmpdir = runtime_cache_dir)
+          if (!dir.create(path = temporary_path, recursive = TRUE, showWarnings = FALSE)) {
+                stop("Could not create temporary private BridgeStan runtime: ", temporary_path)
+          }
+          keep_temporary <-  TRUE
+          tryCatch({
+              source_entries <-  list.files(path = original_bridgestan_path, all.files = TRUE,
+                                           full.names = TRUE, no.. = TRUE)
+              for (source_entry in source_entries) {
+                    if (!isTRUE(x = file.copy(from = source_entry, to = temporary_path,
+                                              recursive = TRUE, copy.date = TRUE))) {
+                          stop("Could not copy BridgeStan source entry: ", source_entry)
+                    }
+              }
+              copied_stack_alloc_file <-  file.path(temporary_path, "stan", "lib", "stan_math",
+                                                   "stan", "math", "memory", "stack_alloc.hpp")
+              if (!file.exists(copied_stack_alloc_file)) {
+                    stop("Copied BridgeStan runtime has no stack_alloc.hpp: ", copied_stack_alloc_file)
+              }
+              R_fn_bridge_memory_patch_stack_alloc(stack_alloc_file = copied_stack_alloc_file,
+                                                   patch_lines = patch_lines)
+              R_fn_bridge_memory_patch_the_workspace_of_the_chain(
+                    stan_math_path = file.path(temporary_path, "stan", "lib", "stan_math"),
+                    patch_lines    = workspace_of_the_chain_patch_lines)
+              copied_reduce_sum_file <-  file.path(temporary_path, "stan", "lib", "stan_math",
+                                                  "stan", "math", "rev", "functor", "reduce_sum.hpp")
+              if (!file.exists(copied_reduce_sum_file)) {
+                    stop("Copied BridgeStan runtime has no reduce_sum.hpp: ", copied_reduce_sum_file)
+              }
+              if (apply_reduce_sum_patch) {
+                    R_fn_bridge_memory_patch_reduce_sum(reduce_sum_file = copied_reduce_sum_file,
+                                                        patch_lines = reduce_sum_patch_lines)
+              }
+              if (apply_nico_map_rect_with_Stan_reduce_sum) {
+                    R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block(
+                          reduce_sum_file = copied_reduce_sum_file,
+                          patch_lines     = R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines())
+              }
+              ## (bridgestan.cpp's nicostan_bs_log_density_gradient_with_the_nuisance_block uses the nuisance block in
+              ##  every runtime: when no other patch declares it, reduce_sum.hpp gets its declarations only)
+              if (apply_the_declarations_of_the_nuisance_block_only) {
+                    R_fn_bridge_memory_patch_reduce_sum_with_the_declarations_of_the_nuisance_block(
+                          reduce_sum_file = copied_reduce_sum_file,
+                          patch_lines     = R_fn_bridge_memory_reduce_sum_nuisance_block_patch_lines())
+              }
+              if (apply_lean_slicing_patch) {
+                    R_fn_bridge_memory_patch_reduce_sum_lean_slicing(reduce_sum_file = copied_reduce_sum_file,
+                                                                     patch_lines = lean_slicing_patch_lines)
+                    copied_model_rng_file <-  file.path(temporary_path, "src", "model_rng.cpp")
+                    if (!file.exists(copied_model_rng_file)) {
+                          stop("Copied BridgeStan runtime has no model_rng.cpp: ", copied_model_rng_file)
+                    }
+                    R_fn_bridge_memory_patch_bridgestan_gradient_without_copies(model_rng_file = copied_model_rng_file)
+                    R_fn_bridge_memory_patch_bridge_object_modes(makefile = file.path(temporary_path, "Makefile"))
+                    if (apply_nuisance_block_patch) {
+                          if (isTRUE(unit_upstream_proof$proven)) {
+                                R_fn_bridge_memory_patch_reduce_sum_with_proven_unit_upstream(
+                                      reduce_sum_file = copied_reduce_sum_file, patch_lines = nuisance_block_patch_lines)
+                          } else {
+                                R_fn_bridge_memory_patch_reduce_sum_nuisance_block(
+                                      reduce_sum_file = copied_reduce_sum_file, patch_lines = nuisance_block_patch_lines)
+                          }
+                          R_fn_bridge_memory_patch_bridgestan_gradient_with_the_nuisance_block(
+                                model_rng_file = copied_model_rng_file,
+                                bridgestan_file = file.path(temporary_path, "src", "bridgestan.cpp"))
+                    }
+                    if (apply_chunk_local_leapfrog_step_patch) {
+                          R_fn_bridge_memory_patch_reduce_sum_chunk_local_leapfrog_step(
+                                reduce_sum_file             = copied_reduce_sum_file,
+                                patch_lines                 = chunk_local_leapfrog_step_patch_lines,
+                                nuisance_block_patch_lines  = nuisance_block_patch_lines)
+                          R_fn_bridge_memory_patch_bridgestan_gradient_with_the_chunk_local_leapfrog_step(
+                                model_rng_file = copied_model_rng_file,
+                                bridgestan_file = file.path(temporary_path, "src", "bridgestan.cpp"))
+                    }
+              }
+              ##
+              ## ---- Retain the existing generator for other sources -------------------------------------------------------------------------
+              ##
+              if (is.null(Cox_generation)) {
+                    R_fn_bridge_memory_patch_map_generation(
+                          runtime_path = temporary_path,
+                          automatic_header = automatic_map_header)
+              } else {
+                    Cox_generation$patch_map_generation(
+                          runtime_path = temporary_path,
+                          automatic_header = automatic_map_header)
+              }
+              ## (Stan's map_rect with the nuisance block: the generation script uses the Stan map_rect version of the
+              ##  map call patch; map_rect_concurrent.hpp stays BridgeStan's own)
+              if (apply_Stan_map_rect_with_the_nuisance_block) {
+                    script_file <-  file.path(temporary_path, "src", "nicostan_map_rect_generated_calls.R")
+                    script <-  readLines(con = script_file, warn = FALSE)
+                    call_line <-  length(script)
+                    if (substr(script[call_line], 1, 39) != "R_fn_bridge_memory_generate_Stan_model(") {
+                          stop("Unrecognised private Stan generation script; no map change made.")
+                    }
+                    Stan_map_lines <-  deparse(R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls)
+                    Stan_map_lines[1] <-  paste0("R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls",
+                                                 " <- ", Stan_map_lines[1])
+                    script <-  append(x = script, values = c(Stan_map_lines, "",
+                          paste0("R_fn_bridge_memory_patch_generated_map_calls <- ",
+                                 "R_fn_bridge_memory_Stan_map_rect_version_of_patch_generated_map_calls(\n",
+                                 "      patch_generated_map_calls = R_fn_bridge_memory_patch_generated_map_calls)"), ""),
+                          after = call_line - 1)
+                    writeLines(text = script, con = script_file, useBytes = TRUE)
+              }
+              if (apply_map_rect_patch) {
+                    R_fn_bridge_memory_patch_map_rect_chunked(
+                          map_rect_file = file.path(temporary_path, "stan", "lib", "stan_math", "stan", "math",
+                                                    "rev", "functor", "map_rect_concurrent.hpp"),
+                          runtime_header = map_rect_header)
+              }
+              copied_objects <-  list.files(path = file.path(temporary_path, "src"),
+                                           pattern = "\\.o$", full.names = TRUE,
+                                           recursive = FALSE)
+              if (length(x = copied_objects) > 0) unlink(x = copied_objects, force = TRUE)
+              writeLines(text = marker_lines, con = file.path(temporary_path,
+                                                               ".nicostan_page_release_ready"),
+                         useBytes = TRUE)
+              ## (the same runtime published by another process meanwhile is kept as it is, never removed under its builds;
+              ##  this copy is then removed on exit)
+              published_by_another_process <-  function() {
+
+                    return(file.exists(marker_path) &&
+                           identical(x = readLines(con = marker_path, warn = FALSE), y = marker_lines))
+
+              }
+              if (!published_by_another_process()) {
+                    if (dir.exists(runtime_path)) unlink(x = runtime_path, recursive = TRUE, force = TRUE)
+                    if (isTRUE(x = file.rename(from = temporary_path, to = runtime_path))) {
+                          keep_temporary <-  FALSE
+                    } else if (!published_by_another_process()) {
+                          stop("Could not publish private page-release BridgeStan runtime: ", runtime_path)
+                    }
+              }
+              message(paste0("Prepared private page-release BridgeStan runtime: ", runtime_path))
+              list(bridgestan_path = normalizePath(path = runtime_path, mustWork = TRUE),
+                   original_bridgestan_path = original_bridgestan_path,
+                   runtime_key = runtime_key,
+                   release_header = release_header,
+                   patch_md5 = patch_md5)
+          }, finally = if (keep_temporary) unlink(x = temporary_path, recursive = TRUE, force = TRUE))
+      }, finally = unlink(x = identity_file, force = TRUE))
 }
 
 ## Inspect exports without loading a model DSO into the controlling R process.
@@ -2079,11 +2535,21 @@ R_fn_bridge_memory_prepare_runtime <-  function(
 ## ---- TRUE when a compiled model library is in NicoStan's nuisance-block form (it exports
 ##      nicostan_bs_log_density_gradient_with_the_nuisance_block)
 R_fn_model_library_is_in_NicoStan_nuisance_block_form <-  function(model_library) {
-      if (!file.exists(model_library) || !nzchar(x = Sys.which(names = "nm"))) return(FALSE)
+      if (!file.exists(model_library) || Sys.which(names = "nm") == "") return(FALSE)
       exports <-  suppressWarnings(system2(command = Sys.which(names = "nm"),
                                            args = c("-D", "--defined-only", shQuote(string = model_library)),
                                            stdout = TRUE, stderr = FALSE))
       any(grepl(pattern = "[[:space:]]nicostan_bs_log_density_gradient_with_the_nuisance_block$", x = exports))
+}
+
+## ---- TRUE when a compiled model library holds no nuisance block (it exports
+##      nicostan_the_library_holds_no_nuisance_block)
+R_fn_model_library_holds_no_nuisance_block <-  function(model_library) {
+      if (!file.exists(model_library) || Sys.which(names = "nm") == "") return(FALSE)
+      exports <-  suppressWarnings(system2(command = Sys.which(names = "nm"),
+                                           args = c("-D", "--defined-only", shQuote(string = model_library)),
+                                           stdout = TRUE, stderr = FALSE))
+      any(grepl(pattern = "[[:space:]]nicostan_the_library_holds_no_nuisance_block$", x = exports))
 }
 
 R_fn_bridge_memory_has_export <-  function(model_library) {
@@ -2092,7 +2558,7 @@ R_fn_bridge_memory_has_export <-  function(model_library) {
             stop("The staged model export check currently supports Linux only.")
       }
       nm_path <-  Sys.which(names = "nm")
-      if (!nzchar(x = nm_path)) stop("Cannot verify model cleanup capability: nm is unavailable.")
+      if (nm_path == "") stop("Cannot verify model cleanup capability: nm is unavailable.")
       exports <-  system2(command = nm_path,
                          args = c("-D", "--defined-only", shQuote(string = model_library)),
                          stdout = TRUE, stderr = TRUE)

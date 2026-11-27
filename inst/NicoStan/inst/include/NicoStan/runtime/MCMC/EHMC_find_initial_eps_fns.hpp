@@ -22,17 +22,22 @@
 ////      search returns or throws. 1 = the serial evaluation.
 struct serial_order_lp_grad_threads_scope {
 
+      int& n_threads_slot;
       const int n_threads_previous;
 
-      explicit serial_order_lp_grad_threads_scope(const int n_threads_search) : n_threads_previous(g_n_threads_serial_order_lp_grad) {
+      serial_order_lp_grad_threads_scope(
+          std::vector<LC_MVP_workspace_struct>& ws_structs,
+          const int n_threads_search)
+          : n_threads_slot(fn_chain_runtime_workspace(ws_structs).n_threads_serial_order_lp_grad),
+            n_threads_previous(n_threads_slot) {
 
-            g_n_threads_serial_order_lp_grad = n_threads_search;
+            n_threads_slot = n_threads_search;
 
       }
 
       ~serial_order_lp_grad_threads_scope() {
 
-            g_n_threads_serial_order_lp_grad = n_threads_previous;
+            n_threads_slot = n_threads_previous;
 
       }
 
@@ -53,7 +58,7 @@ std::vector<double>                                   fn_find_initial_eps_main_a
                                                                                             const Model_fn_args_struct &Model_args_as_cpp_struct,
                                                                                             EHMC_fn_args_struct  &EHMC_args_as_cpp_struct,
                                                                                             const EHMC_Metric_struct   &EHMC_Metric_struct_as_cpp_struct,
-                                                                                            const int n_threads = 1
+                                                                                            const int n_threads
 ) {
    
    stan::math::ChainableStack ad_tape;
@@ -98,8 +103,8 @@ std::vector<double>                                   fn_find_initial_eps_main_a
    LC_MVP_workspace_struct LC_MVP_ws_struct; 
    Stan_model_struct Stan_model_as_cpp_struct; 
    
-   if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
-     
+   if ((Model_type == "LC_MVP") || (Model_type == "MVP") || (Model_type == "LC_MVOP") || (Model_type == "MVOP") || (Model_type == "CLC_MVOP") || (Model_type == "CLC-MVOP")) {
+
              const int n_tests = y_ref.cols();
              ////
              const int n_class = Model_args_as_cpp_struct.Model_args_ints(1);
@@ -110,7 +115,8 @@ std::vector<double>                                   fn_find_initial_eps_main_a
              
              const int n_corrs = n_class * n_tests * (n_tests - 1) / 2;
              
-             int n_covariates_total, n_covariates_max;
+             int n_covariates_total;
+             int n_covariates_max;
              if (n_class > 1) {
                const int n_covariates_total_nd = n_covariates_per_outcome_vec.row(0).sum();
                const int n_covariates_total_d  = n_covariates_per_outcome_vec.row(1).sum();
@@ -181,21 +187,23 @@ std::vector<double>                                   fn_find_initial_eps_main_a
          n_threads_serial_order = std::min(n_threads, chunk_info_search.n_total_chunks);
    }
    if (n_threads_serial_order > 1) LC_MVP_ws_structs.resize(n_threads_serial_order, LC_MVP_ws_struct);
-   serial_order_lp_grad_threads_scope serial_order_threads_scope(n_threads_serial_order);
+   serial_order_lp_grad_threads_scope serial_order_threads_scope(LC_MVP_ws_structs, n_threads_serial_order);
 
    if (g_debug_cutpoint_grads) std::cerr << "Point C" << std::endl << std::flush;
    
-   fn_lp_grad_InPlace(   result_input.lp_and_grad_outs(), 
-                         Model_type, 
-                         force_autodiff, force_PartialLog, multi_attempts,
-                         result_input.main_theta_vec(),  
-                         result_input.us_theta_vec(),
-                         y_ref, 
-                         grad_option,
-                         Model_args_as_cpp_struct,
-                         Stan_model_as_cpp_struct, 
-                         LC_MVP_ws_structs,
-                         1);
+   fn_lp_grad_InPlace( result_input.lp_and_grad_outs(),
+                       Model_type,
+                       force_autodiff,
+                       force_PartialLog,
+                       multi_attempts,
+                       result_input.main_theta_vec(),
+                       result_input.us_theta_vec(),
+                       y_ref,
+                       grad_option,
+                       Model_args_as_cpp_struct,
+                       Stan_model_as_cpp_struct,
+                       LC_MVP_ws_structs,
+                       1);
    
    double log_posterior = result_input.lp_and_grad_outs()(0);
 
@@ -212,8 +220,8 @@ std::vector<double>                                   fn_find_initial_eps_main_a
    // double log_posterior =  result_input.lp_and_grad_outs()(0);
    
     if (g_debug_cutpoint_grads) std::cerr << "Point E" << std::endl << std::flush;
-    // The current state was evaluated above. The joint wrapper preserves its
-    // evaluation after acceptance/rejection throughout this step-size search.
+    //// The current state was evaluated above. The joint wrapper preserves its
+    //// evaluation after acceptance/rejection throughout this step-size search.
     bool current_lp_grad_valid = true;
    
    bool main_eps_found = false;
@@ -234,17 +242,19 @@ std::vector<double>                                   fn_find_initial_eps_main_a
                    ////  sample nuisance
                    {
                    std::optional<stan::math::nested_rev_autodiff> nested_guard(std::in_place);
-                   fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process(     result_input,  
-                                                                                   rng_nuisance_i,
-                                                                                   Model_type,  
-                                                                                   force_autodiff, force_PartialLog, multi_attempts, 
-                                                                                   y_ref,
-                                                                                   Model_args_as_cpp_struct,
-                                                                                   EHMC_args_as_cpp_struct, 
-                                                                                   EHMC_Metric_struct_as_cpp_struct, 
-                                                                                   Stan_model_as_cpp_struct, 
-                                                                                   LC_MVP_ws_structs,
-                                                                                   1); 
+                   fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process( result_input,
+                                                                               rng_nuisance_i,
+                                                                               Model_type,
+                                                                               force_autodiff,
+                                                                               force_PartialLog,
+                                                                               multi_attempts,
+                                                                               y_ref,
+                                                                               Model_args_as_cpp_struct,
+                                                                               EHMC_args_as_cpp_struct,
+                                                                               EHMC_Metric_struct_as_cpp_struct,
+                                                                               Stan_model_as_cpp_struct,
+                                                                               LC_MVP_ws_structs,
+                                                                               1); 
                    }
                    
                    if (g_debug_cutpoint_grads) std::cerr << "LOOP iter " << i << " before main HMC" << std::endl << std::flush;
@@ -252,17 +262,19 @@ std::vector<double>                                   fn_find_initial_eps_main_a
                    ////  sample main (cond. on nuisance)
                    {
                    std::optional<stan::math::nested_rev_autodiff> nested_guard(std::in_place);
-                   fn_standard_HMC_main_only_single_iter_InPlace_process(          result_input,  
-                                                                                   rng_main_i,
-                                                                                   Model_type,  
-                                                                                   force_autodiff, force_PartialLog, multi_attempts, 
-                                                                                   y_ref,
-                                                                                   Model_args_as_cpp_struct,
-                                                                                   EHMC_args_as_cpp_struct, 
-                                                                                   EHMC_Metric_struct_as_cpp_struct, 
-                                                                                   Stan_model_as_cpp_struct, 
-                                                                                   LC_MVP_ws_structs,
-                                                                                   1); 
+                   fn_standard_HMC_main_only_single_iter_InPlace_process( result_input,
+                                                                          rng_main_i,
+                                                                          Model_type,
+                                                                          force_autodiff,
+                                                                          force_PartialLog,
+                                                                          multi_attempts,
+                                                                          y_ref,
+                                                                          Model_args_as_cpp_struct,
+                                                                          EHMC_args_as_cpp_struct,
+                                                                          EHMC_Metric_struct_as_cpp_struct,
+                                                                          Stan_model_as_cpp_struct,
+                                                                          LC_MVP_ws_structs,
+                                                                          1); 
                    }
        
        } else { 
@@ -273,18 +285,20 @@ std::vector<double>                                   fn_find_initial_eps_main_a
                    {
                    std::optional<stan::math::nested_rev_autodiff> nested_guard(std::in_place);
                     fn_diffusion_HMC_dual_single_iter_InPlace_process( result_input,
-                                                                     rng_main_i,
-                                                                     rng_nuisance_i,
-                                                                     Model_type,  
-                                                                     force_autodiff, force_PartialLog, multi_attempts, 
-                                                                     y_ref,
-                                                                     Model_args_as_cpp_struct,
-                                                                     EHMC_args_as_cpp_struct, 
-                                                                     EHMC_Metric_struct_as_cpp_struct, 
-                                                                     Stan_model_as_cpp_struct,
-                                                                     LC_MVP_ws_structs,
-                                                                      1,
-                                                                      &current_lp_grad_valid);
+                                                                       rng_main_i,
+                                                                       rng_nuisance_i,
+                                                                       Model_type,
+                                                                       force_autodiff,
+                                                                       force_PartialLog,
+                                                                       multi_attempts,
+                                                                       y_ref,
+                                                                       Model_args_as_cpp_struct,
+                                                                       EHMC_args_as_cpp_struct,
+                                                                       EHMC_Metric_struct_as_cpp_struct,
+                                                                       Stan_model_as_cpp_struct,
+                                                                       LC_MVP_ws_structs,
+                                                                       1,
+                                                                       &current_lp_grad_valid);
                    }
                    
                    if (g_debug_cutpoint_grads) std::cerr << "LOOP iter " << i << " after dual HMC" << std::endl << std::flush;
@@ -380,7 +394,7 @@ std::vector<double>                                   fn_find_initial_eps_main_a
    
    if (g_debug_cutpoint_grads) std::cerr << "Point F" << std::endl << std::flush;
    
-   // destroy Stan model object
+   //// destroy Stan model object
    if (Model_args_as_cpp_struct.model_so_file != "none") {
      fn_bs_destroy_Stan_model(Stan_model_as_cpp_struct);
    }

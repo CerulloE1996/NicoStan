@@ -7,7 +7,7 @@
 // with the BayesMVP SIMD kernels (fast_and_approx_AVX512_fns.hpp / fast_and_approx_AVX2_fns.hpp)
 // instead of Stan's scalar implementations. Each function has
 //
-//     * a PRIM overload  (Eigen column vector of double)  -> Eigen::VectorXd
+//     * a PRIM overload  (Eigen column vector of double)  -> Eigen::Matrix<double, -1, 1>
 //     * a REV  overload  (Eigen column vector of var)     -> Eigen::Matrix<var, -1, 1>
 //
 // v4 (this file):

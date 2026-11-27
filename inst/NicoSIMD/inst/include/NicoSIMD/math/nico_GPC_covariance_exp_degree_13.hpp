@@ -54,7 +54,7 @@ inline __m256d nico_exp_in_double_precision_AVX2(const __m256d argument) {
     __m256d remainder = _mm256_fmadd_pd(exponent, _mm256_set1_pd(-0.693145751953125), finite_argument);
     remainder = _mm256_fmadd_pd(exponent, _mm256_set1_pd(-1.42860682030941723212e-6), remainder);
     __m256d polynomial = _mm256_set1_pd(nico_inverse_factorials_for_double_precision_exp[0]);
-    for (int degree = 1; degree < 14; ++degree) {
+    for (int degree = 1; degree < 14; degree++) {
         polynomial = _mm256_fmadd_pd(polynomial, remainder,
                                      _mm256_set1_pd(nico_inverse_factorials_for_double_precision_exp[degree]));
     }
@@ -103,7 +103,7 @@ inline __m512d nico_exp_in_double_precision_AVX512(const __m512d argument) {
     __m512d remainder = _mm512_fmadd_pd(exponent, _mm512_set1_pd(-0.693145751953125), finite_argument);
     remainder = _mm512_fmadd_pd(exponent, _mm512_set1_pd(-1.42860682030941723212e-6), remainder);
     __m512d polynomial = _mm512_set1_pd(nico_inverse_factorials_for_double_precision_exp[0]);
-    for (int degree = 1; degree < 14; ++degree) {
+    for (int degree = 1; degree < 14; degree++) {
         polynomial = _mm512_fmadd_pd(polynomial, remainder,
                                      _mm512_set1_pd(nico_inverse_factorials_for_double_precision_exp[degree]));
     }

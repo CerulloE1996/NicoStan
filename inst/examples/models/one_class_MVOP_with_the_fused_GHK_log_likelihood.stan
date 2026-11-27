@@ -21,6 +21,62 @@
 //// posterior.
 ////
 functions {
+    real nico_tanh(real x);
+    real nico_log(real x);
+    real nico_log1p_exp(real x);
+      real lb_ub_jacobian( real y,
+                           real lb,
+                           real ub) {
+            jacobian += nico_log(ub - lb) - log2() + 2.0 * (log2() - y - nico_log1p_exp(-2.0 * y));
+            return lb + (ub - lb) * 0.5 * (1.0 + nico_tanh(y));
+      }
+      ////
+      //// Sean Pinkney's LDL-with-bounds construction (unchanged):
+      ////
+      matrix Pinkney_LDL_bounds_opt_jacobian(  vector Omega_raw_vec,
+                                               matrix lb_corr,
+                                               matrix ub_corr,
+                                               matrix known_values_indicator,
+                                               matrix known_values) {
+
+            int dim = rows(lb_corr);
+            int counter = 1;
+            matrix[dim, dim] L = diag_matrix(rep_vector(1.0, dim));
+            vector[dim] D;
+            D[1] = 1.0;
+            ////
+            //// Only FREE entries have a raw parameter. Order: lower triangle, row by row.
+            //// A fixed entry therefore has neither an unused parameter nor a transform Jacobian.
+            ////
+            for (i in 2:dim) {
+                  real remainder = 1.0;
+                  for (j in 1:(i - 1)) {
+                        real b1 = 0.0;
+                        if (j > 1)
+                              b1 = dot_product(L[j, 1:(j - 1)], D[1:(j - 1)]' .* L[i, 1:(j - 1)]);
+                        //// x = Omega[i,j] - b1 = D[j] * L[i,j]. Its PD bound is sqrt(remainder * D[j]).
+                        real bound = sqrt(remainder * D[j]);
+                        real x;
+                        if (known_values_indicator[i, j] == 1) {
+                              x = known_values[i, j] - b1;
+                              if (abs(x) >= bound)
+                                    reject("fixed correlation is incompatible with positive definiteness at (", i, ",", j, ")");
+                        } else {
+                              real low = fmax(-bound, lb_corr[i, j] - b1);
+                              real up  = fmin( bound, ub_corr[i, j] - b1);
+                              if (low >= up) reject("empty correlation interval at (", i, ",", j, ")");
+                              x = lb_ub_jacobian(Omega_raw_vec[counter], low, up);
+                              counter += 1;
+                              //// raw -> x -> Cholesky entry, L_chol[i,j] = x / sqrt(D[j]).
+                              jacobian += -0.5 * nico_log(D[j]);
+                        }
+                        L[i, j] = x / D[j];
+                        remainder -= square(x) / D[j];
+                  }
+                  D[i] = remainder;
+            }
+            return diag_post_multiply(L, sqrt(D));
+      }
       ////
       //// ---- NicoSIMD's fused GHK log likelihood (declared without a body: its C++ is NicoSIMD's user header)
       ////
@@ -131,14 +187,20 @@ transformed data {
       }
       matrix[1, n_tests] intercept_of_the_class = rep_matrix(0.0, 1, n_tests);  //// (in the coefficients instead)
       array[n_tests] int test_at_GHK_position = linspaced_int_array(n_tests, 1, n_tests);
+    matrix[n_tests, n_tests] lb_corr = rep_matrix(-1.0, n_tests, n_tests);
+    matrix[n_tests, n_tests] ub_corr = rep_matrix(1.0, n_tests, n_tests);
+    matrix[n_tests, n_tests] known_values_indicator = rep_matrix(0.0, n_tests, n_tests);
+    matrix[n_tests, n_tests] known_values = rep_matrix(0.0, n_tests, n_tests);
 }
 parameters {
       array[N] row_vector[n_tests] u_raw;     //// the nuisance block (declared first): one GHK value per result
       vector[n_coefficients_total] beta_vec;  //// the coefficients of each outcome (its intercept first)
-      cholesky_factor_corr[n_tests] L_Omega;
+      vector[n_tests * (n_tests - 1) / 2] Omega_unconstrained_vec;
       vector<lower=C_raw_lower, upper=C_raw_upper>[n_cutpoints_total] C_raw;   //// first cutpoint, then log gaps
 }
 transformed parameters {
+    matrix[n_tests, n_tests] L_Omega = Pinkney_LDL_bounds_opt_jacobian(Omega_unconstrained_vec, lb_corr, ub_corr,
+                                                                       known_values_indicator, known_values);
       ////
       //// ---- the coefficient matrix (outcome t's coefficients in the first rows of column t, then 0)
       ////

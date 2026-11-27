@@ -83,7 +83,7 @@ fn_mean_over_iterations_of_the_harmonic_mean_acceptance_over_chains <-  function
               alpha <-  alpha[is.finite(alpha)]
               if (length(alpha) == 0) return(NA_real_)
               if (any(alpha <= 0)) return(0)
-              length(alpha) / sum(1 / alpha)
+              return(length(alpha) / sum(1 / alpha))
         })
 
         mean(harmonic_mean_of_each_iteration, na.rm = TRUE)
@@ -191,7 +191,8 @@ fn_calibrate_eps_on_sampling_chains_to_adapt_delta <-  function( fn_run_sampling
                                              paste0("; eps_us = ", signif(eps_us_of_block, 4),
                                                     ", mean acceptance = ", round(mean_acceptance_us, 3))
                                        } else ""),
-                                "green"))
+                                "green",
+                                bg = NULL))
               ##
               if (!block_is_informative) {
                     ## (doubled when nearly every proposal is accepted, halved when nearly every one is rejected,
@@ -241,7 +242,8 @@ fn_calibrate_eps_on_sampling_chains_to_adapt_delta <-  function( fn_run_sampling
                                  if (isTRUE(calibrate_eps_us)) paste0("; eps_us = ", signif(eps_us_of_block, 4),
                                                                       " (burn-in: ", signif(eps_us, 4), ")")
                                  else ""),
-                          "blue"))
+                          "blue",
+                          bg = NULL))
         ##
         return(list( eps_main = eps_main_of_block,
                      eps_us = eps_us_of_block,
@@ -405,7 +407,8 @@ fn_calibrate_eps_on_sampling_chains_from_one_call_to_adapt_delta <-  function(
                                        " discarded): ",
                                        "eps_main = ", signif(eps_main_of_call, 4), ", mean acceptance = ",
                                        round(mean_acceptance_main, 3)),
-                                "green"))
+                                "green",
+                                bg = NULL))
               ##
               if (!call_is_informative) {
                     ##
@@ -488,7 +491,8 @@ fn_calibrate_eps_on_sampling_chains_from_one_call_to_adapt_delta <-  function(
         }
         message(colourise(paste0("eps calibration: sampling eps_main = ", signif(eps_main_of_call, 4),
                                  " (burn-in: ", signif(eps_main, 4), "), for a mean acceptance of ", adapt_delta),
-                          "blue"))
+                          "blue",
+                          bg = NULL))
         ##
         return(list( eps_main = eps_main_of_call,
                      eps_us = eps_us_of_call,
