@@ -427,6 +427,8 @@ Model_fn_args_struct   convert_R_List_to_Model_fn_args_struct(Rcpp::List R_List)
      model_arguments.auto_chunking = R_List.containsElementNamed("auto_chunking") ?
          Rcpp::as<bool>(R_List["auto_chunking"]) : false;
      model_arguments.auto_chunking_option_is_set = R_List.containsElementNamed("auto_chunking");
+     model_arguments.n_held_in_chunks_main = R_List.containsElementNamed("n_held_in_chunks_main") ?
+         Rcpp::as<int>(R_List["n_held_in_chunks_main"]) : 0;
      return model_arguments;
 
 }
