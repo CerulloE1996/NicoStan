@@ -9,24 +9,19 @@
 
 .nicostan_admin_script_path <- function() {
 
-    source_files <- vapply(sys.frames(), function(frame) {
+    source_files <- unlist(sapply(sys.frames(), function(frame) {
 
-        value <- frame$ofile
-        if (is.null(value)) "" else as.character(value)
-    }, character(1))
+               value <- frame$ofile
+               if (is.null(value)) "" else as.character(value)
+           }))
 
-    source_files <- source_files[nzchar(source_files)]
+    source_files <- source_files[source_files != ""]
 
     if (length(source_files) > 0) {
         return(normalizePath(tail(source_files, 1), mustWork = TRUE))
     }
 
-    command_args <- commandArgs(trailingOnly = FALSE)
-    file_args <- sub("^--file=", "", command_args[grepl("^--file=", command_args)])
-    if (length(file_args) > 0) {
-        return(normalizePath(tail(file_args, 1), mustWork = TRUE))
-    }
-
+    ## not sourced: no script path; the source is then source_root, NICOSTAN_SOURCE_ROOT, or found from the working directory
     ""
 }
 
@@ -37,11 +32,11 @@
 
     env_source_root <- Sys.getenv("NICOSTAN_SOURCE_ROOT", unset = "")
     requested_root <- source_root
-    if (is.null(requested_root) && nzchar(env_source_root)) {
+    if (is.null(requested_root) && env_source_root != "") {
         requested_root <- env_source_root
     }
 
-    if (!is.null(requested_root) && nzchar(requested_root)) {
+    if (!is.null(requested_root) && requested_root != "") {
         requested_root <- normalizePath(requested_root, mustWork = FALSE)
         if (!file.exists(file.path(requested_root, "DESCRIPTION")) ||
             !file.exists(file.path(requested_root, "inst", "NicoStan", "DESCRIPTION"))) {
@@ -51,7 +46,7 @@
     }
 
     search_roots <- c(
-        if (nzchar(script_path)) dirname(script_path) else character(),
+        if (script_path != "") dirname(script_path) else character(),
         getwd(),
         file.path(path.expand("~"), "Documents", "Work", "PhD_work", "R_packages", "NicoStan")
     )
@@ -107,7 +102,7 @@
         stop(paste0("The outer NicoStan source installation failed with status ", status, "."))
     }
 
-    invisible(TRUE)
+    value_not_printed <- TRUE
 }
 
 
@@ -116,31 +111,33 @@
 
     work_dir <- tempfile("NicoStan_admin_install_")
     dir.create(work_dir, recursive = TRUE, showWarnings = FALSE)
-    on.exit(unlink(work_dir, recursive = TRUE, force = TRUE), add = TRUE)
+    tryCatch({
 
-    config_file <- file.path(work_dir, "install_config.rds")
-    child_script <- file.path(work_dir, "install.R")
-    saveRDS(list(arguments = arguments,
-                 library_paths = .libPaths(),
-                 script = file.path(arguments$source_root, "inst", "examples", "NicoStan_admin_install.R")),
-            config_file)
-    writeLines(c(
-        "config <- readRDS(commandArgs(trailingOnly = TRUE)[[1L]])",
-        "options(NicoStan.admin.autorun = FALSE)",
-        ".libPaths(unique(c(config$arguments$lib, config$library_paths, .libPaths())))",
-        "Sys.setenv(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))",
-        "source(config$script, local = TRUE)",
-        "do.call(.nicostan_admin_install_worker, config$arguments)"
-    ), child_script)
+        config_file <- file.path(work_dir, "install_config.rds")
+        child_script <- file.path(work_dir, "install.R")
+        saveRDS(list(arguments = arguments,
+                     library_paths = .libPaths(),
+                     script = file.path(arguments$source_root, "inst", "examples", "NicoStan_admin_install.R")),
+                config_file)
+        writeLines(c(
+            "config <- readRDS(Sys.getenv(\"NICOSTAN_ADMIN_INSTALL_CONFIG\"))",
+            "options(NicoStan.admin.autorun = FALSE)",
+            ".libPaths(unique(c(config$arguments$lib, config$library_paths, .libPaths())))",
+            "Sys.setenv(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep))",
+            "source(config$script, local = TRUE)",
+            "do.call(.nicostan_admin_install_worker, config$arguments)"
+        ), child_script)
 
-    rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
-    status <- system2(command = rscript,
-                      args = c("--vanilla", shQuote(child_script), shQuote(config_file)))
-    if (!identical(as.integer(status), 0L)) {
-        stop(paste0("NicoStan installation failed. See the build error above (status ", status, ")."), call. = FALSE)
-    }
+        rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
+        status <- system2(command = rscript,
+                          args = c("--vanilla", shQuote(child_script)),
+                          env = paste0("NICOSTAN_ADMIN_INSTALL_CONFIG=", shQuote(config_file)))
+        if (!identical(as.integer(status), 0L)) {
+            stop(paste0("NicoStan installation failed. See the build error above (status ", status, ")."), call. = FALSE)
+        }
 
-    invisible(TRUE)
+        value_not_printed <- TRUE
+    }, finally = unlink(work_dir, recursive = TRUE, force = TRUE))
 }
 
 
@@ -162,13 +159,13 @@ run_NicoStan_admin_install <- function(source_root = NULL,
                                                source_root = source_root)
 
     env_library <- Sys.getenv("NICOSTAN_INSTALL_LIB", unset = "")
-    if (is.null(lib) && nzchar(env_library)) {
+    if (is.null(lib) && env_library != "") {
         lib <- env_library
     }
     if (is.null(lib)) {
         lib <- .libPaths()[1]
     }
-    if (!is.character(lib) || length(lib) != 1 || !nzchar(lib)) {
+    if (!is.character(lib) || length(lib) != 1 || lib == "") {
         stop("lib must be one non-empty directory path.")
     }
 
@@ -188,7 +185,7 @@ run_NicoStan_admin_install <- function(source_root = NULL,
         message("Restart R after the new build is installed; the current session still has its previous package loaded.")
     }
 
-    invisible(lib)
+    value_not_printed <- lib
 }
 
 
@@ -201,17 +198,18 @@ run_NicoStan_admin_install <- function(source_root = NULL,
     ## then preserve the previous compiled package if the new build fails.
     outer_library <- tempfile("NicoStan_installer_shell_")
     dir.create(outer_library, recursive = TRUE, showWarnings = FALSE)
-    on.exit(unlink(outer_library, recursive = TRUE, force = TRUE), add = TRUE)
-    .nicostan_admin_install_outer(source_root = source_root, lib = outer_library)
+    tryCatch({
+        .nicostan_admin_install_outer(source_root = source_root, lib = outer_library)
 
-    library("NicoStan", lib.loc = outer_library)
-    NicoStan::install_NicoStan(
-        CUSTOM_FLAGS = CUSTOM_FLAGS,
-        lib = lib,
-        force = TRUE
-    )
+        library("NicoStan", lib.loc = outer_library)
+        NicoStan::install_NicoStan(
+            CUSTOM_FLAGS = CUSTOM_FLAGS,
+            lib = lib,
+            force = TRUE
+        )
 
-    invisible(lib)
+        value_not_printed <- lib
+    }, finally = unlink(outer_library, recursive = TRUE, force = TRUE))
 }
 
 
