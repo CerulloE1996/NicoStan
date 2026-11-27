@@ -2093,6 +2093,28 @@ It is turned on with `auto_chunking = TRUE` (`FALSE` turns it off), and it is in
 not yet in the released package.
 
 
+### How chunking differs from tiling (i.e., cache blocking)
+
+Chunking was developed independently, starting from the hand-written C++ (with manually derived gradients) of
+[BayesMVP](https://github.com/CerulloE1996/BayesMVP).
+The closest existing idea is loop tiling, also called cache blocking ("blocking" is Eigen's own term), which linear
+algebra libraries such as [Eigen](https://eigen.tuxfamily.org) use for single operations, e.g., matrix
+multiplication: Eigen reads the CPU's L1, L2 and L3 cache sizes and splits each matrix product into blocks that fit
+in them.
+Chunking differs in three ways:
+(i) it applies to every function of the log density and its gradient, including the reverse pass of Stan's autodiff,
+not only to linear algebra operations such as matrix products;
+(ii) the chunk size is calculated for one active thread's share of the cache at the run's actual load (i.e., the
+number of chains times the number of threads per chain), whereas Eigen divides the L3 cache only between the threads
+of the one product it is computing, and otherwise assumes that the whole cache is its own; more specifically, with
+many chains running at once, each Eigen product assumes far more cache than it actually gets (in Eigen's own source,
+a "TODO" notes that it has no reliable way to get the actual amount of cache per core); and
+(iii) every container of more than min(48, chunk_size - 1) elements lives in one workspace, made once before
+sampling and reused for every chunk, whereas Eigen allocates the buffers of its blocks on every matrix product (on the
+stack if small, otherwise on the heap).
+Hence, chunking gives large speed-ups even for operations that Eigen already blocks.
+
+
 ### Auto-chunking over the standard (i.e., non-chunked) Stan model
 
 Each ratio is the sampling speed (`TP_iter`, i.e., iterations per second over all chains, per 10 leapfrog steps) of a
