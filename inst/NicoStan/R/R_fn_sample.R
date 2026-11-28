@@ -276,7 +276,7 @@ fn_tau_sampling_scale_gaussian_factor <- function(burnin_algorithm) {
 #'   correlation bounds, priors and known values, the covariates and the beta initial values are permuted
 #'   with the tests) the summaries and traces are returned in the ORIGINAL test order: beta, Omega and
 #'   L_Omega are re-indexed from the fitted order by create_summary_and_traces(), and Omega_orig,
-#'   L_Omega_orig, Xbeta_baseline_nd / _d and Se / Sp / Fp_baseline are computed in the original order by
+#'   L_Omega_orig, Xbeta_baseline_nd / _d and the generated quantities are computed in the original order by
 #'   the model; Omega_unconstrained_vec, the raw sampler draws, the burn-in draws and the metric stay in
 #'   the sampler's coordinates of the fitted order (HMC_info$parameter_families_left_in_fitted_test_order).
 #'   For Model_type = "LC_MVOP" the same holds (the ordinal metadata, the Dirichlet priors and the cutpoint
@@ -500,8 +500,8 @@ R_fn_sample_model  <-    function(      debug,
                                         esjd_jump_power,
                                         ## every trajectory criterion: the parameter families whose main-block
                                         ## rows the criterion monitors (NULL = all rows of the adapted block; with
-                                        ## tau_adaptation_block also NULL, LC_MVP / LC_MVOP use
-                                        ## parms_that_Se_Sp_and_prev_depend_on_for_built_in_LCMs(); see
+                                        ## tau_adaptation_block also NULL, a model package's built-in models use
+                                        ## its fn_parameter_families_of_the_reported_quantities(); see
                                         ## tau_adaptation_block):
                                         interest_only,
                                         ## the parameters of interest (parameter families) over which every
@@ -512,8 +512,8 @@ R_fn_sample_model  <-    function(      debug,
                                         ## every position-based trajectory criterion: TRUE = its statistic on
                                         ## the reported quantities f(theta_main) instead of the main parameters
                                         ## (main block only, interest_only NULL; see the R6 sample() method), f =
-                                        ## reported_quantities_function, NULL = the built-in one of LC_MVP /
-                                        ## LC_MVOP (fn_reported_quantities_function_for_built_in_LCMs()), each
+                                        ## reported_quantities_function, NULL = the model package's built-in one
+                                        ## (fn_reported_quantities_function_of_the_model()), each
                                         ## quantity centred and scaled over the trajectory starts of the last n
                                         ## burn-in iterations; FALSE (default) = the main parameters, unchanged:
                                         tau_criteria_monitor_reported_quantities,
@@ -542,9 +542,10 @@ R_fn_sample_model  <-    function(      debug,
                                         ##                                          "interest_only": the criterion uses only the main-block rows of the
                                         ##                                          parameter families named in interest_only (needs interest_only).
                                         ## tau_adaptation_block NULL (not set): "interest_only" whenever interest_only
-                                        ## is given; for LC_MVP / LC_MVOP with interest_only also NULL and tau adapted,
-                                        ## interest_only = the parameters Se, Sp and prevalence depend on (LC_MVP
-                                        ## beta, p_raw; LC_MVOP beta, p_raw, C_unc_vec), so "interest_only" too;
+                                        ## is given; for a model whose package gives the parameter families of its
+                                        ## reported quantities (fn_parameter_families_of_the_reported_quantities(), e.g.
+                                        ## BayesMVP's), with interest_only also NULL and tau adapted, interest_only =
+                                        ## those families, so "interest_only" too;
                                         ## "main" only for a model with no parameter families of interest at all.
                                         ## interest_only given with "main" is "interest_only"; "joint" with
                                         ## interest_only stops.
@@ -1465,8 +1466,8 @@ R_fn_sample_model  <-    function(      debug,
                                                          debugging = FALSE)
                     ##
                     ##      models (LC_MVP, LC_MVOP), with interest_only also NULL and tau adapted (manual_tau =
-                    ##      FALSE), the criterion monitors the parameters Se, Sp and prevalence depend on
-                    ##      (parms_that_Se_Sp_and_prev_depend_on_for_built_in_LCMs()), restricted below to the
+                    ##      FALSE), the criterion monitors the parameter families of the model's reported quantities
+                    ##      (fn_parameter_families_of_the_reported_quantities(), the model package's own), restricted below to the
                     ##      families this model has. An explicit tau_adaptation_block ("main" = every main row, or
                     ##      "joint") or interest_only always wins; every other model is unchanged ("main", every main
                     ##      row):
@@ -1491,8 +1492,7 @@ R_fn_sample_model  <-    function(      debug,
                           if (is.null(interest_only) && !isTRUE(manual_tau) &&
                               !isTRUE(tau_criteria_monitor_reported_quantities)) {
                                 interest_only <-  fn_filter_built_in_lcm_families_to_active(
-                                      parms_that_Se_Sp_and_prev_depend_on_for_built_in_LCMs(
-                                            Model_type = init_object$Model_type))
+                                      fn_parameter_families_of_the_reported_quantities(Model_type = init_object$Model_type))
                                 interest_only_from_built_in_default_for_LCMs <-  !is.null(interest_only)
                           }
                     }
@@ -1516,8 +1516,9 @@ R_fn_sample_model  <-    function(      debug,
                     ## ---- the parameters of interest, over which every min-ESS-based efficiency measure of the
                     ##      summary is computed, whatever the burn-in adaptation block (main, joint or
                     ##      interest_only), so that fits with different blocks are compared on the same parameters:
-                    ##      as given; NULL = interest_only when it is given; otherwise, for LC_MVP / LC_MVOP / CLC_MVOP, the
-                    ##      parameters Se, Sp and prevalence depend on; otherwise NULL (every main parameter). The
+                    ##      as given; NULL = interest_only when it is given; otherwise the parameter families of the
+                    ##      model's reported quantities (fn_parameter_families_of_the_reported_quantities(), the model
+                    ##      package's own); otherwise NULL (every main parameter). The
                     ##      summary also reports the min ESS over every main parameter (the parameters block except
                     ##      the nuisance parameters):
                     ##
@@ -1527,8 +1528,7 @@ R_fn_sample_model  <-    function(      debug,
                           } else {
                                 parameter_families_of_interest_for_min_ESS <-
                                       fn_filter_built_in_lcm_families_to_active(
-                                            parms_that_Se_Sp_and_prev_depend_on_for_built_in_LCMs(
-                                                  Model_type = init_object$Model_type))
+                                            fn_parameter_families_of_the_reported_quantities(Model_type = init_object$Model_type))
                           }
                     }
                     if (!is.null(parameter_families_of_interest_for_min_ESS) &&
@@ -2209,12 +2209,16 @@ R_fn_sample_model  <-    function(      debug,
                                         paste(names(settings_given_in_sample)[!settings_given_in_sample],
                                               collapse = ", "), "."))
                         }
-                        if (settings_given_in_sample[["n_threads_WCP_burnin"]] !=
-                            settings_given_in_sample[["num_chunks_burnin"]]) {
-                            stop(paste0("Give both n_threads_WCP_burnin and num_chunks_burnin in $sample(), or ",
-                                        "neither (Paper 1's burn-in rule chooses them together)."))
+                        ## (n_threads_WCP_burnin given without num_chunks_burnin: the burn-in chunks are Paper 1's
+                        ##  equation's for those threads, below; num_chunks_burnin given without the threads stops)
+                        if (settings_given_in_sample[["num_chunks_burnin"]] &&
+                            !settings_given_in_sample[["n_threads_WCP_burnin"]]) {
+                            stop(paste0("num_chunks_burnin is given in $sample() without n_threads_WCP_burnin: give the ",
+                                        "burn-in threads too (the chunks follow from the threads, never the reverse)."))
                         }
                     }
+                    burnin_threads_given_without_chunks <-  !is.null(n_threads_WCP_burnin) && is.null(num_chunks_burnin)
+                    n_threads_WCP_burnin_given <-  n_threads_WCP_burnin
                     ##
                     burnin_n_threads_WCP_and_num_chunks_rule <-  NULL
                     sampling_num_chunks_rule <-  NULL
@@ -2500,6 +2504,19 @@ R_fn_sample_model  <-    function(      debug,
                             n_threads_WCP_burnin <-  burnin_n_threads_WCP_and_num_chunks_rule$n_threads_WCP_burnin
                             num_chunks_burnin <-  burnin_n_threads_WCP_and_num_chunks_rule$num_chunks_burnin
                             M_bytes_per_chain_of_model <-  burnin_n_threads_WCP_and_num_chunks_rule$M_bytes_per_chain
+                            if (burnin_threads_given_without_chunks) {
+                                  ## (the threads given in $sample() are kept, and the burn-in chunks are Paper 1's
+                                  ##  equation's for the burn-in chains at those threads on the CPUs of this process,
+                                  ##  from the model's measured M_bytes/chain)
+                                  n_threads_WCP_burnin <-  n_threads_WCP_burnin_given
+                                  burnin_chunks_rule_for_the_threads_given <-  fn_compute_sampling_num_chunks_for_CPUs_of_this_process( M_bytes_per_chain       = M_bytes_per_chain_of_model,
+                                                                                                                                        n_chains_sampling       = n_chains_burnin,
+                                                                                                                                        n_threads_WCP_sampling  = n_threads_WCP_burnin,
+                                                                                                                                        gradient_type           = if (identical(Model_type, "Stan")) "autodiff" else "manual")
+                                  num_chunks_burnin <-  burnin_chunks_rule_for_the_threads_given$N_chunks
+                                  how_chosen <-  paste0(how_chosen, "; burn-in threads given in $sample() (", n_threads_WCP_burnin,
+                                                        " per chain), its chunks from Paper 1's equation for them")
+                            }
                         }
                         ##
                         ## ---- sampling (one thread per chain; Paper 1's chunks for the sampling chains and the CPUs
@@ -3055,17 +3072,50 @@ R_fn_sample_model  <-    function(      debug,
                       ##
                       ## ---- auto-chunking: N and the burn-in N_chunks, before burn-in starts --------------------------------------------
                       ##
-                      if (isTRUE(init_object$auto_chunking) &&
-                          fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking(Stan_data_list  = Stan_data_list,
-                                                                                  init_object     = init_object)) {
-                        R_fn_set_N_and_N_chunks_of_auto_chunking(model_so_file = init_object$model_so_file,
-                                                                 N = fn_N_of_the_model(init_object),
-                                                                 N_chunks = num_chunks_burnin)
-                        cat(paste0("auto-chunking, burn-in: N = ", fn_N_of_the_model(init_object),
-                                   ", N_chunks = ", num_chunks_burnin,
-                                   ", chunk_size = ", ceiling(fn_N_of_the_model(init_object) / num_chunks_burnin), "\n"))
-                      } else if (isTRUE(init_object$auto_chunking)) {
-                        cat("auto-chunking, burn-in: N not given to initialise_model(), nothing chunked\n")
+                      if (isTRUE(init_object$auto_chunking)) {
+                        ## (the chunk counts given by hand: M_bytes_per_chain_of_model is NULL (R_fn_sample.R :2245, set only on the calculator
+                        ##  branches :2397, :2506, :2623, :2653), so M is measured once here, before burn-in, by his own
+                        ##  fn_estimate_initial_M_bytes_per_chain(), on the full data as one piece, exactly as the sampling calculator measures
+                        ##  it (R_fn_compute_sampling_num_chunks_for_Stan_model.R :243-282); never a number of ours, never a stop)
+                        if (is.null(M_bytes_per_chain_of_model)) {
+                              N_units_for_M <-  if (fn_N_is_given(init_object)) fn_N_of_the_model(init_object) else 0L
+                              ## (the data as one piece, as the calculator builds them (R_fn_compute_sampling_num_chunks_for_Stan_model.R
+                              ##  :248-251); with no N (N_units_for_M = 0) fn_Stan_data_list_with_the_chunks_of_N_chunks stops (its N
+                              ##  must be a positive whole number, R_fn_chunk_size_and_number_of_blocks_from_N_and_N_chunks.R :31-35),
+                              ##  so the data are taken as given: the unchanged model reads no chunk field)
+                              Stan_data_list_for_M <-  if (N_units_for_M > 0) fn_Stan_data_list_with_the_chunks_of_N_chunks(Stan_data_list  = Stan_data_list,
+                                                                                                                            N               = N_units_for_M,
+                                                                                                                            N_chunks        = 1) else Stan_data_list
+                              M_bytes_per_chain_of_model <-  fn_estimate_initial_M_bytes_per_chain(model_so_file                 = init_object$model_so_file,
+                                                                                                   Stan_data_list                = Stan_data_list_for_M,
+                                                                                                   init_list                     = if (is.list(init_lists_per_chain) &&
+                                                                                                                                       length(init_lists_per_chain) > 0)
+                                                                                                                                         init_lists_per_chain[[1]] else NULL,
+                                                                                                   n_nuisance_owned_by_NicoStan  = if (length(init_object$nuisance_blocks_held_by_NicoStan) > 0 &&
+                                                                                                                                       !is.null(init_object$n_nuisance_override))
+                                                                                                                                         init_object$n_nuisance_override else 0,
+                                                                                                   n_nuisance_of_a_regular_library  =
+                                                                                                         fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(init_object = init_object),
+                                                                                                   N_and_N_chunks_of_auto_chunking  =
+                                                                                                         fn_N_and_N_chunks_of_auto_chunking_or_NULL(init_object  = init_object,
+                                                                                                                                                    N            = N_units_for_M,
+                                                                                                                                                    N_chunks     = 1),
+                                                                                                   json_file_path = NULL, model_object = NULL, unconstrained_parameter_vector = NULL,
+                                                                                                   default_evaluation_point = "zero", initial_values_seed = 123,
+                                                                                                   max_attempts_for_finite_log_density = 10, n_repeats = 3, N_observations = NULL,
+                                                                                                   propto = TRUE, jacobian = TRUE)
+                              ## (the list fn_estimate_initial_M_bytes_per_chain() returns: its number of bytes, as
+                              ##  R_fn_compute_sampling_num_chunks_for_Stan_model.R :282 reads it)
+                              if (is.list(M_bytes_per_chain_of_model)) M_bytes_per_chain_of_model <-  M_bytes_per_chain_of_model$M_bytes_per_chain
+                        }
+                        N_of_the_model <-  if (fn_N_is_given(init_object)) fn_N_of_the_model(init_object) else 0L
+                        R_fn_set_N_and_N_chunks_of_auto_chunking(model_so_file       = init_object$model_so_file,
+                                                                 N                   = N_of_the_model,
+                                                                 N_chunks            = num_chunks_burnin,
+                                                                 bytes_of_one_chunk  = M_bytes_per_chain_of_model / num_chunks_burnin)
+                        cat(paste0("auto-chunking, burn-in: N_chunks = ", num_chunks_burnin, ", bytes of one chunk = ",
+                                   round(M_bytes_per_chain_of_model / num_chunks_burnin), " (M_bytes_per_chain / N_chunks), rows of a chunk = ",
+                                   floor(M_bytes_per_chain_of_model / num_chunks_burnin / 16), "\n"))
                       }
                     } else {
                       Model_args_as_Rcpp_List$model_so_file <-  "none" #   init_object$dummy_model_so_file
@@ -3851,9 +3901,9 @@ R_fn_sample_model  <-    function(      debug,
                                   if (!is.null(model_args_list$cutoff_category)) {
                                         model_args_list$cutoff_category <-  model_args_list$cutoff_category[test_perm]
                                   }
-                                  if (!is.null(model_args_list$reference_test)) {
-                                        model_args_list$reference_test <-  as.integer(test_inv_perm[as.integer(model_args_list$reference_test)])
-                                  }
+                                  ## reference_test stays in the ORIGINAL test order: BayesMVP (R_fns_init_hard_coded_models.R, inv_perm_clc[ref_test_orig])
+                                  ## and the CLC_MVOP Stan skeleton (s_ref_A = inv_perm[t_ref_A]) map it to the fitted slots themselves, so mapping it
+                                  ## here as well applied the permutation twice (ADOS-4 / SCID-II became AQ-20 / BPD screen in p_refA_pos_overall etc.)
                                   n_covs_orig_clc <-  model_args_list$n_covs_per_outcome
                                   if (is.list(model_args_list$X) && length(model_args_list$X) == n_class) {
                                         for (class_idx in seq_len(n_class)) {
@@ -4138,21 +4188,13 @@ R_fn_sample_model  <-    function(      debug,
                                         ##
                                         model_args_list$n_cat_per_ord_test    <- model_args_list$n_cat_per_ord_test[ord_of_fitted]
                                         model_args_list$n_thr_per_ord_test    <- model_args_list$n_thr_per_ord_test[ord_of_fitted]
-                                        if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
-                                              if (!is.null(model_args_list$n_chosen_cutoffs) && is.matrix(model_args_list$n_chosen_cutoffs)) {
-                                                    model_args_list$n_chosen_cutoffs <-  model_args_list$n_chosen_cutoffs[, ord_of_fitted, drop = FALSE]
-                                              }
-                                              if (!is.null(model_args_list$chosen_cutoffs) && length(dim(model_args_list$chosen_cutoffs)) == 3L) {
-                                                    model_args_list$chosen_cutoffs <-  model_args_list$chosen_cutoffs[, ord_of_fitted, , drop = FALSE]
-                                              }
-                                              if (!is.null(model_args_list$prior_Se_Sp_link_mean_SD) && length(dim(model_args_list$prior_Se_Sp_link_mean_SD)) == 4L) {
-                                                    model_args_list$prior_Se_Sp_link_mean_SD <-  model_args_list$prior_Se_Sp_link_mean_SD[, ord_of_fitted, , , drop = FALSE]
-                                              }
-                                              ## ---- the gap prior [ordinal test, j, Se / Sp, mean / SD] follows the same ordinal permutation:
-                                              if (!is.null(model_args_list$prior_Se_Sp_gap_link_mean_SD) && length(dim(model_args_list$prior_Se_Sp_gap_link_mean_SD)) == 4L) {
-                                                    model_args_list$prior_Se_Sp_gap_link_mean_SD <-  model_args_list$prior_Se_Sp_gap_link_mean_SD[ord_of_fitted, , , , drop = FALSE]
-                                              }
-                                        }
+                                        ##
+                                        ## ---- The model's own inputs indexed by ordinal test, into fitted ordinal-slot order, once: the model
+                                        ##      package's own fn_put_model_inputs_in_fitted_ordinal_slot_order() (BayesMVP's, for its models);
+                                        ##      NicoStan's general default changes nothing:
+                                        ##
+                                        model_args_list <- fn_put_model_inputs_in_fitted_ordinal_slot_order(model_args_list = model_args_list,
+                                                                                                            ord_of_fitted = ord_of_fitted)
                                         ##
                                         ## ---- prior_dirichlet_alpha is a LIST: one matrix
                                         ##      (max(n_cat_per_ord_test) x n_ordinal_tests) per latent class
@@ -4757,7 +4799,7 @@ R_fn_sample_model  <-    function(      debug,
                           if (isTRUE(interest_only_from_built_in_default_for_LCMs)) {
                                 message(colourise(paste0("interest_only is the built-in default for ",
                                                          init_object$Model_type,
-                                                         " (the parameters Se, Sp and prevalence depend on); ",
+                                                         " (the parameter families of its reported quantities); ",
                                                          "tau_adaptation_block = \"main\" monitors every main ",
                                                          "parameter."),
                                                   "cyan",
@@ -4768,20 +4810,19 @@ R_fn_sample_model  <-    function(      debug,
                     ## ---- tau_criteria_monitor_reported_quantities = TRUE (tau adapted): the function of the
                     ##      reported quantities, f(theta_main), that every position-based trajectory criterion
                     ##      monitors in the main burn-in (init_and_run_burnin_ChESSR): reported_quantities_function,
-                    ##      or, when it is NULL, the built-in one of LC_MVP / LC_MVOP
-                    ##      (R_fn_reported_quantities_for_tau_criteria.R). It is built here, from the init_object that
+                    ##      or, when it is NULL, the model package's built-in one
+                    ##      (fn_reported_quantities_function_of_the_model(); BayesMVP's for its models). It is built here, from the init_object that
                     ##      the main burn-in runs with, i.e. after any test re-ordering of reorder_cols_MVP (the
                     ##      re-initialisation after the pre-burnin, above). A model without built-in reported
                     ##      quantities needs reported_quantities_function:
                     if (isTRUE(tau_criteria_monitor_reported_quantities) && !isTRUE(manual_tau) &&
                         is.null(reported_quantities_function)) {
-                          reported_quantities_function <-  fn_reported_quantities_function_for_built_in_LCMs(
-                                init_object = init_object,
-                                n_params_main = n_params_main)
+                          reported_quantities_function <-  fn_reported_quantities_function_of_the_model(init_object = init_object,
+                                                                                                       n_params_main = n_params_main)
                           if (is.null(reported_quantities_function)) {
                                 stop(paste0("tau_criteria_monitor_reported_quantities = TRUE: Model_type \"",
-                                            init_object$Model_type, "\" has no built-in reported quantities (only ",
-                                            "LC_MVP, LC_MVOP and CLC_MVOP have them). Give reported_quantities_function: a ",
+                                            init_object$Model_type, "\" has no built-in reported quantities (only the ",
+                                            "built-in models of a model package such as BayesMVP have them). Give reported_quantities_function: a ",
                                             "function of a numeric matrix of main parameters (n_params_main = ",
                                             n_params_main, " rows in the sampler's main-block order, unconstrained ",
                                             "scale, x chains) that returns a numeric matrix of the reported ",
@@ -5351,19 +5392,15 @@ R_fn_sample_model  <-    function(      debug,
                               ##
                               ## ---- auto-chunking: N and the sampling N_chunks ----------------------------------------------------------
                               ##
-                              if (Model_type == "Stan" && isTRUE(init_object$auto_chunking) &&
-                                  fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking(
-                                        Stan_data_list  = Stan_data_list,
-                                        init_object     = init_object)) {
-                                  R_fn_set_N_and_N_chunks_of_auto_chunking(
-                                        model_so_file = init_object$model_so_file,
-                                        N = fn_N_of_the_model(init_object),
-                                        N_chunks = num_chunks_sampling)
-                                  cat(paste0("auto-chunking, sampling: N = ", fn_N_of_the_model(init_object), ", N_chunks = ",
-                                             num_chunks_sampling, ", chunk_size = ",
-                                             ceiling(fn_N_of_the_model(init_object) / num_chunks_sampling), "\n"))
-                              } else if (Model_type == "Stan" && isTRUE(init_object$auto_chunking)) {
-                                  cat("auto-chunking, sampling: N not given to initialise_model(), nothing chunked\n")
+                              if (Model_type == "Stan" && isTRUE(init_object$auto_chunking)) {
+                                  N_of_the_model <-  if (fn_N_is_given(init_object)) fn_N_of_the_model(init_object) else 0L
+                                  R_fn_set_N_and_N_chunks_of_auto_chunking(model_so_file       = init_object$model_so_file,
+                                                                           N                   = N_of_the_model,
+                                                                           N_chunks            = num_chunks_sampling,
+                                                                           bytes_of_one_chunk  = M_bytes_per_chain_of_model / num_chunks_sampling)
+                                  cat(paste0("auto-chunking, sampling: N_chunks = ", num_chunks_sampling, ", bytes of one chunk = ",
+                                             round(M_bytes_per_chain_of_model / num_chunks_sampling), " (M_bytes_per_chain / N_chunks), rows of a chunk = ",
+                                             floor(M_bytes_per_chain_of_model / num_chunks_sampling / 16), "\n"))
                               }
                               if (Model_type == "Stan" && !is.null(stan_chunk_size_sampling)) {
                                   Stan_data_list$chunk_size <- stan_chunk_size_sampling
