@@ -137,7 +137,7 @@ See [Auto-chunking](#auto-chunking) for the details.
 ![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy_paper1.svg)
 
 
-![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling_paper1.svg)
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -154,17 +154,16 @@ such as SNAPER-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.1157
 ChEES-HMC ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html))
 and ChEES-R-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)),
 which is NicoStan's default (`burnin_algorithm = "CHESSR"`).
-
 NicoStan also offers geometric means of these criteria with the ESJD criterion
 (`burnin_algorithm = "ESJD_CHESSR"`, `"ESJD_SNAPER"`, `"ESJD_CHESSR_SNAPER"` and `"ESJD_w50_CHESSR_w25_SNAPER_w25"`).
-See [this section below](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) for more details on NicoStan's burnin algorithms.
+See [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) for more details on NicoStan's burnin algorithms.
 
 
 This difference in burnin adaptation algorithm makes NicoStan more efficient than Stan for most models
 (see the [Benchmarks](#benchmarks) section below).
 
-In our testing, NicoStan can also perform very well with a very short burnin
-(100-125 iterations with just 4 chains; we are also currently testing shorter burnins).
+In our testing, NicoStan also performs well with a very short burnin
+(i.e., 100-125 iterations with 4 chains; we are currently testing shorter burnins).
 
 Furthermore, since NicoStan uses between-chain adaptation
 (as opposed to within-chain adaptation, like Stan's NUTS-HMC algorithm),
@@ -175,13 +174,13 @@ which is often seen with complex models when using Stan directly
 
 
 Furthermore, for models with high-dimensional nuisance parameters
-(see [this section below](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc) for examples of such models),
+(see [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc) for examples of such models),
 NicoStan offers a hybrid diffusion-pathspace HMC sampling algorithm
 (based on [Beskos et al., 2011](https://doi.org/10.1016/j.spa.2011.06.003)
 and [Beskos et al., 2013](https://doi.org/10.1016/j.spa.2012.12.001)),
 which can greatly increase efficiency, especially for large N.
 
-Furthermore, as we mentioned above (see [this section](#what-is-nicostan)), unlike Stan,
+Furthermore, as we mentioned above (see [What is NicoStan?](#what-is-nicostan)), unlike Stan,
 NicoStan allows a dense HMC mass matrix ($\mathbf{M}$) to be set for the main model parameters
 (`metric_shape_main = "dense"`),
 combined with a diagonal $\mathbf{M}$ for the high-dimensional nuisance parameters (`metric_shape_nuisance = "diag"`).
@@ -197,7 +196,7 @@ however, the efficiency gains (relative to Stan) are likely to be smaller for mo
 
 Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
-(with x86 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
+(with x86 AMD CPUs); hence, please report any issues to enzo.cerullo@bath.edu.
 
 
 NicoStan requires:
@@ -239,8 +238,7 @@ These can be overridden with the `CUSTOM_FLAGS` argument of `install_NicoStan()`
 (a named list; the accepted names include `CXX_COMPILER`, `CXX_STD`, `CPU_BASE_FLAGS`, `FMA_FLAGS` and `AVX_FLAGS`).
 
 
-If you have any installation issues (e.g., C++ compiler errors) or bugs, please email me at:
-enzo.cerullo@bath.edu, or open an issue on [GitHub](https://github.com/CerulloE1996/NicoStan/issues).
+Please report any installation issues (e.g., C++ compiler errors) or bugs to enzo.cerullo@bath.edu, or open an issue on [GitHub](https://github.com/CerulloE1996/NicoStan/issues).
 
 ### Installation from local source files
 
@@ -278,13 +276,13 @@ Restart R, then load `library(NicoStan)`.
 Note that `remotes::install_github()` installs the outer R package and its installer;
 `install_NicoStan()` then installs NicoSIMD and compiles and installs the sampler itself.
 
-Also, make sure to restart R before switching between the installed and development copies.
+Note that R should also be restarted before switching between the installed and development copies.
 
-### Installing the [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension
+### Installing the BayesMVP extension
 
-The native (manually differentiated) multivariate probit and ordinal probit models and their examples
-additionally require the NicoStan-compatible [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension.
-(The nico_ AVX functions themselves come from NicoSIMD, which is installed with NicoStan.)
+The built-in multivariate probit and ordinal probit models (with manual gradients) and their examples also require
+the [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension to NicoStan
+(the nico_ AVX functions themselves come from NicoSIMD, which is installed with NicoStan).
 
 After installing NicoStan, run the following in a fresh R session:
 
@@ -310,7 +308,7 @@ Note that this command installs the
 
 Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
-(with x86-64 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
+(with x86-64 AMD CPUs); hence, please report any issues to enzo.cerullo@bath.edu.
 
 
 This section applies to all three packages:
@@ -828,7 +826,7 @@ steps: (a) the priors; (b) the nuisance parameters; (c) the initial values; (d) 
 and of the sampling; and (e) the fit and its summaries.
 
 
-**(a) The priors.** The priors are set in the Stan model's `model` block, and their values are passed to it as
+(a) The priors: these are set in the Stan model's `model` block, and their values are passed to it as
 data, so that they can be changed without editing the model (to change the form of a prior, edit the `model`
 block):
 
@@ -871,7 +869,7 @@ Stan_data_list <-  list(N                      = N,
 ```
 
 
-**(b) The nuisance parameters.** The nuisance block `u_raw` (declared in the `parameters` block as `array[N]
+(b) The nuisance parameters: the nuisance block `u_raw` (declared in the `parameters` block as `array[N]
 row_vector[n_tests] u_raw;`) is given to NicoStan by name with `nuisance_params`; any number of nuisance blocks
 can be given this way (e.g., `nuisance_params = c("z_intercept", "z_slope")`, see [Example
 2](#example-2-several-nuisance-blocks)).
@@ -897,7 +895,7 @@ model_NicoStan <-  NicoStan::Nico_model$new(Model_type            = "Stan",
 ```
 
 
-**(c) The initial values** of each burn-in chain are given as a list, by parameter name, on each parameter's own
+(c) The initial values of each burn-in chain are given as a list, by parameter name, on each parameter's own
 (constrained) scale, as for Stan; a nuisance block is given in its own shape (here, `u_raw` as an N x n_tests
 matrix, one row per subject), and a block left out starts at 0 on the unconstrained scale:
 
@@ -911,7 +909,7 @@ initial_values_NicoStan <-  rep(list(list(u_raw     = matrix(0, nrow = N, ncol =
 ```
 
 
-**(d) The optimal layouts of the burn-in and of the sampling.** NicoStan finds the optimal number of within-chain
+(d) The optimal layouts of the burn-in and of the sampling: NicoStan finds the optimal number of within-chain
 threads (WCP) and the optimal $N_{\text{chunks}}$, separately for the burn-in and for the sampling (and the number
 of sampling chains, so that every CPU is used), from the equations of *Cache-aware chunking dramatically improves
 parallel scaling for HMC: Application to multivariate probit model* (in preparation), which use the L2 and L3
@@ -936,7 +934,7 @@ layouts_NicoStan <-
 ```
 
 
-**(e) The fit**, with these layouts carried over into `$sample()`, and its summaries (the sampler: ChEES-R,
+(e) The fit, with these layouts carried over into `$sample()`, and its summaries (the sampler: ChEES-R,
 `burnin_algorithm = "CHESSR"`, of [Hoffman et al. (2021)](https://proceedings.mlr.press/v130/hoffman21a.html)):
 
 ```r
@@ -964,7 +962,7 @@ the same time limit, as long as the model uses `reduce_sum` or `reduce_sum_stati
 data) or is a built-in BayesMVP model.
 
 
-**The same model with BayesMVP (manual gradients).** BayesMVP's built-in MVOP model has the same likelihood and
+The same model with BayesMVP, i.e., with manual gradients: BayesMVP's built-in MVOP model has the same likelihood and
 priors, but its gradients are derived by hand (rather than by autodiff). With the BayesMVP extension installed,
 the same five steps are:
 
@@ -1093,8 +1091,7 @@ model_MetaOrdDTA <-  MetaOrdDTA::MetaOrd_model$new(x                            
 ```
 
 
-**(a) The priors.**
-The priors are set in the `model` block of the Stan model, and their values are passed to it as data.
+(a) The priors: these are set in the `model` block of the Stan model, and their values are passed to it as data.
 The values below are MetaOrdDTA's defaults for this model (with its default probit link), written out so that
 they can be changed; to change the form of a prior, edit the `model` block.
 The cutpoints have an induced Dirichlet prior
@@ -1140,8 +1137,7 @@ for (name_of_switch in c("softplus", "hetero_sigma", "compound_symmetry")) {
 ```
 
 
-**(b) The nuisance parameters.**
-The model has two nuisance blocks, both of standard-normal between-study values (the z blocks):
+(b) The nuisance parameters: the model has two nuisance blocks, both of standard-normal between-study values (the z blocks):
 
 ```stan
 parameters {
@@ -1185,8 +1181,7 @@ Here this gives 432 nuisance parameters (2 x 80 studies + 2 x 136 study-test pai
 `beta_tau_raw`: 8; `beta_corr`: 1).
 
 
-**(c) The initial values.**
-The initial values of the burn-in chains are given by name: the nuisance blocks at 0 (i.e., every study at the
+(c) The initial values of the burn-in chains are given by name: the nuisance blocks at 0 (i.e., every study at the
 average), the raw cutpoints at 0, and the between-study SDs and the correlation small:
 
 ```r
@@ -1204,8 +1199,7 @@ initial_values_NicoStan <-  rep(list(list(beta_eta_z        = matrix(0, nrow = 2
 ```
 
 
-**(d) The layouts.**
-This model has no [`reduce_sum()`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) (its N is the
+(d) The layouts: this model has no [`reduce_sum()`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) (its N is the
 number of studies, which is small), so every chain runs on one thread, without chunks, and NicoStan runs one chain
 per CPU in the sampling.
 For a model whose likelihood is in `reduce_sum()` chunks, see
@@ -1214,7 +1208,7 @@ NicoStan finds the optimal number of within-chain threads (WCP) and the optimal 
 and of the sampling by itself, from the L2 and L3 caches of the computer.
 
 
-**(e) The fit and its summaries.**
+(e) The fit and its summaries:
 
 ```r
 model_NicoStan$sample(init_lists_per_chain     = initial_values_NicoStan,
@@ -1301,7 +1295,7 @@ and ordinal data for the LC-MVOP, based on a real South African depression data 
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## [BayesMVP](https://github.com/CerulloE1996/BayesMVP): multivariate probit models
+## BayesMVP: multivariate probit models
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
@@ -1540,7 +1534,7 @@ than that of NUTS.
 
 **Bold**: 10x or more.
 
-**(1) nico::math with the fused nico_ functions, over the standard (i.e., non-chunked) Stan model with Stan's fused functions:**
+(1) nico::math with the fused nico_ functions, over the standard (i.e., non-chunked) Stan model with Stan's fused functions:
 
 | Model | local-HPC, N = 500 | local-HPC, middle N | local-HPC, larger N | laptop, N = 500 | laptop, middle N | laptop, larger N |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1551,7 +1545,7 @@ than that of NUTS.
 | Graded response IRT<br><sub>N = 500 / 5000 / 50,000</sub> | **19.6x** | **17.6x** | **130.6x** | **19.9x** | **20.5x** | **54.6x** |
 | Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP)<br><sub>N = 500 / 5000 / 50,000</sub> | **45.9x** | **44.9x** | **277.2x** | **37.3x** | **41.2x** | **126.2x** |
 
-**(2) nico::math without fused functions, over the standard (i.e., non-chunked) Stan model without fused functions:**
+(2) nico::math without fused functions, over the standard (i.e., non-chunked) Stan model without fused functions:
 
 | Model | local-HPC, N = 500 | local-HPC, middle N | local-HPC, larger N | laptop, N = 500 | laptop, middle N | laptop, larger N |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1562,7 +1556,7 @@ than that of NUTS.
 | Graded response IRT<br><sub>N = 500 / 5000 / 50,000</sub> | **10.6x** | **15.5x** | **115.2x** | **12.7x** | **12.9x** | **50.8x** |
 | Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP)<br><sub>N = 500 / 5000 / 50,000</sub> | **11.0x** | **10.1x** | **55.7x** | 9.2x | 8.9x | **22.7x** |
 
-**(3) Stan::math with Stan's fused functions, over the standard (i.e., non-chunked) Stan model with Stan's fused functions:**
+(3) Stan::math with Stan's fused functions, over the standard (i.e., non-chunked) Stan model with Stan's fused functions:
 
 | Model | local-HPC, N = 500 | local-HPC, middle N | local-HPC, larger N | laptop, N = 500 | laptop, middle N | laptop, larger N |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1572,7 +1566,7 @@ than that of NUTS.
 | Hierarchical logistic<br><sub>N = 500 / 10,000 / 100,000</sub> | 1.6x | **10.6x** | **44.6x** | 1.9x | 7.2x | **21.5x** |
 | Graded response IRT<br><sub>N = 500 / 5000 / 50,000</sub> | 3.5x | 2.6x | **20.8x** | 4.4x | 4.1x | **11.1x** |
 
-**(4) Stan::math without fused functions, over the standard (i.e., non-chunked) Stan model without fused functions:**
+(4) Stan::math without fused functions, over the standard (i.e., non-chunked) Stan model without fused functions:
 
 | Model | local-HPC, N = 500 | local-HPC, middle N | local-HPC, larger N | laptop, N = 500 | laptop, middle N | laptop, larger N |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1958,7 +1952,7 @@ its largest speed-ups with Stan's specialised GLM functions (e.g. `bernoulli_log
 NicoStan runs on the CPU, and needs no changes to the model for GPU execution.
 Its hybrid diffusion-pathspace HMC, its between-chain adaptation and its CPU parallelism
 (many chains, with nico_reduce_sum within each chain) address the cost of posterior sampling directly;
-the optional [AVX2 / AVX-512 functions](#custom-avx2-and-avx-512-functions) additionally speed up the evaluation of the
+the optional [AVX2 / AVX-512 functions](#custom-avx2-and-avx-512-functions) also speed up the evaluation of the
 log density and its gradient.
 
 
@@ -2028,10 +2022,10 @@ cache, so that nothing is read from main RAM; and
 (and, possibly, the loss of SIMD vectorisation within each chunk) makes the evaluation slower again.
 
 
-### How auto-chunking scales from small to massive $N$
+### How auto-chunking scales from small to very large $N$
 
 
-![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling_paper1.svg)
 
 
 The figure above compares the standard (i.e., non-chunked) Stan model ($N_{\text{chunks}} = 1$; top panel) with
@@ -2046,9 +2040,9 @@ More specifically:
   thread's share of the L3 cache, and spills into main RAM (with the cache thrashing and the contention for the
   memory bus that this causes), whilst chunking keeps the same workspace inside the L2/L3 caches; hence, the large
   speed-ups appear at this size.
-- **Massive $N$** ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$): the $O(N)$ tape of the non-chunked
+- **Very large $N$** ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$): the $O(N)$ tape of the non-chunked
   model is memory bandwidth bound in every chain, which limits the scaling over the chains.
-  On the other hand, chunking simply increases $N_{\text{chunks}}$ as $N$ grows, so that the working set stays at
+  On the other hand, chunking increases $N_{\text{chunks}}$ as $N$ grows, so that the working set stays at
   $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; hence, the speed-up over the non-chunked model grows with $N$,
   and the scaling over the chains remains close to linear.
 

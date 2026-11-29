@@ -148,7 +148,7 @@ See [Auto-chunking](https://cerulloe1996.github.io/NicoStan/chunking.html#auto-c
 ![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy_paper1.svg)
 
 
-![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling_paper1.svg)
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -165,17 +165,16 @@ such as SNAPER-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.1157
 ChEES-HMC ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html))
 and ChEES-R-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)),
 which is NicoStan's default (`burnin_algorithm = "CHESSR"`).
-
 NicoStan also offers geometric means of these criteria with the ESJD criterion
 (`burnin_algorithm = "ESJD_CHESSR"`, `"ESJD_SNAPER"`, `"ESJD_CHESSR_SNAPER"` and `"ESJD_w50_CHESSR_w25_SNAPER_w25"`).
-See [this section below](https://cerulloe1996.github.io/NicoStan/sampler.html#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) for more details on NicoStan's burnin algorithms.
+See [Efficient burnin algorithms](https://cerulloe1996.github.io/NicoStan/sampler.html#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) for more details on NicoStan's burnin algorithms.
 
 
 This difference in burnin adaptation algorithm makes NicoStan more efficient than Stan for most models
 (see the [Benchmarks](https://cerulloe1996.github.io/NicoStan/benchmarks.html#benchmarks) section below).
 
-In our testing, NicoStan can also perform very well with a very short burnin
-(100-125 iterations with just 4 chains; we are also currently testing shorter burnins).
+In our testing, NicoStan also performs well with a very short burnin
+(i.e., 100-125 iterations with 4 chains; we are currently testing shorter burnins).
 
 Furthermore, since NicoStan uses between-chain adaptation
 (as opposed to within-chain adaptation, like Stan's NUTS-HMC algorithm),
@@ -186,13 +185,13 @@ which is often seen with complex models when using Stan directly
 
 
 Furthermore, for models with high-dimensional nuisance parameters
-(see [this section below](https://cerulloe1996.github.io/NicoStan/sampler.html#models-with-nuisance-parameters-and-diffusion-pathspace-hmc) for examples of such models),
+(see [Models with nuisance parameters](https://cerulloe1996.github.io/NicoStan/sampler.html#models-with-nuisance-parameters-and-diffusion-pathspace-hmc) for examples of such models),
 NicoStan offers a hybrid diffusion-pathspace HMC sampling algorithm
 (based on [Beskos et al., 2011](https://doi.org/10.1016/j.spa.2011.06.003)
 and [Beskos et al., 2013](https://doi.org/10.1016/j.spa.2012.12.001)),
 which can greatly increase efficiency, especially for large N.
 
-Furthermore, as we mentioned above (see [this section](#what-is-nicostan)), unlike Stan,
+Furthermore, as we mentioned above (see [What is NicoStan?](#what-is-nicostan)), unlike Stan,
 NicoStan allows a dense HMC mass matrix ($\mathbf{M}$) to be set for the main model parameters
 (`metric_shape_main = "dense"`),
 combined with a diagonal $\mathbf{M}$ for the high-dimensional nuisance parameters (`metric_shape_nuisance = "diag"`).
@@ -208,7 +207,7 @@ however, the efficiency gains (relative to Stan) are likely to be smaller for mo
 
 Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
-(with x86 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
+(with x86 AMD CPUs); hence, please report any issues to enzo.cerullo@bath.edu.
 
 
 NicoStan requires:
@@ -250,8 +249,7 @@ These can be overridden with the `CUSTOM_FLAGS` argument of `install_NicoStan()`
 (a named list; the accepted names include `CXX_COMPILER`, `CXX_STD`, `CPU_BASE_FLAGS`, `FMA_FLAGS` and `AVX_FLAGS`).
 
 
-If you have any installation issues (e.g., C++ compiler errors) or bugs, please email me at:
-enzo.cerullo@bath.edu, or open an issue on [GitHub](https://github.com/CerulloE1996/NicoStan/issues).
+Please report any installation issues (e.g., C++ compiler errors) or bugs to enzo.cerullo@bath.edu, or open an issue on [GitHub](https://github.com/CerulloE1996/NicoStan/issues).
 
 ### Installation from local source files
 
@@ -289,13 +287,13 @@ Restart R, then load `library(NicoStan)`.
 Note that `remotes::install_github()` installs the outer R package and its installer;
 `install_NicoStan()` then installs NicoSIMD and compiles and installs the sampler itself.
 
-Also, make sure to restart R before switching between the installed and development copies.
+Note that R should also be restarted before switching between the installed and development copies.
 
-### Installing the [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension
+### Installing the BayesMVP extension
 
-The native (manually differentiated) multivariate probit and ordinal probit models and their examples
-additionally require the NicoStan-compatible [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension.
-(The nico_ AVX functions themselves come from NicoSIMD, which is installed with NicoStan.)
+The built-in multivariate probit and ordinal probit models (with manual gradients) and their examples also require
+the [BayesMVP](https://github.com/CerulloE1996/BayesMVP) extension to NicoStan
+(the nico_ AVX functions themselves come from NicoSIMD, which is installed with NicoStan).
 
 After installing NicoStan, run the following in a fresh R session:
 
@@ -321,7 +319,7 @@ Note that this command installs the
 
 Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
-(with x86-64 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
+(with x86-64 AMD CPUs); hence, please report any issues to enzo.cerullo@bath.edu.
 
 
 This section applies to all three packages:
