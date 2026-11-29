@@ -920,37 +920,11 @@ function; `"Stan_math"` for a model that does not):
 ```r
 layouts_NicoStan <-
       NicoStan::fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_calls(
-            model_so_file                                                                 = model_NicoStan$init_object$model_so_file,
-            Stan_data_list                                                                = Stan_data_list,
-            init_object                                                                   = model_NicoStan$init_object,
-            kind_of_tape                                                                  = "nico_math",
-            n_chains_burnin                                                               = n_chains_burnin,
-            n_chains_sampling                                                             = NULL,
-            budget_of_the_choice_in_lp_grad_calls                                         = 2000,
-            fewest_seconds_of_the_budget_of_the_choice                                    = 0.5,
-            fraction_of_the_budget_left_given_to_the_burnin_layout                        = 0.5,
-            n_timed_calls_planned_for_each_phase_within_the_budget                        = 10,
-            where_M_bytes_per_chain_is_measured                                           = "fresh_process_in_the_background",
-            seconds_of_repeated_calls_of_the_lp_grad_timing                               = 0.03,
-            n_batches_of_the_lp_grad_timing                                               = 3,
-            leapfrog_steps_per_timed_iteration                                            = 10,
-            fraction_faster_needed_to_move                                                = 0.03,
-            reuse_saved_burnin_choice                                                     = FALSE,
-            keep_burnin_workers_for_reuse_in_the_check                                    = TRUE,
-            pass_the_data_to_the_workers_as_JSON_text_instead_of_files                    = TRUE,
-            nuisance_metric_of_the_sampling_timings                                       = "diagonal",
-            fraction_slower_within_which_a_neighbour_is_timed_again_in_the_last_round     = NULL,
-            time_the_doubling_after_a_doubling_of_num_chunks_within_the_move_threshold    = TRUE,
-            init_object_of_model_without_chunking                                         = NULL,
-            Stan_data_list_of_model_without_chunking                                      = NULL,
-            n_nuisance_owned_by_NicoStan                                                  = NULL,
-            init_list                                                                     = NULL,
-            initial_values_of_the_chains                                                  = NULL,
-            fewest_seconds_of_gradient_per_WCP_thread                                     = 1e-5,
-            one_piece_per_thread_when_one_thread_per_chain                                = TRUE,
-            S_target_of_the_L2_cache_per_core_when_every_burnin_thread_has_a_core         = TRUE,
-            time_the_doubling_of_num_chunks_first_and_the_others_only_if_it_is_not_faster = TRUE,
-            compare_the_layout_found_with_one_thread_per_chain_and_N_chunks_1             = TRUE)
+            model_so_file    = model_NicoStan$init_object$model_so_file,
+            Stan_data_list   = Stan_data_list,
+            init_object      = model_NicoStan$init_object,
+            kind_of_tape     = "nico_math",
+            n_chains_burnin  = n_chains_burnin)
 ## (layouts_NicoStan$n_threads_WCP_burnin, $num_chunks_burnin, $n_chains_sampling, $n_threads_WCP_sampling,
 ##  $num_chunks_sampling, and $seconds_spent_choosing_the_burnin_and_sampling_layouts)
 ```
@@ -2091,6 +2065,108 @@ individual) is cut into these chunks, and small fixed-size parameters are kept w
 Auto-chunking runs with one thread per chain.
 It is turned on with `auto_chunking = TRUE` (`FALSE` turns it off), and it is in the development version of NicoStan,
 not yet in the released package.
+
+
+### Why L2 and per-thread L3 cache (not L1d) set the optimal chunk size
+
+
+On modern multi-core CPUs, the speed of log-density and gradient evaluations (`lp_grad()`) at moderate and large $N$
+is determined mainly by where the active working set lives in the CPU memory hierarchy,
+rather than by floating-point arithmetic alone.
+More specifically, the four memory tiers used by a CPU core running `lp_grad()` have very different sizes and
+latencies:
+
+- **L1d cache** (dedicated to a single core, not shared with other cores; typically 32-48 KB, ~4-5 cycles):
+  too small to hold a complete gradient chunk workspace (i.e., the autodiff nodes, values, adjoints and temporary
+  arrays of a chunk).
+- **L2 cache** (dedicated to a single core, not shared with other cores; typically 0.5-2 MB, ~12-15 cycles):
+  has the highest per-core cache bandwidth (vs. L3 and main RAM) and no cross-core contention.
+- **L3 cache** (shared across cores on a CCD or socket; typically 16-256 MB, ~40 cycles):
+  divided between all threads running at once on that L3 slice;
+  hence, under multi-chain HMC load, each active thread's effective L3 budget is not the full L3 size
+  $S_{\text{L3}}$, but its per-active-thread share $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$.
+- **Main RAM** (off-chip, shared by all cores; 100-300+ cycles):
+  10-50x slower vs. L2/L3 CPU caches, and reached over a shared off-chip memory bus.
+  When many chains run in parallel and each chain's gradient tape no longer fits into its L3 cache share,
+  all chains share the same off-chip memory channels - and `lp_grad()` becomes memory bandwidth bound
+  (reaching the main RAM bandwidth wall).
+
+
+![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy_paper1.svg)
+
+
+**Figure 1 (above)** summarises this trade-off.
+In panel (a), we can see the four memory tiers used by the CPU core running `lp_grad()` and the cache-residency
+condition: reducing each chunk's working set $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$ until
+$M_{\text{chunk}} \le S_{\text{target}}$ keeps the one reused chunk workspace inside single-core L2 or the active
+thread's L3 share.
+In panel (b), we can see that wall-clock time per `lp_grad()` call forms a U-curve as $N_{\text{chunks}}$ increases
+on a log scale, with three regimes:
+(i) **RAM spill (too few chunks, left):** at $N_{\text{chunks}} = 1$ (stock unchunked Stan), large-$N$ tapes do not
+fit into L3 cache and become memory bandwidth bound, slowing down on off-chip latency and shared memory-bus
+contention;
+(ii) **L2/L3 sweet spot (middle, minimum at $X^*$):** one chunk-sized workspace - allocated once before sampling and
+reused in place across chunks $c = 1, \dots, N_{\text{chunks}}$ - fits inside single-core L2 or the thread's L3 share
+with no off-chip RAM spilling; and
+(iii) **overhead zone (too many chunks, right):** increasing $N_{\text{chunks}}$ far beyond $X^*$ makes each chunk too
+small, so that factors such as loop overhead and possible SIMD/vectorisation loss push runtime back up.
+
+
+### How auto-chunking scales from small to massive $N$
+
+
+![Comparison of working-set memory footprint for stock unchunked Stan versus NicoStan cache-aware auto-chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+
+
+**Figure 2 (above)** compares stock unchunked Stan ($N_{\text{chunks}} = 1$, top panel) with cache-aware auto-chunking
+(bottom panel) across four sample-size regimes.
+More specifically:
+
+- **Small $N$ ($M_{\text{grad}} \le S_{\text{L2}}$):** the full unchunked tape already fits inside single-core L2
+  cache (not shared across cores); hence, $N_{\text{chunks}} = 1$ is already cache-resident and both approaches run at
+  L2 cache bandwidth.
+- **Medium $N$ ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{act}}$):** stock Stan spills out of
+  single-core L2 into shared L3, whereas auto-chunking reuses one L2-sized workspace across $X$ chunks.
+- **Big $N$ ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{act}}$):** stock Stan is larger than the per-thread L3 share
+  and spills into off-chip main RAM (causing cache thrashing and shared memory-bus contention), whilst auto-chunking
+  keeps the same pre-allocated workspace inside L2/L3 with no RAM spill; hence, large speed-ups appear in this regime.
+- **Massive $N$ ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$):** stock Stan's $O(N)$ tape reaches
+  the main RAM bandwidth wall across all active chains, which limits multi-chain scaling.
+  On the other hand, auto-chunking simply increases $N_{\text{chunks}}$ as $N$ grows, so that the active working set
+  is kept at $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; in other words, it avoids the off-chip RAM bandwidth
+  wall, so the speed-up over stock Stan typically grows with $N$ and multi-chain scaling remains close to linear.
+
+
+### Minimal R example
+
+
+To turn auto-chunking on for a standard, unchanged `.stan` file, pass `auto_chunking = TRUE` to
+`NicoStan::Nico_model$new()`.
+When `num_chunks_burnin` and `num_chunks_sampling` are omitted in `$sample()`, NicoStan computes both chunk counts
+automatically from the CPU's L2/L3 cache hierarchy and the gradient memory of the model using our cache-based
+equations - with no timed search unless `time_the_layout_choice = TRUE` is also set - or `num_chunks_burnin` and
+`num_chunks_sampling` can be passed explicitly:
+
+```r
+model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
+                                   Stan_data_list       = stan_data,
+                                   Stan_model_file_path = "my_standard_model.stan",
+                                   nuisance_params      = "z",       ## omit if no nuisance block
+                                   sample_nuisance      = TRUE,      ## FALSE if no nuisance block
+                                   auto_chunking        = TRUE)
+
+model$sample(n_burnin             = 250,
+             n_iter               = 500,
+             n_chains_burnin      = 4,
+             n_chains_sampling    = 16,
+             init_lists_per_chain = initial_values,
+             burnin_algorithm     = "CHESSR",
+             diffusion_HMC        = TRUE)
+## (num_chunks_burnin and num_chunks_sampling are chosen automatically from L2/L3 cache sizes;
+##  pass them explicitly to override, or set time_the_layout_choice = TRUE for a timed check.)
+
+fit_summary <-  model$summary(save_log_lik_trace = FALSE)
+```
 
 
 ### How chunking differs from tiling (i.e., cache blocking)

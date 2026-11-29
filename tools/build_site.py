@@ -182,9 +182,15 @@ def render(text):
             out.append('<p class="reference">' + inline(line) + "</p>")
             i += 1
             continue
+        image = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line.strip())
+        if image:
+            src = image[2][5:] if image[2].startswith("docs/") else image[2]
+            out.append(f'<figure class="doc-figure"><img src="{escape(src, quote=True)}" alt="{escape(image[1], quote=True)}" loading="lazy"></figure>')
+            i += 1
+            continue
         paragraph = [line]
         i += 1
-        while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "```", "|", "{{", "- ")):
+        while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "```", "|", "{{", "- ", "![")):
             paragraph.append(lines[i]); i += 1
         out.append("<p>" + inline(" ".join(paragraph)) + "</p>")
     if section_open:
@@ -221,7 +227,7 @@ if "\u2014" in page or "\u2014" in markdown:
 (DOCS / "index.html").write_text(page)
 (DOCS / ".nojekyll").write_text("")
 ## NicoStan_social_card.png (1200x630) is the link-preview image for Facebook etc. (see the og:image tag in the page head).
-for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png"]:
+for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png", "fig_chunking_cache_hierarchy_paper1.svg", "fig_chunking_N_scaling_paper1.svg"]:
     shutil.copy2(SOURCE / name, DOCS / "assets" / name)
 bibliography_source = SOURCE / "references.bib"
 if bibliography_source.exists():
