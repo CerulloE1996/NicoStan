@@ -3,58 +3,10 @@
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 [What is NicoStan?](#what-is-nicostan) ·
-[How is NicoStan different to Stan?](#how-is-nicostan-different-to-stan-eg-cmdstanrrstan) ·
+[How is NicoStan different to Stan?](#how-is-nicostan-different-to-stan) ·
 [Installation](#installation) ·
-[Examples](#examples) ·
-[BayesMVP: multivariate probit models](#bayesmvp-multivariate-probit-models) ·
-[Automatic test (column) reordering](#automatic-test-column-reordering) ·
-[Benchmarks](#benchmarks) ·
-[Models with nuisance parameters (diffusion-pathspace HMC)](#models-with-nuisance-parameters-diffusion-pathspace-hmc) ·
-[Auto-chunking](#auto-chunking) ·
-[nico_reduce_sum and nico_map_rect](#nico_reduce_sum-and-nico_map_rect) ·
-[AVX-512 and AVX2 speed-ups over Stan::math](#avx-512-and-avx2-speed-ups-over-stanmath) ·
-[How NicoStan works](#how-nicostan-works) ·
-[NicoStan's efficient burnin algorithms (SNAPER-HMC and ChEES-R-HMC)](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc) ·
-[Blended trajectory-length criteria (geometric means of ESJD, ChEES-R and SNAPER)](#blended-trajectory-length-criteria-geometric-means-of-esjd-chees-r-and-snaper) ·
-[Custom AVX2 and AVX-512 functions](#custom-avx2-and-avx-512-functions) ·
-[How to cite NicoStan](#how-to-cite-nicostan) ·
-[How to cite BayesMVP](#how-to-cite-bayesmvp) ·
-[References](#references) ·
-[Package citation and development](#package-citation-and-development)
-
-
-
-The trajectory-length criteria that NicoStan offers, and where each one sits in the criterion family of
-[Riou-Durand et al., 2023](https://proceedings.mlr.press/v206/riou-durand23a.html):
-
-| φ(x): whose jump is measured | ρ = −1 (no length penalty)¹ | ρ = 0 (÷ √τ) | ρ = 1 (÷ τ)² | ρ adaptive³ |
-| --- | --- | --- | --- | --- |
-| x | ESJD ([Pasarica & Gelman, 2010](https://www3.stat.sinica.edu.tw/statistica/J20N1/J20N113/J20N113.html)) | [Wang, Mohamed & de Freitas (2013)](https://arxiv.org/abs/1302.6182) | ESJD rate (NicoStan "ESJD") | - |
-| ‖x − m‖² | ChEES ([Hoffman, Radul & Sountsov, 2021](https://proceedings.mlr.press/v130/hoffman21a.html)) | - | ChEES rate (NicoStan "CHESSR") | - |
-| (wᵀ(x − m))² | - | - | SNAPER ([Sountsov & Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)) | Adaptive MALT ([Riou-Durand et al., 2023](https://proceedings.mlr.press/v206/riou-durand23a.html)) |
-
-The criterion family is Cρ(τ) = ESJDφ(τ) / τ^((1+ρ)/2) (Riou-Durand et al., 2023).
-m is the posterior mean and w is the leading principal direction.
-
-¹ Outside the range ρ ∈ [0, 1] that Riou-Durand et al. consider; included here as the criteria with no length penalty.
-
-² With jittered trajectory lengths, NicoStan divides each trajectory's squared jump by its own length;
-"CHESSR_log" instead divides the average by τ.
-Note that TensorFlow Probability's implementation divides by the length plus one step size,
-i.e., it charges the extra gradient evaluation of each iteration.
-NicoStan offers the same (and the exact expected gradient cost) via the `$sample()` argument
-`rate_criterion_cost_offset_steps` (`"auto"`, or the number of extra steps);
-however, by default (`rate_criterion_cost_offset_steps = 0`) it divides by the length alone,
-which was faster on our latent-class benchmarks
-(see the validation note in [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc)).
-
-³ ρ set to an estimate of the lag-1 autocorrelation of φ.
-
-NicoStan's blended criteria, "ESJD_CHESSR" and "ESJD_SNAPER" (geometric means of two ρ = 1 criteria),
-and "ESJD_CHESSR_SNAPER" and "ESJD_w50_CHESSR_w25_SNAPER_w25" (equally and 0.50 / 0.25 / 0.25 weighted geometric
-means of all three), combine criteria with different φ, so they are not members of this family
-(see [Blended trajectory-length criteria](#blended-trajectory-length-criteria-geometric-means-of-esjd-chees-r-and-snaper)).
-
+[Compatibility across devices](#compatibility-across-devices) ·
+[A first example](#a-first-example)
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -104,7 +56,12 @@ which compared the LC-MVP and latent trait ([Qu et al., 1996](https://pubmed.ncb
 To summarise, the NicoStan R package provides:
 <!-- ----------------------------------------------------------------------------------------- -->
 - **A general Stan interface**, so that existing Stan models can be fitted via NicoStan
-(directly, using the user's existing `.stan` model files).
+(directly, using existing `.stan` model files).
+<!-- ----------------------------------------------------------------------------------------- -->
+- **Auto-chunking:** the log density and its gradient are evaluated chunk by chunk, inside Stan's autodiff system,
+on the unchanged Stan model, with the number of chunks chosen from the L2 and L3 caches of the computer, so that
+each chunk's working set stays in the CPU's caches rather than spilling into main RAM
+(see [Auto-chunking](#auto-chunking)).
 <!-- ----------------------------------------------------------------------------------------- -->
 - **nico_reduce_sum and nico_map_rect:** NicoStan's versions of Stan's
 [`reduce_sum`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) and `map_rect`,
@@ -117,24 +74,11 @@ based on the tape-chunking method of
 "Cache-aware chunking dramatically improves parallel scaling for HMC: Application to multivariate probit model"
 (in preparation).
 See [nico_reduce_sum and nico_map_rect](#nico_reduce_sum-and-nico_map_rect) for more information.
-
-<!-- ----------------------------------------------------------------------------------------- -->
-**How the implementations are compared.** Every model is compared on the following axes, where applicable:
-
-| Comparison | Choices |
-|---|---|
-| Math functions | nico::math (NicoSIMD's custom AVX2, AVX-512 or NEON (via SIMDe) C++ functions) versus Stan::math |
-| Fusion | Fused functions wherever available versus non-fused |
-| Sum calculation | nico_reduce_sum versus Stan's reduce_sum |
-| Map calculation (Cox only) | nico_map_rect versus Stan's map_rect |
-
-Usually eight combinations, four when an axis does not apply, and up to sixteen for the Cox model with the map axis;
-a missing implementation is not "N/A". The table names the axes only; the timings are reported separately.
 <!-- ----------------------------------------------------------------------------------------- -->
 - **Hybrid diffusion-pathspace HMC** for models with suitable Gaussian latent/nuisance blocks,
 based on [Beskos et al., 2011](https://doi.org/10.1016/j.spa.2011.06.003),
 and [Beskos et al., 2013](https://doi.org/10.1016/j.spa.2012.12.001).
-See [Models with nuisance parameters](#models-with-nuisance-parameters-diffusion-pathspace-hmc).
+See [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc).
 <!-- ----------------------------------------------------------------------------------------- -->
 - **Between-chain adaptation during burnin:** all chains share the same step size ε, trajectory length τ and
 metric M; at each burnin iteration, the gradients which Adam ([Kingma and Ba, 2015](https://arxiv.org/abs/1412.6980))
@@ -146,7 +90,7 @@ so that each burnin iteration gives as much information for the adaptation as N_
 based on [Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html),
 and [Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3),
 as well as our blended criteria (geometric means of ESJD, ChEES-R and SNAPER).
-See [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc) and
+See [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) and
 [Blended trajectory-length criteria](#blended-trajectory-length-criteria-geometric-means-of-esjd-chees-r-and-snaper)
 for more information.
 <!-- ----------------------------------------------------------------------------------------- -->
@@ -154,14 +98,14 @@ for more information.
 [NicoSIMD](#nicosimd-the-simd-functions-on-every-device) (installed with NicoStan),
 and available to general Stan models
 (on 64-bit ARM CPUs, through [SIMDe](https://github.com/simd-everywhere/simde));
-however, note that your `.stan` model file will need to be re-written to declare the custom functions
+however, note that the `.stan` model file needs to be re-written to declare the custom functions
 (e.g. `vector nico_Phi(vector x);`, with no body), and to replace standard Stan math functions (e.g. `Phi()`)
 with their nico_ counterparts (e.g. `nico_Phi()`),
 with NicoSIMD's C++ `.hpp` header file supplied when compiling (via `Stan_cpp_user_header`).
 See [Custom AVX2 and AVX-512 functions](#custom-avx2-and-avx-512-functions).
 <!-- ----------------------------------------------------------------------------------------- -->
 - **Partially-dense metric:**
-NicoStan allows you to set a dense HMC mass matrix (M) for the main model parameters
+NicoStan allows a dense HMC mass matrix (M) to be set for the main model parameters
 (`metric_shape_main = "dense"`),
 combined with a diagonal M for the high-dimensional nuisance parameters.
 In other words, the main and nuisance metrics can be chosen separately.
@@ -174,8 +118,30 @@ Furthermore, users can set either an empirical M or a Hessian-based M
 <!-- ----------------------------------------------------------------------------------------- -->
 
 
+### Why chunking: the CPU caches
+
+
+The figures below summarise why chunking matters, and why the number of chunks is chosen from the CPU's caches.
+On modern multi-core CPUs, the speed of log-density and gradient evaluations at moderate and large N is set
+mainly by where the working set lives in the memory hierarchy, rather than by the arithmetic alone:
+the L1d and L2 caches belong to one core, the L3 cache is shared between the cores (hence, with many chains
+running at once, each chain gets only its share of it), and main RAM is 10-50x slower vs. the L2/L3 caches.
+The standard (i.e., non-chunked) Stan model builds one autodiff tape of size O(N), which at large N spills out of the caches
+into main RAM; chunking instead reuses one chunk-sized workspace, allocated once before sampling, so that the
+working set stays in the L2 cache or in the thread's share of the L3 cache for any N.
+Hence, the wall time per gradient evaluation forms a U-curve in the number of chunks (panel (b) of the first figure),
+and the speed-up of chunking over the non-chunked model grows with N (second figure).
+See [Auto-chunking](#auto-chunking) for the details.
+
+
+![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy_paper1.svg)
+
+
+![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+
+
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## How is NicoStan different to Stan (e.g., cmdstanr/rstan)?
+## How is NicoStan different to Stan?
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
@@ -183,7 +149,7 @@ For the burnin (or "warmup") phase, [Stan](https://mc-stan.org/) uses the No-U-T
 (NUTS-HMC; see [Hoffman and Gelman, 2014](https://www.jmlr.org/papers/v15/hoffman14a.html)),
 which sets the HMC path length ($\tau$) automatically, within each chain.
 
-On the other hand, NicoStan tunes $\tau$ with state-of-the-art, between-chain adaptation algorithms,
+On the other hand, NicoStan tunes $\tau$ with recent between-chain adaptation algorithms,
 such as SNAPER-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)),
 ChEES-HMC ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html))
 and ChEES-R-HMC ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)),
@@ -191,7 +157,7 @@ which is NicoStan's default (`burnin_algorithm = "CHESSR"`).
 
 NicoStan also offers geometric means of these criteria with the ESJD criterion
 (`burnin_algorithm = "ESJD_CHESSR"`, `"ESJD_SNAPER"`, `"ESJD_CHESSR_SNAPER"` and `"ESJD_w50_CHESSR_w25_SNAPER_w25"`).
-See [this section below](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc) for more details on NicoStan's burnin algorithms.
+See [this section below](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) for more details on NicoStan's burnin algorithms.
 
 
 This difference in burnin adaptation algorithm makes NicoStan more efficient than Stan for most models
@@ -208,28 +174,28 @@ which is often seen with complex models when using Stan directly
 (e.g., via [cmdstanr](https://mc-stan.org/cmdstanr/) or [rstan](https://mc-stan.org/rstan/)).
 
 
-Additionally, for models with high-dimensional nuisance parameters
-(see [this section below](#models-with-nuisance-parameters-diffusion-pathspace-hmc) for examples of such models),
+Furthermore, for models with high-dimensional nuisance parameters
+(see [this section below](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc) for examples of such models),
 NicoStan offers a hybrid diffusion-pathspace HMC sampling algorithm
 (based on [Beskos et al., 2011](https://doi.org/10.1016/j.spa.2011.06.003)
 and [Beskos et al., 2013](https://doi.org/10.1016/j.spa.2012.12.001)),
 which can greatly increase efficiency, especially for large N.
 
 Furthermore, as we mentioned above (see [this section](#what-is-nicostan)), unlike Stan,
-NicoStan allows you to set a dense HMC mass matrix ($\mathbf{M}$) for the main model parameters
+NicoStan allows a dense HMC mass matrix ($\mathbf{M}$) to be set for the main model parameters
 (`metric_shape_main = "dense"`),
 combined with a diagonal $\mathbf{M}$ for the high-dimensional nuisance parameters (`metric_shape_nuisance = "diag"`).
 
 
 Note that NicoStan can also fit any Stan model (i.e., any `.stan` model file);
-however, expect efficiency gains (relative to Stan) to be less dramatic for models without high-dimensional nuisance parameters.
+however, the efficiency gains (relative to Stan) are likely to be smaller for models without high-dimensional nuisance parameters.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 ## Installation
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
-**Warning:** these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
+Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
 (with x86 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
 
@@ -245,7 +211,7 @@ C++ source tree. See the [cmdstanr installation guide](https://mc-stan.org/cmdst
 See the [BridgeStan installation guide](https://roualdes.us/bridgestan/latest/languages/r.html).
 
 
-NicoStan compiles against the [Stan math library](https://github.com/stan-dev/math) of your CmdStan source tree,
+NicoStan compiles against the [Stan math library](https://github.com/stan-dev/math) of the CmdStan source tree,
 including the copies of [Eigen](https://eigen.tuxfamily.org/) (3.4.0) and [TBB](https://github.com/uxlfoundation/oneTBB)
 that come with it.
 
@@ -278,7 +244,7 @@ enzo.cerullo@bath.edu, or open an issue on [GitHub](https://github.com/CerulloE1
 
 ### Installation from local source files
 
-If you have the NicoStan source files on your computer, source the administrator installer in `inst/examples`
+With the NicoStan source files on the computer, source the administrator installer in `inst/examples`
 ([`NicoStan_admin_install.R`](inst/examples/NicoStan_admin_install.R)):
 
 
@@ -286,9 +252,9 @@ If you have the NicoStan source files on your computer, source the administrator
 source("path/to/NicoStan/inst/examples/NicoStan_admin_install.R")
 ```
 
-The whole build runs in a clean R process, so that nothing is loaded or unloaded in your own R session.
+The whole build runs in a clean R process, so that nothing is loaded or unloaded in the R session it is called from.
 
-**Restart R after the installation, then load `library(NicoStan)`.**
+Restart R after the installation, then load `library(NicoStan)`.
 
 The example source files are in `inst/examples`, and
 the installation copies them into the compiled package
@@ -307,7 +273,7 @@ remotes::install_github(repo = "CerulloE1996/NicoStan",
 NicoStan::install_NicoStan()
 ```
 
-**Restart R, then load `library(NicoStan)`.**
+Restart R, then load `library(NicoStan)`.
 
 Note that `remotes::install_github()` installs the outer R package and its installer;
 `install_NicoStan()` then installs NicoSIMD and compiles and installs the sampler itself.
@@ -329,7 +295,7 @@ remotes::install_github(repo = "CerulloE1996/BayesMVP",
 BayesMVP::install_BayesMVP()
 ```
 
-**Restart R before loading the compiled BayesMVP package.**
+Restart R before loading the compiled BayesMVP package.
 
 `install_BayesMVP()` stops if NicoStan (version 0.1.9000 or later) is not installed.
 
@@ -342,7 +308,7 @@ Note that this command installs the
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-**Warning:** these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
+Note that these R packages (NicoStan, NicoSIMD and BayesMVP) have not been tested on Windows in over 12 months,
 and have never been tested on macOS; almost all of the testing and development has been done on Linux
 (with x86-64 AMD CPUs). If you have any issues, please send an email to: enzo.cerullo@bath.edu.
 
@@ -392,6 +358,46 @@ the speed-ups of the NEON versions may be smaller than those of the AVX2 and AVX
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## A first example
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+A Stan model is fitted with `NicoStan::Nico_model$new()` and `$sample()`, with its nuisance blocks (if any) named
+with `nuisance_params`; e.g., for the logistic regression with random intercepts of
+[Example 1](#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block)
+(the standard normal random intercepts `z` are the nuisance block):
+
+
+```r
+model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
+                                   Stan_data_list       = stan_data,
+                                   Stan_model_file_path = "random_intercepts.stan",
+                                   nuisance_params      = "z",
+                                   sample_nuisance      = TRUE)
+
+model$sample(n_burnin             = 125,
+             n_iter               = 250,
+             n_chains_burnin      = 4,
+             n_chains_sampling    = 4,
+             init_lists_per_chain = initial_values,
+             burnin_algorithm     = "CHESSR",
+             diffusion_HMC        = TRUE,
+             partitioned_HMC      = FALSE,
+             seed                 = 2026)
+
+fit_summary <-  model$summary(save_log_lik_trace = FALSE)
+fit_summary$get_summary_main()
+```
+
+
+The nuisance block is sampled with diffusion-pathspace HMC (`diffusion_HMC = TRUE`) and the main parameters with
+standard HMC, within the same trajectory; `burnin_algorithm = "CHESSR"` is the ChEES-R criterion of
+[Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3) (the default).
+The full script, the other examples (several nuisance blocks, the multivariate ordered probit model with the fused
+GHK function, and the network meta-analysis of test accuracy) and the example models are in [Examples](#examples).
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 ## Examples
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
@@ -403,7 +409,7 @@ joint longitudinal-survival modelling, a discrete-time AR(1) stochastic-volatili
 ([EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan))
 and a latent-diffusion survival model (its nuisance block: standard normal Brownian increments).
 Continuous-time SV can introduce the additional path-discretisation difficulties described
-[below](#models-with-nuisance-parameters-diffusion-pathspace-hmc).
+[below](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc).
 - **Standard HMC:** Weibull survival regression, robust Student-t regression and marginal Gaussian process (GP)
 regression (the latent GP integrated out, so these three models have no nuisance block).
 
@@ -426,7 +432,7 @@ The trajectory-length criteria that `burnin_algorithm` accepts (the default is `
 the names are not case-sensitive, e.g., `"CHEESR"` is also accepted):
 
 - `"CHESSR"` (the default): ChEES-R, the ChEES criterion ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html)) per unit trajectory length
-(see [Efficient burnin algorithms (SNAPER-HMC and ChEES-R-HMC)](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc)).
+(see [Efficient burnin algorithms (SNAPER-HMC and ChEES-R-HMC)](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)).
 - `"ChEES"`: the original ChEES criterion ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html)).
 - `"CHESSR_log"`: a smoothed log-rate variant of ChEES-R.
 - `"SNAPER"`: the SNAPER criterion ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3)).
@@ -483,12 +489,12 @@ through [cmdstanr](https://mc-stan.org/cmdstanr/).
 The `"AVX2"` and `"AVX512"` options select the prepared AVX versions of the supplied example models
 (the `*_avx.stan` files); they require the
 [BayesMVP extension](https://github.com/CerulloE1996/BayesMVP) and a CPU supporting the selected instruction set.
-For your own `.stan` model, either call the nico_ functions in the model yourself and supply their C++ header,
+For a `.stan` model of one's own, either call the nico_ functions in the model and supply their C++ header,
 or let NicoStan write the AVX version with `Stan_model_math_functions` in `Nico_model$new()`
 (see [Custom AVX2 and AVX-512 functions](#custom-avx2-and-avx-512-functions)).
 
 
-### Preparing your own Stan model
+### Preparing a Stan model for NicoStan
 
 When preparing a model for NicoStan:
 
@@ -504,7 +510,7 @@ nuisance blocks are held by NicoStan rather than declared as Stan parameters
 - For the nuisance blocks to be held by NicoStan inside the chunks, the model's
 [reduce_sum](https://mc-stan.org/docs/stan-users-guide/parallelization.html) (or `reduce_sum_static`) must slice
 the nuisance block; any other use of a block reads its values on the main tape
-(see [Example 2](#example-2-several-nuisance-blocks-nuisance_params) and
+(see [Example 2](#example-2-several-nuisance-blocks) and
 [nico_reduce_sum and nico_map_rect](#nico_reduce_sum-and-nico_map_rect)).
 
 
@@ -519,7 +525,7 @@ each has its Stan model and an R script which simulates or loads the data and fi
 Example 2 is a sketch in the text only, with no file of its own.
 
 
-### Example 1: one nuisance block (logistic regression with random intercepts)
+### Example 1: a logistic regression with random intercepts, i.e., one nuisance block
 
 
 The nuisance parameters (here, the standardised random intercepts `z`) are named with `nuisance_params = "z"`.
@@ -648,13 +654,13 @@ and `n_superchains = 2` gives the nested R-hat of [Margossian et al., 2024](http
 This model has no `reduce_sum()`, so each chain runs on one thread, with no chunks.
 For a model that uses [`reduce_sum()`](https://mc-stan.org/docs/stan-users-guide/parallelization.html#reduce-sum)
 (with the data `N` and `chunk_size`), NicoStan finds the optimal within-chain threads (WCP) and
-$N_{\text{chunks}}$ of the burn-in and of the sampling for you, from the L2 and L3 caches of the computer,
+$N_{\text{chunks}}$ of the burn-in and of the sampling itself, from the L2 and L3 caches of the computer,
 either on their own before the fit or inside `$sample()` (when `n_threads_WCP_burnin`, `num_chunks_burnin`,
 `n_threads_WCP_sampling` and `num_chunks_sampling` are not given); see step (d) of
-[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-bayesmvp).
+[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp).
 
 
-### Example 2: several nuisance blocks (`nuisance_params`)
+### Example 2: several nuisance blocks
 
 
 A model may have any number of nuisance blocks, declared anywhere in the `parameters` block;
@@ -742,7 +748,7 @@ as a nuisance block of its own, in the tuple's own order (which is also Stan's o
 its initial values are given as the tuple, by its name, as a list with one element per component.
 Note that an array of tuples (e.g., `array[N] tuple(real, vector[K])`) is not supported;
 declare it as a tuple of arrays instead (e.g., `tuple(array[N] real, array[N] vector[K])`).
-### Example 3: the multivariate ordered probit model with the fused GHK function (and BayesMVP)
+### Example 3: the multivariate ordered probit model, with the fused GHK function and with BayesMVP
 
 
 The multivariate ordered probit (MVOP) model - i.e., a truncated multivariate normal for each subject, whose
@@ -868,7 +874,7 @@ Stan_data_list <-  list(N                      = N,
 **(b) The nuisance parameters.** The nuisance block `u_raw` (declared in the `parameters` block as `array[N]
 row_vector[n_tests] u_raw;`) is given to NicoStan by name with `nuisance_params`; any number of nuisance blocks
 can be given this way (e.g., `nuisance_params = c("z_intercept", "z_slope")`, see [Example
-2](#example-2-several-nuisance-blocks-nuisance_params)).
+2](#example-2-several-nuisance-blocks)).
 
 NicoStan then samples the nuisance blocks with [diffusion-pathspace
 HMC](https://doi.org/10.1016/j.spa.2012.12.001) (`diffusion_HMC = TRUE` in `$sample()`), and the main parameters
@@ -953,9 +959,9 @@ fit_summary_NicoStan$get_summary_transformed()            ## the transformed par
 fit_summary_NicoStan$get_summary_generated_quantities()   ## the generated quantities (the correlation matrix)
 ```
 
-> **Note:** if you leave these out (or set them to `NULL`), NicoStan will find them for you, with the same
-> function and within the same time limit, as long as your model uses `reduce_sum` or `reduce_sum_static` (with
-> `N` and `chunk_size` in its data) or is a built-in BayesMVP model.
+Note that when these are left out (or set to `NULL`), NicoStan finds them itself, with the same function and within
+the same time limit, as long as the model uses `reduce_sum` or `reduce_sum_static` (with `N` and `chunk_size` in its
+data) or is a built-in BayesMVP model.
 
 
 **The same model with BayesMVP (manual gradients).** BayesMVP's built-in MVOP model has the same likelihood and
@@ -1023,13 +1029,13 @@ fit_summary_BayesMVP <-  model_BayesMVP$summary(save_log_lik_trace = FALSE)
 fit_summary_BayesMVP$get_summary_main()
 ```
 
-> **Note:** here too, if you leave the layouts out (or set them to `NULL`), BayesMVP will find them for you.
+Here too, when the layouts are left out (or set to `NULL`), BayesMVP finds them itself.
 
 The R script prints the posterior means of the correlation matrix from both fits, side by side (they should agree
 within MCMC error).
 
 
-### Example 4: network meta-analysis of test accuracy with multiple thresholds (MetaOrdDTA's ordinal-bivariate model)
+### Example 4: network meta-analysis of test accuracy with multiple thresholds, with MetaOrdDTA's ordinal-bivariate model
 
 
 [MetaOrdDTA](https://github.com/CerulloE1996/MetaOrdDTA)'s network meta-analysis (NMA) model of diagnostic test
@@ -1203,7 +1209,7 @@ This model has no [`reduce_sum()`](https://mc-stan.org/docs/stan-users-guide/par
 number of studies, which is small), so every chain runs on one thread, without chunks, and NicoStan runs one chain
 per CPU in the sampling.
 For a model whose likelihood is in `reduce_sum()` chunks, see
-[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-bayesmvp), where
+[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp), where
 NicoStan finds the optimal number of within-chain threads (WCP) and the optimal $N_{\text{chunks}}$ of the burn-in
 and of the sampling by itself, from the L2 and L3 caches of the computer.
 
@@ -1223,8 +1229,8 @@ fit_summary <-  model_NicoStan$summary(save_log_lik_trace = FALSE)
 fit_summary$get_summary_main()
 ```
 
-> **Note:** if you leave the layouts out (or set them to `NULL`), NicoStan will find them for you, as long as your
-> model uses `reduce_sum()` or is a built-in BayesMVP model.
+Note that when the layouts are left out (or set to `NULL`), NicoStan finds them itself, as long as the model uses
+`reduce_sum()` or is a built-in BayesMVP model.
 
 
 MetaOrdDTA also has its own NicoStan option, `model_MetaOrdDTA$sample(algorithm = "NicoStan", NicoStan_args =
@@ -1241,9 +1247,8 @@ Each model has a [Stan](https://mc-stan.org) file for Stan::math and, where it e
 (the `_avx.stan` file: the same model, with each Stan function swapped for its nico_ copy from NicoSIMD).
 Each R script fits its model at the three sample sizes given at its top (`N_values`), which can be edited.
 
-In the scripts of the eight models with an `_avx.stan` file, a nuisance block (where the model has one) is the first
-parameter declared, and NicoStan finds it by itself (`sample_nuisance = TRUE`);
-the other three scripts name their nuisance blocks with `nuisance_params`.
+In every script, the nuisance blocks of the model (where it has any) are named with `nuisance_params`, in any
+order and any number, as in the worked examples above; NicoStan never chooses them itself.
 
 
 | Model | Nuisance block(s) | Stan::math | nico::math (AVX) | nico::math (AVX) with fused nico_ functions | R script (N) |
@@ -1323,7 +1328,6 @@ Furthermore, any of the correlations can be fixed to known values, via the `know
 argument (which indicates which correlations are known) and the `known_values_list` argument (their values).
 
 
-**Chunks and within-chain threads.**
 BayesMVP's models work through the subjects in chunks: the forward pass and the (manual) gradients of each chunk
 are finished before the next chunk starts, in one workspace which is reused for every chunk
 (one workspace per thread, with within-chain parallelisation, i.e., WCP),
@@ -1334,7 +1338,7 @@ are found by BayesMVP itself, from the L2 and L3 caches of the computer, followe
 layouts around them
 (`BayesMVP::fn_compute_burnin_n_threads_WCP_and_num_chunks_for_BayesMVP_model()` and
 `BayesMVP::fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_BayesMVP_model()`, see
-[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-bayesmvp)),
+[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp)),
 or by `$sample()` when they are left out.
 
 The log density and its gradient do not depend on the number of chunks: in the evaluation the sampler uses,
@@ -1361,7 +1365,7 @@ in which the models were fitted using [BayesMVP](https://github.com/CerulloE1996
 <!-- whilst the model also provides a larger example for the general NicoStan sampler. -->
 
 
-### Automatic test (column) reordering
+### Automatic reordering of the tests
 
 
 For the latent class models (LC-MVP and LC-MVOP), BayesMVP chooses the order of the tests
@@ -1390,7 +1394,7 @@ on our ordinal LC-MVOP model (N = 5000), placing the binary test last needed 0.6
 of the input order.
 - The summaries and traces are returned in the original test order.
 
-See the [BayesMVP README](https://github.com/CerulloE1996/BayesMVP#automatic-test-column-reordering)
+See the [BayesMVP README](https://github.com/CerulloE1996/BayesMVP#automatic-reordering-of-the-tests)
 for more details.
 
 
@@ -1415,7 +1419,7 @@ for N = 5000 (hence 15,000 observations in total, since there are 3 tests), we f
 (using the LC-MVOP model) was **over 50x more efficient than Stan** and **over 1000x more efficient than Mplus**.
 The latter is because, despite being very efficient for the binary LC-MVP,
 the Gibbs-based algorithm of Mplus struggles greatly with ordinal outcomes,
-and Mplus does not let you fit ordinal outcomes with more than 10 categories;
+and Mplus does not allow ordinal outcomes with more than 10 categories;
 hence, we had to group categories together just to attempt to measure its efficiency.
 Note that this is not ideal: we would never recommend grouping categories in real-life data analysis,
 nor would we suggest assuming continuity just because there are a lot of categories
@@ -1431,7 +1435,7 @@ The nico::math (AVX) versions, i.e., the same models with the AVX2 / AVX-512 nic
 (which BayesMVP uses), give a further route to speeding things up.
 
 
-**More detailed and comprehensive benchmarks are coming soon.** The comparisons will cover:
+Fuller benchmarks are in preparation; they will compare:
 
 
 - Stan (NUTS, via cmdstanr),
@@ -1445,12 +1449,12 @@ The results will report sampling efficiency in terms of effective sample size (E
 (i) sampling ESS/sec;
 (ii) the time taken to reach a minimum ESS of 100, 1000 and 10,000; and
 (iii) sampling ESS per gradient evaluation (ESS/grad).
-Additionally, we will report the warm-up (Stan) and burn-in (NicoStan) costs,
+Furthermore, we will report the warm-up (Stan) and burn-in (NicoStan) costs,
 as well as convergence diagnostics (e.g., R-hat and nested R-hat [nR-hat]; [Margossian et al., 2024](https://arxiv.org/abs/2110.13017v6)),
 alongside the computational settings.
 
 
-### Stan vs NicoStan (diffusion HMC and standard HMC) on eight general models
+### Stan vs NicoStan, with diffusion HMC and with standard HMC, on eight general models
 
 
 We compared NicoStan with Stan (i.e., NUTS, via cmdstanr) in terms of wall-clock time on eight models,
@@ -1480,11 +1484,11 @@ example model file [robust_regression_t4.stan](inst/examples/models/robust_regre
 
 
 For the models with a nuisance block, NicoStan sampled the nuisance block using either diffusion HMC
-(i.e., hybrid HMC; NicoStan's default; see [Models with nuisance parameters](#models-with-nuisance-parameters-diffusion-pathspace-hmc))
+(i.e., hybrid HMC; NicoStan's default; see [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc))
 or standard HMC;
 for the models without one, NicoStan sampled all of the parameters using standard HMC.
 NicoStan used its default trajectory-length criterion, ChEES-R
-(see [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc)).
+(see [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)).
 
 
 Both samplers used 4 chains for the warm-up (Stan) or burn-in (NicoStan), followed by 180 sampling chains of 100 iterations each
@@ -1510,8 +1514,8 @@ over Stan's (i.e., the best NicoStan configuration over the best Stan configurat
 length).
 The speed-up per gradient is that of the faster of NicoStan's two chunking methods, auto-chunking and
 `nico_reduce_sum` (see
-[Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-ie-non-chunked-stan-model) and
-[nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-ie-non-chunked-stan-model)), from the same saved
+[Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-non-chunked-stan-model) and
+[nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-non-chunked-stan-model)), from the same saved
 timings.
 The versions with fused functions (the nico::math model with the fused nico_ functions, and the Stan::math model
 with Stan's fused functions) are compared with the standard (i.e., non-chunked) Stan model with Stan's fused functions, and the versions
@@ -1531,7 +1535,7 @@ hence the values at the larger N (which use those of N = 10,000) are likely to b
 - For the models without one (Robust Student-t regression and Weibull survival), which NicoStan samples with standard
 HMC: their own (2.04x and 1.53x, measured in the benchmark above), at every N; note that NicoStan's minimum ESS per
 gradient is higher than Stan's even with standard HMC, since its burn-in algorithms (ESJD-rate, ChEES-R and SNAPER;
-see [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc)) are more efficient
+see [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)) are more efficient
 than that of NUTS.
 
 **Bold**: 10x or more.
@@ -1594,7 +1598,7 @@ burn-in iterations).
 **Bold**: the higher of the two NicoStan columns of the row (and any within 1% of it).
 
 
-**Minimum ESS per 1000 sampling gradient evaluations, NicoStan over Stan (NUTS) (measured; higher is better):**
+The minimum ESS per 1000 sampling gradient evaluations of NicoStan over that of Stan (NUTS), as measured (higher is better):
 
 | Model | Stan warm-up iterations | NicoStan burn-in iterations | NicoStan, ChEES-R, diffusion HMC | NicoStan, ChEES-R, standard HMC |
 |---|---:|---:|---:|---:|
@@ -1660,92 +1664,8 @@ for the other models, it was at most 1.038 for NicoStan (COX) and 1.003 for Stan
 and NicoStan had 22 (in 17 of its 390 fits: 13 for LDS and 4 for SV), out of 18,000 sampling draws per fit.
 
 
-### Trajectory-length criteria within NicoStan
-
-
-We also compared NicoStan's trajectory-length criteria (the `burnin_algorithm` option strings in brackets):
-ChEES ([Hoffman et al., 2021](https://proceedings.mlr.press/v130/hoffman21a.html); `"ChEES"`),
-ChEES-R (NicoStan's default; `"CHESSR"`),
-SNAPER ([Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3); `"SNAPER"`),
-the ESJD rate ([Pasarica and Gelman, 2010](https://www.jstor.org/stable/24308995); `"ESJD"`),
-and the two blends that we proposed:
-ESJD x ChEES-R = sqrt(C_ESJD * C_ChEESR) (`"ESJD_CHESSR"`) and
-ESJD x SNAPER = sqrt(C_ESJD * C_SNAPER) (`"ESJD_SNAPER"`).
-
-
-Maximising a geometric mean is the same as maximising the average of the logarithms of the criteria;
-in other words, each criterion contributes equally to the choice of the trajectory length (tau), whatever its scale.
-
-
-NicoStan also offers two three-way blends of ESJD, ChEES-R and SNAPER:
-the equally weighted geometric mean (`"ESJD_CHESSR_SNAPER"`)
-and the weighted one with weights 0.50 / 0.25 / 0.25, i.e., exp(0.5 log C_ESJD + 0.25 log C_ChEESR + 0.25 log C_SNAPER)
-(`"ESJD_w50_CHESSR_w25_SNAPER_w25"`).
-Both are in the preliminary tables below.
-
-
-The benchmark used the models of the previous section at other N:
-each model at a first N (SV with T = 500; LDS, HLR, RT4 and WEI with N = 500; GP and JLS with N = 50) and at 10 x N,
-with burn-ins of 125 and 250 iterations and 10 seeds per cell (14 cells per N).
-
-
-For each cell, a criterion's loss is its geometric mean over the seeds relative to the best of the eight criteria in that cell
-(1.00 = the best; for the minimum ESS per gradient, the best's value divided by the criterion's, so that above 1 is always worse),
-and its mean loss is the geometric mean of its losses over the cells.
-"Cells OK" counts the cells in which the criterion was the best, or within noise of the best with the 95% interval of
-its seed-matched ratio within plus or minus 25%.
-**Bold**: the best of a column (and any mean or worst loss within 1% of it).
-
-
-**Preliminary results, first N of each model (14 cells):**
-
-| Criterion | Time to min ESS 1000: mean loss | worst loss | cells OK | Time to min ESS 10,000: mean loss | Gradients to min ESS 1000: mean loss | Min ESS per 1000 gradients: mean loss | worst loss | cells OK |
-|---|---|---|---|---|---|---|---|---|
-| ESJD | 1.073 | 1.30 | **11** | 1.186 | 1.178 | 1.214 | 1.87 | 6 |
-| ChEES | 1.107 | 1.76 | 5 | 1.206 | 1.379 | 1.483 | 2.43 | 3 |
-| ChEES-R (default) | 1.086 | 1.36 | 7 | 1.179 | 1.171 | 1.211 | 1.77 | 5 |
-| SNAPER | **1.045** | **1.19** | 10 | **1.105** | **1.104** | **1.136** | **1.39** | 6 |
-| ESJD x ChEES-R | 1.067 | 1.30 | 10 | 1.151 | 1.123 | 1.154 | 1.60 | 6 |
-| ESJD x SNAPER | 1.068 | 1.39 | 5 | 1.131 | **1.106** | **1.128** | 1.88 | **10** |
-| ESJD x ChEES-R x SNAPER (equal weights) | 1.242 | 1.43 | 1 | 1.230 | 1.120 | 1.145 | 1.70 | 7 |
-| ESJD x ChEES-R x SNAPER (0.50 / 0.25 / 0.25) | 1.242 | 1.45 | 3 | 1.235 | 1.130 | 1.160 | 1.75 | 8 |
-
-**Preliminary results, 10 x N (14 cells):**
-
-| Criterion | Time to min ESS 1000: mean loss | worst loss | cells OK | Time to min ESS 10,000: mean loss | Gradients to min ESS 1000: mean loss | Min ESS per 1000 gradients: mean loss | worst loss | cells OK |
-|---|---|---|---|---|---|---|---|---|
-| ESJD | 1.119 | 2.32 | 9 | 1.161 | 1.135 | 1.167 | 2.69 | 8 |
-| ChEES | 1.233 | 1.74 | 3 | 1.379 | 1.361 | 1.489 | 2.72 | 2 |
-| ChEES-R (default) | **1.076** | 1.21 | 9 | 1.125 | 1.095 | 1.130 | 1.35 | 8 |
-| SNAPER | 1.090 | 1.43 | 8 | 1.144 | 1.117 | 1.159 | 1.47 | 4 |
-| ESJD x ChEES-R | **1.069** | 1.21 | 10 | 1.110 | 1.080 | 1.107 | 1.31 | 11 |
-| ESJD x SNAPER | 1.082 | 1.48 | **12** | 1.110 | 1.091 | 1.109 | 1.52 | 9 |
-| ESJD x ChEES-R x SNAPER (equal weights) | 1.096 | 1.21 | 8 | 1.093 | 1.065 | 1.088 | **1.25** | 10 |
-| ESJD x ChEES-R x SNAPER (0.50 / 0.25 / 0.25) | 1.084 | **1.16** | 7 | **1.072** | **1.045** | **1.062** | **1.25** | **12** |
-
-
-At the first N of each model, SNAPER had the smallest mean loss for the time to a minimum ESS of 1000 (1.045)
-and of 10,000 (1.105), and for the gradient evaluations to a minimum ESS of 1000 (1.104, with ESJD x SNAPER within 1%: 1.106);
-ESJD x SNAPER had the smallest mean loss for the minimum ESS per gradient (1.128, with SNAPER within 1%: 1.136).
-The two three-way blends had the largest mean losses for the time to a minimum ESS of 1000 (1.242 for both)
-and of 10,000 (1.230 and 1.235).
-
-
-At 10 x N, ESJD x ChEES-R had the smallest mean loss for the time to a minimum ESS of 1000
-(1.069, with ChEES-R within 1%: 1.076); the weighted three-way blend (0.50 / 0.25 / 0.25) had the smallest mean loss for
-the time to a minimum ESS of 10,000 (1.072), for the gradient evaluations to a minimum ESS of 1000 (1.045)
-and for the minimum ESS per gradient (1.062), the smallest worst losses for the time to a minimum ESS of 1000 (1.16)
-and for the minimum ESS per gradient (1.25, tied with the equally weighted blend),
-and the most cells OK for the minimum ESS per gradient (12 of 14).
-
-
-In short, no single criterion was best everywhere: SNAPER and ESJD x SNAPER led at the first N of each model,
-whilst the weighted three-way blend led for three of the four endpoints at 10 x N;
-ChEES had the largest mean loss for every endpoint at 10 x N.
-
-
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## Models with nuisance parameters (diffusion-pathspace HMC)
+## Models with nuisance parameters and diffusion-pathspace HMC
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
@@ -1872,7 +1792,6 @@ blocks; the NicoStan paper compares both
 (*NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models*, in preparation).
 
 
-<a id="which-parameters-are-nuisance-and-which-are-main-the-paper-3-benchmark-models"></a>
 ### Which parameters are nuisance and which are main: the benchmark models of the NicoStan paper
 
 
@@ -2003,7 +1922,7 @@ Similarly, the nico_reduce_sum version of the NMA holds its study effects as fou
 The MVP and its latent class / ordinal extensions (LC-MVP, LC-MVOP, etc.) are particularly demanding examples.
 The augmented latent data can be very large,
 whilst strong correlations and outcome-dependent truncation create difficult dependencies between the latent variables and the model parameters.
-Additionally, specifically for latent class models, poor identifiability can make sampling harder still
+Furthermore, specifically for latent class models, poor identifiability can make sampling harder still
 (see [Talhouk et al., 2012](https://www.stats.ox.ac.uk/~doucet/talhouk_doucet_murphy_sparseprobit.pdf)
 and [Cerullo et al., 2025](https://arxiv.org/abs/2509.18489v1)).
 
@@ -2055,7 +1974,7 @@ log density and its gradient.
 
 
 Auto-chunking chunks the log density and its gradient automatically, inside Stan's autodiff system
-(`stan::math::var`), on the user's unchanged Stan model: there is no `reduce_sum`, `nico_reduce_sum` or `map_rect`,
+(`stan::math::var`), on the unchanged Stan model: there is no `reduce_sum`, `nico_reduce_sum` or `map_rect`,
 no partial-sum function and no change to the `.stan` file.
 As with `nico_reduce_sum` (see [nico_reduce_sum and nico_map_rect](#nico_reduce_sum-and-nico_map_rect)), each chunk
 runs its own part of the computation in turn, with containers of values and derivatives the size of one chunk.
@@ -2067,85 +1986,81 @@ It is turned on with `auto_chunking = TRUE` (`FALSE` turns it off), and it is in
 not yet in the released package.
 
 
-### Why L2 and per-thread L3 cache (not L1d) set the optimal chunk size
+### Why the L2 cache and each thread's share of the L3 cache set the number of chunks
 
 
-On modern multi-core CPUs, the speed of log-density and gradient evaluations (`lp_grad()`) at moderate and large $N$
-is determined mainly by where the active working set lives in the CPU memory hierarchy,
-rather than by floating-point arithmetic alone.
-More specifically, the four memory tiers used by a CPU core running `lp_grad()` have very different sizes and
-latencies:
+On modern multi-core CPUs, the speed of the log density and gradient evaluations at moderate and large $N$
+depends mainly on where the working set of each evaluation lives in the memory hierarchy of the CPU,
+rather than on the arithmetic alone.
+More specifically, the four memory tiers which a CPU core reads from and writes to differ greatly in size and in
+latency:
 
-- **L1d cache** (dedicated to a single core, not shared with other cores; typically 32-48 KB, ~4-5 cycles):
-  too small to hold a complete gradient chunk workspace (i.e., the autodiff nodes, values, adjoints and temporary
-  arrays of a chunk).
-- **L2 cache** (dedicated to a single core, not shared with other cores; typically 0.5-2 MB, ~12-15 cycles):
-  has the highest per-core cache bandwidth (vs. L3 and main RAM) and no cross-core contention.
-- **L3 cache** (shared across cores on a CCD or socket; typically 16-256 MB, ~40 cycles):
-  divided between all threads running at once on that L3 slice;
-  hence, under multi-chain HMC load, each active thread's effective L3 budget is not the full L3 size
-  $S_{\text{L3}}$, but its per-active-thread share $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$.
-- **Main RAM** (off-chip, shared by all cores; 100-300+ cycles):
-  10-50x slower vs. L2/L3 CPU caches, and reached over a shared off-chip memory bus.
-  When many chains run in parallel and each chain's gradient tape no longer fits into its L3 cache share,
-  all chains share the same off-chip memory channels - and `lp_grad()` becomes memory bandwidth bound
-  (reaching the main RAM bandwidth wall).
+- **The L1d cache** (one per core, not shared with the other cores; typically 32-48 KB, around 4-5 cycles) is too
+  small to hold the workspace of a chunk (i.e., the autodiff nodes, values, adjoints and temporary arrays of the
+  chunk).
+- **The L2 cache** (one per core, not shared with the other cores; typically 0.5-2 MB, around 12-15 cycles) has the
+  highest bandwidth per core (vs. the L3 cache and main RAM), with no contention between the cores.
+- **The L3 cache** (shared between the cores of a CCD or socket; typically 16-256 MB, around 40 cycles) is divided
+  between all of the threads running at once on it; hence, with many chains running in parallel, each thread's
+  share of the L3 cache is not its full size $S_{\text{L3}}$, but $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$.
+- **Main RAM** (off-chip, shared by all of the cores; 100-300+ cycles) is 10-50x slower vs. the L2/L3 caches, and
+  is reached over a memory bus which all of the cores share. Hence, when many chains run in parallel and each
+  chain's gradient tape no longer fits into its share of the L3 cache, the chains compete for the same memory bus,
+  and the gradient evaluation becomes memory bandwidth bound.
 
 
 ![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy_paper1.svg)
 
 
-**Figure 1 (above)** summarises this trade-off.
-In panel (a), we can see the four memory tiers used by the CPU core running `lp_grad()` and the cache-residency
-condition: reducing each chunk's working set $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$ until
-$M_{\text{chunk}} \le S_{\text{target}}$ keeps the one reused chunk workspace inside single-core L2 or the active
-thread's L3 share.
-In panel (b), we can see that wall-clock time per `lp_grad()` call forms a U-curve as $N_{\text{chunks}}$ increases
-on a log scale, with three regimes:
-(i) **RAM spill (too few chunks, left):** at $N_{\text{chunks}} = 1$ (stock unchunked Stan), large-$N$ tapes do not
-fit into L3 cache and become memory bandwidth bound, slowing down on off-chip latency and shared memory-bus
-contention;
-(ii) **L2/L3 sweet spot (middle, minimum at $X^*$):** one chunk-sized workspace - allocated once before sampling and
-reused in place across chunks $c = 1, \dots, N_{\text{chunks}}$ - fits inside single-core L2 or the thread's L3 share
-with no off-chip RAM spilling; and
-(iii) **overhead zone (too many chunks, right):** increasing $N_{\text{chunks}}$ far beyond $X^*$ makes each chunk too
-small, so that factors such as loop overhead and possible SIMD/vectorisation loss push runtime back up.
+The figure above summarises this.
+In panel (a), we can see the four memory tiers and the condition which the number of chunks has to satisfy:
+reducing the working set of each chunk, $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$, until
+$M_{\text{chunk}} \le S_{\text{target}}$ keeps the one reused chunk workspace inside the core's L2 cache or inside the
+thread's share of the L3 cache.
+In panel (b), we can see that the wall time per gradient evaluation forms a U-curve as $N_{\text{chunks}}$
+increases (on a log scale), with three regimes:
+(i) with too few chunks (on the left; $N_{\text{chunks}} = 1$ is the standard, non-chunked Stan model), a large-$N$
+tape does not fit into the L3 cache, and the evaluation is memory bandwidth bound;
+(ii) at the minimum, $N_{\text{chunks}} = X^*$, one chunk-sized workspace - allocated once before sampling and reused
+in place for every chunk $c = 1, \dots, N_{\text{chunks}}$ - fits inside the L2 cache or the thread's share of the L3
+cache, so that nothing is read from main RAM; and
+(iii) with too many chunks (on the right), each chunk becomes too small, and the overhead of the loop over the chunks
+(and, possibly, the loss of SIMD vectorisation within each chunk) makes the evaluation slower again.
 
 
 ### How auto-chunking scales from small to massive $N$
 
 
-![Comparison of working-set memory footprint for stock unchunked Stan versus NicoStan cache-aware auto-chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
+![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to massive N](docs/assets/fig_chunking_N_scaling_paper1.svg)
 
 
-**Figure 2 (above)** compares stock unchunked Stan ($N_{\text{chunks}} = 1$, top panel) with cache-aware auto-chunking
-(bottom panel) across four sample-size regimes.
+The figure above compares the standard (i.e., non-chunked) Stan model ($N_{\text{chunks}} = 1$; top panel) with
+cache-aware chunking (bottom panel) at four sizes of $N$.
 More specifically:
 
-- **Small $N$ ($M_{\text{grad}} \le S_{\text{L2}}$):** the full unchunked tape already fits inside single-core L2
-  cache (not shared across cores); hence, $N_{\text{chunks}} = 1$ is already cache-resident and both approaches run at
-  L2 cache bandwidth.
-- **Medium $N$ ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{act}}$):** stock Stan spills out of
-  single-core L2 into shared L3, whereas auto-chunking reuses one L2-sized workspace across $X$ chunks.
-- **Big $N$ ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{act}}$):** stock Stan is larger than the per-thread L3 share
-  and spills into off-chip main RAM (causing cache thrashing and shared memory-bus contention), whilst auto-chunking
-  keeps the same pre-allocated workspace inside L2/L3 with no RAM spill; hence, large speed-ups appear in this regime.
-- **Massive $N$ ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$):** stock Stan's $O(N)$ tape reaches
-  the main RAM bandwidth wall across all active chains, which limits multi-chain scaling.
-  On the other hand, auto-chunking simply increases $N_{\text{chunks}}$ as $N$ grows, so that the active working set
-  is kept at $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; in other words, it avoids the off-chip RAM bandwidth
-  wall, so the speed-up over stock Stan typically grows with $N$ and multi-chain scaling remains close to linear.
+- **Small $N$** ($M_{\text{grad}} \le S_{\text{L2}}$): the whole tape already fits inside the core's L2 cache; hence,
+  one chunk is enough, and the two run at the same speed.
+- **Medium $N$** ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{act}}$): the non-chunked model spills
+  out of the L2 cache into the shared L3 cache, whereas chunking reuses one L2-sized workspace $X$ times.
+- **Large $N$** ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{act}}$): the non-chunked model no longer fits into the
+  thread's share of the L3 cache, and spills into main RAM (with the cache thrashing and the contention for the
+  memory bus that this causes), whilst chunking keeps the same workspace inside the L2/L3 caches; hence, the large
+  speed-ups appear at this size.
+- **Massive $N$** ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$): the $O(N)$ tape of the non-chunked
+  model is memory bandwidth bound in every chain, which limits the scaling over the chains.
+  On the other hand, chunking simply increases $N_{\text{chunks}}$ as $N$ grows, so that the working set stays at
+  $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; hence, the speed-up over the non-chunked model grows with $N$,
+  and the scaling over the chains remains close to linear.
 
 
 ### Minimal R example
 
 
-To turn auto-chunking on for a standard, unchanged `.stan` file, pass `auto_chunking = TRUE` to
-`NicoStan::Nico_model$new()`.
-When `num_chunks_burnin` and `num_chunks_sampling` are omitted in `$sample()`, NicoStan computes both chunk counts
-automatically from the CPU's L2/L3 cache hierarchy and the gradient memory of the model using our cache-based
-equations - with no timed search unless `time_the_layout_choice = TRUE` is also set - or `num_chunks_burnin` and
-`num_chunks_sampling` can be passed explicitly:
+Auto-chunking is turned on with `auto_chunking = TRUE` in `NicoStan::Nico_model$new()`, with the `.stan` file
+unchanged.
+When `num_chunks_burnin` and `num_chunks_sampling` are not given to `$sample()`, NicoStan computes both from the L2
+and L3 caches of the computer and the memory of one gradient evaluation of the model (i.e., from the equations
+above, with nothing timed unless `time_the_layout_choice = TRUE`); alternatively, both can be given explicitly:
 
 ```r
 model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
@@ -2169,7 +2084,7 @@ fit_summary <-  model$summary(save_log_lik_trace = FALSE)
 ```
 
 
-### How chunking differs from tiling (i.e., cache blocking)
+### How chunking differs from tiling, i.e., cache blocking
 
 Chunking was developed independently, starting from the hand-written C++ (with manually derived gradients) of
 [BayesMVP](https://github.com/CerulloE1996/BayesMVP).
@@ -2194,7 +2109,7 @@ stack if small, otherwise on the heap).
 Hence, chunking gives large speed-ups even for operations that Eigen already blocks.
 
 
-### Auto-chunking over the standard (i.e., non-chunked) Stan model
+### Auto-chunking over the standard, non-chunked Stan model
 
 Each ratio is the sampling speed (`TP_iter`, i.e., iterations per second over all chains, per 10 leapfrog steps) of a
 NicoStan version over that of the standard (i.e., non-chunked) Stan model: the same model written as a normal Stan model and run with
@@ -2206,7 +2121,7 @@ Below each ratio is its layout: chains x threads per chain (number of chunks).
 The middle and larger N are 10,000 and 100,000 (Graded response IRT and 4LC-MVOP: 5000 and 50,000).
 The NicoStan versions are the same models, also written as normal Stan models, run with auto-chunking on.
 Comparisons 3 and 4, with `nico_reduce_sum`, are in
-[nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-ie-non-chunked-stan-model).
+[nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-non-chunked-stan-model).
 
 **Comparison 1:** the nico::math (AVX) model with the fused nico_ functions, auto-chunking on, over the faster of the
 two standard (i.e., non-chunked) Stan models, with Stan's own fused functions (`student_t` for the Robust Student-t regression,
@@ -2272,8 +2187,7 @@ into NicoStan's array of the gradient, so that the main tape holds no node per n
 return a vector (rather than one sum).
 Stan's `map_rect` keeps every job's inputs and their Jacobian on the main tape, so that a nuisance block read by
 the jobs is first gathered into job arguments on the main tape; `nico_map_rect` reads the nuisance values of each
-job inside that job, on the job's own nested tape, instead (see
-[Map jobs in a shared-frailty Cox model](#map-jobs-in-a-shared-frailty-cox-model)).
+job inside that job, on the job's own nested tape, instead.
 
 
 ### What nico_reduce_sum gives
@@ -2296,40 +2210,10 @@ version (local-HPC, N = 500, 10,000 and 50,000), and the AVX2 version 2.97x, 4.5
 rising with N.
 
 
-The same comparison per gradient, with one chain per thread on the full machine (local-HPC 180 x 1, laptop 16 x 1):
-each ratio is the seconds per gradient of the model with Stan's `reduce_sum` over those of the same model (the same
-maths, the same `reduce_sum_static` chunks) with `nico_reduce_sum`, each at its own best number of chunks (in brackets:
-`nico_reduce_sum` / Stan's `reduce_sum`), the median of 2 rounds in which the two models are timed one after the other
-in both orders. "Stan::math" is the model's own Stan functions; "Stan-fused" uses Stan's fused functions (e.g.,
-`poisson_log_glm`); "nico-fused" uses the fused nico_ functions of NicoSIMD.
-
-| Model (N) | Device | Stan::math | Stan-fused | nico-fused |
-|---|---|---:|---:|---:|
-| Two-compartment population PK (50) | laptop | 1.04x (1 / 1) | | 1.10x (1 / 1) |
-| Two-compartment population PK (500) | laptop | 1.14x (4 / 4) | | 1.13x (2 / 2) |
-| Two-compartment population PK (5000) | laptop | 1.10x (64 / 64) | | 1.26x (32 / 32) |
-| Latent diffusion survival (500) | laptop | 1.04x (1 / 1) | 1.03x (1 / 1) | 1.05x (1 / 1) |
-| Latent diffusion survival (10,000) | laptop | 1.04x (4 / 4) | 1.05x (4 / 4) | 1.14x (4 / 4) |
-| Latent diffusion survival (100,000) | laptop | 1.07x (64 / 64) | 1.05x (64 / 64) | 1.16x (64 / 64) |
-| Joint longitudinal and survival (500) | laptop | 1.11x (4 / 8) | 1.01x (4 / 4) | |
-| Joint longitudinal and survival (10,000) | laptop | 1.11x (128 / 128) | 1.03x (64 / 128) | |
-| Joint longitudinal and survival (100,000) | laptop | 1.16x (1024 / 1024) | 1.06x (1024 / 1024) | |
-| Robust Student-t regression (500; 100,000) | local-HPC | | | 1.00x (1 / 1); 1.25x (8 / 8) |
-| Weibull survival (500; 100,000) | local-HPC | | | 0.99x (1 / 1); 1.16x (8 / 8) |
-| Hierarchical logistic regression (500; 100,000) | local-HPC | | | 1.18x (1 / 1); 1.40x (32 / 32) |
-| Graded response IRT (500; 50,000) | local-HPC | | | 0.99x (1 / 1); 1.05x (32 / 32) |
-| Shared-frailty Cox survival (500; 10,000; 100,000) | local-HPC | 1.00x; 1.00x; 1.00x | 1.02x; 1.02x; 1.02x | 0.99x (1 / 1); 1.00x (8 / 8); 1.06x (128 / 128) |
-| 4LC-MVOP (500; 5000; 50,000) | local-HPC | 1.04x (8); 1.02x (64); 1.03x (2048) | | 1.11x (2 / 2); 1.17x (8 / 8); 1.26x (128 / 128) |
-
-An empty cell is a version that model does not have (e.g., the PK model has no Stan-fused version). The Cox Stan::math
-and Stan-fused ratios are at 1 / 1, 4 / 4 and 128 / 128 chunks; with `nico_map_rect` as well as `nico_reduce_sum`, the
-Cox nico-fused model is 1.16x its Stan twin at N = 100,000.
-
-
 The speed-ups of the nico::math (AVX) versions over Stan::math for every benchmark model are in [AVX-512 and AVX2 speed-ups over Stan::math](#avx-512-and-avx2-speed-ups-over-stanmath).
 
 
-### nico_reduce_sum over the standard (i.e., non-chunked) Stan model
+### nico_reduce_sum over the standard, non-chunked Stan model
 
 Each ratio is the sampling speed (`TP_iter`, i.e., iterations per second over all chains, per 10 leapfrog steps) of a
 NicoStan version over that of the standard (i.e., non-chunked) Stan model: the same model written as a normal Stan model and run with
@@ -2340,7 +2224,7 @@ Below each ratio is its layout: chains x threads per chain (number of chunks).
 **Bold**: more than 5x.
 The middle and larger N are 10,000 and 100,000 (Graded response IRT and 4LC-MVOP: 5000 and 50,000).
 Comparisons 1 and 2, with auto-chunking, are in
-[Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-ie-non-chunked-stan-model).
+[Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-non-chunked-stan-model).
 
 **Comparison 3:** the nico::math (AVX) model with the fused nico_ functions and `nico_reduce_sum` (the Shared-frailty
 Cox survival model also with `nico_map_rect`), auto-chunking off, over the faster of the two standard (i.e., non-chunked) Stan models.
@@ -2365,59 +2249,6 @@ survival model also with `nico_map_rect`), auto-chunking off, over the standard 
 | Hierarchical logistic regression (500, 10,000, 100,000) | 1.27x<br><sub>180 x 1 (1)</sub> | **5.02x**<br><sub>180 x 1 (8)</sub> | **9.11x**<br><sub>180 x 1 (128)</sub> | 1.51x<br><sub>16 x 1 (1)</sub> | 3.38x<br><sub>16 x 1 (8)</sub> | **6.42x**<br><sub>16 x 1 (64)</sub> |
 | Graded response IRT (500, 5000, 50,000) | 2.23x<br><sub>180 x 1 (2)</sub> | 4.87x<br><sub>180 x 1 (32)</sub> | **7.38x**<br><sub>180 x 1 (256)</sub> | 2.12x<br><sub>16 x 1 (4)</sub> | 3.25x<br><sub>16 x 1 (64)</sub> | 4.51x<br><sub>16 x 1 (512)</sub> |
 | Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP; 500, 5000, 50,000) | 2.99x<br><sub>180 x 1 (8)</sub> | 3.95x<br><sub>180 x 1 (64)</sub> | 4.97x<br><sub>90 x 2 (512)</sub> | 1.75x<br><sub>16 x 1 (8)</sub> | 2.25x<br><sub>16 x 1 (128)</sub> | 2.98x<br><sub>4 x 4 (1024)</sub> |
-
-
-### Map jobs in a shared-frailty Cox model
-
-
-`nico_reduce_sum` applies a partial-sum function to slices and returns their sum; `nico_map_rect` applies a job
-function and returns a vector of job results.
-In this Cox model, the observations are sorted by decreasing survival time and split into blocks.
-Each map job calculates the log-sum-exp of eta within one block, giving that block's log risk.
-A cumulative log-sum-exp scan of the block results then gives each later block its risk-set offset.
-
-
-The scalar reducer uses each block's offset to calculate its Cox partial-likelihood contribution and the prior
-contribution of that block's frailty groups.
-In other words, the map jobs produce the blocks' risk summaries, and the reducer sums the blocks' contributions.
-With `nico_map_rect`, the C++ that NicoStan generates reads the nuisance values needed by each map job inside that
-job, rather than first gathering the nuisance values of all blocks into job-argument vectors on the main tape.
-
-
-For each pair, the scalar reducer and its nuisance-reader code are identical; only the map changes.
-Each of the two versions (with `map_rect` and with `nico_map_rect`) uses its own layout, chosen by the same search.
-The comparison covers both math backends, both machines, and N = 10,000, 25,000, 50,000 and 200,000, with
-J = N/2 (two subjects per frailty group).
-
-
-The table gives the ratio of the median `TP_iter` (at L = 10) of `nico_map_rect` to that of Stan's `map_rect`;
-each median is over three repeats at that arm's own fastest layout.
-Each row compares the same machine, math backend and N.
-Layouts are given as chains x within-chain threads (WCP) / requested chunks.
-
-
-| Machine | Math backend | N | Stan's `map_rect` | `nico_map_rect` | Speed-up |
-|---|---|---:|---:|---:|---:|
-| local-HPC | Stan::math | 10,000 | 180 x 1 / 8 | 180 x 1 / 4 | 1.007x |
-| local-HPC | Stan::math | 25,000 | 180 x 1 / 32 | 180 x 1 / 16 | 1.002x |
-| local-HPC | Stan::math | 50,000 | 180 x 1 / 64 | 180 x 1 / 32 | 1.070x |
-| local-HPC | Stan::math | 200,000 | 180 x 1 / 512 | 180 x 1 / 256 | 1.239x |
-| local-HPC | nico::math (AVX-512) | 10,000 | 180 x 1 / 2 | 180 x 1 / 2 | 1.084x |
-| local-HPC | nico::math (AVX-512) | 25,000 | 180 x 1 / 32 | 180 x 1 / 8 | 1.036x |
-| local-HPC | nico::math (AVX-512) | 50,000 | 180 x 1 / 64 | 180 x 1 / 32 | 1.123x |
-| local-HPC | nico::math (AVX-512) | 200,000 | 180 x 1 / 512 | 180 x 1 / 256 | 1.414x |
-| laptop | Stan::math | 10,000 | 16 x 1 / 8 | 16 x 1 / 16 | 0.960x |
-| laptop | Stan::math | 25,000 | 16 x 1 / 32 | 16 x 1 / 32 | 1.034x |
-| laptop | Stan::math | 50,000 | 8 x 2 / 64 | 8 x 2 / 32 | 1.060x |
-| laptop | Stan::math | 200,000 | 8 x 2 / 512 | 8 x 2 / 256 | 1.208x |
-| laptop | nico::math (AVX2) | 10,000 | 8 x 2 / 8 | 16 x 1 / 8 | 1.044x |
-| laptop | nico::math (AVX2) | 25,000 | 16 x 1 / 32 | 16 x 1 / 16 | 1.109x |
-| laptop | nico::math (AVX2) | 50,000 | 16 x 1 / 32 | 16 x 1 / 64 | 1.271x |
-| laptop | nico::math (AVX2) | 200,000 | 16 x 1 / 256 | 8 x 2 / 256 | 1.496x |
-
-
-At N = 10,000 the gain is small; on the laptop with Stan::math, `nico_map_rect` has 4.0% lower speed.
-The gains are larger at N = 50,000 and 200,000, for both math backends and both machines.
 
 
 ### What it changes inside Stan's autodiff system
@@ -2459,26 +2290,26 @@ population pharmacokinetic and IRT models (96 cases per model; largest relative 
 see *NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models*, in preparation).
 
 
-### Why it does not change your own Stan, BridgeStan or cmdstanr installation
+### Why it does not change the existing Stan, BridgeStan or cmdstanr installation
 
 
-None of these changes are made to your own installation of Stan.
+None of these changes are made to the existing installation of Stan.
 Stan's C++ code is "header-only" for the most part, i.e., it is not a library installed once and shared by every
 model, but source code that is compiled into each model's own library (the `.so` file) when that model is built;
 hence a change to Stan's code only affects the models that are compiled with the changed copy of it.
 
 
-NicoStan therefore makes its own private copy of your BridgeStan installation (which contains its own copy of
+NicoStan therefore makes its own copy of the BridgeStan installation (which contains its own copy of
 the Stan math library), in R's cache folder for NicoStan (`tools::R_user_dir("NicoStan", "cache")`), makes its
 changes to that copy only, and points BridgeStan at the copy only whilst it compiles a NicoStan model, then points it
-back at your own installation straight away.
+back at the original installation straight away.
 In other words:
 
-- Your own BridgeStan folder is only read (to be copied), never written;
+- The original BridgeStan folder is only read (to be copied), never written;
 - [CmdStan](https://github.com/stan-dev/cmdstan) (which [cmdstanr](https://mc-stan.org/cmdstanr/) and
 [CmdStanPy](https://mc-stan.org/cmdstanpy/) use, and which has its own separate copy of the Stan math library)
 and [rstan](https://mc-stan.org/rstan/) are never written by NicoStan at all;
-- Any model you compile with cmdstanr, rstan or BridgeStan itself is compiled against its own, original copy of
+- Any model compiled with cmdstanr, rstan or BridgeStan itself is compiled against its own, original copy of
 Stan, exactly as before.
 
 
@@ -2510,7 +2341,7 @@ Note that `reduce_sum` slices arrays only, so a `vector[E]` block should be decl
 (otherwise NicoStan stops with an error).
 A nuisance block that is a shared argument of the partial-sum function is also read inside the chunks.
 3. Give the names of the nuisance blocks with `nuisance_params` (see
-[Example 2](#example-2-several-nuisance-blocks-nuisance_params)).
+[Example 2](#example-2-several-nuisance-blocks)).
 
 
 For instance, for the hierarchical logistic regression (with a random intercept and a random slope for each
@@ -2577,94 +2408,9 @@ A speed-up is TP_iter(AVX) / TP_iter(Stan::math), where TP_iter is the number of
 
 Every timed call starts its clock at its first iteration. A timed call with a divergent transition is not used. Where the fastest layouts were timed again 3 times, the speed-up uses the median of the 3 repeats ("median of 3"); otherwise it uses the single timing of the layout search ("single"). Where the two sides differ, the column gives the first version named in "Versions compared" first; a few cases have only 2 repeats ("median of 2").
 
-Like is compared with like: nico::math (AVX) with Stan's reduce_sum against Stan::math with Stan's reduce_sum, and nico_reduce_sum against nico_reduce_sum. The second table compares nico::math (AVX) with the fused nico_ functions (e.g. the fused GHK) against Stan::math with Stan's fused functions (e.g. bernoulli_logit_glm), for the models where Stan has such a function. The speed-ups of NicoStan over the standard (i.e., non-chunked) Stan model are in [Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-ie-non-chunked-stan-model) (with auto-chunking) and in [nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-ie-non-chunked-stan-model) (with nico_reduce_sum). Where a model has more than one Stan file for the same version, the fastest one is used.
+Like is compared with like: nico::math (AVX) with Stan's reduce_sum against Stan::math with Stan's reduce_sum, and nico_reduce_sum against nico_reduce_sum. The second table compares nico::math (AVX) with the fused nico_ functions (e.g. the fused GHK) against Stan::math with Stan's fused functions (e.g. bernoulli_logit_glm), for the models where Stan has such a function. The speed-ups of NicoStan over the standard (i.e., non-chunked) Stan model are in [Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-non-chunked-stan-model) (with auto-chunking) and in [nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-non-chunked-stan-model) (with nico_reduce_sum). Where a model has more than one Stan file for the same version, the fastest one is used.
 
-### nico::math (AVX) over Stan::math
-
-
-| Model | N | Versions compared | AVX-512, local-HPC | timing | AVX2, laptop | timing |
-|---|---:|---|---:|---|---:|---|
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.17x | median of 3 | 1.16x | median of 3 |
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 500 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.17x | median of 3 | 1.16x | median of 3 |
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 5000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.25x | median of 3 | 1.17x | median of 3 |
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 5000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.21x | median of 3 | 1.23x | median of 3 |
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 25,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.24x | median of 3 | 1.19x | median of 3 |
-| Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) | 25,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.23x | median of 3 | 1.24x | median of 3 |
-| Gaussian process classification | 50 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.75x | single | 1.63x | single / median of 3 |
-| Gaussian process classification | 50 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.72x | single | 1.62x | single |
-| Gaussian process classification | 250 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 3.41x | single | 3.92x | median of 3 |
-| Gaussian process classification | 250 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 3.45x | single | 3.63x | single |
-| Gaussian process classification | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 4.47x | median of 3 | 3.75x | median of 3 |
-| Gaussian process classification | 500 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 3.98x | single | 3.27x | single |
-| Graded response IRT | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 4.40x | median of 3 | 3.85x | median of 3 |
-| Graded response IRT | 500 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 4.36x | median of 3 / median of 2 | 3.76x | median of 3 |
-| Graded response IRT | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 4.69x | median of 3 | 3.95x | median of 3 |
-| Graded response IRT | 10,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 4.53x | median of 3 / median of 2 | 3.93x | median of 3 |
-| Graded response IRT | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 4.95x | median of 3 | 4.05x | median of 3 |
-| Graded response IRT | 50,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 4.72x | median of 3 | 3.94x | median of 3 |
-| Hierarchical logistic regression | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.45x | median of 3 | 1.38x | median of 3 |
-| Hierarchical logistic regression | 500 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.42x | single / median of 3 | no numerator row |  |
-| Hierarchical logistic regression | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.53x | median of 3 | 1.45x | median of 3 |
-| Hierarchical logistic regression | 10,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.34x | single / median of 3 | no numerator row |  |
-| Hierarchical logistic regression | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.52x | median of 3 | 1.45x | median of 3 |
-| Hierarchical logistic regression | 50,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.32x | single / median of 3 | no numerator row |  |
-| Latent diffusion survival | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 3.09x | median of 3 / single | 2.96x | single |
-| Latent diffusion survival | 500 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 3.03x | single | 2.87x | single |
-| Latent diffusion survival | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 6.01x | median of 3 / single | 5.64x | single |
-| Latent diffusion survival | 10,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 5.86x | single | 5.80x | single |
-| Latent diffusion survival | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 6.18x | median of 3 / single | 5.64x | single |
-| Latent diffusion survival | 50,000 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 6.24x | single | 5.58x | single |
-| Network meta-analysis, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)), fixed-effects cutpoints | 10 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 0.84x | single | 0.92x | single |
-| Network meta-analysis, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)), fixed-effects cutpoints | 10 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.07x | single | not timed |  |
-| Network meta-analysis, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)), fixed-effects cutpoints | 25 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 0.78x | single | 0.83x | single |
-| Network meta-analysis, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)), fixed-effects cutpoints | 25 | nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 1.53x | single | not timed |  |
-| One-class MVOP | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.27x | single | 1.17x | single |
-| One-class MVOP | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.27x | single | 1.21x | single |
-| One-class MVOP | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.18x | single | 1.11x | single |
-| Robust Student-t regression | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.37x | median of 3 | 1.48x | median of 3 |
-| Robust Student-t regression | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.69x | median of 3 | 1.63x | median of 3 |
-| Robust Student-t regression | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.79x | median of 3 | 1.70x | median of 3 |
-| Shared-frailty Cox survival | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | not timed |  | 1.20x | median of 3 |
-| Shared-frailty Cox survival | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.17x | median of 3 / single | 1.08x | median of 3 / single |
-| Shared-frailty Cox survival | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.06x | median of 3 / single | 0.93x | median of 3 / single |
-| Two-class LC-MVOP | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.33x | single / median of 2 | 1.20x | single |
-| Two-class LC-MVOP | 5000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.31x | single / median of 2 | 1.22x | single |
-| Two-class LC-MVOP | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.25x | single / median of 2 | 1.18x | single |
-| Two-class LC-MVOP | 25,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.27x | single / median of 2 | 1.23x | single |
-| Two-class LC-MVOP | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.25x | single / median of 2 | 1.30x | single |
-| Two-class LC-MVOP | 200,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.27x | single / median of 2 | not timed |  |
-| Weibull survival | 500 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 1.97x | median of 3 | 2.07x | median of 3 |
-| Weibull survival | 10,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 2.09x | median of 3 | 2.33x | median of 3 |
-| Weibull survival | 50,000 | nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 2.06x | median of 3 | 2.32x | median of 3 |
-
-
-Geometric means over the models at each N (number of models in brackets):
-
-
-| Versions compared | N | AVX-512, local-HPC (models) | AVX2, laptop (models) |
-|---|---:|---:|---:|
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 10 | 0.84x (1) | 0.92x (1) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 25 | 0.78x (1) | 0.83x (1) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 50 | 1.75x (1) | 1.63x (1) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 250 | 3.41x (1) | 3.92x (1) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 500 | 1.98x (9) | 1.80x (10) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 5000 | 1.28x (2) | 1.19x (2) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 10,000 | 2.02x (8) | 1.92x (8) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 25,000 | 1.25x (2) | 1.21x (2) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 50,000 | 2.01x (8) | 1.91x (8) |
-| nico::math (AVX), reduce_sum over Stan::math, reduce_sum | 200,000 | 1.27x (1) |  |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 10 | 1.07x (1) |  |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 25 | 1.53x (1) |  |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 50 | 1.72x (1) | 1.62x (1) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 250 | 3.45x (1) | 3.63x (1) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 500 | 2.45x (5) | 2.53x (4) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 5000 | 1.21x (1) | 1.23x (1) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 10,000 | 3.29x (3) | 4.78x (2) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 25,000 | 1.23x (1) | 1.24x (1) |
-| nico::math (AVX), nico_reduce_sum over Stan::math, nico_reduce_sum | 50,000 | 3.38x (3) | 4.69x (2) |
-
-
-### nico::math (AVX) with the fused nico_ functions over Stan::math with Stan's fused functions
+### The fused nico_ functions over Stan's fused functions
 
 
 | Model | N | Versions compared | AVX-512, local-HPC | timing | AVX2, laptop | timing |
@@ -2719,7 +2465,7 @@ Over the models timed at N = 10,000 and 50,000, the geometric mean of the speed-
 Many Bayesian models have a relatively small number of parameters of direct interest (i.e., the "main" model parameters),
 but a much larger (i.e., high-dimensional) block of latent variables (or "nuisance parameters");
 for instance, models with random effects, stochastic volatility models,
-and Gaussian process models (see the [Models with nuisance parameters](#models-with-nuisance-parameters-diffusion-pathspace-hmc)
+and Gaussian process models (see the [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc)
 section above for more examples).
 As this nuisance block grows, standard HMC often becomes increasingly expensive.
 
@@ -2749,7 +2495,7 @@ Models without a nuisance block (e.g., standard univariate logistic regression) 
 In our initial tests, we have also found NicoStan to be more efficient than [Stan](https://mc-stan.org/)
 (via [cmdstanr](https://mc-stan.org/cmdstanr/)) for some of these models;
 we expect the different burnin/adaptation schemes to contribute to this, although the detailed comparisons are still in progress
-(see [Benchmarks](#benchmarks) and [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc)).
+(see [Benchmarks](#benchmarks) and [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)).
 
 
 The hybrid/joint sampling scheme uses a "kick-flow-kick" splitting
@@ -2769,16 +2515,16 @@ NicoStan also has the following two default options:
 which is frozen before sampling (`theta_hat_us_rule = "running_mean_frozen"`), rather than at zero (`theta_hat_us_rule = "zero"`).
 - **Nuisance mass:** each nuisance coordinate has its own mass,
 estimated during burnin (`metric_type_nuisance = "Empirical"`);
-alternatively, you can use a single common mass (`"uniform_diag"`) or unit mass (`"unit"`).
+alternatively, a single common mass (`"uniform_diag"`) or unit mass (`"unit"`) can be used.
 
 
 <!-- Furthermore, the trajectory-length adaptation used during burnin
-(e.g., ChEES-R or SNAPER; see the [Efficient burnin algorithms](#efficient-burnin-algorithms-snaper-hmc-and-chees-r-hmc) section below)
+(e.g., ChEES-R or SNAPER; see the [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc) section below)
 is based on the main parameters only; hence, a large nuisance block does not dominate the adaptation.  -->
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## Efficient burnin algorithms (SNAPER-HMC and ChEES-R-HMC)
+## Efficient burnin algorithms: ChEES-R-HMC and SNAPER-HMC
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
@@ -2815,7 +2561,7 @@ These can be changed via the `$sample()` arguments `pooled_metric_warm_up`
 and `metric_update_rescales_eps_and_tau` (`TRUE` by default).
 The nuisance masses and centre are adapted separately (see [How NicoStan works](#how-nicostan-works)).
 - The trajectory length, using the criterion selected via `burnin_algorithm`
-(see [Trajectory-length adaptation algorithms](#hmc-trajectory-length-tau-adaptation-algorithms) below),
+(see [Trajectory-length adaptation algorithms](#the-trajectory-length-adaptation-algorithms) below),
 also with an ADAM-type update.
 
 
@@ -2828,7 +2574,7 @@ This distinction allows NicoStan to use a dense main-parameter metric without co
 for the entire latent/nuisance block.
 
 
-### HMC Trajectory length ($\tau$) adaptation algorithms
+### The trajectory-length adaptation algorithms
 
 
 Use `burnin_algorithm` (an argument of `$sample()`) to choose the trajectory-length adaptation algorithm;
@@ -2944,11 +2690,11 @@ and no measurable change on our binary LC-MVP models.
 
 
 Note that `manual_tau` separately controls whether the trajectory length is adapted at all -
-you can instead set $\tau$ manually, by specifying `manual_tau = TRUE`, and its fixed value by specifying
+$\tau$ can instead be set manually, by specifying `manual_tau = TRUE`, and its fixed value by specifying
 `tau_if_manual` (e.g., `tau_if_manual = 3.0` to fix $\tau = 3$).
 
 
-### Blended trajectory-length criteria (geometric means of ESJD, ChEES-R and SNAPER)
+### Blended trajectory-length criteria: geometric means of ESJD, ChEES-R and SNAPER
 
 
 NicoStan also offers four blended criteria, which are geometric means of the ESJD-rate criterion
@@ -2957,7 +2703,7 @@ They are described in more detail in
 *NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models* (in preparation).
 
 
-**The three criteria they blend.**
+The three criteria which they blend are the following.
 Each criterion uses the main parameters in the coordinates defined by the current mass matrix,
 $z = B(\theta - m)$, where $B$ is the (upper-triangular) Cholesky factor of the metric (i.e., $B^\top B = M$)
 and $m$ is the running estimate of the posterior mean;
@@ -2974,7 +2720,7 @@ the same along the learned first principal component $v$, with $\varphi_{SNAPER}
 $C_{SNAPER} = \mathbb{E}\left[ \left( \varphi_{SNAPER}(\theta^{(i+1)}) - \varphi_{SNAPER}(\theta^{(i)}) \right)^2 \right] / \tau$.
 
 
-**The blends.**
+The blends are:
 
 | `burnin_algorithm` | Criterion |
 | --- | --- |
@@ -2989,8 +2735,7 @@ and $\tau$ is updated (by ADAM) along the same weighted average of the component
 a burnin iteration where any component has no positive (acceptance-weighted) value leaves $\tau$ unchanged.
 
 
-**Why a geometric mean.**
-Maximising a geometric mean is equivalent to maximising the average of the logarithms of the criteria;
+Why a geometric mean: maximising a geometric mean is equivalent to maximising the average of the logarithms of the criteria;
 in other words, each criterion contributes equally (or with its stated weight) to the choice of $\tau$, regardless of its scale.
 ESJD measures the jumps of the parameters themselves (a first-moment, i.e., linear, statistic),
 whereas ChEES-R and SNAPER measure the changes of squared (quadratic) statistics, which are closer to the ESS of the posterior SD;
@@ -3005,20 +2750,22 @@ the ESJD rate is maximised at a longer (fixed) trajectory length than ChEES-R ($
 since the squared radius oscillates twice as fast as the position.
 
 
-**Preliminary results: models with and without a nuisance block.**
-The table below summarises a preliminary benchmark of eight criteria within NicoStan on seven models
+Preliminary results, for the models with and without a nuisance block: the table below summarises a preliminary benchmark of eight criteria within NicoStan on seven models
 (stochastic volatility, latent diffusion survival, joint longitudinal and survival,
 hierarchical logistic regression, Gaussian process regression, Weibull survival, and robust regression with Student-t errors),
 each at its first $N$ and at $10 \times N$, with burnin lengths of 250 and 125 iterations
 (i.e., 14 cells per $N$; 10 seeds per cell; diffusion HMC for the nuisance blocks).
-The loss is the criterion's geometric mean over the seeds relative to the best criterion of the cell
-(1.00 = the best; for the minimum ESS per 1000 gradients, the best criterion's value divided by the criterion's);
-"average loss" is the geometric mean of the loss over the 14 cells, "worst loss" the largest,
-and "cells OK" the number of cells where the criterion was the best, or within noise of it with the 95% interval within ±25%.
+Each entry is a ratio to the best criterion of the cell, so that 1.00 is the best and, e.g., 1.20 is 20% worse:
+for the time to a minimum ESS of 1000, the criterion's geometric mean (over the seeds) divided by that of the best
+criterion of the cell; for the minimum ESS per 1000 gradients, the best criterion's value divided by the
+criterion's, so that above 1 is worse in both columns.
+"Average ratio" is the geometric mean of this ratio over the 14 cells, "worst ratio" its largest value,
+and "cells OK" the number of cells in which the criterion was the best, or within noise of the best
+(i.e., with the 95% interval of its seed-matched ratio within ±25%).
 The three-way blends are `"ESJD_CHESSR_SNAPER"` (equal weights) and `"ESJD_w50_CHESSR_w25_SNAPER_w25"` (0.50 / 0.25 / 0.25).
 
 
-| $N$ | Criterion | Time to min ESS of 1000: average loss | worst loss | cells OK (of 14) | Min ESS per 1000 gradients: average loss | worst loss | cells OK (of 14) |
+| $N$ | Criterion | Time to min ESS of 1000: average ratio to the best | worst ratio | cells OK (of 14) | Min ESS per 1000 gradients: average ratio to the best | worst ratio | cells OK (of 14) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | First $N$ | ChEES | 1.107 | 1.76 | 5 | 1.483 | 2.43 | 3 |
 | First $N$ | ChEES-R (default) | 1.086 | 1.36 | 7 | 1.211 | 1.77 | 5 |
@@ -3037,26 +2784,25 @@ The three-way blends are `"ESJD_CHESSR_SNAPER"` (equal weights) and `"ESJD_w50_C
 | $10 \times N$ | ESJD × ChEES-R × SNAPER (equal weights) | 1.096 | 1.21 | 8 | 1.088 | **1.25** | 10 |
 | $10 \times N$ | ESJD × ChEES-R × SNAPER (0.50 / 0.25 / 0.25) | 1.084 | **1.16** | 7 | **1.062** | **1.25** | **12** |
 
-(Bold: the best of each column at each $N$, and any average or worst loss within 1% of it. Preliminary.)
+(Bold: the best of each column at each $N$, and any average or worst ratio within 1% of it. Preliminary.)
 
 
 In other words (preliminary): no criterion was uniformly best;
-at the first $N$, SNAPER had the smallest average loss for the time to a minimum ESS of 1000 (1.045)
-and the smallest worst losses for both endpoints,
-whilst ESJD × SNAPER had the smallest average loss for the minimum ESS per 1000 gradients (1.128, with SNAPER within 1%: 1.136);
-at $10 \times N$, ESJD × ChEES-R had the smallest average loss for the time to a minimum ESS of 1000
+at the first $N$, SNAPER was closest to the best for the time to a minimum ESS of 1000 (1.045, i.e., 4.5% slower
+than the best criterion of each cell on average) and had the smallest worst ratios for both endpoints,
+whilst ESJD × SNAPER was closest to the best for the minimum ESS per 1000 gradients (1.128, with SNAPER within 1%: 1.136);
+at $10 \times N$, ESJD × ChEES-R was closest to the best for the time to a minimum ESS of 1000
 (1.069, with ChEES-R within 1%: 1.076),
-whilst the weighted three-way blend (0.50 / 0.25 / 0.25) had the smallest average loss for the minimum ESS per 1000 gradients
-(1.062), the smallest worst losses for both endpoints (1.16 and 1.25) and the most cells OK for that endpoint (12 of 14).
-ChEES (without the division by the trajectory length) had the largest average loss for the minimum ESS per 1000 gradients
+whilst the weighted three-way blend (0.50 / 0.25 / 0.25) was closest to the best for the minimum ESS per 1000 gradients
+(1.062), had the smallest worst ratios for both endpoints (1.16 and 1.25) and the most cells OK for that endpoint (12 of 14).
+ChEES (without the division by the trajectory length) was furthest from the best for the minimum ESS per 1000 gradients
 at both $N$, and for the time to a minimum ESS of 1000 at $10 \times N$;
-at the first $N$, the two three-way blends had the largest average loss for the time to a minimum ESS of 1000 (1.242).
+at the first $N$, the two three-way blends were furthest from the best for the time to a minimum ESS of 1000 (1.242).
 
 
-**Preliminary results: latent class models (BayesMVP).**
-In a preliminary pilot study on the binary LC-MVP ($N = 10{,}000$) and the ordinal LC-MVOP ($N = 1000$),
+Preliminary results, for the latent class models of BayesMVP: in a preliminary pilot study on the binary LC-MVP ($N = 10{,}000$) and the ordinal LC-MVOP ($N = 1000$),
 with burnin lengths of 125 and 250 iterations (4 cells; 20 seeds per criterion and cell; 400 runs in all),
-the average ratios to the best criterion of each cell (above 1 = a loss) were:
+the average ratios to the best criterion of each cell (1.00 = the best; above 1 is worse) were:
 
 | Criterion | Gradient evaluations to the target min ESS: average ratio | worst ratio | cells OK (of 4) | Min ESS per 1000 gradients: average ratio | worst ratio | cells OK (of 4) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -3074,7 +2820,7 @@ the three-way blends were not part of this pilot study.
 
 
 **How to choose a blend.** NicoStan's default is ChEES-R (`burnin_algorithm = "CHESSR"`);
-to use a blend, pass its name to `$sample()`, e.g. (the call of [Example 1](#example-1-one-nuisance-block-logistic-regression-with-random-intercepts) with the blend in place of the default):
+to use a blend, pass its name to `$sample()`, e.g. (the call of [Example 1](#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block) with the blend in place of the default):
 
 ```r
 model$sample(n_burnin = 125, n_iter = 250,
@@ -3108,7 +2854,7 @@ as well as their derivatives, log densities, GLMs and fused likelihood functions
 then supply their C++ header via `Stan_cpp_user_header`
 (`NicoSIMD::fn_include_folder_Stan_user_header_and_build_arguments_of_NicoSIMD_for_this_CPU()` gives the header
 and the build arguments for the CPU in use, see
-[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-bayesmvp)).
+[Example 3](#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp)).
 - **Specialised [BayesMVP](https://github.com/CerulloE1996/BayesMVP) models:**
 the same NicoSIMD functions are used within the native implementations.
 
@@ -3121,10 +2867,10 @@ so that it calls the `nico_` functions of NicoSIMD in place of the Stan::math on
 The comparison examples (whose Stan models have already been re-written in this way)
 support separate `math_backend = "Stan"`, `"AVX2"` and `"AVX512"` options.
 The compiled AVX model reports its vector size (i.e., four for AVX2 and eight for AVX-512),
-so you can check which version is being used.
-Note that you should compile the model on the same machine you will use for sampling,
+so that one can check which version is being used.
+Note that the model should be compiled on the same machine used for the sampling,
 since the available instruction sets depend on the CPU
-(see the end of this section for how to check which ones your CPU supports).
+(see the end of this section for how to check which ones a CPU supports).
 
 
 ### NicoSIMD: the SIMD functions on every device
@@ -3175,76 +2921,13 @@ More specifically, NicoSIMD holds:
 | Our own fused multi-step building blocks | `nico_AR1_recursion`, `nico_stationary_noncentred_AR1_path`, `nico_affine_recurrence_at_positions`, `nico_last_value_of_affine_recurrence`, `nico_log_sum_exp_of_affine_predictor`, `nico_log_cumulative_sum_exp`, `nico_dot_prods_affine_log_cumul_sum_exp`, `nico_dot_prod_exp_by_col`, `nico_sum_of_exp_by_grp`, `nico_two_cmpt_first_order_exps_and_coeffs`, `nico_rows_mean_plus_effects_times_loadings_t`, `nico_gp_exp_quad_cov_cholesky`, `nico_truncated_normal_quantile_and_log_mass` | yes |
 
 
-### Mathematical backend and reverse-mode fusion
-
-A fused function combines two or more expensive mathematical operations internally in C++ into
-one autodiff operation with a combined reverse pass, instead of recording those expensive
-operations separately on the AD tape. This must happen at the C++ stan::math::var / reverse-mode
-AD level.
-
-Cheap operations - sqrt, pow, multiplication, division, addition and subtraction - do not count
-towards the two-operation requirement. Squares and matrix products remain cheap as well.
-
-A wrapper around separate AD calls is not fusion. Computing log1p(exp(x)) inside a C++ function
-does not qualify when exp and log1p still create separate AD operations. Computing their values
-internally and registering one operation with combined derivative propagation does qualify.
-
-### Four experimental categories
-
-NicoSIMD is the implementation of the nico::math mathematical backend in this table.
-
-| Mathematical backend | Fusion category | Definition |
-|---|---|---|
-| Stan::math | Non-fused | Use Stan::math mathematical implementations. No call may combine two or more expensive mathematical operations internally in C++ into one reverse-mode autodiff operation with a combined reverse pass. When a calculation requires several expensive operations, evaluate them as separate autodiff operations. |
-| Stan::math | Fused | Use Stan::math mathematical implementations and maximise the use of its applicable functions that combine two or more expensive mathematical operations internally in C++ into one reverse-mode autodiff operation with a combined reverse pass. Use ordinary Stan::math calls for remaining work. The fused category exists only when at least one applicable call satisfies this implementation criterion. |
-| NicoSIMD | Non-fused | Preserve the non-fused Stan model's structure and replace each expensive mathematical call with its NicoSIMD implementation. Each replacement must remain non-fused under the same C++ reverse-mode criterion; a matching function name or interface is not proof. Keep cheap operations on Stan::math. |
-| NicoSIMD | Fused | Maximise the use of applicable NicoSIMD functions that combine two or more expensive mathematical operations internally in C++ into one reverse-mode autodiff operation with a combined reverse pass. Use ordinary NicoSIMD calls for remaining expensive work and Stan::math for cheap operations. The fused category exists only when at least one applicable call satisfies this implementation criterion. |
-
-### Required accompanying qualifications
-
-1. Preserve the statistical model, priors, constraints and parameterisation. Do not change a model
-   merely to make a fused function applicable.
-2. NicoSIMD has many more fused functions than Stan::math. Each fused cell maximises its own
-   backend's applicable fusions. The files often differ; where no additional Nico fusion applies,
-   corresponding Nico calls may use the same structure as the Stan-fused implementation.
-3. Mathematical backend, fusion, summation and mapping are independent axes. Summation and map
-   calls follow the design row; they do not establish mathematical fusion. A Stan-mathematics
-   hybrid using Nico summation, mapping or nuisance readers is not a 100% Stan-only comparator.
-4. A speed comparator uses only Stan::math mathematics and Stan's own summation/mapping, or none.
-5. Inspect the actual C++ overload, parameter/data roles, proportional specialization and combined
-   reverse operation. A function name, vectorisation, a GLM label or a README classification is
-   not proof. Inspect the mathematical operations combined by the implementation, including
-   operations eliminated analytically rather than retained as literal function calls. No particular
-   callback API is required. A combined reverse operation alone does not establish fusion.
-6. Parameter values extracted into double or SIMD buffers retain their derivative dependence.
-   Do not count only the explicit expensive calls left after analytic simplification. In particular,
-   poisson_log_lpmf and poisson_log_glm_lpmf / poisson_log_glm_lupmf combine the exponential link
-   and Poisson log probability in one C++ autodiff operation. Done separately, exp followed by
-   poisson_lpmf records separate operations. These Poisson log functions are fused. Supporting
-   counting conventions never override this definition or the user's explicit rulings.
-7. The Stan compiler (stanc) runs at its default transformation level, without --O1 or --Oexperimental. The specified
-   C++ compiler optimisation flags remain unchanged. Inspect generated C++ for introduced calls;
-   separate-looking Stan expressions are not proof of separate reverse-mode operations.
-8. Numerical log-density and gradient agreement are separate build checks, not conversion or
-   fusion proof. Declarations without calls and double-only generated quantities do not establish
-   reverse-mode likelihood fusion; they still obey the mathematical-backend requirements.
-9. If an overload or input regime is not verified, mark it unverified. Do not infer classifications
-   for every density, GLM, recurrence or inventory group by analogy. This category table is not a
-   certification that existing model cells conform.
-
-The function inventory above requires overload-specific checking against this definition;
-its group labels are not certification of every listed function or argument regime.
-The fused GHK function covers the multivariate (ordered) probit family
-(1, 2 or 4 latent classes; binary, ordinal and mixed outcomes; missing results).
-
-
 NicoSIMD also includes [SIMDe](https://github.com/simd-everywhere/simde), for NEON on ARM CPUs (see below).
 Every SIMD local variable is declared aligned (`ALIGN32` for AVX2 and `ALIGN64` for AVX-512),
 so that the AVX code is also safe on Windows.
 Note that a model compiled without NicoSIMD's functions runs on the Stan::math functions, just more slowly.
 
 
-Since every model is compiled on the user's own computer,
+Since every model is compiled on the computer it runs on,
 the instruction set is chosen when the model is compiled, based on what the CPU supports
 (i.e., there is no run-time dispatch: the compiled model contains one set of SIMD functions only).
 More specifically, `NicoSIMD::fn_include_folder_Stan_user_header_and_build_arguments_of_NicoSIMD_for_this_CPU()`
@@ -3295,7 +2978,7 @@ i.e., 8 for AVX-512, and 4 for AVX2 and for NEON through SIMDe, since SIMDe keep
 so that one can check which version is being used.
 
 
-To check which of these your CPU supports:
+To check which of these a CPU supports:
 on Linux, `grep -o -w -E 'avx2|avx512f|asimd' /proc/cpuinfo | sort -u`
 (where `asimd` means NEON, on ARM CPUs);
 on Windows, a tool such as [CPU-Z](https://www.cpuid.com/softwares/cpu-z.html);
@@ -3308,7 +2991,7 @@ on an Intel Mac, `sysctl -a | grep machdep.cpu`
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-If you use NicoStan in your work, you can cite the package as follows
+NicoStan can be cited as follows
 (the same entry as in its [`CITATION.cff`](CITATION.cff)):
 
 
@@ -3326,8 +3009,8 @@ R package version 0.1.9000. https://github.com/CerulloE1996/NicoStan
 }
 ```
 
-NicoSIMD (the SIMD functions) is installed with NicoStan; if you use its `nico_` functions, please cite NicoStan.
-Please also cite the methodological references relevant to the options used in your analysis
+NicoSIMD (the SIMD functions) is installed with NicoStan; its `nico_` functions are cited through NicoStan.
+Please also cite the methodological references relevant to the options used in the analysis
 (see [References](#references)).
 
 
@@ -3336,7 +3019,7 @@ Please also cite the methodological references relevant to the options used in y
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-If you use the BayesMVP extension (i.e., the specialised MVP / MVOP models), you can also cite:
+The BayesMVP extension (i.e., the specialised MVP / MVOP models) can also be cited:
 
 
 Cerullo, E. (2026). BayesMVP: Specialised Multivariate Probit Models Using NicoStan.

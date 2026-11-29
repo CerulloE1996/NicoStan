@@ -1,0 +1,485 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NicoStan | Examples</title><meta name="description" content="Efficient MCMC for Stan models, with advanced between-chain adaptation and diffusion-pathspace HMC">
+<meta property="og:type" content="website"><meta property="og:site_name" content="NicoStan"><meta property="og:url" content="https://cerulloe1996.github.io/NicoStan/examples.html"><meta property="og:title" content="NicoStan | Examples"><meta property="og:description" content="Efficient MCMC for Stan models, with advanced between-chain adaptation and diffusion-pathspace HMC"><meta property="og:image" content="https://cerulloe1996.github.io/NicoStan/assets/NicoStan_social_card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="NicoStan logo"><meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#282A36"><link rel="icon" href="assets/NicoStan_logo_64.png" type="image/png"><link rel="stylesheet" href="assets/site.css?v=0ff0eddf37"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],ignoredTags:['script','noscript','style','textarea','pre','code'],throwOnError:false})"></script><script src="assets/site.js?v=0ff0eddf37" defer></script><script data-goatcounter="https://cerulloe1996.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script></head><body>
+<a class="skip-link" href="#content">Skip to content</a><header class="masthead"><a class="brand" href="index.html"><img class="brand-logo" src="assets/NicoStan_logo_128.png" alt="" width="34" height="34">NicoStan</a><nav aria-label="Primary"><a href="index.html#installation">Install</a><a href="examples.html">Examples</a><a href="references.html">References</a><a href="https://github.com/CerulloE1996/NicoStan">GitHub ↗</a></nav></header>
+<div class="layout"><aside><details open><summary>Pages</summary><nav aria-label="Pages" class="pages-nav"><a class="page-link" href="index.html">NicoStan</a><a class="page-link active" href="examples.html">Examples</a><a class="page-link" href="bayesmvp.html">BayesMVP: multivariate probit models</a><a class="page-link" href="benchmarks.html">Benchmarks</a><a class="page-link" href="sampler.html">The sampler: diffusion-pathspace HMC and the burnin algorithms</a><a class="page-link" href="chunking.html">Auto-chunking, nico_reduce_sum and nico_map_rect</a><a class="page-link" href="nicosimd.html">NicoSIMD: the AVX2, AVX-512 and NEON functions</a><a class="page-link" href="references.html">How to cite, and references</a></nav></details><details open><summary>On this page</summary><nav aria-label="On this page"><a href="#examples">Examples</a><a href="#worked-examples">Worked examples</a></nav></details></aside><main id="content"><h1 class="page-title">Examples</h1><section class="doc-section" id="examples"><h2>Examples</h2>
+<p>The general examples are grouped by their parameterisation:</p>
+<ul><li><strong>Hybrid/joint HMC with nuisance diffusion:</strong> Cox shared frailty, hierarchical logistic regression, joint longitudinal-survival modelling, a discrete-time AR(1) stochastic-volatility model (<a href="example_models_full_code.html#file-inst-examples-models-easy-stochastic-volatility-stan">EASY_Stochastic_volatility.stan</a>) and a latent-diffusion survival model (its nuisance block: standard normal Brownian increments). Continuous-time SV can introduce the additional path-discretisation difficulties described <a href="https://github.com/CerulloE1996/NicoStan/blob/main/sampler.html#models-with-nuisance-parameters-and-diffusion-pathspace-hmc">below</a>.</li><li><strong>Standard HMC:</strong> Weibull survival regression, robust Student-t regression and marginal Gaussian process (GP) regression (the latent GP integrated out, so these three models have no nuisance block).</li></ul>
+<p>The logistic random-intercept example gives a short introduction to the API:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">source(system.file(&quot;examples&quot;, &quot;random_intercepts.R&quot;, package = &quot;NicoStan&quot;))
+fit &lt;-  run_random_intercepts(burnin_algorithm = &quot;CHESSR&quot;)
+diagnostics &lt;-  fit$summary(save_log_lik_trace = FALSE)
+fit$model_fit_object$summaries$summary_tibbles$summary_tibble_main_params
+
+## Other trajectory-length adaptation options (burnin_algorithm), e.g.:
+## &quot;SNAPER&quot;, &quot;ChEES&quot;, &quot;ESJD_CHESSR&quot;, &quot;ESJD_CHESSR_SNAPER&quot;, &quot;ESJD_w50_CHESSR_w25_SNAPER_w25&quot;</code></pre></div>
+<p>The trajectory-length criteria that <code>burnin_algorithm</code> accepts (the default is <code>&quot;CHESSR&quot;</code>, i.e., ChEES-R; the names are not case-sensitive, e.g., <code>&quot;CHEESR&quot;</code> is also accepted):</p>
+<ul><li><code>&quot;CHESSR&quot;</code> (the default): ChEES-R, the ChEES criterion (<a href="https://proceedings.mlr.press/v130/hoffman21a.html">Hoffman et al., 2021</a>) per unit trajectory length (see <a href="https://github.com/CerulloE1996/NicoStan/blob/main/sampler.html#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc">Efficient burnin algorithms (SNAPER-HMC and ChEES-R-HMC)</a>).</li><li><code>&quot;ChEES&quot;</code>: the original ChEES criterion (<a href="https://proceedings.mlr.press/v130/hoffman21a.html">Hoffman et al., 2021</a>).</li><li><code>&quot;CHESSR_log&quot;</code>: a smoothed log-rate variant of ChEES-R.</li><li><code>&quot;SNAPER&quot;</code>: the SNAPER criterion (<a href="https://arxiv.org/abs/2110.11576v3">Sountsov and Hoffman, 2022</a>).</li><li><code>&quot;CHESSR_time&quot;</code> and <code>&quot;SNAPER_time&quot;</code>: the time-to-target-ESS variants of ChEES-R and SNAPER (joint sampler only; settings in <code>time_criterion_settings</code>).</li><li><code>&quot;ESJD&quot;</code>: the expected squared jumped distance (<a href="https://doi.org/10.2139/ssrn.1010403">Pasarica and Gelman, 2010</a>) per unit trajectory length.</li><li><code>&quot;ESJD_CHESSR&quot;</code>: the equally weighted geometric mean of the ESJD and ChEES-R criteria.</li><li><code>&quot;ESJD_SNAPER&quot;</code>: the equally weighted geometric mean of the ESJD and SNAPER criteria.</li><li><code>&quot;ESJD_CHESSR_SNAPER&quot;</code>: the equally weighted geometric mean of the ESJD, ChEES-R and SNAPER criteria.</li><li><code>&quot;ESJD_w50_CHESSR_w25_SNAPER_w25&quot;</code>: the same, with the weights 0.50, 0.25 and 0.25.</li></ul>
+<p>The four blended criteria are described in <a href="https://github.com/CerulloE1996/NicoStan/blob/main/sampler.html#blended-trajectory-length-criteria-geometric-means-of-esjd-chees-r-and-snaper">Blended trajectory-length criteria</a>.</p>
+<p>The summary tibbles report, for each parameter, the posterior mean, SD and quantiles, the bulk and tail ESS (<code>n_eff</code> and <code>n_eff_tail</code>; <a href="https://doi.org/10.1214/20-BA1221">Vehtari et al., 2021</a>), the ESS of the centred squared draws (<code>n_eff_sd</code>, i.e., the ESS for estimating the posterior SD), and the R-hat and nested R-hat (<a href="https://arxiv.org/abs/2110.13017v6">Margossian et al., 2024</a>) convergence diagnostics (<code>Rhat</code> and <code>n_Rhat</code>).</p>
+<p>This example simulates data with 20 groups and 200 observations, with a standard normal latent vector (i.e., the non-centred random intercepts) as the nuisance block, named with <code>nuisance_params = &quot;z&quot;</code>. See the complete <a href="example_models_full_code.html#file-inst-examples-random-intercepts-r">R example</a> and <a href="example_models_full_code.html#file-inst-examples-random-intercepts-stan">Stan model</a> for the full parameterisation and settings. Note that the <a href="https://r6.r-lib.org">R6</a> class is called <code>NicoStan::Nico_model</code> (<code>NicoStan::MVP_model</code> also still works, for compatibility reasons); <code>Model_type = &quot;Stan&quot;</code> must be selected when using a <code>.stan</code> model file; the other <code>Model_type</code> options require the <a href="https://github.com/CerulloE1996/BayesMVP">BayesMVP R package extension</a> to be installed (see <a href="https://github.com/CerulloE1996/NicoStan/blob/main/bayesmvp.html#bayesmvp-multivariate-probit-models">BayesMVP: multivariate probit models</a>).</p>
+<p>The wider comparison examples are available through:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">source(system.file(&quot;examples&quot;, &quot;NicoStan_examples.R&quot;, package = &quot;NicoStan&quot;))
+result &lt;-  run_NicoStan_example(model = &quot;hierarchical_logistic&quot;,
+                                engine = &quot;NicoStan&quot;,
+                                math_backend = &quot;Stan&quot;)</code></pre></div>
+<p>To select the version that runs:</p>
+<ul><li>Use <code>engine = &quot;cmdstanr&quot;</code> for <a href="https://mc-stan.org">Stan</a>&#x27;s NUTS (<a href="https://www.jmlr.org/papers/v15/hoffman14a.html">Hoffman and Gelman, 2014</a>), through <a href="https://mc-stan.org/cmdstanr/">cmdstanr</a>.</li><li>Use <code>engine = &quot;NicoStan&quot;, math_backend = &quot;Stan&quot;</code> for NicoStan with Stan::math.</li><li>Use <code>engine = &quot;NicoStan&quot;, math_backend = &quot;AVX2&quot;</code> for NicoStan with nico::math (AVX2).</li><li>Use <code>engine = &quot;NicoStan&quot;, math_backend = &quot;AVX512&quot;</code> for NicoStan with nico::math (AVX-512).</li></ul>
+<p>The <code>&quot;AVX2&quot;</code> and <code>&quot;AVX512&quot;</code> options select the prepared AVX versions of the supplied example models (the <code>*_avx.stan</code> files); they require the <a href="https://github.com/CerulloE1996/BayesMVP">BayesMVP extension</a> and a CPU supporting the selected instruction set. For a <code>.stan</code> model of one&#x27;s own, either call the nico_ functions in the model and supply their C++ header, or let NicoStan write the AVX version with <code>Stan_model_math_functions</code> in <code>Nico_model$new()</code> (see <a href="https://github.com/CerulloE1996/NicoStan/blob/main/nicosimd.html#custom-avx2-and-avx-512-functions">Custom AVX2 and AVX-512 functions</a>).</p>
+<h3 id="preparing-a-stan-model-for-nicostan">Preparing a Stan model for NicoStan</h3>
+<p>When preparing a model for NicoStan:</p>
+<ul><li>Name every nuisance block with <code>nuisance_params = c(...)</code> in <code>Nico_model$new()</code>, in any order (e.g., <code>nuisance_params = c(&quot;z_intercept&quot;, &quot;z_slope&quot;)</code>); the blocks can be declared anywhere in the <code>parameters</code> block. NicoStan never chooses the nuisance blocks itself: with <code>sample_nuisance = TRUE</code> and no <code>nuisance_params</code>, it stops with an error saying so.</li><li>Set <code>sample_nuisance = TRUE</code> (or <code>FALSE</code> for a model without a nuisance block, i.e., every parameter is main).</li><li>Note that NicoStan then writes a version of the model, in the file NicoStan writes next to the model, whose nuisance blocks are held by NicoStan rather than declared as Stan parameters (each declaration is kept as a comment, and the model reads the values where it uses them).</li><li>For the nuisance blocks to be held by NicoStan inside the chunks, the model&#x27;s <a href="https://mc-stan.org/docs/stan-users-guide/parallelization.html">reduce_sum</a> (or <code>reduce_sum_static</code>) must slice the nuisance block; any other use of a block reads its values on the main tape (see <a href="#example-2-several-nuisance-blocks">Example 2</a> and <a href="https://github.com/CerulloE1996/NicoStan/blob/main/chunking.html#nico_reduce_sum-and-nico_map_rect">nico_reduce_sum and nico_map_rect</a>).</li></ul>
+</section>
+<section class="doc-section" id="worked-examples"><h2>Worked examples</h2>
+<p>The files of Examples 1, 3 and 4 are in NicoStan&#x27;s <code>inst/examples</code> folder (i.e., <code>system.file(&quot;examples&quot;, package = &quot;NicoStan&quot;)</code> once NicoStan is installed): each has its Stan model and an R script which simulates or loads the data and fits the model. Example 2 is a sketch in the text only, with no file of its own.</p>
+<h3 id="example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block">Example 1: a logistic regression with random intercepts, i.e., one nuisance block</h3>
+<p>The nuisance parameters (here, the standardised random intercepts <code>z</code>) are named with <code>nuisance_params = &quot;z&quot;</code>. With <code>diffusion_HMC = TRUE</code> and <code>partitioned_HMC = FALSE</code>, NicoStan samples the main and the nuisance parameters jointly, within the same trajectory and with one Metropolis-Hastings step: the nuisance block moves with diffusion-pathspace dynamics (<a href="https://doi.org/10.1016/j.spa.2012.12.001">Beskos et al., 2013</a>) and the main parameters with standard HMC dynamics, with the kick-flow-kick integrator of <a href="https://doi.org/10.1093/biomet/asv051">Beskos et al., 2015</a>.</p>
+<p>Note that NicoStan never chooses the nuisance blocks itself: with <code>sample_nuisance = TRUE</code> they are always named, wherever they are declared in the <code>parameters</code> block, and a Stan model with <code>sample_nuisance = TRUE</code> and no named block stops with an error saying so.</p>
+<p>The Stan model (<a href="example_models_full_code.html#file-inst-examples-random-intercepts-stan">random_intercepts.stan</a>) is:</p>
+<div class="code-block"><pre><code class="language-stan">data {
+  int&lt;lower=1&gt; N;
+  int&lt;lower=1&gt; J;
+  array[N] int&lt;lower=1, upper=J&gt; group;
+  vector[N] x;
+  array[N] int&lt;lower=0, upper=1&gt; y;
+}
+parameters {
+  vector[J] z;
+  real alpha;
+  real beta;
+  real&lt;lower=0&gt; sigma;
+}
+transformed parameters {
+  vector[J] group_effect = sigma * z;
+}
+model {
+  z ~ std_normal();
+  alpha ~ normal(0, 1.5);
+  beta ~ normal(0, 1);
+  sigma ~ normal(0, 1);
+  y ~ bernoulli_logit(alpha + beta * x + group_effect[group]);
+}
+generated quantities {
+  real mean_probability = mean(inv_logit(alpha + beta * x + group_effect[group]));
+}</code></pre></div>
+<p>Here <code>z</code> (one value per group, $J = 20$) is the nuisance block, and <code>alpha</code>, <code>beta</code> and <code>sigma</code> are the main parameters; <code>group_effect = sigma * z</code> are the non-centred random intercepts.</p>
+<p>It is fitted as in <a href="example_models_full_code.html#file-inst-examples-random-intercepts-r">random_intercepts.R</a>, which gives every sampler setting explicitly. The model is first copied into a writable temporary folder, because NicoStan writes its version of the model (and BridgeStan compiles it) next to the model file, which cannot be done inside the installed package:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">model_directory &lt;-  tempfile(pattern = &quot;nicostan_random_intercepts_&quot;)
+dir.create(path = model_directory)
+model_file &lt;-  file.path(model_directory, &quot;random_intercepts.stan&quot;)
+stopifnot(file.copy(from = system.file(&quot;examples&quot;, &quot;random_intercepts.stan&quot;, package = &quot;NicoStan&quot;),
+                    to = model_file))
+##
+## ---- the data (N = 200 observations in J = 20 groups):
+##
+set.seed(seed = 2026)
+n_groups &lt;-  20
+n_observations &lt;-  200
+group &lt;-  rep(x = seq_len(n_groups), each = n_observations / n_groups)
+x &lt;-  rnorm(n = n_observations)
+group_effect &lt;-  rnorm(n = n_groups, sd = 0.6)
+probability &lt;-  plogis(q = -0.4 + 0.8 * x + group_effect[group])
+stan_data &lt;-  list(N = n_observations, J = n_groups, group = group, x = x,
+                   y = rbinom(n = n_observations, size = 1, prob = probability))
+##
+## ---- the model, with its nuisance block named:
+##
+model &lt;-  NicoStan::Nico_model$new(Model_type = &quot;Stan&quot;,
+                                    Stan_data_list = stan_data,
+                                    Stan_model_file_path = model_file,
+                                    nuisance_params = &quot;z&quot;,
+                                    sample_nuisance = TRUE)
+##
+## ---- fixed initial values of each of the 4 burn-in chains (the nuisance block z by name, in its own shape):
+##
+initial_values &lt;-  lapply(X = seq_len(4), FUN = function(chain) {
+
+        list(z = rep(x = 0, times = n_groups), alpha = 0.1 * (chain - 2.5), beta = 0, sigma = 0.6)
+
+})
+##
+## ---- the fit:
+##
+model$sample(n_burnin = 125,
+             n_iter = 250,
+             n_chains_burnin = 4,
+             n_chains_sampling = 4,
+             n_superchains = 2,
+             init_lists_per_chain = initial_values,
+             burnin_algorithm = &quot;CHESSR&quot;,
+             diffusion_HMC = TRUE,
+             partitioned_HMC = FALSE,
+             metric_type_main = &quot;Empirical&quot;,
+             metric_shape_main = &quot;diag&quot;,
+             metric_type_nuisance = &quot;uniform_diag&quot;,
+             M_decay_type = &quot;inverse&quot;,
+             M_decay_power = 0.5,
+             M_decay_scale = 1.13,
+             ratio_M_main = 0.9,
+             ratio_M_nuisance = 0.9,
+             learning_rate = 0.05,
+             learning_rate_initial = 0.1,
+             n_threads_WCP_burnin = 1,
+             n_threads_WCP_sampling = 1,
+             adapt_delta = 0.80,
+             n_refresh = 25,
+             seed = 2026,
+             stream = 2026,
+             reorder_cols_MVP = FALSE)
+##
+## ---- the summaries:
+##
+fit_summary &lt;-  model$summary(save_log_lik_trace = FALSE)</code></pre></div>
+<p><code>NicoStan::Nico_model</code> and <code>NicoStan::MVP_model</code> are the same class (the script uses <code>MVP_model</code>). <code>burnin_algorithm = &quot;CHESSR&quot;</code> is the ChEES-R criterion of <a href="https://arxiv.org/abs/2110.11576v3">Sountsov and Hoffman, 2022</a>, and <code>n_superchains = 2</code> gives the nested R-hat of <a href="https://arxiv.org/abs/2110.13017v6">Margossian et al., 2024</a>.</p>
+<p>This model has no <code>reduce_sum()</code>, so each chain runs on one thread, with no chunks. For a model that uses <a href="https://mc-stan.org/docs/stan-users-guide/parallelization.html#reduce-sum">`reduce_sum()`</a> (with the data <code>N</code> and <code>chunk_size</code>), NicoStan finds the optimal within-chain threads (WCP) and $N_{\text{chunks}}$ of the burn-in and of the sampling itself, from the L2 and L3 caches of the computer, either on their own before the fit or inside <code>$sample()</code> (when <code>n_threads_WCP_burnin</code>, <code>num_chunks_burnin</code>, <code>n_threads_WCP_sampling</code> and <code>num_chunks_sampling</code> are not given); see step (d) of <a href="#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp">Example 3</a>.</p>
+<h3 id="example-2-several-nuisance-blocks">Example 2: several nuisance blocks</h3>
+<p>A model may have any number of nuisance blocks, declared anywhere in the <code>parameters</code> block; they are given by name with <code>nuisance_params</code>, e.g., for random intercepts and random slopes (with the <code>data</code> block of Example 1):</p>
+<div class="code-block"><pre><code class="language-stan">parameters {
+  real alpha;
+  real beta;
+  real&lt;lower=0&gt; sigma_intercept;
+  real&lt;lower=0&gt; sigma_slope;
+  vector[J] z_intercept;        // nuisance block 1
+  vector[J] z_slope;            // nuisance block 2
+}
+model {
+  z_intercept ~ std_normal();
+  z_slope ~ std_normal();
+  alpha ~ normal(0, 1.5);
+  beta ~ normal(0, 1);
+  sigma_intercept ~ normal(0, 1);
+  sigma_slope ~ normal(0, 1);
+  y ~ bernoulli_logit(alpha + sigma_intercept * z_intercept[group]
+                      + (beta + sigma_slope * z_slope[group]) .* x);
+}</code></pre></div>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">model &lt;-  NicoStan::Nico_model$new(Model_type = &quot;Stan&quot;,
+                                    Stan_data_list = stan_data,
+                                    Stan_model_file_path = &quot;random_intercepts_and_slopes.stan&quot;,
+                                    nuisance_params = c(&quot;z_intercept&quot;, &quot;z_slope&quot;),
+                                    sample_nuisance = TRUE)</code></pre></div>
+<p>Note that the nuisance blocks of <code>nuisance_params</code> are sampled by NicoStan, so <code>sample_nuisance</code> must be <code>TRUE</code>.</p>
+<p>The initial values of each block are given by name, in its own shape (e.g., <code>z_intercept = rep(0, J)</code>; for an <code>array[E] vector[K]</code> block, a matrix with one row per term, $E \times K$, or a list of its $E$ vectors); the initial values of a constrained block are given on its own, constrained scale, as for Stan; a block left out of the initial values starts at 0 on its unconstrained scale. Example 3 shows every step of a full fit (the priors, the nuisance blocks, the initial values, the optimal layouts and the summaries).</p>
+<p>With <code>nuisance_params</code>, NicoStan writes its <code>nico_reduce_sum</code> version of the model (and its C++ user header) next to the model file. In it, the nuisance blocks are held by NicoStan, rather than declared as Stan parameters (the blocks one after the other, each in Stan&#x27;s own order of its values), and every use of a block reads NicoStan&#x27;s values where it is used; the rest of the model&#x27;s code is kept as it is. When the model uses <code>reduce_sum</code>, a nuisance block which is its sliced argument is then held by NicoStan inside the chunks (see <a href="https://github.com/CerulloE1996/NicoStan/blob/main/chunking.html#nico_reduce_sum-and-nico_map_rect">nico_reduce_sum</a> for what this gives). Note that:</p>
+<ul><li><strong>How many blocks:</strong> any number (each one named in <code>nuisance_params</code>).</li><li><strong>Which shapes:</strong> <code>vector[E]</code>, <code>row_vector[E]</code>, <code>array[E] real</code>, <code>array[E] vector[K]</code>, <code>array[E] row_vector[K]</code>, <code>matrix[R, C]</code> and <code>array[A] matrix[R, C]</code> blocks, and tuples of these (see below).</li><li><strong>Constraints:</strong> each of these may have the constraint <code>&lt;lower = a&gt;</code>, <code>&lt;upper = b&gt;</code>, <code>&lt;lower = a, upper = b&gt;</code>, <code>&lt;offset = a&gt;</code>, <code>&lt;multiplier = b&gt;</code> or <code>&lt;offset = a, multiplier = b&gt;</code>, whose bounds do not use a nuisance block: NicoStan then holds the block&#x27;s unconstrained values, as Stan&#x27;s own sampler does, every value the model reads is constrained with Stan math&#x27;s own transform, and the log-Jacobian of the transform is added to the target. Any other block (e.g., an array of tuples, or an array of more dimensions) stops with an error saying so.</li><li><strong>Slicing:</strong> Stan&#x27;s <code>reduce_sum</code> slices arrays only, so a nuisance block which is the sliced argument of <code>reduce_sum</code> must be an array (e.g., <code>array[N] real</code>, <code>array[N] vector[K]</code> or <code>array[N] row_vector[K]</code>).</li><li><strong>Tuples:</strong> a nuisance block may also be a <a href="https://mc-stan.org/docs/reference-manual/types.html#tuple-data-type">tuple</a>, so that blocks of different containers can be declared (and named in <code>nuisance_params</code>) at once, e.g.:</li></ul>
+<div class="code-block"><pre><code class="language-stan">parameters {
+  real alpha;
+  real beta;
+  real&lt;lower=0&gt; sigma_intercept;
+  real&lt;lower=0&gt; sigma_slope;
+  tuple(vector[J], vector[J]) z;   // z.1: random intercepts, z.2: random slopes
+}
+model {
+  z.1 ~ std_normal();
+  z.2 ~ std_normal();
+  ...
+}</code></pre></div>
+<p>with <code>nuisance_params = c(&quot;z&quot;)</code>. Each component of the tuple (including those of any tuple inside it) is then held as a nuisance block of its own, in the tuple&#x27;s own order (which is also Stan&#x27;s order of its values); its initial values are given as the tuple, by its name, as a list with one element per component. Note that an array of tuples (e.g., <code>array[N] tuple(real, vector[K])</code>) is not supported; declare it as a tuple of arrays instead (e.g., <code>tuple(array[N] real, array[N] vector[K])</code>).</p>
+<h3 id="example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp">Example 3: the multivariate ordered probit model, with the fused GHK function and with BayesMVP</h3>
+<p>The multivariate ordered probit (MVOP) model - i.e., a truncated multivariate normal for each subject, whose truncation region is set by the subject&#x27;s binary and ordinal results - can be written in Stan with one of NicoSIMD&#x27;s fused functions, <code>nico_LC_MVP_MVOP_GHK_log_lik</code>, which computes the <a href="https://doi.org/10.1016/0304-4076%2894%2901716-6">GHK</a> log likelihood of a chunk of subjects, and its gradient, in one autodiff node.</p>
+<p>It runs on any CPU with AVX-512 or AVX2, and on 64-bit ARM CPUs (e.g., Apple Silicon Macs), where NicoSIMD&#x27;s functions run with NEON instructions (through <a href="https://github.com/simd-everywhere/simde">SIMDe</a>). On any other CPU, NicoSIMD gives no user header, so a Stan model that calls the function cannot be built there.</p>
+<p>The same function also takes 2 or 4 latent classes (i.e., the LC-MVP and the LC-MVOP), binary, ordinal and mixed outcomes, each outcome&#x27;s own covariates, missing results (coded -1, handled by the GHK method) and interval-censored ordinal results.</p>
+<p>This example fits a one-class MVOP to the real NHANES data (the 9575 people of the NHANES data in the <a href="https://cran.r-project.org/package=hexbin">hexbin</a> R package), with four outcomes, each with its own covariates: iron deficiency, low albumin and cancer (binary), and anaemia (ordinal: the WHO categories of haemoglobin for each sex, i.e., none / mild / moderate / severe).</p>
+<p>The function is declared in the <code>functions</code> block without a body, and the nuisance block <code>u_raw</code> (one GHK value for each subject and outcome) is the sliced argument of <a href="https://mc-stan.org/docs/stan-users-guide/parallelization.html">`reduce_sum_static`</a>, so that everything whose size grows with N is inside the chunks.</p>
+<p>The priors are those of <a href="https://github.com/CerulloE1996/BayesMVP">BayesMVP</a>&#x27;s MVOP model: normal priors on the coefficients, an <a href="https://doi.org/10.1016/j.jmva.2009.04.008">LKJ</a> prior on the correlation matrix and an <a href="https://betanalpha.github.io/assets/case_studies/ordinal_regression.html">induced Dirichlet</a> prior on the cutpoints of each ordinal outcome.</p>
+<p>The key parts of the Stan model (<code>inst/examples/models/one_class_MVOP_with_the_fused_GHK_log_likelihood.stan</code>) are:</p>
+<div class="code-block"><pre><code class="language-stan">functions {
+      ////
+      //// ---- NicoSIMD&#x27;s fused GHK log likelihood, declared without a body (its 20 arguments: the full file)
+      ////
+      real nico_LC_MVP_MVOP_GHK_log_lik( ... );
+      ////
+      //// ---- the partial sum of reduce_sum_static: the log likelihood of the subjects start, ..., end
+      ////
+      real partial_sum_of_the_GHK_log_likelihood_lpdf( array[] row_vector u_raw_slice, int start, int end,
+                                                       ... ) {
+            matrix[end - start + 1, 1] log_class_probability = rep_matrix(0.0, end - start + 1, 1);
+            return nico_LC_MVP_MVOP_GHK_log_lik(
+                         u_raw_slice, 1, intercept, coefficients, set_of_class_and_test,
+                         covariates[:, :, start:end], n_covariates, cutpoints, set_of_class_and_test,
+                         position_of_first_cutpoint_of_test, L_Omega, log_class_probability,
+                         y[start:end], y[start:end], test_is_binary, n_categories_of_test, test_at_GHK_position,
+                         Phi_type, overflow_threshold, underflow_threshold);
+      }
+}
+parameters {
+      array[N] row_vector[n_tests] u_raw;     //// the nuisance block (given with nuisance_params)
+      vector[n_coefficients_total] beta_vec;  //// the coefficients of each outcome (its intercept first)
+      cholesky_factor_corr[n_tests] L_Omega;
+      vector&lt;lower=C_raw_lower, upper=C_raw_upper&gt;[n_cutpoints_total] C_raw;   //// first cutpoint, then log gaps
+}
+model {
+      ...   //// the priors, including the induced Dirichlet prior on the cutpoints
+      target += reduce_sum_static( partial_sum_of_the_GHK_log_likelihood_lpdf, u_raw, chunk_size, ... );
+}
+generated quantities {
+      matrix[n_tests, n_tests] Omega = multiply_lower_tri_self_transpose(L_Omega);
+}</code></pre></div>
+<p>NicoSIMD gives the user header and the build arguments for the CPU in use, so that the same R code runs on every device.</p>
+<p>The full R script (<code>inst/examples/Run_one_class_MVOP_with_the_fused_GHK_log_likelihood_and_BayesMVP.R</code>) builds the NHANES outcomes and covariates (<code>y</code>, <code>X_of_each_outcome</code>, <code>n_covariates_of_test</code>), and then fits the model in five steps: (a) the priors; (b) the nuisance parameters; (c) the initial values; (d) the optimal layouts of the burn-in and of the sampling; and (e) the fit and its summaries.</p>
+<p><strong>(a) The priors.</strong> The priors are set in the Stan model&#x27;s <code>model</code> block, and their values are passed to it as data, so that they can be changed without editing the model (to change the form of a prior, edit the <code>model</code> block):</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">## ---- The priors (the same for NicoStan and BayesMVP, hence the same posterior):
+prior_LKJ_eta                       &lt;-  2     ## L_Omega ~ lkj_corr_cholesky(prior_LKJ_eta)
+prior_mean_of_each_coefficient      &lt;-  0     ## beta_vec ~ normal(prior_beta_mean_vec, prior_beta_sd_vec)
+prior_SD_of_each_intercept          &lt;-  2.5
+prior_SD_of_each_other_coefficient  &lt;-  1
+prior_Dirichlet_alpha               &lt;-  1     ## the induced Dirichlet prior on the cutpoints of each ordinal test
+C_raw_lower                         &lt;-  -10   ## the bounds of the first cutpoint and of the logs of the gaps
+C_raw_upper                         &lt;-  2.5
+##
+## ---- The priors of the coefficients as matrices (covariates x outcomes; the intercepts in the first row):
+prior_beta_mean &lt;-  matrix(prior_mean_of_each_coefficient, nrow = n_covariates_max, ncol = n_tests)
+prior_beta_sd &lt;-  matrix(prior_SD_of_each_other_coefficient, nrow = n_covariates_max, ncol = n_tests)
+prior_beta_sd[1, ] &lt;-  prior_SD_of_each_intercept
+##
+Stan_data_list &lt;-  list(N                      = N,
+                        n_tests                = n_tests,
+                        test_is_binary         = c(1, 1, 1, 0),
+                        n_categories_of_test   = c(2, 2, 2, 4),
+                        y                      = y,
+                        n_covariates_max       = n_covariates_max,
+                        n_covariates_of_test   = n_covariates_of_test,
+                        X                      = X_of_each_outcome,
+                        ## (the priors&#x27; values)
+                        prior_beta_mean        = prior_beta_mean,
+                        prior_beta_sd          = prior_beta_sd,
+                        prior_LKJ_eta          = prior_LKJ_eta,
+                        prior_Dirichlet_alpha  = prior_Dirichlet_alpha,
+                        C_raw_lower            = C_raw_lower,
+                        C_raw_upper            = C_raw_upper,
+                        ## (Phi_type 1: the exact normal CDF; the bounds of the log-scale tails)
+                        Phi_type               = 1,
+                        overflow_threshold     = 7.5,
+                        underflow_threshold    = -7.5,
+                        ## (NicoStan&#x27;s reduce_sum data: N and chunk_size, which NicoStan sets for each layout)
+                        chunk_size             = N)</code></pre></div>
+<p><strong>(b) The nuisance parameters.</strong> The nuisance block <code>u_raw</code> (declared in the <code>parameters</code> block as <code>array[N] row_vector[n_tests] u_raw;</code>) is given to NicoStan by name with <code>nuisance_params</code>; any number of nuisance blocks can be given this way (e.g., <code>nuisance_params = c(&quot;z_intercept&quot;, &quot;z_slope&quot;)</code>, see <a href="#example-2-several-nuisance-blocks">Example 2</a>).</p>
+<p>NicoStan then samples the nuisance blocks with <a href="https://doi.org/10.1016/j.spa.2012.12.001">diffusion-pathspace HMC</a> (<code>diffusion_HMC = TRUE</code> in <code>$sample()</code>), and the main parameters with standard HMC.</p>
+<p>Since <code>u_raw</code> is the sliced argument of <code>reduce_sum_static</code>, its values are held by NicoStan inside the chunks (<code>nico_reduce_sum</code>), i.e., off Stan&#x27;s main autodiff tape.</p>
+<p>Note that NicoStan never chooses the nuisance blocks itself, so they are always named, as here:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">NicoSIMD_build &lt;-  NicoSIMD::fn_include_folder_Stan_user_header_and_build_arguments_of_NicoSIMD_for_this_CPU()
+model_NicoStan &lt;-  NicoStan::Nico_model$new(Model_type            = &quot;Stan&quot;,
+                                            Stan_data_list        = Stan_data_list,
+                                            Stan_model_file_path  = Stan_model_file_path,
+                                            Stan_cpp_user_header  = NicoSIMD_build$Stan_user_header,
+                                            make_args             = NicoSIMD_build$make_args,
+                                            nuisance_params       = &quot;u_raw&quot;,
+                                            sample_nuisance       = TRUE)</code></pre></div>
+<p><strong>(c) The initial values</strong> of each burn-in chain are given as a list, by parameter name, on each parameter&#x27;s own (constrained) scale, as for Stan; a nuisance block is given in its own shape (here, <code>u_raw</code> as an N x n_tests matrix, one row per subject), and a block left out starts at 0 on the unconstrained scale:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">n_chains_burnin &lt;-  4
+C_raw_initial &lt;-  c(1.0, log(0.5), log(1.5))   ## the first cutpoint of anaemia, then the logs of its 2 gaps
+initial_values_NicoStan &lt;-  rep(list(list(u_raw     = matrix(0, nrow = N, ncol = n_tests),
+                                          beta_vec  = rep(0, sum(n_covariates_of_test)),
+                                          L_Omega   = diag(n_tests),
+                                          C_raw     = C_raw_initial)), n_chains_burnin)</code></pre></div>
+<p><strong>(d) The optimal layouts of the burn-in and of the sampling.</strong> NicoStan finds the optimal number of within-chain threads (WCP) and the optimal $N_{\text{chunks}}$, separately for the burn-in and for the sampling (and the number of sampling chains, so that every CPU is used), from the equations of *Cache-aware chunking dramatically improves parallel scaling for HMC: Application to multivariate probit model* (in preparation), which use the L2 and L3 caches of the computer it runs on.</p>
+<p>It then checks them by timing a few layouts around them, all within at most max(0.5 s, 2000 x the model&#x27;s own seconds per gradient call). Nothing is chosen by hand.</p>
+<p>The layouts can be found on their own, before the fit (<code>kind_of_tape = &quot;nico_math&quot;</code>, since the model calls a nico_ function; <code>&quot;Stan_math&quot;</code> for a model that does not):</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">layouts_NicoStan &lt;-
+      NicoStan::fn_compute_burnin_and_sampling_layouts_of_Stan_model_within_a_budget_of_lp_grad_calls(
+            model_so_file    = model_NicoStan$init_object$model_so_file,
+            Stan_data_list   = Stan_data_list,
+            init_object      = model_NicoStan$init_object,
+            kind_of_tape     = &quot;nico_math&quot;,
+            n_chains_burnin  = n_chains_burnin)
+## (layouts_NicoStan$n_threads_WCP_burnin, $num_chunks_burnin, $n_chains_sampling, $n_threads_WCP_sampling,
+##  $num_chunks_sampling, and $seconds_spent_choosing_the_burnin_and_sampling_layouts)</code></pre></div>
+<p><strong>(e) The fit</strong>, with these layouts carried over into <code>$sample()</code>, and its summaries (the sampler: ChEES-R, <code>burnin_algorithm = &quot;CHESSR&quot;</code>, of <a href="https://proceedings.mlr.press/v130/hoffman21a.html">Hoffman et al. (2021)</a>):</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">model_NicoStan$sample(init_lists_per_chain     = initial_values_NicoStan,
+                      n_burnin                 = 500,
+                      n_iter                   = 500,
+                      n_chains_burnin          = n_chains_burnin,
+                      burnin_algorithm         = &quot;CHESSR&quot;,
+                      diffusion_HMC            = TRUE,
+                      partitioned_HMC          = FALSE,
+                      n_threads_WCP_burnin     = layouts_NicoStan$n_threads_WCP_burnin,
+                      num_chunks_burnin        = layouts_NicoStan$num_chunks_burnin,
+                      n_chains_sampling        = layouts_NicoStan$n_chains_sampling,
+                      n_threads_WCP_sampling   = layouts_NicoStan$n_threads_WCP_sampling,
+                      num_chunks_sampling      = layouts_NicoStan$num_chunks_sampling,
+                      seed                     = 123)
+fit_summary_NicoStan &lt;-  model_NicoStan$summary(save_log_lik_trace = FALSE)
+fit_summary_NicoStan$get_summary_main()                   ## the main parameters
+fit_summary_NicoStan$get_summary_transformed()            ## the transformed parameters (beta and the cutpoints)
+fit_summary_NicoStan$get_summary_generated_quantities()   ## the generated quantities (the correlation matrix)</code></pre></div>
+<p>Note that when these are left out (or set to <code>NULL</code>), NicoStan finds them itself, with the same function and within the same time limit, as long as the model uses <code>reduce_sum</code> or <code>reduce_sum_static</code> (with <code>N</code> and <code>chunk_size</code> in its data) or is a built-in BayesMVP model.</p>
+<p><strong>The same model with BayesMVP (manual gradients).</strong> BayesMVP&#x27;s built-in MVOP model has the same likelihood and priors, but its gradients are derived by hand (rather than by autodiff). With the BayesMVP extension installed, the same five steps are:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">## ---- (a) The priors, in model_args_list (each a list with one element per latent class; one class here), with
+##      the same values as above:
+model_args_list &lt;-  list(y                             = y,
+                         n_cat_per_ord_test            = 4,
+                         X                             = list(X_of_each_outcome),
+                         n_covariates_per_outcome_mat  = matrix(n_covariates_of_test, nrow = 1),
+                         prior_coeffs_mean_mat         = list(prior_beta_mean),
+                         prior_coeffs_sd_mat           = list(prior_beta_sd),
+                         lkj_cholesky_eta              = matrix(prior_LKJ_eta, nrow = 1, ncol = 1),
+                         prior_dirichlet_alpha         = list(matrix(prior_Dirichlet_alpha, nrow = 4, ncol = 1)),
+                         C_raw_lower                   = C_raw_lower,
+                         C_raw_upper                   = C_raw_upper,
+                         Phi_type                      = &quot;Phi&quot;)
+##
+## ---- (b) The nuisance parameters are built in (u_raw); sample_nuisance = TRUE samples them with
+##      diffusion-pathspace HMC:
+model_BayesMVP &lt;-  BayesMVP::MVP_model$new(Model_type       = &quot;MVOP&quot;,
+                                           model_args_list  = model_args_list,
+                                           sample_nuisance  = TRUE)
+##
+## ---- (c) The same initial values (BayesMVP&#x27;s cutpoints are unconstrained by tanh, between the bounds):
+C_unc_initial &lt;-  atanh(2 * (C_raw_initial - C_raw_lower) / (C_raw_upper - C_raw_lower) - 1)
+initial_values_BayesMVP &lt;-  rep(list(list(u_raw                    = matrix(0, nrow = N, ncol = n_tests),
+                                          beta                     = list(prior_beta_mean),
+                                          Omega_unconstrained_vec  = list(rep(0, choose(n_tests, 2))),
+                                          C_unc_vec                = list(C_unc_initial))), n_chains_burnin)
+##
+## ---- (d) The optimal layouts of the burn-in and of the sampling, found by BayesMVP from the same equations
+##      (for a manual gradient), then checked by timing a few layouts around them:
+burnin_layout_BayesMVP &lt;-  BayesMVP::fn_compute_burnin_n_threads_WCP_and_num_chunks_for_BayesMVP_model(
+                                 Model_type       = &quot;MVOP&quot;,
+                                 init_object      = model_BayesMVP$init_object,
+                                 n_chains_burnin  = n_chains_burnin)
+sampling_layout_BayesMVP &lt;-
+      BayesMVP::fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_BayesMVP_model(
+            Model_type   = &quot;MVOP&quot;,
+            init_object  = model_BayesMVP$init_object)
+## (burnin_layout_BayesMVP$n_threads_WCP_burnin, $num_chunks_burnin, $seconds_spent_choosing;
+##  sampling_layout_BayesMVP$n_chains_sampling, $n_threads_WCP_sampling, $num_chunks_sampling,
+##  $seconds_spent_choosing)
+##
+## ---- (e) The fit, with these layouts carried over into $sample(), and its summaries:
+model_BayesMVP$sample(init_lists_per_chain     = initial_values_BayesMVP,
+                      n_burnin                 = 500,
+                      n_iter                   = 500,
+                      n_chains_burnin          = n_chains_burnin,
+                      burnin_algorithm         = &quot;CHESSR&quot;,
+                      diffusion_HMC            = TRUE,
+                      partitioned_HMC          = FALSE,
+                      n_threads_WCP_burnin     = burnin_layout_BayesMVP$n_threads_WCP_burnin,
+                      num_chunks_burnin        = burnin_layout_BayesMVP$num_chunks_burnin,
+                      n_chains_sampling        = sampling_layout_BayesMVP$n_chains_sampling,
+                      n_threads_WCP_sampling   = sampling_layout_BayesMVP$n_threads_WCP_sampling,
+                      num_chunks_sampling      = sampling_layout_BayesMVP$num_chunks_sampling,
+                      seed                     = 123,
+                      reorder_cols_MVP         = FALSE)
+fit_summary_BayesMVP &lt;-  model_BayesMVP$summary(save_log_lik_trace = FALSE)
+fit_summary_BayesMVP$get_summary_main()</code></pre></div>
+<p>Here too, when the layouts are left out (or set to <code>NULL</code>), BayesMVP finds them itself.</p>
+<p>The R script prints the posterior means of the correlation matrix from both fits, side by side (they should agree within MCMC error).</p>
+<h3 id="example-4-network-meta-analysis-of-test-accuracy-with-multiple-thresholds-with-metaorddtas-ordinal-bivariate-model">Example 4: network meta-analysis of test accuracy with multiple thresholds, with MetaOrdDTA&#x27;s ordinal-bivariate model</h3>
+<p><a href="https://github.com/CerulloE1996/MetaOrdDTA">MetaOrdDTA</a>&#x27;s network meta-analysis (NMA) model of diagnostic test accuracy, i.e., the NMA extension of the ordinal-bivariate model (<a href="https://arxiv.org/abs/2505.23393">Cerullo et al, 2025</a>) with fixed-effects cutpoints, which uses the arm-based NMA structure of Nyaga et al. (<a href="https://doi.org/10.1177/0962280216669182">ANOVA model for network meta-analysis of diagnostic test accuracy data</a>), is a <a href="https://mc-stan.org/">Stan</a> model which NicoStan fits unchanged. The model and MetaOrdDTA are described in <a href="https://arxiv.org/abs/2505.23393">Ordinal regression for meta-analysis of test accuracy: a flexible approach for utilizing all threshold data</a>. In this model, each test has one set of cutpoints per disease class, shared by every study.</p>
+<p>Each study reports, for each of its tests, the number of non-diseased and of diseased patients above each of the test&#x27;s thresholds. The thresholds a study did not report are coded -1: these are the &quot;missing thresholds&quot; the model is made for.</p>
+<p>This example fits the model to simulated data: 4 ordinal anxiety screening tests (GAD-2, GAD-7, HADS and BAI) in 80 studies, each study with 1 to 3 of the tests (136 study-test pairs in all). The data were simulated with MetaOrdDTA&#x27;s own simulator (<code>R_fn_sim_NMA_data_with_covariates_varying()</code>), with a design (which tests each study has, and the proportion of missing thresholds of each test) taken from a real NMA.</p>
+<p>MetaOrdDTA prepares the data and the priors exactly as it gives them to Stan (<code>MetaOrd_model$new(..., compile = FALSE)</code>: nothing is compiled or fitted by MetaOrdDTA here). NicoStan then fits MetaOrdDTA&#x27;s Stan model, <code>DTA_NMA_Nyaga_Xu_FIXEDthr.stan</code> (<a href="https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr.stan">on GitHub</a>), with its <code>#include</code> files from MetaOrdDTA&#x27;s <code>stan_functions</code> folder. The full R script, <code>inst/examples/Run_network_meta_analysis_of_test_accuracy_Xu_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R</code>, reads the data and then fits the model in five steps: (a) the priors; (b) the nuisance parameters; (c) the initial values; (d) the layouts; and (e) the fit and its summaries.</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">simulated_NMA_data &lt;-  readRDS(system.file(&quot;examples&quot;, &quot;data&quot;,
+                                           paste0(&quot;simulated_network_meta_analysis_of_four_ordinal_screening_&quot;,
+                                                  &quot;tests_with_missing_thresholds.rds&quot;),
+                                           package = &quot;NicoStan&quot;))
+## (x[[t]][[c]]: test t, class c (1 = non-diseased, 2 = diseased), one row per study; its first column is the
+##  number of patients of the class, the others the number above each threshold, -1 when it was not reported)
+x &lt;-  lapply(simulated_NMA_data$x, unname)
+indicator_index_test_in_study &lt;-  simulated_NMA_data$indicator_index_test_in_study
+n_studies &lt;-  simulated_NMA_data$n_studies
+##
+model_MetaOrdDTA &lt;-  MetaOrdDTA::MetaOrd_model$new(x                              = x,
+                                                   indicator_index_test_in_study  = indicator_index_test_in_study,
+                                                   intercept_only                 = TRUE,
+                                                   network                        = TRUE,
+                                                   model_parameterisation         = &quot;Xu&quot;,
+                                                   random_thresholds              = FALSE,
+                                                   Dirichlet_random_effects_type  = &quot;fixed&quot;,
+                                                   n_chains                       = 4,
+                                                   compile                        = FALSE)</code></pre></div>
+<p><strong>(a) The priors.</strong> The priors are set in the <code>model</code> block of the Stan model, and their values are passed to it as data. The values below are MetaOrdDTA&#x27;s defaults for this model (with its default probit link), written out so that they can be changed; to change the form of a prior, edit the <code>model</code> block. The cutpoints have an induced Dirichlet prior (<a href="https://betanalpha.github.io/assets/case_studies/ordinal_regression.html">Betancourt, ordinal regression</a>), and the between-study correlation an LKJ prior (<a href="https://mc-stan.org/docs/functions-reference/correlation_matrix_distributions.html">Stan&#x27;s `lkj_corr_cholesky`</a>):</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">## ---- The priors (MetaOrdDTA&#x27;s defaults for this model):
+## (beta_mu[t][c, ] ~ normal(prior_beta_mu_mean[t][c, ], prior_beta_mu_SD[t][c, ]))
+prior_mean_of_each_beta_mu    &lt;-  0
+prior_SD_of_each_beta_mu      &lt;-  1
+## (beta_sigma[c] ~ normal(0, prior_beta_sigma_SD[c]): half-normal, as beta_sigma &gt;= 0)
+prior_SD_of_each_beta_sigma   &lt;-  1
+## (to_vector(beta_tau_raw) ~ normal(0, to_vector(prior_beta_tau_SD)): half-normal, as beta_tau_raw &gt;= 0)
+prior_SD_of_each_beta_tau     &lt;-  1
+## (beta_L_Omega ~ lkj_corr_cholesky(prior_beta_corr_LKJ), beta_L_Omega made from beta_corr)
+prior_LKJ_eta_of_beta_corr    &lt;-  2
+## (Ind_Dir_ord_prob ~ induced_dirichlet_given_C(C_vec_t, prior_dirichlet_alpha[c][t, ], ...): every alpha 1)
+prior_Dirichlet_alpha         &lt;-  1
+##
+priors &lt;-  model_MetaOrdDTA$priors
+for (t in seq_along(priors$prior_beta_mu_mean)) {
+      priors$prior_beta_mu_mean[[t]][] &lt;-  prior_mean_of_each_beta_mu
+      priors$prior_beta_mu_SD[[t]][] &lt;-  prior_SD_of_each_beta_mu
+}
+priors$prior_beta_sigma_SD[] &lt;-  prior_SD_of_each_beta_sigma
+priors$prior_beta_tau_SD[] &lt;-  prior_SD_of_each_beta_tau
+priors$prior_beta_corr_LKJ &lt;-  prior_LKJ_eta_of_beta_corr
+## (one matrix per class, tests x categories, as the Stan model declares it)
+n_thr_max &lt;-  model_MetaOrdDTA$internal_obj$outs_data$stan_data_list$n_thr_max
+alpha_of_each_class &lt;-  matrix(prior_Dirichlet_alpha, nrow = length(x), ncol = n_thr_max + 1)
+priors$prior_dirichlet_alpha &lt;-  list(alpha_of_each_class, alpha_of_each_class)
+##
+## ---- The data list, then the priors (names given twice kept once, as MetaOrdDTA does), with the model&#x27;s
+##      0 / 1 switches as numbers:
+Stan_data_list &lt;-  MetaOrdDTA:::R_fn_remove_duplicates_from_list(c(model_MetaOrdDTA$internal_obj$outs_data$
+                                                                       stan_data_list,
+                                                                   priors))
+for (name_of_switch in c(&quot;softplus&quot;, &quot;hetero_sigma&quot;, &quot;compound_symmetry&quot;)) {
+      Stan_data_list[[name_of_switch]] &lt;-  as.integer(Stan_data_list[[name_of_switch]])
+}</code></pre></div>
+<p><strong>(b) The nuisance parameters.</strong> The model has two nuisance blocks, both of standard-normal between-study values (the z blocks):</p>
+<div class="code-block"><pre><code class="language-stan">parameters {
+  matrix[2, n_studies] beta_eta_z;                 // each study&#x27;s effect in each class
+  array[2] vector[n_total_obs] beta_delta_z_vec;   // each study-test pair&#x27;s effect in each class
+  ...
+}</code></pre></div>
+<p>with <code>n_total_obs</code> the number of study-test pairs. They are given to NicoStan by name, with <code>nuisance_params = c(&quot;beta_eta_z&quot;, &quot;beta_delta_z_vec&quot;)</code>. The raw cutpoints <code>C_raw_vec</code> are a main parameter here, not a nuisance one: in this fixed-cutpoint model they do not grow with the number of studies (the cutpoints are nuisance only in MetaOrdDTA&#x27;s random-cutpoint models). NicoStan samples the two nuisance blocks with diffusion-pathspace HMC (<a href="https://doi.org/10.1016/j.spa.2012.12.001">Beskos et al., 2013</a>; <code>diffusion_HMC = TRUE</code> in <code>$sample()</code>), and the main parameters with standard HMC.</p>
+<p>NicoStan writes the version of the model with these two blocks held by NicoStan (<code>DTA_NMA_Nyaga_Xu_FIXEDthr_nico_reduce_sum.stan</code>, next to the model; the rest of the model is unchanged), and the <code>#include</code> files are found with <code>stanc_args</code>:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">Stan_model_file_path &lt;-  file.path(tempdir(), &quot;DTA_NMA_Nyaga_Xu_FIXEDthr.stan&quot;)
+file.copy(from = system.file(&quot;stan_models&quot;, &quot;stan_models_NMA&quot;, &quot;DTA_NMA_Nyaga_Xu_FIXEDthr.stan&quot;,
+                             package = &quot;MetaOrdDTA&quot;),
+          to = Stan_model_file_path, overwrite = TRUE)
+Stan_functions_folder &lt;-  system.file(&quot;stan_functions&quot;, package = &quot;MetaOrdDTA&quot;)
+n_total_obs &lt;-  sum(indicator_index_test_in_study)
+model_NicoStan &lt;-  NicoStan::Nico_model$new(Model_type            = &quot;Stan&quot;,
+                                            Stan_data_list        = Stan_data_list,
+                                            Stan_model_file_path  = Stan_model_file_path,
+                                            stanc_args            = list(paste0(&quot;--include-paths=&quot;,
+                                                                                Stan_functions_folder)),
+                                            nuisance_params       = c(&quot;beta_eta_z&quot;, &quot;beta_delta_z_vec&quot;),
+                                            sample_nuisance       = TRUE)</code></pre></div>
+<p>Here this gives 432 nuisance parameters (2 x 80 studies + 2 x 136 study-test pairs) and 241 main parameters (<code>beta_mu</code>: 8; <code>C_raw_vec</code>: 2 x 111 cutpoints, i.e., 6 + 21 + 21 + 63 thresholds of the 4 tests; <code>beta_sigma</code>: 2; <code>beta_tau_raw</code>: 8; <code>beta_corr</code>: 1).</p>
+<p><strong>(c) The initial values.</strong> The initial values of the burn-in chains are given by name: the nuisance blocks at 0 (i.e., every study at the average), the raw cutpoints at 0, and the between-study SDs and the correlation small:</p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">n_index_tests &lt;-  length(x)
+initial_values_NicoStan &lt;-  rep(list(list(beta_eta_z        = matrix(0, nrow = 2, ncol = n_studies),
+                                          beta_delta_z_vec  = list(rep(0, n_total_obs), rep(0, n_total_obs)),
+                                          beta_mu           = rep(list(matrix(0, nrow = 2, ncol = 1)),
+                                                                  n_index_tests),
+                                          C_raw_vec         = list(rep(0, sum(Stan_data_list$n_thr)),
+                                                                   rep(0, sum(Stan_data_list$n_thr))),
+                                          beta_sigma        = c(0.25, 0.25),
+                                          beta_tau_raw      = matrix(0.25, nrow = n_index_tests, ncol = 2),
+                                          beta_corr         = 0)),
+                                4)</code></pre></div>
+<p><strong>(d) The layouts.</strong> This model has no <a href="https://mc-stan.org/docs/stan-users-guide/parallelization.html">`reduce_sum()`</a> (its N is the number of studies, which is small), so every chain runs on one thread, without chunks, and NicoStan runs one chain per CPU in the sampling. For a model whose likelihood is in <code>reduce_sum()</code> chunks, see <a href="#example-3-the-multivariate-ordered-probit-model-with-the-fused-ghk-function-and-with-bayesmvp">Example 3</a>, where NicoStan finds the optimal number of within-chain threads (WCP) and the optimal $N_{\text{chunks}}$ of the burn-in and of the sampling by itself, from the L2 and L3 caches of the computer.</p>
+<p><strong>(e) The fit and its summaries.</strong></p>
+<div class="code-block"><button class="copy-code" type="button" aria-label="Copy R code">Copy</button><pre><code class="language-r">model_NicoStan$sample(init_lists_per_chain     = initial_values_NicoStan,
+                      n_burnin                 = 500,
+                      n_iter                   = 500,
+                      n_chains_burnin          = 4,
+                      burnin_algorithm         = &quot;CHESSR&quot;,
+                      diffusion_HMC            = TRUE,
+                      partitioned_HMC          = FALSE,
+                      seed                     = 123)
+fit_summary &lt;-  model_NicoStan$summary(save_log_lik_trace = FALSE)
+fit_summary$get_summary_main()</code></pre></div>
+<p>Note that when the layouts are left out (or set to <code>NULL</code>), NicoStan finds them itself, as long as the model uses <code>reduce_sum()</code> or is a built-in BayesMVP model.</p>
+<p>MetaOrdDTA also has its own NicoStan option, <code>model_MetaOrdDTA$sample(algorithm = &quot;NicoStan&quot;, NicoStan_args = list(...))</code>, which names the nuisance blocks of its own models by itself and fits the nico::math (AVX) version of the model with the fused nico_ functions (<code>DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan</code>). This example calls NicoStan directly instead, so that every step is shown.</p>
+<h3 id="the-example-models">The example models</h3>
+<p>Every example below is in <a href="https://github.com/CerulloE1996/NicoStan/tree/main/inst/examples">inst/examples/</a>; the Stan models are in <a href="https://github.com/CerulloE1996/NicoStan/tree/main/inst/examples/models">inst/examples/models/</a>. Each model has a <a href="https://mc-stan.org">Stan</a> file for Stan::math and, where it exists, a nico::math (AVX) file (the <code>_avx.stan</code> file: the same model, with each Stan function swapped for its nico_ copy from NicoSIMD). Each R script fits its model at the three sample sizes given at its top (<code>N_values</code>), which can be edited.</p>
+<p>In every script, the nuisance blocks of the model (where it has any) are named with <code>nuisance_params</code>, in any order and any number, as in the worked examples above; NicoStan never chooses them itself.</p>
+<div class="table-scroll" role="region" aria-label="Model examples table" tabindex="0"><table><thead><tr><th>Model</th><th>Nuisance block(s)</th><th>Stan::math</th><th>nico::math (AVX)</th><th>nico::math (AVX) with fused nico_ functions</th><th>R script (N)</th></tr></thead><tbody><tr><td>Logistic regression with random intercepts</td><td><code>z[J]</code></td><td><a href="example_models_full_code.html#file-inst-examples-random-intercepts-stan">random_intercepts.stan</a></td><td>-</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-random-intercepts-r">random_intercepts.R</a> (N = 200, J = 20)</td></tr><tr><td>Stochastic volatility (discrete-time AR(1))</td><td><code>h_std[T]</code></td><td><a href="example_models_full_code.html#file-inst-examples-models-easy-stochastic-volatility-stan">EASY_Stochastic_volatility.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-easy-stochastic-volatility-avx-stan">EASY_Stochastic_volatility_avx.stan</a> (<code>nico_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-easy-stochastic-volatility-r">Run_EASY_Stochastic_volatility.R</a> (T = 250, 1000, 4000)</td></tr><tr><td>Shared-frailty Cox survival</td><td><code>log_frailty_raw[J]</code></td><td><a href="example_models_full_code.html#file-inst-examples-models-frailty-surv-shared-frailty-cox-stan">Frailty_surv_shared_frailty_Cox.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-frailty-surv-shared-frailty-cox-avx-stan">Frailty_surv_shared_frailty_Cox_avx.stan</a> (<code>nico_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-frailty-surv-shared-cox-r">Run_Frailty_surv_shared_Cox.R</a> (N = 100, 250, 500)</td></tr><tr><td>Latent diffusion survival</td><td><code>w[M]</code></td><td><a href="example_models_full_code.html#file-inst-examples-models-latent-diffusion-survival-stan">Latent_diffusion_survival.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-latent-diffusion-survival-avx-stan">Latent_diffusion_survival_avx.stan</a> (<code>nico_log</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-latent-diffusion-survival-r">Run_Latent_diffusion_survival.R</a> (N = 100, 200, 800)</td></tr><tr><td>Joint longitudinal and survival</td><td><code>b_raw[2, N_subj]</code></td><td><a href="example_models_full_code.html#file-inst-examples-models-joint-longitudinal-surv-stan">Joint_longitudinal_surv.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-joint-longitudinal-surv-avx-stan">Joint_longitudinal_surv_avx.stan</a> (<code>nico_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-joint-longitudinal-r">Run_joint_longitudinal.R</a> (N = 25, 75, 200)</td></tr><tr><td>Hierarchical logistic regression</td><td><code>beta_raw[K, 2]</code></td><td><a href="example_models_full_code.html#file-inst-examples-models-hierarchical-logistic-regression-stan">hierarchical_logistic_regression.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-hierarchical-logistic-regression-avx-stan">hierarchical_logistic_regression_avx.stan</a> (<code>nico_log1p_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-hierarchical-logistic-regression-r">Run_hierarchical_logistic_regression.R</a> (N = 300, 1200, 4000)</td></tr><tr><td>Weibull survival</td><td>none</td><td><a href="example_models_full_code.html#file-inst-examples-models-standard-surv-weibull-stan">standard_surv_Weibull.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-standard-surv-weibull-avx-stan">standard_surv_Weibull_avx.stan</a> (<code>nico_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-standard-surv-weibull-r">Run_standard_surv_Weibull.R</a> (N = 100, 250, 500)</td></tr><tr><td>Robust Student-t regression</td><td>none</td><td><a href="example_models_full_code.html#file-inst-examples-models-robust-regression-t4-stan">robust_regression_t4.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-robust-regression-t4-avx-stan">robust_regression_t4_avx.stan</a> (<code>nico_log1p</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-robust-t4-regression-r">Run_robust_t4_regression.R</a> (N = 250, 1000, 3000)</td></tr><tr><td>Gaussian process regression (marginal)</td><td>none (the latent GP is integrated out)</td><td><a href="example_models_full_code.html#file-inst-examples-models-gaussian-process-stan">Gaussian_process.stan</a></td><td><a href="example_models_full_code.html#file-inst-examples-models-gaussian-process-avx-stan">Gaussian_process_avx.stan</a> (<code>nico_exp</code>)</td><td>-</td><td><a href="example_models_full_code.html#file-inst-examples-run-gaussian-process-r">Run_Gaussian_process.R</a> (N = 40, 80, 160)</td></tr><tr><td>One-class multivariate ordered probit (the real NHANES data of the <a href="https://cran.r-project.org/package=hexbin">hexbin</a> package)</td><td><code>u_raw[N]</code> (row vectors)</td><td>-</td><td>-</td><td><code>one_class_MVOP_with_the_fused_GHK_log_likelihood.stan</code> (NicoSIMD&#x27;s fused GHK function)</td><td><code>Run_one_class_MVOP_with_the_fused_GHK_log_likelihood_and_BayesMVP.R</code> (N = 9575)</td></tr><tr><td>Network meta-analysis of test accuracy, ordinal-bivariate model (<a href="https://arxiv.org/abs/2505.23393">Cerullo et al, 2025</a>) with fixed-effects cutpoints (<a href="https://github.com/CerulloE1996/MetaOrdDTA">MetaOrdDTA</a>)</td><td><code>beta_eta_z</code>, <code>beta_delta_z_vec</code></td><td><a href="https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr.stan">DTA_NMA_Nyaga_Xu_FIXEDthr.stan</a> (in MetaOrdDTA)</td><td>-</td><td><a href="https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan">DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan</a> (in MetaOrdDTA)</td><td><code>Run_network_meta_analysis_of_test_accuracy_Xu_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R</code> (simulated data, 80 studies)</td></tr></tbody></table></div>
+<p>The one-class multivariate ordered probit has no Stan::math version, because Stan has no fused GHK function; its R script also fits the same model with BayesMVP&#x27;s built-in MVOP model (manual gradients), with the same priors. The network meta-analysis script fits the Stan::math version.</p>
+<p>The model definitions, priors and nuisance blocks of each are described in <a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/MODEL_NOTES.md">MODEL_NOTES.md</a>. The full code of every example model and R script (each file a click away, with a Copy button) is on <a href="https://cerulloe1996.github.io/NicoStan/example_models_full_code.html">one page of the website</a>.</p>
+<h3 id="the-bayesmvp-models">The BayesMVP models</h3>
+<p>With the <a href="https://github.com/CerulloE1996/BayesMVP">BayesMVP</a> extension installed, each of its built-in (manual-gradient) models has an R script, which fits it at N = 48, 150 and 500 (<code>N_values</code>, which can be edited): <a href="example_models_full_code.html#file-inst-examples-run-mvp-r">Run_MVP.R</a>, <a href="example_models_full_code.html#file-inst-examples-run-2lc-mvp-r">Run_2LC_MVP.R</a>, <a href="example_models_full_code.html#file-inst-examples-run-mvop-r">Run_MVOP.R</a>, <a href="example_models_full_code.html#file-inst-examples-run-2lc-mvop-r">Run_2LC_MVOP.R</a> and <a href="example_models_full_code.html#file-inst-examples-run-latent-trait-r">Run_latent_trait.R</a>.</p>
+<p>Furthermore, the quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP), which extends the LC-MVOP to two conditions at once (i.e., its latent classes are the 2 x 2 combinations of the two conditions), is in <a href="https://github.com/CerulloE1996/NicoStan/tree/main/inst/examples/four_class">four_class/</a>, with synthetic data at N = 24, 48 and 96 (<a href="example_models_full_code.html#file-inst-examples-run-4lc-mvop-r">Run_4LC_MVOP.R</a>). Its Stan models are in <a href="https://github.com/CerulloE1996/NicoStan/tree/main/inst/examples/four_class/models">four_class/models/</a>: the Stan::math version; the nico::math (AVX) version (<code>four_class_avx.stan</code>); and the nico::math (AVX) version with the fused nico_ functions (<code>four_class_avx_fused.stan</code>, e.g. <code>nico_normal_binary</code>, <code>nico_normal_interval</code> and <code>nico_truncated_normal_quantile_and_log_mass</code>).</p>
+<p>The BayesMVP R package also has two example data sets: binary data for the LC-MVP, simulated from real, publicly available COVID-19 data; and ordinal data for the LC-MVOP, based on a real South African depression data set (with the PHQ-9 and the CES-D-10 as the two ordinal index tests, and the MINI as the binary reference test).</p>
+</section></main></div>
+<footer><a class="brand" href="index.html">NicoStan</a><p>Enzo Cerullo · GPL-3 · Development documentation</p><a href="references.bib">Download references (.bib)</a></footer></body></html>
