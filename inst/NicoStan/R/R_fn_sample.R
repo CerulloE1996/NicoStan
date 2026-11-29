@@ -498,11 +498,7 @@ R_fn_sample_model  <-    function(      debug,
                                         tau_gradient_estimator,
                                         tau_cost_exponent,
                                         esjd_jump_power,
-                                        ## every trajectory criterion: the parameter families whose main-block
-                                        ## rows the criterion monitors (NULL = all rows of the adapted block; with
-                                        ## tau_adaptation_block also NULL, a model package's built-in models use
-                                        ## its fn_parameter_families_of_the_reported_quantities(); see
-                                        ## tau_adaptation_block):
+                                        ## Optional main-block families for trajectory adaptation; NULL uses the full block.
                                         interest_only,
                                         ## the parameters of interest (parameter families) over which every
                                         ## min-ESS-based efficiency measure of the summary is computed, whatever
@@ -534,22 +530,9 @@ R_fn_sample_model  <-    function(      debug,
                                         ## sampling-phase jitter of the trajectory length: "uniform" (iid U(0, 2 tau)) or "halton" (the base-2
                                         tau_jitter_sampling_type,
                                         bulk_local_tuner,
-                                        ##   tau_adaptation_block                 - "main" (default; the behaviour before this option existed): the
-                                        ##                                          trajectory-length criterion uses the main block only. "joint":
-                                        ##                                          main + nuisance concatenated, still adapting the one joint tau.
-                                        ##                                          EXPERIMENTAL, for testing only;
-                                        ##                                          models without a sampled nuisance block fall back to "main".
-                                        ##                                          "interest_only": the criterion uses only the main-block rows of the
-                                        ##                                          parameter families named in interest_only (needs interest_only).
-                                        ## tau_adaptation_block NULL (not set): "interest_only" whenever interest_only
-                                        ## is given; for a model whose package gives the parameter families of its
-                                        ## reported quantities (fn_parameter_families_of_the_reported_quantities(), e.g.
-                                        ## BayesMVP's), with interest_only also NULL and tau adapted, interest_only =
-                                        ## those families, so "interest_only" too;
-                                        ## "main" only for a model with no parameter families of interest at all.
-                                        ## interest_only given with "main" is "interest_only"; "joint" with
-                                        ## interest_only stops.
-                                        ## tau_adaptation_block = "main",
+                                        ## Joint HMC: all main and sampled nuisance parameters by default.
+                                        ## Partitioned HMC adapts its blocks separately. An explicit interest_only
+                                        ## selects its main-block families; reported quantities use the main block.
                                         tau_adaptation_block,
                                         ## SpESS-R only (see the R6 sample() method): the largest number
                                         ## of rows fitted per tau update (0 = every row), and whether the
@@ -1465,13 +1448,6 @@ R_fn_sample_model  <-    function(      debug,
                                                          3.0,
                                                          debugging = FALSE)
                     ##
-                    ##      models (LC_MVP, LC_MVOP), with interest_only also NULL and tau adapted (manual_tau =
-                    ##      FALSE), the criterion monitors the parameter families of the model's reported quantities
-                    ##      (fn_parameter_families_of_the_reported_quantities(), the model package's own), restricted below to the
-                    ##      families this model has. An explicit tau_adaptation_block ("main" = every main row, or
-                    ##      "joint") or interest_only always wins; every other model is unchanged ("main", every main
-                    ##      row):
-                    interest_only_from_built_in_default_for_LCMs <-  FALSE
                     fn_filter_built_in_lcm_families_to_active <-  function(family_vec) {
                           if (is.null(family_vec) || !(init_object$Model_type %in% c("CLC_MVOP", "CLC-MVOP"))) {
                                 return(family_vec)
@@ -1485,16 +1461,9 @@ R_fn_sample_model  <-    function(      debug,
                           return(if (length(kept_families) > 0L) kept_families else NULL)
                     }
                     if (is.null(tau_adaptation_block)) {
-                          tau_adaptation_block <-  "main"
-                          ## if (is.null(interest_only) && !isTRUE(manual_tau)) {
-                          ## (not with tau_criteria_monitor_reported_quantities = TRUE: the reported quantities
-                          ##  replace the monitored rows)
-                          if (is.null(interest_only) && !isTRUE(manual_tau) &&
-                              !isTRUE(tau_criteria_monitor_reported_quantities)) {
-                                interest_only <-  fn_filter_built_in_lcm_families_to_active(
-                                      fn_parameter_families_of_the_reported_quantities(Model_type = init_object$Model_type))
-                                interest_only_from_built_in_default_for_LCMs <-  !is.null(interest_only)
-                          }
+                          tau_adaptation_block <-  if (!is.null(interest_only)) "interest_only" else
+                                if (isTRUE(partitioned_HMC) || isTRUE(tau_criteria_monitor_reported_quantities))
+                                      "main" else "joint"
                     }
                     ##
                     ## ---- tau_adaptation_block "interest_only": the criterion uses only the main-block rows of the
@@ -4773,13 +4742,8 @@ R_fn_sample_model  <-    function(      debug,
                                                                      init_object$bs_main_param_unc_names else
                                                                      init_object$bs_main_param_names, n_params_main)
                           main_parameter_families <-  sub(pattern = "[.\\[].*$", replacement = "", x = main_parameter_names)
-                          ## a family that matches no main parameter (e.g. a misspelt name) stops for a user-supplied
-                          ## interest_only; the built-in LC_MVP / LC_MVOP default keeps the families this model has
-                          ## (e.g. no C_unc_vec without ordinal tests):
                           families_matching_no_main_parameter <-  setdiff(interest_only, main_parameter_families)
-                          if (isTRUE(interest_only_from_built_in_default_for_LCMs)) {
-                                interest_only <-  intersect(interest_only, main_parameter_families)
-                          } else if (length(families_matching_no_main_parameter) > 0) {
+                          if (length(families_matching_no_main_parameter) > 0) {
                                 stop(paste0("interest_only: ",
                                             paste(families_matching_no_main_parameter, collapse = ", "),
                                             " match(es) no main parameter; the main parameter families are: ",
@@ -4796,15 +4760,6 @@ R_fn_sample_model  <-    function(      debug,
                                                    n_params_main, " main parameters monitored by the ",
                                                    burnin_algorithm, " trajectory criterion."), "cyan",
                                             bg = NULL))
-                          if (isTRUE(interest_only_from_built_in_default_for_LCMs)) {
-                                message(colourise(paste0("interest_only is the built-in default for ",
-                                                         init_object$Model_type,
-                                                         " (the parameter families of its reported quantities); ",
-                                                         "tau_adaptation_block = \"main\" monitors every main ",
-                                                         "parameter."),
-                                                  "cyan",
-                                                  bg = NULL))
-                          }
                     }
                     ##
                     ## ---- tau_criteria_monitor_reported_quantities = TRUE (tau adapted): the function of the

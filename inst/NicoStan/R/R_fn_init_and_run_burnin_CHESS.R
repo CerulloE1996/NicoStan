@@ -905,7 +905,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ##      model_results$tau_adaptation_block):
   ##
   tau_adaptation_block <-  if_null_then_set_to(tau_adaptation_block,
-                                                if (!is.null(interest_rows)) "interest_only" else "main",
+                                                if (!is.null(interest_rows)) "interest_only" else
+                                                      if (isTRUE(partitioned_HMC) || isTRUE(tau_criteria_monitor_reported_quantities))
+                                                            "main" else "joint",
                                                debugging = FALSE)
   if (!is.character(tau_adaptation_block) ||
       length(tau_adaptation_block) != 1 ||

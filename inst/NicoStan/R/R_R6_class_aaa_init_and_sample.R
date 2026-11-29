@@ -542,23 +542,15 @@ MVP_model <- R6Class("MVP_model",
                           #'uses the arithmetic mean, the rule used before this option existed. "geometric" uses
                           #'exp(mean(log(alpha_k))), each alpha_k clamped to [1e-8, 1] first, which lies between
                           #'the harmonic and the arithmetic mean.
-                          #'@param tau_adaptation_block NULL (default, not set): "interest_only" whenever
-                          #'   interest_only is given, and for the built-in latent-class models LC_MVP and LC_MVOP,
-                          #'   which monitor the parameters Se, Sp and prevalence depend on (interest_only = beta,
-                          #'   p_raw for LC_MVP; beta, p_raw, C_unc_vec for LC_MVOP) when interest_only is also NULL
-                          #'   and tau is adapted; "main" only for a model with no parameter families of interest.
-                          #'   "interest_only": the trajectory-length criterion uses only the main-block rows of
-                          #'   the families named in interest_only (needs interest_only). "main":
-                          #'   the trajectory-length criterion uses the main parameters only (every main parameter
-                          #'   unless interest_only is given). "joint": main and nuisance parameters concatenated,
-                          #'   still adapting the one joint tau. EXPERIMENTAL, for testing only; models without a
-                          #'   sampled nuisance block fall back to "main".
+                          #'@param tau_adaptation_block NULL (default): joint HMC adapts one tau using all main
+                          #'   and sampled nuisance parameters. Without a sampled nuisance block the effective block is
+                          #'   "main". Partitioned HMC adapts its blocks separately. Explicit "main" or "interest_only"
+                          #'   selects main parameters; explicit "joint" cannot be combined with interest_only.
                           #'@param interest_only NULL (default) or a character vector of parameter families (the
                           #'   names before "[" or "."), e.g. c("beta", "p_raw"): every trajectory criterion
                           #'   computes its statistic over the main-block rows of these families only (with
                           #'   tau_adaptation_block "main" or NULL; not with "joint"). A family that matches no
-                          #'   main parameter stops. NULL: every main parameter, or the built-in set for LC_MVP /
-                          #'   LC_MVOP (see tau_adaptation_block).
+                          #'   main parameter stops. NULL uses the full adaptation block.
                           #'@param parameter_families_of_interest_for_min_ESS NULL (default) or a character
                           #'   vector of parameter families (the names before "[" or "."): the parameters of
                           #'   interest, over which every min-ESS-based efficiency measure of the summary is
@@ -1187,10 +1179,8 @@ MVP_model <- R6Class("MVP_model",
                                               tau_sampling_scale_with_a_jittered_burnin = FALSE,
                                               tau_jitter_sampling_type = "uniform",
                                               bulk_local_tuner = NULL,
-                                              ## NULL = not set: "main", or the built-in interest_only set for
-                                              ## LC_MVP / LC_MVOP (R_fn_sample_model):
-                                              ## tau_adaptation_block = "main",
-                                              tau_adaptation_block = "main",
+                                              ## NULL resolves to the applicable full block in R_fn_sample_model.
+                                              tau_adaptation_block = NULL,
                                               ## SpESS-R ("LQ_ESSR_spectral" criteria) only: 0 (default) =
                                               ## every monitored row is fitted and scored at every tau
                                               ## update; a positive number = at most this many rows, the

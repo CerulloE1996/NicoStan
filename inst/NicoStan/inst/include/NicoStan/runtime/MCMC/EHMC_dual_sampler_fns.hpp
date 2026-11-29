@@ -500,125 +500,6 @@ ALWAYS_INLINE  void                         fn_standard_HMC_dual_single_iter_InP
  
 
 // ============================================================
-// (the version with one copy of the factors per thread, before they were shared by the chains:)
-// // THE PER-UNIT FACTORS OF THE NUISANCE ROTATION, KEPT BETWEEN TRAJECTORIES
-// // ============================================================
-// // cos(eps / sqrt(M_i)), sqrt(M_i) sin(eps / sqrt(M_i)) and sin(eps / sqrt(M_i)) / sqrt(M_i) of every nuisance
-// // parameter, made with exactly the same expressions as in the leapfrog steps below (so every value is the
-// // same, to the last bit), but made again only when the step size or the nuisance metric has changed since this
-// // thread's last trajectory (in the sampling phase: once), instead of in 7 new arrays of n_nuisance values for
-// // every trajectory. A thread whose last trajectory had another metric or step size (e.g. another chain)
-// // makes them again.
-// struct factors_of_the_nuisance_rotation_t {
-//     double eps = std::numeric_limits<double>::quiet_NaN();
-//     Eigen::Matrix<double, -1, 1> M_us_vec;       // the nuisance metric they were made for
-//     Eigen::Matrix<double, -1, 1> M_inv_us_vec;
-//     Eigen::Matrix<double, -1, 1> cos_t;
-//     Eigen::Matrix<double, -1, 1> sqrt_M_sin_t;
-//     Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t;
-// };
-//
-//// ALWAYS_INLINE const factors_of_the_nuisance_rotation_t& fn_factors_of_the_nuisance_rotation(
-//                                                              const Eigen::Matrix<double, -1, 1> &M_us_vec,
-//                                                              const Eigen::Matrix<double, -1, 1> &M_inv_us_vec,
-//                                                              const double eps) {
-//         thread_local factors_of_the_nuisance_rotation_t factors;
-//         const bool made_for_this_metric_and_step_size =
-//               (factors.eps == eps) &&
-//               (factors.M_us_vec.size() == M_us_vec.size()) &&
-//               (factors.M_inv_us_vec.size() == M_inv_us_vec.size()) &&
-//               (factors.M_us_vec.array() == M_us_vec.array()).all() &&
-//               (factors.M_inv_us_vec.array() == M_inv_us_vec.array()).all();
-//         if (!made_for_this_metric_and_step_size) {
-//               const Eigen::Matrix<double, -1, 1> sqrt_M     = M_us_vec.array().sqrt();
-//               const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();   // = 1/sqrt(M_i)
-//               const Eigen::Matrix<double, -1, 1> angle      = eps * inv_sqrt_M;              // omega_i * eps
-//               factors.cos_t = angle.array().cos();
-//               const Eigen::Matrix<double, -1, 1> sin_t      = angle.array().sin();
-//               factors.sqrt_M_sin_t     = (sqrt_M.array() * sin_t.array()).matrix();
-//               factors.inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
-//               factors.M_us_vec = M_us_vec;
-//               factors.M_inv_us_vec = M_inv_us_vec;
-//               factors.eps = eps;
-//         }
-//         return factors;
-// }
-//
-//// THE PER-UNIT FACTORS OF THE NUISANCE ROTATION, KEPT BETWEEN TRAJECTORIES AND SHARED BY THE CHAINS
-// ============================================================
-// cos(eps / sqrt(M_i)), sqrt(M_i) sin(eps / sqrt(M_i)) and sin(eps / sqrt(M_i)) / sqrt(M_i) of every nuisance
-// parameter, made with exactly the same expressions as in the leapfrog steps below (so every value is the same,
-//// to the last bit), made again only when the step size or the nuisance metric has changed since this thread's
-//// last trajectory, and ONE copy for every chain that has the same step size and metric (in the sampling phase:
-//// every chain), instead of one copy per thread: at large N the copies of every chain filled the shared cache
-//// (e.g. 3 x 25,000 values per chain, 16 chains per L3). Each thread keeps the factors of its last trajectory
-//// (shared_ptr), takes the process's latest factors when they are for its step size and metric, and otherwise
-// makes its own and publishes them as the latest; so chains with different step sizes or metrics (e.g. in a
-//// burn-in) each keep their own, as before.
-//// (factors_of_the_nuisance_rotation_t is defined in chain_runtime_workspace.hpp)
-
-ALWAYS_INLINE bool fn_factors_of_the_nuisance_rotation_are_for(const factors_of_the_nuisance_rotation_t &factors,
-                                                               const Eigen::Matrix<double, -1, 1> &M_us_vec,
-                                                               const Eigen::Matrix<double, -1, 1> &M_inv_us_vec,
-                                                               const double eps) {
-
-        return (factors.eps == eps) &&
-               (factors.M_us_vec.size() == M_us_vec.size()) &&
-               (factors.M_inv_us_vec.size() == M_inv_us_vec.size()) &&
-               (factors.M_us_vec.array() == M_us_vec.array()).all() &&
-               (factors.M_inv_us_vec.array() == M_inv_us_vec.array()).all();
-
-}
-
-ALWAYS_INLINE const factors_of_the_nuisance_rotation_t& fn_factors_of_the_nuisance_rotation(
-                                                             std::vector<LC_MVP_workspace_struct>& ws_structs,
-                                                             const Eigen::Matrix<double, -1, 1> &M_us_vec,
-                                                             const Eigen::Matrix<double, -1, 1> &M_inv_us_vec,
-                                                             const double eps) {
-
-        //// (the process's latest factors, read and replaced atomically; this chain's last ones)
-        static std::shared_ptr<const factors_of_the_nuisance_rotation_t> latest_factors_of_the_process;
-        std::shared_ptr<const factors_of_the_nuisance_rotation_t>& factors_of_this_thread =
-              fn_chain_runtime_workspace(ws_structs).nuisance_rotation_factors;
-        if (factors_of_this_thread &&
-            fn_factors_of_the_nuisance_rotation_are_for( *factors_of_this_thread,
-                                                         M_us_vec,
-                                                         M_inv_us_vec,
-                                                         eps)) {
-
-              return *factors_of_this_thread;
-
-        }
-        std::shared_ptr<const factors_of_the_nuisance_rotation_t> latest =
-              std::atomic_load(&latest_factors_of_the_process);
-        if (latest && fn_factors_of_the_nuisance_rotation_are_for( *latest,
-                                                                   M_us_vec,
-                                                                   M_inv_us_vec,
-                                                                   eps)) {
-              factors_of_this_thread = latest;
-              return *factors_of_this_thread;
-        }
-        auto factors = std::make_shared<factors_of_the_nuisance_rotation_t>();
-        const Eigen::Matrix<double, -1, 1> sqrt_M     = M_us_vec.array().sqrt();
-        const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();   // = 1/sqrt(M_i)
-        const Eigen::Matrix<double, -1, 1> angle      = eps * inv_sqrt_M;              // omega_i * eps
-        factors->cos_t = angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_t      = angle.array().sin();
-        factors->sqrt_M_sin_t     = (sqrt_M.array() * sin_t.array()).matrix();
-        factors->inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
-        factors->M_us_vec = M_us_vec;
-        factors->M_inv_us_vec = M_inv_us_vec;
-        factors->eps = eps;
-        factors_of_this_thread = factors;
-        std::atomic_store(&latest_factors_of_the_process,
-                          std::shared_ptr<const factors_of_the_nuisance_rotation_t>(factors));
-        return *factors_of_this_thread;
-
-}
-
-
-
-// ============================================================
 // THE CHUNK-LOCAL LEAPFROG STEP OF THE NUISANCE VALUES (reduce_sum_chunked)
 // ============================================================
 // For a model library built with options(NicoStan.reduce_sum_chunk_local_leapfrog_step = TRUE) (a model in
@@ -647,9 +528,6 @@ struct nuisance_arrays_of_a_leapfrog_step_t {
     const double* gradient = nullptr;
     const double* M_inv = nullptr;
     const double* theta_hat = nullptr;
-    const double* cos_of_angle = nullptr;
-    const double* sqrt_M_sin = nullptr;
-    const double* inv_sqrt_M_sin = nullptr;
     double* theta_next = nullptr;      // (null for the closing half kick alone)
     double* velocity_next = nullptr;
 };
@@ -709,9 +587,6 @@ inline void fn_make_the_step_of_the_nuisance_values_first_to_end_in_blocks_of_64
                     values_per_block_of_the_nuisance_pass_on_the_WCP_threads + 1];
               alignas(64) double M_inv[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
               alignas(64) double theta_hat[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
-              alignas(64) double cos_of_angle[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
-              alignas(64) double sqrt_M_sin[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
-              alignas(64) double inv_sqrt_M_sin[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
               alignas(64) double theta_next[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
               alignas(64) double velocity_next[values_per_block_of_the_nuisance_pass_on_the_WCP_threads];
               double* gradient = gradient_one_value_past_a_64_byte_boundary + 1;
@@ -732,12 +607,6 @@ inline void fn_make_the_step_of_the_nuisance_values_first_to_end_in_blocks_of_64
                                                            M_inv);
               local_arrays.theta_hat      = fn_local_copy( arrays.theta_hat,
                                                            theta_hat);
-              local_arrays.cos_of_angle   = fn_local_copy( arrays.cos_of_angle,
-                                                           cos_of_angle);
-              local_arrays.sqrt_M_sin     = fn_local_copy( arrays.sqrt_M_sin,
-                                                           sqrt_M_sin);
-              local_arrays.inv_sqrt_M_sin = fn_local_copy( arrays.inv_sqrt_M_sin,
-                                                           inv_sqrt_M_sin);
               local_arrays.theta_next     = (arrays.theta_next == nullptr) ? nullptr : theta_next;
               local_arrays.velocity_next  = velocity_next;
               step_of_the_values(local_arrays, 0, n_values_of_block);
@@ -909,23 +778,8 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
         
         Eigen::Matrix<double, -1, 1> grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);
         
-        // const Eigen::Matrix<double, -1, 1> sqrt_M     = M_us_vec.array().sqrt();
-        // const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();   // = 1/sqrt(M_i)
-        // const Eigen::Matrix<double, -1, 1> angle      = eps * inv_sqrt_M;              // omega_i * eps
-        // const Eigen::Matrix<double, -1, 1> cos_t      = angle.array().cos();
-        // const Eigen::Matrix<double, -1, 1> sin_t      = angle.array().sin();
-        // //// (the two products of the rotation, made once per trajectory, as the separate passes evaluated them)
-        // const Eigen::Matrix<double, -1, 1> sqrt_M_sin_t     = (sqrt_M.array() * sin_t.array()).matrix();
-        // const Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
-        //// (the factors of the rotation: kept between trajectories, made again only when eps or the metric
-        ////  change)
-        const factors_of_the_nuisance_rotation_t &factors_of_the_rotation =
-              fn_factors_of_the_nuisance_rotation( LC_MVP_ws_structs, M_us_vec,
-                                                   M_inv_us_vec,
-                                                   eps);
-        const Eigen::Matrix<double, -1, 1> &cos_t            = factors_of_the_rotation.cos_t;
-        const Eigen::Matrix<double, -1, 1> &sqrt_M_sin_t     = factors_of_the_rotation.sqrt_M_sin_t;
-        const Eigen::Matrix<double, -1, 1> &inv_sqrt_M_sin_t = factors_of_the_rotation.inv_sqrt_M_sin_t;
+        const double sin_eps = std::sin(eps);
+        const double cos_eps = std::cos(eps);
         
         //// ---- the nuisance part of each step in ONE pass over the nuisance parameters (the same arithmetic, in
         ////      the same order, as the half kick, the rotation around theta_hat and, from the second step on, the
@@ -938,9 +792,6 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
         const double* __restrict grad_us = lp_and_grad_outs.data() + 1;
         const double* __restrict M_inv_us = M_inv_us_vec.data();
         const double* __restrict theta_hat = theta_hat_us_vec.data();
-        const double* __restrict cos_of_angle = cos_t.data();
-        const double* __restrict sqrt_M_sin = sqrt_M_sin_t.data();
-        const double* __restrict inv_sqrt_M_sin = inv_sqrt_M_sin_t.data();
         //// (over ranges of the values on the chain's own WCP threads when it has several:
         ////  the_TBB_arena_of_each_chain.hpp)
         const auto nuisance_kick_and_rotation = [&](const bool closing_kick_of_the_previous_step) {
@@ -950,12 +801,12 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
                                                                              [&](const int first, const int end) {
 
             for (int i = first; i < end; i++) {
-                const double kick = half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                const double kick = half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
                 const double velocity = closing_kick_of_the_previous_step ? (velocity_us[i] + kick) + kick
                                                                           : velocity_us[i] + kick;
                 const double distance = theta_us[i] - theta_hat[i];
-                theta_us[i] = cos_of_angle[i] * distance + sqrt_M_sin[i] * velocity + theta_hat[i];
-                velocity_us[i] = cos_of_angle[i] * velocity - inv_sqrt_M_sin[i] * distance;
+                theta_us[i] = cos_eps * distance + sin_eps * velocity + theta_hat[i];
+                velocity_us[i] = cos_eps * velocity - sin_eps * distance;
             }
 
           });
@@ -977,7 +828,7 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
                                                                          LC_MVP_ws_structs,
                                                                          n_nuisance) :
                                                                    nullptr;
-        const auto closing_kick_kick_and_rotation_into_the_next_values = [half_eps](
+        const auto closing_kick_kick_and_rotation_into_the_next_values = [half_eps, cos_eps, sin_eps](
                     const nuisance_arrays_of_a_leapfrog_step_t &arrays, const int first, const int end) {
 
             const bool closing_kick_of_the_previous_step = true;
@@ -986,18 +837,15 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
             const double* __restrict grad_us = arrays.gradient;
             const double* __restrict M_inv_us = arrays.M_inv;
             const double* __restrict theta_hat = arrays.theta_hat;
-            const double* __restrict cos_of_angle = arrays.cos_of_angle;
-            const double* __restrict sqrt_M_sin = arrays.sqrt_M_sin;
-            const double* __restrict inv_sqrt_M_sin = arrays.inv_sqrt_M_sin;
             double* __restrict theta_us_next = arrays.theta_next;
             double* __restrict velocity_us_next = arrays.velocity_next;
             for (int i = first; i < end; i++) {
-                const double kick = half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                const double kick = half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
                 const double velocity = closing_kick_of_the_previous_step ? (velocity_us[i] + kick) + kick
                                                                           : velocity_us[i] + kick;
                 const double distance = theta_us[i] - theta_hat[i];
-                theta_us_next[i] = cos_of_angle[i] * distance + sqrt_M_sin[i] * velocity + theta_hat[i];
-                velocity_us_next[i] = cos_of_angle[i] * velocity - inv_sqrt_M_sin[i] * distance;
+                theta_us_next[i] = cos_eps * distance + sin_eps * velocity + theta_hat[i];
+                velocity_us_next[i] = cos_eps * velocity - sin_eps * distance;
             }
 
         };
@@ -1012,12 +860,12 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
             double* __restrict velocity_us_next = arrays.velocity_next;
             for (int i = first; i < end; i++) {
                 velocity_us_next[i] = velocity_us[i] +
-                                      half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                                      half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
             }
 
         };
         //// (the arrays of a step: the chain's current nuisance values, their velocities and gradient, the
-        ////  factors of the rotation, and this chain thread's arrays of the next values)
+        ////  inverse masses, centres and this chain thread's arrays of the next values)
         const auto fn_nuisance_arrays_of_this_step = [&](const bool rotation_follows) {
 
             nuisance_arrays_of_a_leapfrog_step_t arrays;
@@ -1026,9 +874,6 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
             arrays.gradient = grad_us;
             arrays.M_inv = M_inv_us;
             arrays.theta_hat = theta_hat;
-            arrays.cos_of_angle = cos_of_angle;
-            arrays.sqrt_M_sin = sqrt_M_sin;
-            arrays.inv_sqrt_M_sin = inv_sqrt_M_sin;
             arrays.theta_next = rotation_follows ? next_values->theta_next.data() : nullptr;
             arrays.velocity_next = next_values->velocity_next.data();
             return arrays;
@@ -1130,7 +975,7 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eig
                                                                            [&](const int first, const int end) {
 
             for (int i = first; i < end; i++) {
-                velocity_us[i] += half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                velocity_us[i] += half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
             }
 
         });
@@ -1448,23 +1293,8 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
         
         Eigen::Matrix<double, -1, 1> grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);
         
-        // const Eigen::Matrix<double, -1, 1> sqrt_M     = M_us_vec.array().sqrt();
-        // const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();   // = 1/sqrt(M_i)
-        // const Eigen::Matrix<double, -1, 1> angle      = eps * inv_sqrt_M;              // omega_i * eps
-        // const Eigen::Matrix<double, -1, 1> cos_t      = angle.array().cos();
-        // const Eigen::Matrix<double, -1, 1> sin_t      = angle.array().sin();
-        // //// (the two products of the rotation, made once per trajectory, as the separate passes evaluated them)
-        // const Eigen::Matrix<double, -1, 1> sqrt_M_sin_t     = (sqrt_M.array() * sin_t.array()).matrix();
-        // const Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
-        //// (the factors of the rotation: kept between trajectories, made again only when eps or the metric
-        ////  change)
-        const factors_of_the_nuisance_rotation_t &factors_of_the_rotation =
-              fn_factors_of_the_nuisance_rotation( LC_MVP_ws_structs, M_us_vec,
-                                                   M_inv_us_vec,
-                                                   eps);
-        const Eigen::Matrix<double, -1, 1> &cos_t            = factors_of_the_rotation.cos_t;
-        const Eigen::Matrix<double, -1, 1> &sqrt_M_sin_t     = factors_of_the_rotation.sqrt_M_sin_t;
-        const Eigen::Matrix<double, -1, 1> &inv_sqrt_M_sin_t = factors_of_the_rotation.inv_sqrt_M_sin_t;
+        const double sin_eps = std::sin(eps);
+        const double cos_eps = std::cos(eps);
         
         //// ---- the nuisance part of each step in ONE pass over the nuisance parameters (the same arithmetic, in
         ////      the same order, as the half kick, the rotation around theta_hat and, from the second step on, the
@@ -1477,9 +1307,6 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
         const double* __restrict grad_us = lp_and_grad_outs.data() + 1;
         const double* __restrict M_inv_us = M_inv_us_vec.data();
         const double* __restrict theta_hat = theta_hat_us_vec.data();
-        const double* __restrict cos_of_angle = cos_t.data();
-        const double* __restrict sqrt_M_sin = sqrt_M_sin_t.data();
-        const double* __restrict inv_sqrt_M_sin = inv_sqrt_M_sin_t.data();
         //// (over ranges of the values on the chain's own WCP threads when it has several:
         ////  the_TBB_arena_of_each_chain.hpp)
         const auto nuisance_kick_and_rotation = [&](const bool closing_kick_of_the_previous_step) {
@@ -1489,12 +1316,12 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
                                                                              [&](const int first, const int end) {
 
             for (int i = first; i < end; i++) {
-                const double kick = half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                const double kick = half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
                 const double velocity = closing_kick_of_the_previous_step ? (velocity_us[i] + kick) + kick
                                                                           : velocity_us[i] + kick;
                 const double distance = theta_us[i] - theta_hat[i];
-                theta_us[i] = cos_of_angle[i] * distance + sqrt_M_sin[i] * velocity + theta_hat[i];
-                velocity_us[i] = cos_of_angle[i] * velocity - inv_sqrt_M_sin[i] * distance;
+                theta_us[i] = cos_eps * distance + sin_eps * velocity + theta_hat[i];
+                velocity_us[i] = cos_eps * velocity - sin_eps * distance;
             }
 
           });
@@ -1516,7 +1343,7 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
                                                                          LC_MVP_ws_structs,
                                                                          n_nuisance) :
                                                                    nullptr;
-        const auto closing_kick_kick_and_rotation_into_the_next_values = [half_eps](
+        const auto closing_kick_kick_and_rotation_into_the_next_values = [half_eps, cos_eps, sin_eps](
                     const nuisance_arrays_of_a_leapfrog_step_t &arrays, const int first, const int end) {
 
             const bool closing_kick_of_the_previous_step = true;
@@ -1525,18 +1352,15 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
             const double* __restrict grad_us = arrays.gradient;
             const double* __restrict M_inv_us = arrays.M_inv;
             const double* __restrict theta_hat = arrays.theta_hat;
-            const double* __restrict cos_of_angle = arrays.cos_of_angle;
-            const double* __restrict sqrt_M_sin = arrays.sqrt_M_sin;
-            const double* __restrict inv_sqrt_M_sin = arrays.inv_sqrt_M_sin;
             double* __restrict theta_us_next = arrays.theta_next;
             double* __restrict velocity_us_next = arrays.velocity_next;
             for (int i = first; i < end; i++) {
-                const double kick = half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                const double kick = half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
                 const double velocity = closing_kick_of_the_previous_step ? (velocity_us[i] + kick) + kick
                                                                           : velocity_us[i] + kick;
                 const double distance = theta_us[i] - theta_hat[i];
-                theta_us_next[i] = cos_of_angle[i] * distance + sqrt_M_sin[i] * velocity + theta_hat[i];
-                velocity_us_next[i] = cos_of_angle[i] * velocity - inv_sqrt_M_sin[i] * distance;
+                theta_us_next[i] = cos_eps * distance + sin_eps * velocity + theta_hat[i];
+                velocity_us_next[i] = cos_eps * velocity - sin_eps * distance;
             }
 
         };
@@ -1551,12 +1375,12 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
             double* __restrict velocity_us_next = arrays.velocity_next;
             for (int i = first; i < end; i++) {
                 velocity_us_next[i] = velocity_us[i] +
-                                      half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                                      half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
             }
 
         };
         //// (the arrays of a step: the chain's current nuisance values, their velocities and gradient, the
-        ////  factors of the rotation, and this chain thread's arrays of the next values)
+        ////  inverse masses, centres and this chain thread's arrays of the next values)
         const auto fn_nuisance_arrays_of_this_step = [&](const bool rotation_follows) {
 
             nuisance_arrays_of_a_leapfrog_step_t arrays;
@@ -1565,9 +1389,6 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
             arrays.gradient = grad_us;
             arrays.M_inv = M_inv_us;
             arrays.theta_hat = theta_hat;
-            arrays.cos_of_angle = cos_of_angle;
-            arrays.sqrt_M_sin = sqrt_M_sin;
-            arrays.inv_sqrt_M_sin = inv_sqrt_M_sin;
             arrays.theta_next = rotation_follows ? next_values->theta_next.data() : nullptr;
             arrays.velocity_next = next_values->velocity_next.data();
             return arrays;
@@ -1640,13 +1461,6 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
                                                                                                        next_values->values_read_outside_their_own_chunk_in_the_previous_gradient_call,
                                                                                                        fn_chain_runtime_workspace(LC_MVP_ws_structs).
                                                                                                              chunk_local_leapfrog_step_of_this_gradient_call);
-                     if (nuisance_step_made_with_the_gradient) {
-                           //// (the next values taken over: the storage of the vectors swapped, no copy)
-                           if (rotation_follows) theta_us_vec_proposed_ref.swap(next_values->theta_next);
-                           velocity_us_vec_proposed_ref.swap(next_values->velocity_next);
-                           theta_us = theta_us_vec_proposed_ref.data();
-                           velocity_us = velocity_us_vec_proposed_ref.data();
-                     }
                } else {
                      fn_lp_grad_InPlace( lp_and_grad_outs,
                                          Model_type,
@@ -1667,17 +1481,27 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
                
                velocity_main_vec_proposed_ref.array() += 0.5 * eps * M_inv_main_vec.array() * grad_main.array();
                
-               //// (the nuisance closing half kick: in the next step's pass, or below after the last step)
+               //// Evaluate the nuisance kinetic energy at the closing half-kick, before taking the next values.
               {
                     const double energy_of_the_step =
                           - lp_and_grad_outs(0)
                           + 0.5 * (velocity_main_vec_proposed_ref.array().square() / M_inv_main_vec.array()).sum()
-                          + 0.5 * (velocity_us_vec_proposed_ref.array().square() * M_us_vec.array()).sum();
+                          + 0.5 * (M_us_vec.array() *
+                                (velocity_us_vec_proposed_ref.array() + half_eps *
+                                 (M_inv_us_vec.array() * lp_and_grad_outs.segment(1, n_nuisance).array() +
+                                  (theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array()))).square()).sum();
                     if (energy_of_the_step - energy_at_the_start > energy_threshold_of_the_steps) {
                           lp_and_grad_outs(0) = - std::numeric_limits<double>::infinity();
                           return;
                     }
               }
+                     if (nuisance_step_made_with_the_gradient) {
+                           //// (the next values taken over: the storage of the vectors swapped, no copy)
+                           if (l + 1 < L_ii) theta_us_vec_proposed_ref.swap(next_values->theta_next);
+                           velocity_us_vec_proposed_ref.swap(next_values->velocity_next);
+                           theta_us = theta_us_vec_proposed_ref.data();
+                           velocity_us = velocity_us_vec_proposed_ref.data();
+                     }
         }
         
         //// ---- the last step's closing half kick of the nuisance parameters (unless the last step's gradient
@@ -1688,7 +1512,7 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(  Eigen
                                                                            [&](const int first, const int end) {
 
             for (int i = first; i < end; i++) {
-                velocity_us[i] += half_eps * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                velocity_us[i] += half_eps * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
             }
 
         });
@@ -1960,7 +1784,8 @@ ALWAYS_INLINE void fn_diffusion_HMC_dual_single_iter_InPlace_process(    HMCResu
               
               if (metric_shape_main == "dense") {
                   
-                  if (EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.isZero(1e-5) && EHMC_Metric_struct_as_cpp_struct.M_us_vec.isOnes(1e-5)) {
+                  if ((EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.array() == 0.0).all() &&
+                      (EHMC_Metric_struct_as_cpp_struct.M_us_vec.array() == 1.0).all()) {
                     
                        leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
                                                                                                        result_input.main_velocity_vec_proposed(),
@@ -2016,7 +1841,8 @@ ALWAYS_INLINE void fn_diffusion_HMC_dual_single_iter_InPlace_process(    HMCResu
                 
               } else if (metric_shape_main == "diag") {
                   
-                  if (EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.isZero(1e-5) && EHMC_Metric_struct_as_cpp_struct.M_us_vec.isOnes(1e-5)) {
+                  if ((EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.array() == 0.0).all() &&
+                      (EHMC_Metric_struct_as_cpp_struct.M_us_vec.array() == 1.0).all()) {
                     
                        leapfrog_integrator_diag_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
                                                                                                        result_input.main_velocity_vec_proposed(),
@@ -2074,7 +1900,8 @@ ALWAYS_INLINE void fn_diffusion_HMC_dual_single_iter_InPlace_process(    HMCResu
               
           } else if (metric_shape_main == "dense") {
                   
-                  if (EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.isZero(1e-5) && EHMC_Metric_struct_as_cpp_struct.M_us_vec.isOnes(1e-5)) {
+                  if ((EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.array() == 0.0).all() &&
+                      (EHMC_Metric_struct_as_cpp_struct.M_us_vec.array() == 1.0).all()) {
                     
                        leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_InPlace(  result_input.main_velocity_vec_proposed(),
                                                                                                       result_input.us_velocity_vec_proposed(),
@@ -2127,7 +1954,8 @@ ALWAYS_INLINE void fn_diffusion_HMC_dual_single_iter_InPlace_process(    HMCResu
             
           } else if (metric_shape_main == "diag") {
             
-                  if (EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.isZero(1e-5) && EHMC_Metric_struct_as_cpp_struct.M_us_vec.isOnes(1e-5)) {
+                  if ((EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec.array() == 0.0).all() &&
+                      (EHMC_Metric_struct_as_cpp_struct.M_us_vec.array() == 1.0).all()) {
                   
                         leapfrog_integrator_diag_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_InPlace(  result_input.main_velocity_vec_proposed(),
                                                                                                       result_input.us_velocity_vec_proposed(),

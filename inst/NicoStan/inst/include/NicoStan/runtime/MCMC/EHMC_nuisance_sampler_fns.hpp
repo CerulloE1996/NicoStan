@@ -336,9 +336,6 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
                                                                               const Eigen::Matrix<int, -1, -1> &y_ref,
                                                                               const int L_ii,
                                                                               const double eps_1,
-                                                                              const double eps_2,
-                                                                              const double cos_eps_2,
-                                                                              const double sin_eps_2,
                                                                               const std::string &Model_type,
                                                                               const bool force_autodiff,
                                                                               const bool force_PartialLog,
@@ -365,14 +362,8 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
   
         const int n_nuisance = velocity_us_vec_proposed_ref.size();
         
-        const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();   // = 1/sqrt(M_i)
-        const Eigen::Matrix<double, -1, 1> sqrt_M     = inv_sqrt_M.array().inverse();          // = sqrt(M_i)
-        const Eigen::Matrix<double, -1, 1> angle      = eps_2 * inv_sqrt_M;            // omega_i * eps_2
-        const Eigen::Matrix<double, -1, 1> cos_t      = angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_t      = angle.array().sin();
-        //// (the two products of the rotation, made once per trajectory, as the separate passes evaluated them)
-        const Eigen::Matrix<double, -1, 1> sqrt_M_sin_t     = (sqrt_M.array() * sin_t.array()).matrix();
-        const Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
+        const double sin_eps = std::sin(eps_1);
+        const double cos_eps = std::cos(eps_1);
         
         //// ---- each step in ONE pass over the nuisance parameters (the same arithmetic, in the same order, as
         ////      the half kick, the rotation around theta_hat and, from the second step on, the previous step's
@@ -384,9 +375,6 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
         const double* __restrict grad_us = lp_and_grad_outs.data() + 1;
         const double* __restrict M_inv_us = M_inv_us_vec.data();
         const double* __restrict theta_hat = theta_hat_us_vec.data();
-        const double* __restrict cos_of_angle = cos_t.data();
-        const double* __restrict sqrt_M_sin = sqrt_M_sin_t.data();
-        const double* __restrict inv_sqrt_M_sin = inv_sqrt_M_sin_t.data();
         
         //// Stan's divergence test at every leapfrog step (base_nuts.hpp tests each new point against
         //// the energy at the start of the trajectory): a rise of more than energy_threshold_of_the_steps
@@ -401,11 +389,11 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
                 ++(*Model_args_as_cpp_struct.burnin_leapfrog_steps);
             }
                  for (int i = 0; i < n_nuisance; i++) {
-                       const double kick = half_eps_1 * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+                       const double kick = half_eps_1 * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
                        const double velocity = l > 0 ? (velocity_us[i] + kick) + kick : velocity_us[i] + kick;
                        const double distance = theta_us[i] - theta_hat[i];
-                       theta_us[i] = cos_of_angle[i] * distance + sqrt_M_sin[i] * velocity + theta_hat[i];
-                       velocity_us[i] = cos_of_angle[i] * velocity - inv_sqrt_M_sin[i] * distance;
+                       theta_us[i] = cos_eps * distance + sin_eps * velocity + theta_hat[i];
+                       velocity_us[i] = cos_eps * velocity - sin_eps * distance;
                  }
                    
                  fn_lp_grad_InPlace( lp_and_grad_outs,
@@ -425,7 +413,10 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
               {
                     const double energy_of_the_step =
                           - lp_and_grad_outs(0)
-                          + 0.5 * (velocity_us_vec_proposed_ref.array().square() / M_inv_us_vec.array()).sum();
+                          + 0.5 * ((velocity_us_vec_proposed_ref.array() + half_eps_1 *
+                                 (M_inv_us_vec.array() * lp_and_grad_outs.segment(1, n_nuisance).array() +
+                                  (theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array()))).square() /
+                                 M_inv_us_vec.array()).sum();
                     if (energy_of_the_step - energy_at_the_start > energy_threshold_of_the_steps) {
                           lp_and_grad_outs(0) = - std::numeric_limits<double>::infinity();
                           return;
@@ -435,7 +426,7 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
         
         //// ---- the last step's closing half kick
         for (int i = 0; i < n_nuisance; i++) {
-              velocity_us[i] += half_eps_1 * M_inv_us[i] * ((grad_us[i] + theta_us[i]) - theta_hat[i]);
+              velocity_us[i] += half_eps_1 * (M_inv_us[i] * grad_us[i] + (theta_us[i] - theta_hat[i]));
         }
   
 }
@@ -471,10 +462,6 @@ ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_p
       const std::string grad_option = "us_only";
       
       const double eps_1 = EHMC_args_as_cpp_struct.eps_us;
-      const double eps_1_sq = eps_1 * eps_1;
-      const double cos_eps_2 = (1.0 - 0.25 * eps_1_sq) / (1.0 + 0.25 * eps_1_sq);
-      const double eps_2 = std::acos(cos_eps_2);
-      const double sin_eps_2 = std::sqrt(1.0 - (cos_eps_2 * cos_eps_2));
   
       double U_x_initial = 0.0;
       double U_x_prop = 0.0;
@@ -581,7 +568,7 @@ ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_p
                                                                                       EHMC_Metric_struct_as_cpp_struct.theta_hat_us_vec,
                                                                                       y_ref,
                                                                                       L_ii,
-                                                                                      eps_1, eps_2, cos_eps_2, sin_eps_2,
+                                                                                      eps_1,
                                                                                       Model_type,
                                                                                       force_autodiff, force_PartialLog, multi_attempts,
                                                                                       grad_option,

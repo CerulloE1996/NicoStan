@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 //// Joint flow-kick-flow splitting, following Alenlov, Doucet and Lindsten (2021),
 //// Pseudo-Marginal Hamiltonian Monte Carlo, section 2.4, equations (16)-(19):
 //// https://jmlr.org/papers/volume22/19-486/19-486.pdf
@@ -8,15 +10,8 @@
 ////   F  = flow:   main drift + exact nuisance Gaussian rotation about theta_hat_us,
 ////   K  = kick:   the coupled residual gradient force (main + nuisance).
 ////
-//// The nuisance rotation frequency is 1 / sqrt(M_us). M_us is the OSCILLATOR
-//// frequency/mass, NOT the reference covariance: the exact flow is for the
-//// reference N(theta_hat_us, I). The residual kick
-////   M_inv_us * (grad_log_pi + (theta - theta_hat_us))
-//// is correct as written: with BridgeStan's jacobian = TRUE, grad_log_pi
-//// already contains the -theta prior term from the implicit standard normal,
-//// so adding (theta - theta_hat_us) leaves only the non-Gaussian residual
-//// (grad_log_lik - theta_hat_us). This is a valid symmetric splitting for ANY
-//// positive-definite M_us; M_us is not the same object as Beskos's C.
+//// The nuisance Gaussian has precision M_us, so its rotation has unit frequency.
+//// The residual acceleration is M_inv_us * grad_log_pi + (theta - theta_hat_us).
 ////
 //// Four flat variants (dense/diag main metric x general/identity nuisance),
 //// mirroring the existing kick-flow-kick integrator dispatch exactly.
@@ -69,23 +64,19 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow
         const double half_eps = 0.5 * eps;
         if (L_ii < 1) return;
         ////
-        const Eigen::Matrix<double, -1, 1> sqrt_M = M_us_vec.array().sqrt();
-        const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();
-        const Eigen::Matrix<double, -1, 1> full_angle = eps * inv_sqrt_M;
-        const Eigen::Matrix<double, -1, 1> half_angle = half_eps * inv_sqrt_M;
-        const Eigen::Matrix<double, -1, 1> cos_full_flow = full_angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_full_flow = full_angle.array().sin();
-        const Eigen::Matrix<double, -1, 1> cos_half_flow = half_angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_half_flow = half_angle.array().sin();
+        const double sin_full_flow = std::sin(eps);
+        const double cos_full_flow = std::cos(eps);
+        const double sin_half_flow = std::sin(half_eps);
+        const double cos_half_flow = std::cos(half_eps);
         //// Initial half flow. Adjacent half flows inside the trajectory are combined below.
         theta_main_vec_proposed_ref.array() += half_eps * velocity_main_vec_proposed_ref.array();
         us_theta_vec_current_segment.array() = theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array();
         us_velocity_vec_current_segment = velocity_us_vec_proposed_ref;
-        theta_us_vec_proposed_ref.array() = cos_half_flow.array() * us_theta_vec_current_segment.array()
-                                            + sqrt_M.array() * sin_half_flow.array() * us_velocity_vec_current_segment.array()
+        theta_us_vec_proposed_ref.array() = cos_half_flow * us_theta_vec_current_segment.array()
+                                            + sin_half_flow * us_velocity_vec_current_segment.array()
                                             + theta_hat_us_vec.array();
-        velocity_us_vec_proposed_ref.array() = cos_half_flow.array() * us_velocity_vec_current_segment.array()
-                                               - inv_sqrt_M.array() * sin_half_flow.array() * us_theta_vec_current_segment.array();
+        velocity_us_vec_proposed_ref.array() = cos_half_flow * us_velocity_vec_current_segment.array()
+                                               - sin_half_flow * us_theta_vec_current_segment.array();
 
         for (int leapfrog_step = 0; leapfrog_step < L_ii; leapfrog_step++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
@@ -110,21 +101,21 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow
                 velocity_main_vec_proposed_ref.array() +=
                     (eps * M_inv_dense_main * lp_and_grad_outs.segment(1 + n_nuisance, n_params_main)).array();
                 velocity_us_vec_proposed_ref.array() +=
-                    eps * M_inv_us_vec.array() * (lp_and_grad_outs.segment(1, n_nuisance).array()
-                                                + theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array());
+                    eps * (M_inv_us_vec.array() * lp_and_grad_outs.segment(1, n_nuisance).array()
+                           + (theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array()));
                 //// Full interior flows; the trajectory finishes with a half flow.
                 const bool final_flow = (leapfrog_step + 1 == L_ii);
                 const double flow_step = final_flow ? half_eps : eps;
-                const Eigen::Matrix<double, -1, 1> &cos_flow = final_flow ? cos_half_flow : cos_full_flow;
-                const Eigen::Matrix<double, -1, 1> &sin_flow = final_flow ? sin_half_flow : sin_full_flow;
+                const double cos_flow = final_flow ? cos_half_flow : cos_full_flow;
+                const double sin_flow = final_flow ? sin_half_flow : sin_full_flow;
                 theta_main_vec_proposed_ref.array() += flow_step * velocity_main_vec_proposed_ref.array();
                 us_theta_vec_current_segment.array() = theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array();
                 us_velocity_vec_current_segment = velocity_us_vec_proposed_ref;
-                theta_us_vec_proposed_ref.array() = cos_flow.array() * us_theta_vec_current_segment.array()
-                                                    + sqrt_M.array() * sin_flow.array() * us_velocity_vec_current_segment.array()
+                theta_us_vec_proposed_ref.array() = cos_flow * us_theta_vec_current_segment.array()
+                                                    + sin_flow * us_velocity_vec_current_segment.array()
                                                     + theta_hat_us_vec.array();
-                velocity_us_vec_proposed_ref.array() = cos_flow.array() * us_velocity_vec_current_segment.array()
-                                                       - inv_sqrt_M.array() * sin_flow.array() * us_theta_vec_current_segment.array();
+                velocity_us_vec_proposed_ref.array() = cos_flow * us_velocity_vec_current_segment.array()
+                                                       - sin_flow * us_theta_vec_current_segment.array();
 
         }
         //// Refresh the endpoint density and gradient after the final flow for MH and adaptation.
@@ -310,23 +301,19 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_flow_kick_flow_
         const double half_eps = 0.5 * eps;
         if (L_ii < 1) return;
         ////
-        const Eigen::Matrix<double, -1, 1> sqrt_M = M_us_vec.array().sqrt();
-        const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv_us_vec.array().sqrt();
-        const Eigen::Matrix<double, -1, 1> full_angle = eps * inv_sqrt_M;
-        const Eigen::Matrix<double, -1, 1> half_angle = half_eps * inv_sqrt_M;
-        const Eigen::Matrix<double, -1, 1> cos_full_flow = full_angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_full_flow = full_angle.array().sin();
-        const Eigen::Matrix<double, -1, 1> cos_half_flow = half_angle.array().cos();
-        const Eigen::Matrix<double, -1, 1> sin_half_flow = half_angle.array().sin();
+        const double sin_full_flow = std::sin(eps);
+        const double cos_full_flow = std::cos(eps);
+        const double sin_half_flow = std::sin(half_eps);
+        const double cos_half_flow = std::cos(half_eps);
         //// Initial half flow. Adjacent half flows inside the trajectory are combined below.
         theta_main_vec_proposed_ref.array() += half_eps * velocity_main_vec_proposed_ref.array();
         us_theta_vec_current_segment.array() = theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array();
         us_velocity_vec_current_segment = velocity_us_vec_proposed_ref;
-        theta_us_vec_proposed_ref.array() = cos_half_flow.array() * us_theta_vec_current_segment.array()
-                                            + sqrt_M.array() * sin_half_flow.array() * us_velocity_vec_current_segment.array()
+        theta_us_vec_proposed_ref.array() = cos_half_flow * us_theta_vec_current_segment.array()
+                                            + sin_half_flow * us_velocity_vec_current_segment.array()
                                             + theta_hat_us_vec.array();
-        velocity_us_vec_proposed_ref.array() = cos_half_flow.array() * us_velocity_vec_current_segment.array()
-                                               - inv_sqrt_M.array() * sin_half_flow.array() * us_theta_vec_current_segment.array();
+        velocity_us_vec_proposed_ref.array() = cos_half_flow * us_velocity_vec_current_segment.array()
+                                               - sin_half_flow * us_theta_vec_current_segment.array();
 
         for (int leapfrog_step = 0; leapfrog_step < L_ii; leapfrog_step++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
@@ -352,21 +339,21 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_flow_kick_flow_
                     eps * M_inv_main_vec.array() * lp_and_grad_outs.segment(1 + n_nuisance,
                                                n_params_main).array();
                 velocity_us_vec_proposed_ref.array() +=
-                    eps * M_inv_us_vec.array() * (lp_and_grad_outs.segment(1, n_nuisance).array()
-                                                + theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array());
+                    eps * (M_inv_us_vec.array() * lp_and_grad_outs.segment(1, n_nuisance).array()
+                           + (theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array()));
                 //// Full interior flows; the trajectory finishes with a half flow.
                 const bool final_flow = (leapfrog_step + 1 == L_ii);
                 const double flow_step = final_flow ? half_eps : eps;
-                const Eigen::Matrix<double, -1, 1> &cos_flow = final_flow ? cos_half_flow : cos_full_flow;
-                const Eigen::Matrix<double, -1, 1> &sin_flow = final_flow ? sin_half_flow : sin_full_flow;
+                const double cos_flow = final_flow ? cos_half_flow : cos_full_flow;
+                const double sin_flow = final_flow ? sin_half_flow : sin_full_flow;
                 theta_main_vec_proposed_ref.array() += flow_step * velocity_main_vec_proposed_ref.array();
                 us_theta_vec_current_segment.array() = theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array();
                 us_velocity_vec_current_segment = velocity_us_vec_proposed_ref;
-                theta_us_vec_proposed_ref.array() = cos_flow.array() * us_theta_vec_current_segment.array()
-                                                    + sqrt_M.array() * sin_flow.array() * us_velocity_vec_current_segment.array()
+                theta_us_vec_proposed_ref.array() = cos_flow * us_theta_vec_current_segment.array()
+                                                    + sin_flow * us_velocity_vec_current_segment.array()
                                                     + theta_hat_us_vec.array();
-                velocity_us_vec_proposed_ref.array() = cos_flow.array() * us_velocity_vec_current_segment.array()
-                                                       - inv_sqrt_M.array() * sin_flow.array() * us_theta_vec_current_segment.array();
+                velocity_us_vec_proposed_ref.array() = cos_flow * us_velocity_vec_current_segment.array()
+                                                       - sin_flow * us_theta_vec_current_segment.array();
 
         }
         //// Refresh the endpoint density and gradient after the final flow for MH and adaptation.
