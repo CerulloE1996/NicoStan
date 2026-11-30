@@ -136,41 +136,52 @@ See [Auto-chunking](#auto-chunking) for the details.
 
 ![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
 
-Definitions: a **CPU core** is one processing unit of the CPU (in NicoStan, each chain runs on one core, i.e., on one
-thread); `lp_grad()` is the function which evaluates the log density of the model and its gradient (once per leapfrog
-step of HMC); the **L1d, L2 and L3 caches** are the three levels of fast memory on the CPU chip, from the smallest and
-fastest (L1d, for data) to the largest and slowest (L3), where the L1d and L2 caches belong to one core, whilst the L3
-cache is shared by the cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU);
-**main RAM** is the computer's memory, off the CPU chip; **cyc** is the latency in CPU clock cycles, i.e., the delay before
-a value arrives from that level of memory; the **memory bandwidth** is the number of bytes per second which can be read
-from a level of memory; the **working set** is the memory which an evaluation reads and writes; the **workspace** is the
-memory which holds the values and derivatives of one chunk, allocated once before sampling and reused for every chunk;
-$M_{\text{grad}}$ is the memory of one `lp_grad()` evaluation, $N_{\text{chunks}}$ the number of chunks,
-$M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$ the memory of one chunk, $S_{\text{L3}}$ the size of the L3
-cache, $N_{\text{active/L3}}$ the number of threads running at once on that L3 cache, and
-$S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$ each thread's share of the L3 cache; $X$ is the
-$N_{\text{chunks}}$ given by NicoStan's cache equations and $X^*$ the $N_{\text{chunks}}$ with the lowest wall time;
-**memory bandwidth bound** means that the evaluation spends its time waiting for data from main RAM rather than
-computing; **cache-resident** means that the workspace fits inside the caches; and **SIMD vectorisation** is the CPU
-applying one instruction to 4 or 8 numbers at once, which needs loops which are long enough.
+Definitions:
+
+- **CPU core**: one processing unit of the CPU; in NicoStan, each chain runs on one core, i.e., on one thread.
+- `lp_grad()`: the function which evaluates the log density of the model and its gradient (once per leapfrog step of
+  HMC).
+- **L1d, L2 and L3 caches**: the three levels of fast memory on the CPU itself, from the smallest and fastest (L1d, for
+  data) to the largest and slowest (L3); the L1d and L2 caches belong to one core, whilst the L3 cache is shared by the
+  cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU).
+- **Main RAM**: the computer's memory, off the CPU.
+- **cyc**: CPU clock cycles, the unit of the latency of each level, i.e., of the delay before a value arrives from it.
+- **Memory bandwidth**: how many GB/sec can be read from a level of memory.
+- **Working set**: the memory which one evaluation reads and writes.
+- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
+  and reused for every chunk.
+- $M_{\text{grad}}$: the memory of one `lp_grad()` evaluation; $N_{\text{chunks}}$: the number of chunks;
+  $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
+- $S_{\text{L3}}$: the size of the L3 cache; $N_{\text{active/L3}}$: the number of threads running at once on that L3
+  cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$: each thread's share of the L3 cache.
+- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations; $N_{\text{chunks}}^{*}$: the
+  $N_{\text{chunks}}$ with the lowest wall time.
+- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
+- **Cache-resident**: the workspace fits inside the caches.
+- **SIMD vectorisation**: the CPU applying one instruction to 4 or 8 numbers at once, which needs loops of enough
+  iterations.
 
 
 ![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
 
-Definitions: the **standard (non-chunked) Stan model** is the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$;
-the **autodiff tape** is the record of every operation of one evaluation of the log density, which Stan's automatic
-differentiation reads backwards (the **reverse pass**) to compute the gradient, and whose size is $O(N)$, i.e.,
-proportional to the number of observations $N$; the **intermediates** are the temporary values of that evaluation; the
-**L2 cache** is the fast memory of one CPU core, the **L3 cache** the larger, slower memory shared by the cores, and
-**main RAM** the computer's memory, off the CPU chip, whose **memory bandwidth** (bytes per second) is shared by all of
-the cores; $M_{\text{grad}}$ is the memory of one evaluation of the log density and its gradient, $S_{\text{L2}}$ the
-size of the L2 cache of one core, and $S_{\text{L3}} / N_{\text{act}}$ each thread's share of the L3 cache, i.e., its
-size $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$; **cache thrash** is data
-repeatedly removed from the caches and read again from main RAM; **memory bandwidth bound** means that the evaluation
-spends its time waiting for data from main RAM rather than computing; the **workspace** is the memory which holds the
-values and derivatives of one chunk, allocated once before sampling and reused for every chunk
-$c = 1, \dots, N_{\text{chunks}}$; $X$ is the $N_{\text{chunks}}$ given by NicoStan's cache equations; and
-**multi-chain scaling** is how the speed over all of the chains grows with the number of chains run in parallel.
+Definitions:
+
+- **Standard Stan (non-chunked)**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
+- **Autodiff tape**: the record of every operation of one evaluation of the log density; Stan's automatic
+  differentiation reads it backwards (the **reverse pass**) to compute the gradient, and its size is $O(N)$, i.e.,
+  proportional to the number of observations $N$.
+- **Intermediates**: the temporary values of that evaluation.
+- **L2 cache**: the fast memory of one CPU core; **L3 cache**: the larger, slower memory shared by the cores;
+  **main RAM**: the computer's memory, off the CPU, whose **memory bandwidth** (GB/sec) is shared by all of the cores.
+- $M_{\text{grad}}$: the memory of one evaluation of the log density and its gradient; $S_{\text{L2}}$: the size of
+  the L2 cache of one core; $S_{\text{L3}} / N_{\text{act}}$: each thread's share of the L3 cache, i.e., its size
+  $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$.
+- **Cache thrash**: data repeatedly removed from the caches and read again from main RAM.
+- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
+- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
+  and reused for every chunk $c = 1, \dots, N_{\text{chunks}}$.
+- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations.
+- **Multi-chain scaling**: how the speed over all of the chains grows with the number of chains run in parallel.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -2038,23 +2049,30 @@ latency:
 
 ![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
 
-Definitions: a **CPU core** is one processing unit of the CPU (in NicoStan, each chain runs on one core, i.e., on one
-thread); `lp_grad()` is the function which evaluates the log density of the model and its gradient (once per leapfrog
-step of HMC); the **L1d, L2 and L3 caches** are the three levels of fast memory on the CPU chip, from the smallest and
-fastest (L1d, for data) to the largest and slowest (L3), where the L1d and L2 caches belong to one core, whilst the L3
-cache is shared by the cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU);
-**main RAM** is the computer's memory, off the CPU chip; **cyc** is the latency in CPU clock cycles, i.e., the delay before
-a value arrives from that level of memory; the **memory bandwidth** is the number of bytes per second which can be read
-from a level of memory; the **working set** is the memory which an evaluation reads and writes; the **workspace** is the
-memory which holds the values and derivatives of one chunk, allocated once before sampling and reused for every chunk;
-$M_{\text{grad}}$ is the memory of one `lp_grad()` evaluation, $N_{\text{chunks}}$ the number of chunks,
-$M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$ the memory of one chunk, $S_{\text{L3}}$ the size of the L3
-cache, $N_{\text{active/L3}}$ the number of threads running at once on that L3 cache, and
-$S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$ each thread's share of the L3 cache; $X$ is the
-$N_{\text{chunks}}$ given by NicoStan's cache equations and $X^*$ the $N_{\text{chunks}}$ with the lowest wall time;
-**memory bandwidth bound** means that the evaluation spends its time waiting for data from main RAM rather than
-computing; **cache-resident** means that the workspace fits inside the caches; and **SIMD vectorisation** is the CPU
-applying one instruction to 4 or 8 numbers at once, which needs loops which are long enough.
+Definitions:
+
+- **CPU core**: one processing unit of the CPU; in NicoStan, each chain runs on one core, i.e., on one thread.
+- `lp_grad()`: the function which evaluates the log density of the model and its gradient (once per leapfrog step of
+  HMC).
+- **L1d, L2 and L3 caches**: the three levels of fast memory on the CPU itself, from the smallest and fastest (L1d, for
+  data) to the largest and slowest (L3); the L1d and L2 caches belong to one core, whilst the L3 cache is shared by the
+  cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU).
+- **Main RAM**: the computer's memory, off the CPU.
+- **cyc**: CPU clock cycles, the unit of the latency of each level, i.e., of the delay before a value arrives from it.
+- **Memory bandwidth**: how many GB/sec can be read from a level of memory.
+- **Working set**: the memory which one evaluation reads and writes.
+- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
+  and reused for every chunk.
+- $M_{\text{grad}}$: the memory of one `lp_grad()` evaluation; $N_{\text{chunks}}$: the number of chunks;
+  $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
+- $S_{\text{L3}}$: the size of the L3 cache; $N_{\text{active/L3}}$: the number of threads running at once on that L3
+  cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$: each thread's share of the L3 cache.
+- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations; $N_{\text{chunks}}^{*}$: the
+  $N_{\text{chunks}}$ with the lowest wall time.
+- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
+- **Cache-resident**: the workspace fits inside the caches.
+- **SIMD vectorisation**: the CPU applying one instruction to 4 or 8 numbers at once, which needs loops of enough
+  iterations.
 
 
 The figure above summarises this.
@@ -2066,7 +2084,7 @@ In panel (b), we can see that the wall time per gradient evaluation forms a U-cu
 increases (on a log scale), with three regimes:
 (i) with too few chunks (on the left; $N_{\text{chunks}} = 1$ is the standard, non-chunked Stan model), a large-$N$
 tape does not fit into the L3 cache, and the evaluation is memory bandwidth bound;
-(ii) at the minimum, $N_{\text{chunks}} = X^*$, one chunk-sized workspace - allocated once before sampling and reused
+(ii) at the minimum, $N_{\text{chunks}} = N_{\text{chunks}}^{*}$, one chunk-sized workspace - allocated once before sampling and reused
 in place for every chunk $c = 1, \dots, N_{\text{chunks}}$ - fits inside the L2 cache or the thread's share of the L3
 cache, so that nothing is read from main RAM; and
 (iii) with too many chunks (on the right), each chunk becomes too small, and the overhead of the loop over the chunks
@@ -2078,20 +2096,24 @@ cache, so that nothing is read from main RAM; and
 
 ![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
 
-Definitions: the **standard (non-chunked) Stan model** is the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$;
-the **autodiff tape** is the record of every operation of one evaluation of the log density, which Stan's automatic
-differentiation reads backwards (the **reverse pass**) to compute the gradient, and whose size is $O(N)$, i.e.,
-proportional to the number of observations $N$; the **intermediates** are the temporary values of that evaluation; the
-**L2 cache** is the fast memory of one CPU core, the **L3 cache** the larger, slower memory shared by the cores, and
-**main RAM** the computer's memory, off the CPU chip, whose **memory bandwidth** (bytes per second) is shared by all of
-the cores; $M_{\text{grad}}$ is the memory of one evaluation of the log density and its gradient, $S_{\text{L2}}$ the
-size of the L2 cache of one core, and $S_{\text{L3}} / N_{\text{act}}$ each thread's share of the L3 cache, i.e., its
-size $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$; **cache thrash** is data
-repeatedly removed from the caches and read again from main RAM; **memory bandwidth bound** means that the evaluation
-spends its time waiting for data from main RAM rather than computing; the **workspace** is the memory which holds the
-values and derivatives of one chunk, allocated once before sampling and reused for every chunk
-$c = 1, \dots, N_{\text{chunks}}$; $X$ is the $N_{\text{chunks}}$ given by NicoStan's cache equations; and
-**multi-chain scaling** is how the speed over all of the chains grows with the number of chains run in parallel.
+Definitions:
+
+- **Standard Stan (non-chunked)**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
+- **Autodiff tape**: the record of every operation of one evaluation of the log density; Stan's automatic
+  differentiation reads it backwards (the **reverse pass**) to compute the gradient, and its size is $O(N)$, i.e.,
+  proportional to the number of observations $N$.
+- **Intermediates**: the temporary values of that evaluation.
+- **L2 cache**: the fast memory of one CPU core; **L3 cache**: the larger, slower memory shared by the cores;
+  **main RAM**: the computer's memory, off the CPU, whose **memory bandwidth** (GB/sec) is shared by all of the cores.
+- $M_{\text{grad}}$: the memory of one evaluation of the log density and its gradient; $S_{\text{L2}}$: the size of
+  the L2 cache of one core; $S_{\text{L3}} / N_{\text{act}}$: each thread's share of the L3 cache, i.e., its size
+  $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$.
+- **Cache thrash**: data repeatedly removed from the caches and read again from main RAM.
+- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
+- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
+  and reused for every chunk $c = 1, \dots, N_{\text{chunks}}$.
+- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations.
+- **Multi-chain scaling**: how the speed over all of the chains grows with the number of chains run in parallel.
 
 
 The figure above compares the standard (i.e., non-chunked) Stan model ($N_{\text{chunks}} = 1$; top panel) with
@@ -2101,7 +2123,7 @@ More specifically:
 - **Small $N$** ($M_{\text{grad}} \le S_{\text{L2}}$): the whole tape already fits inside the core's L2 cache; hence,
   one chunk is enough, and the two run at the same speed.
 - **Medium $N$** ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{act}}$): the non-chunked model spills
-  out of the L2 cache into the shared L3 cache, whereas chunking reuses one L2-sized workspace $X$ times.
+  out of the L2 cache into the shared L3 cache, whereas chunking reuses one L2-sized workspace $N_{\text{chunks}}$ times.
 - **Large $N$** ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{act}}$): the non-chunked model no longer fits into the
   thread's share of the L3 cache, and spills into main RAM (with the cache thrashing and the contention for the
   memory bus that this causes), whilst chunking keeps the same workspace inside the L2/L3 caches; hence, the large

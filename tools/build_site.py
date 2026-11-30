@@ -284,11 +284,19 @@ def render(text):
             ## a paragraph starting "Definitions:" right after the image is the figure's own caption (its definitions)
             while i < len(lines) and not lines[i].strip():
                 i += 1
-            caption = []
+            caption_html = ""
             if i < len(lines) and lines[i].startswith("Definitions:"):
-                while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "```", "|", "{{", "- ", "![")):
-                    caption.append(lines[i]); i += 1
-            caption_html = ('<figcaption>' + inline(" ".join(caption)) + '</figcaption>') if caption else ""
+                i += 1
+                while i < len(lines) and not lines[i].strip():
+                    i += 1
+                items = []
+                while i < len(lines) and lines[i].startswith("- "):
+                    item_lines = [lines[i][2:]]
+                    i += 1
+                    while i < len(lines) and lines[i].startswith("  ") and lines[i].strip():
+                        item_lines.append(lines[i].strip()); i += 1
+                    items.append("<li>" + inline(" ".join(item_lines)) + "</li>")
+                caption_html = '<figcaption><p class="definitions-title">Definitions</p><ul class="definitions">' + "".join(items) + "</ul></figcaption>"
             figure_class = "doc-figure portrait" if "cache_hierarchy" in src else "doc-figure"
             out.append(f'<figure class="{figure_class}"><img src="{escape(src, quote=True)}" alt="{escape(image[1], quote=True)}" loading="lazy">{caption_html}</figure>')
             continue
