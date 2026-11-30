@@ -280,8 +280,17 @@ def render(text):
             figure_file = SOURCE / Path(src).name
             if figure_file.is_file():
                 src += "?v=" + hashlib.sha256(figure_file.read_bytes()).hexdigest()[:10]
-            out.append(f'<figure class="doc-figure"><img src="{escape(src, quote=True)}" alt="{escape(image[1], quote=True)}" loading="lazy"></figure>')
             i += 1
+            ## a paragraph starting "Definitions:" right after the image is the figure's own caption (its definitions)
+            while i < len(lines) and not lines[i].strip():
+                i += 1
+            caption = []
+            if i < len(lines) and lines[i].startswith("Definitions:"):
+                while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "```", "|", "{{", "- ", "![")):
+                    caption.append(lines[i]); i += 1
+            caption_html = ('<figcaption>' + inline(" ".join(caption)) + '</figcaption>') if caption else ""
+            figure_class = "doc-figure portrait" if "cache_hierarchy" in src else "doc-figure"
+            out.append(f'<figure class="{figure_class}"><img src="{escape(src, quote=True)}" alt="{escape(image[1], quote=True)}" loading="lazy">{caption_html}</figure>')
             continue
         paragraph = [line]
         i += 1
@@ -335,7 +344,7 @@ for file_name, page_title in PAGES:
     (DOCS / file_name).write_text(page)
 (DOCS / ".nojekyll").write_text("")
 ## NicoStan_social_card.png (1200x630) is the link-preview image for Facebook etc. (see the og:image tag in the page head).
-for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png", "fig_chunking_cache_hierarchy_paper1.svg", "fig_chunking_N_scaling_paper1.svg"]:
+for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png", "fig_chunking_cache_hierarchy.svg", "fig_chunking_N_scaling.svg"]:
     shutil.copy2(SOURCE / name, DOCS / "assets" / name)
 bibliography_source = SOURCE / "references.bib"
 if bibliography_source.exists():
