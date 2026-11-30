@@ -276,6 +276,10 @@ def render(text):
         image = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line.strip())
         if image:
             src = image[2][5:] if image[2].startswith("docs/") else image[2]
+            ## (the figure is asked for by its content, so that no browser keeps an old copy)
+            figure_file = SOURCE / Path(src).name
+            if figure_file.is_file():
+                src += "?v=" + hashlib.sha256(figure_file.read_bytes()).hexdigest()[:10]
             out.append(f'<figure class="doc-figure"><img src="{escape(src, quote=True)}" alt="{escape(image[1], quote=True)}" loading="lazy"></figure>')
             i += 1
             continue
