@@ -570,7 +570,7 @@ The general examples are grouped by their parameterisation:
 
 - **Hybrid/joint HMC with nuisance diffusion:** Cox shared frailty, hierarchical logistic regression,
 joint longitudinal-survival modelling, a discrete-time AR(1) stochastic-volatility model
-([EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan))
+([stochastic_volatility_AR1.stan](inst/examples/models/stochastic_volatility_AR1.stan))
 and a latent-diffusion survival model (its nuisance block: standard normal Brownian increments).
 Continuous-time SV can introduce the additional path-discretisation difficulties described
 [below](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc).
@@ -582,8 +582,8 @@ The logistic random-intercept example gives a short introduction to the API:
 
 
 ```r
-source(system.file("examples", "random_intercepts.R", package = "NicoStan"))
-fit <-  run_random_intercepts(burnin_algorithm = "CHESSR")
+source(system.file("examples", "logistic_reg_rand_intercepts.R", package = "NicoStan"))
+fit <-  run_logistic_reg_rand_intercepts(burnin_algorithm = "CHESSR")
 diagnostics <-  fit$summary(save_log_lik_trace = FALSE)
 fit$model_fit_object$summaries$summary_tibbles$summary_tibble_main_params
 
@@ -621,7 +621,7 @@ convergence diagnostics (`Rhat` and `n_Rhat`).
 
 This example simulates data with 20 groups and 200 observations, with a standard normal latent vector
 (i.e., the non-centred random intercepts) as the nuisance block, named with `nuisance_params = "z"`.
-See the complete [R example](inst/examples/random_intercepts.R) and [Stan model](inst/examples/random_intercepts.stan)
+See the complete [R example](inst/examples/logistic_reg_rand_intercepts.R) and [Stan model](inst/examples/logistic_reg_rand_intercepts.stan)
 for the full parameterisation and settings.
 Note that the [R6](https://r6.r-lib.org) class is called `NicoStan::Nico_model` (`NicoStan::MVP_model` also still
 works, for compatibility reasons);
@@ -703,7 +703,7 @@ Note that NicoStan never chooses the nuisance blocks itself:
 with `sample_nuisance = TRUE` they are always named, wherever they are declared in the `parameters` block,
 and a Stan model with `sample_nuisance = TRUE` and no named block stops with an error saying so.
 
-The Stan model ([random_intercepts.stan](inst/examples/random_intercepts.stan)) is:
+The Stan model ([logistic_reg_rand_intercepts.stan](inst/examples/logistic_reg_rand_intercepts.stan)) is:
 
 ```stan
 data {
@@ -737,15 +737,15 @@ generated quantities {
 Here `z` (one value per group, $J = 20$) is the nuisance block, and `alpha`, `beta` and `sigma` are the main
 parameters; `group_effect = sigma * z` are the non-centred random intercepts.
 
-It is fitted as in [random_intercepts.R](inst/examples/random_intercepts.R), which gives every sampler setting
+It is fitted as in [logistic_reg_rand_intercepts.R](inst/examples/logistic_reg_rand_intercepts.R), which gives every sampler setting
 explicitly. The model is first copied into a writable temporary folder, because NicoStan writes its version of the
 model (and BridgeStan compiles it) next to the model file, which cannot be done inside the installed package:
 
 ```r
-model_directory <-  tempfile(pattern = "nicostan_random_intercepts_")
+model_directory <-  tempfile(pattern = "nicostan_logistic_reg_rand_intercepts_")
 dir.create(path = model_directory)
-model_file <-  file.path(model_directory, "random_intercepts.stan")
-stopifnot(file.copy(from = system.file("examples", "random_intercepts.stan", package = "NicoStan"),
+model_file <-  file.path(model_directory, "logistic_reg_rand_intercepts.stan")
+stopifnot(file.copy(from = system.file("examples", "logistic_reg_rand_intercepts.stan", package = "NicoStan"),
                     to = model_file))
 ##
 ## ---- the data (N = 200 observations in J = 20 groups):
@@ -1413,8 +1413,8 @@ order and any number, as in the worked examples above; NicoStan never chooses th
 
 | Model | Nuisance block(s) | Stan::math | nico::math (AVX) | nico::math (AVX) with fused nico_ functions | R script (N) |
 |---|---|---|---|---|---|
-| Logistic regression with random intercepts | `z[J]` | [random_intercepts.stan](inst/examples/random_intercepts.stan) | - | - | [random_intercepts.R](inst/examples/random_intercepts.R) (N = 200, J = 20) |
-| Stochastic volatility (discrete-time AR(1)) | `h_std[T]` | [EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan) | [EASY_Stochastic_volatility_avx.stan](inst/examples/models/EASY_Stochastic_volatility_avx.stan) (`nico_exp`) | - | [Run_EASY_Stochastic_volatility.R](inst/examples/Run_EASY_Stochastic_volatility.R) (T = 250, 1000, 4000) |
+| Logistic regression with random intercepts | `z[J]` | [logistic_reg_rand_intercepts.stan](inst/examples/logistic_reg_rand_intercepts.stan) | - | - | [logistic_reg_rand_intercepts.R](inst/examples/logistic_reg_rand_intercepts.R) (N = 200, J = 20) |
+| Stochastic volatility (discrete-time AR(1)) | `h_std[T]` | [stochastic_volatility_AR1.stan](inst/examples/models/stochastic_volatility_AR1.stan) | [stochastic_volatility_AR1_avx.stan](inst/examples/models/stochastic_volatility_AR1_avx.stan) (`nico_exp`) | - | [Run_stochastic_volatility_AR1.R](inst/examples/Run_stochastic_volatility_AR1.R) (T = 250, 1000, 4000) |
 | Shared-frailty Cox survival | `log_frailty_raw[J]` | [Frailty_surv_shared_frailty_Cox.stan](inst/examples/models/Frailty_surv_shared_frailty_Cox.stan) | [Frailty_surv_shared_frailty_Cox_avx.stan](inst/examples/models/Frailty_surv_shared_frailty_Cox_avx.stan) (`nico_exp`) | - | [Run_Frailty_surv_shared_Cox.R](inst/examples/Run_Frailty_surv_shared_Cox.R) (N = 100, 250, 500) |
 | Latent diffusion survival | `w[M]` | [Latent_diffusion_survival.stan](inst/examples/models/Latent_diffusion_survival.stan) | [Latent_diffusion_survival_avx.stan](inst/examples/models/Latent_diffusion_survival_avx.stan) (`nico_log`) | - | [Run_Latent_diffusion_survival.R](inst/examples/Run_Latent_diffusion_survival.R) (N = 100, 200, 800) |
 | Joint longitudinal and survival | `b_raw[2, N_subj]` | [Joint_longitudinal_surv.stan](inst/examples/models/Joint_longitudinal_surv.stan) | [Joint_longitudinal_surv_avx.stan](inst/examples/models/Joint_longitudinal_surv_avx.stan) (`nico_exp`) | - | [Run_joint_longitudinal.R](inst/examples/Run_joint_longitudinal.R) (N = 25, 75, 200) |
@@ -1525,37 +1525,147 @@ in which the models were fitted using [BayesMVP](https://github.com/CerulloE1996
 <!-- whilst the model also provides a larger example for the general NicoStan sampler. -->
 
 
-### Automatic reordering of the tests
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## Dynamic column reordering
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-For the latent class models (LC-MVP and LC-MVOP), BayesMVP chooses the order of the tests
-(i.e., the columns of `y`) automatically, before the main burn-in (`reorder_cols_MVP = TRUE` by default;
-`reorder_cols_MVP = FALSE` keeps the original order).
-The same is done, by default, for a Stan model whose data has a `latent_test_order` field
-(e.g., the quad-latent-class comorbidity multivariate ordinal probit model, 4LC-MVOP).
+For the built-in multivariate probit models (`MVP`, `MVOP`, `LC_MVP`, `LC_MVOP` and `CLC_MVOP`), BayesMVP chooses
+the order of the outcomes/tests (i.e., the columns of `y`) dynamically before the main burn-in.
+This is enabled by default in the R6 `$sample()` method (`reorder_cols_MVP = NULL` resolves to `TRUE` for these
+models, and also for a user-supplied Stan model whose data list includes a `latent_test_order` field; set
+`reorder_cols_MVP = FALSE` to keep the original column order).
 
-The model itself does not depend on the order of the tests;
-however, the unconstrained parameters which [HMC](https://arxiv.org/abs/1206.1901) samples do - and hence so does
-the efficiency of HMC.
+The statistical model itself is completely invariant to the order of the outcomes: permuting the columns of `y`
+(together with the corresponding priors, covariates, correlation bounds, known correlations and cutpoints) simply
+relabels the outcomes and leaves the posterior distribution over the constrained parameters mathematically unchanged.
+However, the **unconstrained parameterisation** which [HMC](https://arxiv.org/abs/1206.1901) actually explores is
+strongly asymmetric in the column order - and hence so is the sampling efficiency of HMC.
 
-- A short pre-burn-in gives rough estimates of the correlations, intercepts and (for ordinal tests) cutpoints;
-the most nearly deterministic test is then placed last,
-and the other tests follow the greedy correlation order (the most strongly correlated tests first).
-- This is because, in the [GHK](https://en.wikipedia.org/wiki/GHK_algorithm) construction, each test's truncation
-bounds depend on the tests placed before it,
-and a nearly deterministic test has steep tail values which would otherwise propagate to every later test;
-the order also sets the order of the correlation parameterisation
-([Pinkney, 2024](https://arxiv.org/abs/2405.07286)).
-- The rule can be chosen with `test_order_rule_for_reorder_cols_MVP`; e.g. the old greedy-only rule is
-`test_order_rule_for_reorder_cols_MVP = "greedy_correlation_order"`.
-- On our binary LC-MVP model (N = 10,000), the slower order of the old greedy-only rule needed 1.60x the
-gradient evaluations to reach the target min ESS (0.59x the min ESS per 1000 gradient evaluations);
-on our ordinal LC-MVOP model (N = 5000), placing the binary test last needed 0.67-0.75x the gradient evaluations
-of the input order.
-- The summaries and traces are returned in the original test order.
+Importantly, dynamic column reordering provides an **algorithmic (statistical-geometry) gain** in effective sample
+size per gradient evaluation (ESS/grad), rather than a raw computational speed-up per gradient evaluation.
+Each log-posterior and gradient evaluation performs the same floating-point work in any column order; by putting the
+unconstrained posterior into a much better-conditioned geometry, HMC mixes far more efficiently per gradient, so
+this speed-up multiplies directly on top of BayesMVP's computational speed-ups (hand-coded gradients, cache-aware
+chunking and SIMD vectorisation).
 
-See the [BayesMVP README](https://github.com/CerulloE1996/BayesMVP#automatic-reordering-of-the-tests)
-for more details.
+
+### How it works
+
+Before the main burn-in begins, `$sample()` runs a short fixed-trajectory pre-burn-in (by default
+`pre_burnin_n_iter = 50` iterations, with `pre_burnin_L = 10` leapfrog steps per iteration) on the data in the
+original column order. Its sole purpose is to obtain rough estimates of the within-class correlation matrices
+$\hat{\Omega}_c$ and, for the built-in models, the probit linear predictors and ordinal cutpoints.
+
+Using those rough pre-burn-in estimates, BayesMVP chooses a permutation of the outcome columns according to
+`test_order_rule_for_reorder_cols_MVP`:
+
+- **Binary models (`LC_MVP`, `MVP`):** the default rule
+  (`"most_nearly_deterministic_test_last_then_greedy_correlation_order"`) scores each outcome by its tail
+  extremeness - the sum over classes of the mean absolute probit linear predictor - and places the most nearly
+  deterministic outcome **last**. The remaining outcomes are ordered by a greedy pair-first correlation rule
+  (adapted from the C-vine selection heuristic of Dissmann et al., 2013): taking the class with the largest
+  maximum absolute correlation, it places the most strongly correlated pair first, and then iteratively appends
+  whichever remaining outcome has the largest sum of squared correlations with the outcomes already placed.
+- **Ordinal and mixed binary/ordinal models (`LC_MVOP`, `MVOP`, `CLC_MVOP`):** the default rule
+  (`"test_with_largest_tail_category_distance_from_latent_mean_last_then_greedy_correlation_order"`) generalises
+  the binary measure to mixed binary and ordinal outcomes on a common scale. For each outcome, class and subject,
+  it computes the probability-weighted distance from the class-conditional latent mean to any tail categories
+  (categories whose cutpoint interval does not contain that latent mean), places the outcome with the largest
+  such distance **last**, and orders the remaining outcomes by the greedy correlation rule (for a binary outcome,
+  this reduces identically to the binary rule).
+- **Other rules and overrides:** the pure greedy correlation rule is available via
+  `test_order_rule_for_reorder_cols_MVP = "greedy_correlation_order"` (which is also the default for
+  user-supplied Stan models without `latent_test_order`), whilst for Stan models declaring `latent_test_order`
+  the default rule (`"tests_missing_for_most_people_last_then_greedy_correlation_order"`) places outcomes missing
+  for more than half of the subjects last and applies the greedy correlation order within each group. A manual
+  order can also be supplied via `test_perm_override`, and `eps_reinit_after_pre_burnin` controls whether the
+  step size is re-initialised after reordering.
+
+Once the permutation is chosen, BayesMVP automatically re-lays out every test-indexed input (`y`, covariates `X`,
+coefficient priors, correlation bounds `lb_corr` / `ub_corr`, correlation priors, known-correlation entries, ordinal
+metadata/cutpoints and chain initial values, including mapping `u_raw` and `Omega_unconstrained_vec` into the
+fitted order) before running the main burn-in and sampling.
+After sampling finishes, all posterior summaries and traces (coefficients, cutpoints, correlation matrices,
+sensitivities, specificities and generated quantities) are mapped back into the **original** outcome order
+automatically (whilst the chosen permutation and its inverse are stored in `test_perm` and `test_inv_perm`).
+
+
+### Why column order has such a large effect on HMC efficiency
+
+In a multivariate probit model with $T$ outcomes, each subject's latent Gaussian vector satisfies
+$z_n = \mu_{n, c} + L_c \eta_n \sim N(\mu_{n, c}, \Omega_c)$ in class $c$, where $L_c$ is the lower-triangular
+Cholesky factor of $\Omega_c$ ($\Omega_c = L_c L_c^\top$) and $\eta_n \sim N(0, I_T)$.
+To sample the model with HMC without discontinuous truncation constraints, BayesMVP uses the
+[GHK](https://en.wikipedia.org/wiki/GHK_algorithm) transformation, which maps an $N \times T$ matrix of
+unconstrained standard-normal nuisance parameters (`u_raw`) to $u_{n, t} \in (0, 1)$ and constructs the truncated
+latent variables $\eta_{n, 1}, \dots, \eta_{n, T}$ sequentially from column $1$ to column $T$.
+For outcome $1$, the conditional mean is $\mu_{n, c, 1}$ and the conditional standard deviation is $L_{c, 11} = 1$;
+for each subsequent outcome $t = 2, \dots, T$, its conditional mean depends on all preceding latent variables
+$\eta_{n, 1}, \dots, \eta_{n, t - 1}$,
+
+$$
+m_{n, c, t} = \mu_{n, c, t} + \sum_{j = 1}^{t - 1} L_{c, t j}\,\eta_{n, j},
+\qquad L_{c, t t} = \sqrt{1 - \sum_{j = 1}^{t - 1} L_{c, t j}^2},
+$$
+
+so its standardised truncation bounds for $\eta_{n, t}$ are $(a_{n, c, t} - m_{n, c, t}) / L_{c, t t}$ and
+$(b_{n, c, t} - m_{n, c, t}) / L_{c, t t}$.
+
+The unconstrained geometry that HMC samples therefore depends strongly on the column order through two coupled
+mechanisms:
+
+- **Firstly, sequential conditioning and tail-curvature propagation in GHK:**
+  When the most strongly correlated outcomes sit at the start of the GHK sequence, the main shared latent variation
+  is absorbed immediately in the leading columns, where the conditional standard deviations $L_{c, t t}$ remain
+  close to $1$ and the truncation bounds are not yet distorted by earlier weakly related outcomes. Conversely,
+  placing strongly correlated pairs late forces their dependence through smaller residual standard deviations
+  $L_{c, t t}$ on top of accumulated earlier latent values, amplifying posterior coupling and curvature between the
+  $N \times T$ nuisance parameters and the main parameters.
+  At the same time, for an outcome which is nearly deterministic in one or both classes (e.g., a binary test with
+  sensitivity or specificity close to $1$, or an outcome whose tail categories lie far from the latent mean), each
+  rare discordant observation has a truncation interval deep in the tail (small probability $p$). Evaluating the
+  inverse normal CDF $\Phi^{-1}$ in that deep tail produces a steep, strongly non-linear function of both `u_raw`
+  and the main parameters. If such an outcome sits early in the GHK sequence, its steep, high-curvature latent
+  value $\eta_{n, t}$ propagates through $L_{c, k t}\,\eta_{n, t}$ into the truncation bounds of every later
+  outcome $k > t$ across all $N$ subjects; placed **last**, no other outcome conditions on it, cutting off that
+  propagation completely.
+- **Secondly, the triangular structure of the Cholesky correlation parameterisation:**
+  The column order simultaneously determines the ordering of the lower-triangular factor $L_c$ in Sean Pinkney's
+  flexible bounded Cholesky correlation parameterisation ([Pinkney, 2024](https://arxiv.org/abs/2405.07286)).
+  Because the unconstrained correlation parameters build $L_c$ sequentially entry by entry along the lower triangle
+  - each off-diagonal entry being parameterised conditionally on the entries before it - placing the most strongly
+  correlated outcomes first allows the largest dependencies to be carried directly by the leading entries of $L_c$
+  (for instance, $L_{c, 21} = \Omega_{c, 21}$ directly), rather than indirectly through chains of conditional
+  partial correlations and shrunken residual standard deviations $L_{c, t t}$. This markedly reduces non-linear
+  ridges and funnels in the unconstrained correlation space, allowing HMC to use larger step sizes and/or shorter
+  trajectories with much lower autocorrelation.
+
+
+### What determines the size of the gain
+
+At least three factors determine how dramatic the ESS/grad improvement from dynamic column reordering is:
+
+- **Sample size ($N$):** because $N \times T$ nuisance variables are coupled to the main parameters through the GHK
+  recursion, larger $N$ concentrates the likelihood more tightly and amplifies order-induced curvature across more
+  subjects; hence, the bigger $N$ is, the larger the gains.
+- **Number of outcomes ($T$):** with $T$ outcomes, the GHK conditioning chain has depth $T - 1$ and there are
+  $T(T - 1) / 2$ correlations per class, so a suboptimal column order compounds over more sequential steps; hence,
+  the more outcomes there are, the more dramatic the gains.
+- **Strength of the correlations:** when the outcomes are nearly independent ($\Omega_c \approx I$), the
+  off-diagonal Cholesky entries $L_{c, t j}$ are close to zero and column order makes little difference; the
+  stronger the within-class correlations are, the tighter the sequential coupling in both GHK and $L_c$, and the
+  more dramatic the gains.
+
+Even with only 3 outcomes, the gains can already be substantial:
+
+- **2LC-MVOP (3 outcomes: 2 ordinal and 1 binary, $N = 5000$):** dynamic column reordering gives a
+  **~1.5x** (approximately 50% faster) gain in ESS per gradient evaluation.
+- **Binary 2LC-MVP (COVID-19 dataset, 6 binary outcomes, $N = 10,000$):** dynamic column reordering gives a
+  **~5-10x** (approximately 5- to 10-fold) gain in ESS per gradient evaluation.
+
+See the [BayesMVP README](https://github.com/CerulloE1996/BayesMVP#automatic-test-column-reordering)
+for further details.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -1723,7 +1833,7 @@ using the same Stan model files, data and initial values
 Five of these models have a nuisance block:
 
 - A stochastic volatility model (`stochastic_volatility`, T = 1000; SV;
-example model file [EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan));
+example model file [stochastic_volatility_AR1.stan](inst/examples/models/stochastic_volatility_AR1.stan));
 - A shared-frailty Cox model (`shared_frailty_Cox_survival`, N = 250; COX;
 example model file [Frailty_surv_shared_frailty_Cox.stan](inst/examples/models/Frailty_surv_shared_frailty_Cox.stan));
 - A latent diffusion survival model (`latent_diffusion_survival`, N = 200; LDS;

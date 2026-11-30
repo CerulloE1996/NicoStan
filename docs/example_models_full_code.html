@@ -107,7 +107,7 @@ generated quantities {
 // i.e. a log baseline hazard that varies smoothly around its long-run level mu_x and returns to it with rate
 // kappa per year (as kappa -&gt; 0, the random walk used for the Cox baseline hazard in practice, e.g. INLA). On the
 // M-step Euler grid of [0, t_max] (dt = t_max / M): x at the M + 1 grid points from the standard normal
-// innovations w (non-centred; w is the nuisance block, declared first), and subject n&#x27;s hazard linear in t within
+// innovations w (non-centred; w is the nuisance block, named with nuisance_params), and subject n&#x27;s hazard linear in t within
 // each grid cell, equal to exp(x_k + covariates[n] * beta) at the grid points. With g_k = exp(x_k) the baseline
 // hazard at grid point k and C_k its cumulative (trapezoid) up to grid point k, for t[n] in cell k (lower grid
 // point k, fraction f_n of the cell, time tau_n into it):
@@ -174,7 +174,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal innovations of the path, declared first
+    vector[M] w;                             // standard normal innovations of the path (the nuisance block)
     real x_0;                                // log baseline hazard at diagnosis (per year)
     real mu_x;                               // long-run log baseline hazard (per year)
     real&lt;lower=0&gt; kappa;                     // rate of return to mu_x (per year)
@@ -470,7 +470,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal Brownian increments, declared first
+    vector[M] w;                             // standard normal Brownian increments (the nuisance block, named with nuisance_params)
     real drift_sin_coefficient;              // drift: -(drift_sin_coefficient * sin(x) + drift_constant)
     real drift_constant;
     real&lt;lower=0&gt; hazard_scale;              // h(u) = hazard_scale * (x(u)^2 + x_squared_hazard_offset)
@@ -810,7 +810,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal Brownian increments, declared first
+    vector[M] w;                             // standard normal Brownian increments (the nuisance block, named with nuisance_params)
     real drift_sin_coefficient;              // drift: -(drift_sin_coefficient * sin(x) + drift_constant)
     real drift_constant;
     real&lt;lower=0&gt; hazard_scale;              // h(u) = hazard_scale * (x(u)^2 + x_squared_hazard_offset)
@@ -990,7 +990,7 @@ transformed data {
 
 
 parameters {
-  matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real&lt;lower=0&gt; sigma_long;         // residual error SD
@@ -1372,10 +1372,10 @@ transformed data {
 
 
 parameters {
-  // matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  // matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // (subject i&#x27;s b_raw[i, 1] and b_raw[i, 2]: the same unconstrained parameters, in the same order, as
   //  matrix[2, N_subj] b_raw, whose column i they were; reduce_sum_static slices them by subject)
-  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block, declared first
+  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real&lt;lower=0&gt; sigma_long;         // residual error SD
@@ -1831,10 +1831,10 @@ transformed data {
 
 
 parameters {
-  // matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  // matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // (subject i&#x27;s b_raw[i, 1] and b_raw[i, 2]: the same unconstrained parameters, in the same order, as
   //  matrix[2, N_subj] b_raw, whose column i they were; reduce_sum_static slices them by subject)
-  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block, declared first
+  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real&lt;lower=0&gt; sigma_long;         // residual error SD
@@ -2033,8 +2033,8 @@ generated quantities {
 //
 // Patient parameters (log scale; patient i = column i): log_theta_i = (log CL_i, log Q_i, log V1_i, log V2_i,
 // log ka_i)&#x27; = mu + diag(omega) L_Omega z_i, z_i ~ N(0, I_5) (non-centred), i.e. log_theta_i ~ N(mu, Sigma)
-// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block, declared first
-// (NicoStan samples the first declared block, with its standard normal prior, by diffusion-pathspace HMC); the
+// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block
+// (named with nuisance_params; NicoStan samples it, with its standard normal prior, by diffusion-pathspace HMC); the
 // main block is mu = (mu_CL, mu_Q, mu_V1, mu_V2, mu_ka), omega, L_Omega and sigma (5 + 5 + 10 + 1 = 21
 // unconstrained coordinates).
 //
@@ -2572,7 +2572,7 @@ transformed data {
     matrix[5, 5] known_values = rep_matrix(0.0, 5, 5);
 }
 parameters {
-    matrix[5, N] z;                                    // standard normal nuisance block, declared first: patient
+    matrix[5, N] z;                                    // standard normal nuisance block (named with nuisance_params): patient
                                                        // i&#x27;s 5 values in column i
     real mu_CL;                                        // population mean of log CL (CL in L/h)
     real mu_Q;                                         // population mean of log Q (L/h)
@@ -2706,8 +2706,8 @@ model {
 //
 // Patient parameters (log scale; patient i = column i): log_theta_i = (log CL_i, log Q_i, log V1_i, log V2_i,
 // log ka_i)&#x27; = mu + diag(omega) L_Omega z_i, z_i ~ N(0, I_5) (non-centred), i.e. log_theta_i ~ N(mu, Sigma)
-// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block, declared first
-// (NicoStan samples the first declared block, with its standard normal prior, by diffusion-pathspace HMC); the
+// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block
+// (named with nuisance_params; NicoStan samples it, with its standard normal prior, by diffusion-pathspace HMC); the
 // main block is mu = (mu_CL, mu_Q, mu_V1, mu_V2, mu_ka), omega, L_Omega and sigma (5 + 5 + 10 + 1 = 21
 // unconstrained coordinates).
 //
@@ -3328,8 +3328,8 @@ transformed data {
     matrix[5, 5] known_values = rep_matrix(0.0, 5, 5);
 }
 parameters {
-    // matrix[5, N] z;                                    // standard normal nuisance block, declared first
-    array[N] row_vector[5] z;                          // standard normal nuisance block, declared first: patient
+    // matrix[5, N] z;                                    // standard normal nuisance block (named with nuisance_params)
+    array[N] row_vector[5] z;                          // standard normal nuisance block (named with nuisance_params): patient
                                                        // i&#x27;s 5 values in z[i] (the sliced argument of
                                                        // reduce_sum_static)
     real mu_CL;                                        // population mean of log CL (CL in L/h)
@@ -3491,8 +3491,8 @@ model {
 //
 // Patient parameters (log scale; patient i = column i): log_theta_i = (log CL_i, log Q_i, log V1_i, log V2_i,
 // log ka_i)&#x27; = mu + diag(omega) L_Omega z_i, z_i ~ N(0, I_5) (non-centred), i.e. log_theta_i ~ N(mu, Sigma)
-// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block, declared first
-// (NicoStan samples the first declared block, with its standard normal prior, by diffusion-pathspace HMC); the
+// with Sigma = diag(omega) L_Omega L_Omega&#x27; diag(omega). z (5 x N) is the nuisance block
+// (named with nuisance_params; NicoStan samples it, with its standard normal prior, by diffusion-pathspace HMC); the
 // main block is mu = (mu_CL, mu_Q, mu_V1, mu_V2, mu_ka), omega, L_Omega and sigma (5 + 5 + 10 + 1 = 21
 // unconstrained coordinates).
 //
@@ -4123,8 +4123,8 @@ transformed data {
     matrix[5, 5] known_values = rep_matrix(0.0, 5, 5);
 }
 parameters {
-    // matrix[5, N] z;                                    // standard normal nuisance block, declared first
-    array[N] row_vector[5] z;                          // standard normal nuisance block, declared first: patient
+    // matrix[5, N] z;                                    // standard normal nuisance block (named with nuisance_params)
+    array[N] row_vector[5] z;                          // standard normal nuisance block (named with nuisance_params): patient
                                                        // i&#x27;s 5 values in z[i] (the sliced argument of
                                                        // reduce_sum_static)
     real mu_CL;                                        // population mean of log CL (CL in L/h)
@@ -4203,7 +4203,7 @@ data {
 
 
 parameters {
-    matrix[K, 2] beta_raw;             // standard normal nuisance block, declared first
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
     vector[2] mu;                      // population means for [intercept, slope]
     vector&lt;lower=0&gt;[2] sigma;          // population standard deviations
 }
@@ -4513,8 +4513,8 @@ generated quantities {
 //   y ~ ordered_logistic(a[item] .* theta[person], c[item])
 // (Stan&#x27;s vectorised ordered logistic, with the cutpoint vector of each response&#x27;s item).
 //
-// The abilities theta (N) are the nuisance block, declared first (NicoStan samples the first declared block,
-// with its standard normal prior, by diffusion-pathspace HMC); their N(0, 1) prior fixes the location and the
+// The abilities theta (N) are the nuisance block (named with nuisance_params; NicoStan samples it, with its
+// standard normal prior, by diffusion-pathspace HMC); their N(0, 1) prior fixes the location and the
 // scale of the latent trait, and a_j &gt; 0 its sign. The main block is a (J) and c (J x (K - 1)), i.e. J K
 // unconstrained coordinates (100 for J = 20 items with K = 5 categories).
 //
@@ -4556,7 +4556,7 @@ transformed data {
     }
 }
 parameters {
-    vector[N] theta;                                 // abilities: standard normal nuisance block, declared first
+    vector[N] theta;                                 // abilities: standard normal nuisance block (named with nuisance_params)
     vector&lt;lower=0&gt;[J] a;                            // item discriminations
     array[J] ordered[K - 1] c;                       // item cutpoints (logit scale), ordered within each item
 }
@@ -5049,7 +5049,7 @@ data {
 
 
 parameters {
-    vector[N] eta;                            // standard normal nuisance block, declared first
+    vector[N] eta;                            // standard normal nuisance block (named with nuisance_params)
     real mu;                                  // constant mean of the latent log-odds
     real&lt;lower=0&gt; lengthscale;                // lengthscale of the squared-exponential covariance
     real&lt;lower=0&gt; sigma_f;                    // marginal standard deviation of the latent log-odds
@@ -5112,7 +5112,7 @@ data {
 
 
 parameters {
-    vector[N] eta;                            // standard normal nuisance block, declared first
+    vector[N] eta;                            // standard normal nuisance block (named with nuisance_params)
     real mu;                                  // constant mean of the latent log-odds
     real&lt;lower=0&gt; lengthscale;                // lengthscale of the squared-exponential covariance
     real&lt;lower=0&gt; sigma_f;                    // marginal standard deviation of the latent log-odds
@@ -5190,7 +5190,7 @@ data {
 
 
 parameters {
-    vector[N] eta;                            // standard normal nuisance block, declared first
+    vector[N] eta;                            // standard normal nuisance block (named with nuisance_params)
     real mu;                                  // constant mean of the latent log-odds
     real&lt;lower=0&gt; lengthscale;                // lengthscale of the squared-exponential covariance
     real&lt;lower=0&gt; sigma_f;                    // marginal standard deviation of the latent log-odds
@@ -5816,116 +5816,32 @@ model {
                                             cond_prob_safe);
               }
         }
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/benchmark_models/network_meta_analysis_Xu_fixed_cutpoints_unchunked_no_loops_over_N_with_Stan_fused_functions.stan">View on GitHub</a></p></details><h2 id="stan-models">Other example models</h2><p>Each model, as NicoStan runs it in the examples (the <code>_avx</code> files are the same models with the hand-written AVX functions).</p><details class="example-file" id="file-inst-examples-models-easy-stochastic-volatility-stan"><summary><code>models/EASY_Stochastic_volatility.stan</code> <span class="small">(52 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">
-
-// stochastic_volatility.stan
-data {
-    int&lt;lower=1&gt; T;               // # time points (equally spaced)
-    vector[T] y;                  // mean corrected return at time t
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/benchmark_models/network_meta_analysis_Xu_fixed_cutpoints_unchunked_no_loops_over_N_with_Stan_fused_functions.stan">View on GitHub</a></p></details><h2 id="stan-models">Other example models</h2><p>Each model, as NicoStan runs it in the examples (the <code>_avx</code> files are the same models with the hand-written AVX functions).</p><details class="example-file" id="file-inst-examples-logistic-reg-rand-intercepts-stan"><summary><code>logistic_reg_rand_intercepts.stan</code> <span class="small">(26 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">data {
+  int&lt;lower=1&gt; N;
+  int&lt;lower=1&gt; J;
+  array[N] int&lt;lower=1, upper=J&gt; group;
+  vector[N] x;
+  array[N] int&lt;lower=0, upper=1&gt; y;
 }
-
-
 parameters {
-    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
-    real mu;                      // mean log volatility
-    real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
-    real&lt;lower=0&gt; sigma;          // white noise shock scale
+  vector[J] z;
+  real alpha;
+  real beta;
+  real&lt;lower=0&gt; sigma;
 }
-
-
 transformed parameters {
-    vector[T] h;                  // log volatility at time t
-    h = h_std * sigma;            // now h ~ normal(0, sigma)
-    h[1] /= sqrt(1 - phi * phi);  // rescale h[1]
-    h += mu;
-    if (T &gt; 1) {
-      for (t in 2:T) {
-        h[t] += phi * (h[t-1] - mu);
-      }
-    }
+  vector[J] group_effect = sigma * z;
 }
-
-
 model {
-    // priors
-    phi ~ uniform(-1, 1);
-    // Example-scale priors for mean-corrected returns measured in standardised units.
-    sigma ~ normal(0, 0.5);
-    mu ~ normal(0, 2);
-    h_std ~ std_normal();
-    
-    // likelihood
-    y ~ normal(0, exp(h / 2));
+  z ~ std_normal();
+  alpha ~ normal(0, 1.5);
+  beta ~ normal(0, 1);
+  sigma ~ normal(0, 1);
+  y ~ bernoulli_logit(alpha + beta * x + group_effect[group]);
 }
-
-
 generated quantities {
-    vector[T] y_rep;
-    vector[T] volatility;
-    
-    for (t in 1:T) {
-      y_rep[t] = normal_rng(0, exp(h[t] / 2));
-      volatility[t] = exp(h[t] / 2);
-    }
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/EASY_Stochastic_volatility.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-models-easy-stochastic-volatility-avx-stan"><summary><code>models/EASY_Stochastic_volatility_avx.stan</code> <span class="small">(59 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">// Generated by paper_3_general_sampler/build_avx_models.py from Stochastic_volatility.stan.
-functions {
-  real bmvp_simd_lanes();
-  vector nico_exp(vector x);
-}
-
-
-// stochastic_volatility.stan
-data {
-    int&lt;lower=1&gt; T;               // # time points (equally spaced)
-    vector[T] y;                  // mean corrected return at time t
-}
-
-
-parameters {
-    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
-    real mu;                      // mean log volatility
-    real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
-    real&lt;lower=0&gt; sigma;          // white noise shock scale
-}
-
-
-transformed parameters {
-    vector[T] h;                  // log volatility at time t
-    h = h_std * sigma;            // now h ~ normal(0, sigma)
-    h[1] /= sqrt(1 - phi * phi);  // rescale h[1]
-    h += mu;
-    if (T &gt; 1) {
-      for (t in 2:T) {
-        h[t] += phi * (h[t-1] - mu);
-      }
-    }
-}
-
-
-model {
-    // priors
-    phi ~ uniform(-1, 1);
-    // Example-scale priors for mean-corrected returns measured in standardised units.
-    sigma ~ normal(0, 0.5);
-    mu ~ normal(0, 2);
-    h_std ~ std_normal();
-    
-    // likelihood
-    // log sigma = h / 2; the inverse-variance contribution is exp(-h).
-    target += -0.5 * (T * log(2 * pi()) + sum(h) + dot_product(square(y), nico_exp(-h)));
-}
-
-
-generated quantities {
-    real simd_lanes = bmvp_simd_lanes();
-    vector[T] y_rep;
-    vector[T] volatility;
-    
-    for (t in 1:T) {
-      y_rep[t] = normal_rng(0, exp(h[t] / 2));
-      volatility[t] = exp(h[t] / 2);
-    }
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/EASY_Stochastic_volatility_avx.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-models-frailty-surv-shared-frailty-cox-stan"><summary><code>models/Frailty_surv_shared_frailty_Cox.stan</code> <span class="small">(83 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">
+  real mean_probability = mean(inv_logit(alpha + beta * x + group_effect[group]));
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/logistic_reg_rand_intercepts.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-models-frailty-surv-shared-frailty-cox-stan"><summary><code>models/Frailty_surv_shared_frailty_Cox.stan</code> <span class="small">(83 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">
 
 // Cox partial likelihood with lognormal shared frailty. Ties use the Breslow form.
 
@@ -6652,7 +6568,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal Brownian increments, declared first
+    vector[M] w;                             // standard normal Brownian increments (the nuisance block, named with nuisance_params)
     real drift_sin_coefficient;              // drift: -(drift_sin_coefficient * sin(x) + drift_constant)
     real drift_constant;
     real&lt;lower=0&gt; hazard_scale;              // h(u) = hazard_scale * (x(u)^2 + x_squared_hazard_offset)
@@ -6786,7 +6702,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal Brownian increments, declared first
+    vector[M] w;                             // standard normal Brownian increments (the nuisance block, named with nuisance_params)
     real drift_sin_coefficient;              // drift: -(drift_sin_coefficient * sin(x) + drift_constant)
     real drift_constant;
     real&lt;lower=0&gt; hazard_scale;              // h(u) = hazard_scale * (x(u)^2 + x_squared_hazard_offset)
@@ -7144,7 +7060,7 @@ transformed data {
     matrix[n_tests, n_tests] known_values = rep_matrix(0.0, n_tests, n_tests);
 }
 parameters {
-      array[N] row_vector[n_tests] u_raw;     //// the nuisance block (declared first): one GHK value per result
+      array[N] row_vector[n_tests] u_raw;     //// the nuisance block (named with nuisance_params): one GHK value per result
       vector[n_coefficients_total] beta_vec;  //// the coefficients of each outcome (its intercept first)
       vector[n_tests * (n_tests - 1) / 2] Omega_unconstrained_vec;
       vector&lt;lower=C_raw_lower, upper=C_raw_upper&gt;[n_cutpoints_total] C_raw;   //// first cutpoint, then log gaps
@@ -7452,32 +7368,116 @@ generated quantities {
     t_pred[N + n] = weibull_rng(alpha, lambda_cens[n]);
   }
   
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/standard_surv_Weibull_avx.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-random-intercepts-stan"><summary><code>random_intercepts.stan</code> <span class="small">(26 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">data {
-  int&lt;lower=1&gt; N;
-  int&lt;lower=1&gt; J;
-  array[N] int&lt;lower=1, upper=J&gt; group;
-  vector[N] x;
-  array[N] int&lt;lower=0, upper=1&gt; y;
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/standard_surv_Weibull_avx.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-models-stochastic-volatility-ar1-stan"><summary><code>models/stochastic_volatility_AR1.stan</code> <span class="small">(52 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">
+
+// stochastic_volatility.stan
+data {
+    int&lt;lower=1&gt; T;               // # time points (equally spaced)
+    vector[T] y;                  // mean corrected return at time t
 }
+
+
 parameters {
-  vector[J] z;
-  real alpha;
-  real beta;
-  real&lt;lower=0&gt; sigma;
+    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
+    real mu;                      // mean log volatility
+    real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
+    real&lt;lower=0&gt; sigma;          // white noise shock scale
 }
+
+
 transformed parameters {
-  vector[J] group_effect = sigma * z;
+    vector[T] h;                  // log volatility at time t
+    h = h_std * sigma;            // now h ~ normal(0, sigma)
+    h[1] /= sqrt(1 - phi * phi);  // rescale h[1]
+    h += mu;
+    if (T &gt; 1) {
+      for (t in 2:T) {
+        h[t] += phi * (h[t-1] - mu);
+      }
+    }
 }
+
+
 model {
-  z ~ std_normal();
-  alpha ~ normal(0, 1.5);
-  beta ~ normal(0, 1);
-  sigma ~ normal(0, 1);
-  y ~ bernoulli_logit(alpha + beta * x + group_effect[group]);
+    // priors
+    phi ~ uniform(-1, 1);
+    // Example-scale priors for mean-corrected returns measured in standardised units.
+    sigma ~ normal(0, 0.5);
+    mu ~ normal(0, 2);
+    h_std ~ std_normal();
+    
+    // likelihood
+    y ~ normal(0, exp(h / 2));
 }
+
+
 generated quantities {
-  real mean_probability = mean(inv_logit(alpha + beta * x + group_effect[group]));
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/random_intercepts.stan">View on GitHub</a></p></details><h2 id="R-scripts">R scripts</h2><p>The scripts that run each example, from the data to the summaries.</p><details class="example-file" id="file-inst-examples-run-2lc-mvop-r"><summary><code>Run_2LC_MVOP.R</code> <span class="small">(12 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
+    vector[T] y_rep;
+    vector[T] volatility;
+    
+    for (t in 1:T) {
+      y_rep[t] = normal_rng(0, exp(h[t] / 2));
+      volatility[t] = exp(h[t] / 2);
+    }
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/stochastic_volatility_AR1.stan">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-models-stochastic-volatility-ar1-avx-stan"><summary><code>models/stochastic_volatility_AR1_avx.stan</code> <span class="small">(59 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">// Generated by paper_3_general_sampler/build_avx_models.py from Stochastic_volatility.stan.
+functions {
+  real bmvp_simd_lanes();
+  vector nico_exp(vector x);
+}
+
+
+// stochastic_volatility.stan
+data {
+    int&lt;lower=1&gt; T;               // # time points (equally spaced)
+    vector[T] y;                  // mean corrected return at time t
+}
+
+
+parameters {
+    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
+    real mu;                      // mean log volatility
+    real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
+    real&lt;lower=0&gt; sigma;          // white noise shock scale
+}
+
+
+transformed parameters {
+    vector[T] h;                  // log volatility at time t
+    h = h_std * sigma;            // now h ~ normal(0, sigma)
+    h[1] /= sqrt(1 - phi * phi);  // rescale h[1]
+    h += mu;
+    if (T &gt; 1) {
+      for (t in 2:T) {
+        h[t] += phi * (h[t-1] - mu);
+      }
+    }
+}
+
+
+model {
+    // priors
+    phi ~ uniform(-1, 1);
+    // Example-scale priors for mean-corrected returns measured in standardised units.
+    sigma ~ normal(0, 0.5);
+    mu ~ normal(0, 2);
+    h_std ~ std_normal();
+    
+    // likelihood
+    // log sigma = h / 2; the inverse-variance contribution is exp(-h).
+    target += -0.5 * (T * log(2 * pi()) + sum(h) + dot_product(square(y), nico_exp(-h)));
+}
+
+
+generated quantities {
+    real simd_lanes = bmvp_simd_lanes();
+    vector[T] y_rep;
+    vector[T] volatility;
+    
+    for (t in 1:T) {
+      y_rep[t] = normal_rng(0, exp(h[t] / 2));
+      volatility[t] = exp(h[t] / 2);
+    }
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/models/stochastic_volatility_AR1_avx.stan">View on GitHub</a></p></details><h2 id="R-scripts">R scripts</h2><p>The scripts that run each example, from the data to the summaries.</p><details class="example-file" id="file-inst-examples-run-2lc-mvop-r"><summary><code>Run_2LC_MVOP.R</code> <span class="small">(12 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
 ## LC_MVOP: native manual-gradient example from the BayesMVP extension.
 ## Edit N_values to choose the three native-model benchmark sizes.
 ##
@@ -7547,52 +7547,7 @@ run_4LC_MVOP &lt;- function(
 
 
 if (!interactive() &amp;&amp; identical(Sys.getenv(&quot;NICO_RUN_4LC_MVOP&quot;), &quot;1&quot;))
-    run_4LC_MVOP()</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_4LC_MVOP.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-run-easy-stochastic-volatility-r"><summary><code>Run_EASY_Stochastic_volatility.R</code> <span class="small">(46 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
-## stochastic_volatility: three sample sizes, common data/initial values, and main-parameter efficiency benchmarks.
-## Source this file in R or run with Rscript. Edit the settings below for the research run.
-##
-model &lt;-  &quot;EASY_stochastic_volatility&quot;
-N_values &lt;-  c(250, 1000, 4000)
-profile &lt;-  Sys.getenv(&quot;NICOSTAN_EXAMPLE_PROFILE&quot;, unset = &quot;analysis&quot;)
-burnin_algorithm &lt;-  &quot;CHESSR&quot;
-##
-## Resolve this example folder without changing the working directory.
-.example_sources &lt;-  as.character(unlist(lapply(sys.frames(), function(frame) frame$ofile)))
-if (!length(.example_sources)) .example_sources &lt;-  sub(&quot;^--file=&quot;, &quot;&quot;, commandArgs()[startsWith(commandArgs(), &quot;--file=&quot;)])
-if (!length(.example_sources)) stop(&quot;Source this file or run it with Rscript.&quot;)
-.example_directory &lt;-  dirname(normalizePath(tail(.example_sources, 1), mustWork = TRUE))
-## Select a separate library only when explicitly requested.
-.example_library &lt;-  Sys.getenv(&quot;NICOSTAN_EXAMPLE_R_LIB&quot;, unset = &quot;&quot;)
-if (nzchar(.example_library)) {
-
-        if (&quot;NicoStan&quot; %in% loadedNamespaces() &amp;&amp;
-            normalizePath(getNamespaceInfo(asNamespace(&quot;NicoStan&quot;), &quot;path&quot;)) !=
-            normalizePath(file.path(.example_library, &quot;NicoStan&quot;), mustWork = FALSE)) {
-                stop(&quot;Restart R before selecting a different NicoStan library.&quot;)
-        }
-        .libPaths(c(.example_library, .libPaths()))
-}
-
-source(file.path(.example_directory, &quot;NicoStan_examples.R&quot;))
-source(file.path(.example_directory, &quot;NicoStan_benchmarks.R&quot;))
-##
-## On AVX-512 hardware this gives CmdStanR, NicoStan, and NicoStan + AVX-512.
-## On AVX2-only hardware the third arm uses AVX2 and is labelled accordingly.
-benchmark_arms &lt;-  NicoStan_benchmark_arms()
-if (identical(NicoStan_benchmark_cpu_has_isa(&quot;AVX512&quot;), FALSE)) {
-        benchmark_arms &lt;-  benchmark_arms[benchmark_arms$math_backend != &quot;AVX512&quot;, ]
-        if (isTRUE(NicoStan_benchmark_cpu_has_isa(&quot;AVX2&quot;))) {
-                avx2 &lt;-  NicoStan_benchmark_arms(include_avx2 = TRUE)
-                benchmark_arms &lt;-  rbind(benchmark_arms, avx2[avx2$math_backend == &quot;AVX2&quot;, ])
-        }
-        message(&quot;AVX-512 is unavailable on this CPU; the arm table records the supported comparisons.&quot;)
-}
-benchmark_result &lt;-  NicoStan_benchmark_run(models = model, N_grid = setNames(list(N_values), model),
-    arms = benchmark_arms, include_avx2 = any(benchmark_arms$math_backend == &quot;AVX2&quot;), profile = profile,
-    burnin_algorithm = burnin_algorithm, validate = profile == &quot;smoke&quot;,
-    output_dir = file.path(getwd(), paste0(&quot;NicoStan_benchmark_&quot;, model)),
-    model_dir = file.path(.example_directory, &quot;models&quot;))
-benchmark_result$comparison$efficiency</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_EASY_Stochastic_volatility.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-run-frailty-surv-shared-cox-r"><summary><code>Run_Frailty_surv_shared_Cox.R</code> <span class="small">(46 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
+    run_4LC_MVOP()</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_4LC_MVOP.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-run-frailty-surv-shared-cox-r"><summary><code>Run_Frailty_surv_shared_Cox.R</code> <span class="small">(46 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
 ## cox_frailty: three sample sizes, common data/initial values, and main-parameter efficiency benchmarks.
 ## Source this file in R or run with Rscript. Edit the settings below for the research run.
 ##
@@ -8588,7 +8543,52 @@ benchmark_result &lt;-  NicoStan_benchmark_run(models = model, N_grid = setNames
     burnin_algorithm = burnin_algorithm, validate = profile == &quot;smoke&quot;,
     output_dir = file.path(getwd(), paste0(&quot;NicoStan_benchmark_&quot;, model)),
     model_dir = file.path(.example_directory, &quot;models&quot;))
-benchmark_result$comparison$efficiency</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_standard_surv_param_Weibull.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-four-class-four-class-example-r"><summary><code>four_class/four_class_example.R</code> <span class="small">(436 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">## Synthetic four-class LC-MVOP example for NicoStan.
+benchmark_result$comparison$efficiency</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_standard_surv_param_Weibull.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-run-stochastic-volatility-ar1-r"><summary><code>Run_stochastic_volatility_AR1.R</code> <span class="small">(46 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
+## stochastic_volatility: three sample sizes, common data/initial values, and main-parameter efficiency benchmarks.
+## Source this file in R or run with Rscript. Edit the settings below for the research run.
+##
+model &lt;-  &quot;stochastic_volatility_AR1&quot;
+N_values &lt;-  c(250, 1000, 4000)
+profile &lt;-  Sys.getenv(&quot;NICOSTAN_EXAMPLE_PROFILE&quot;, unset = &quot;analysis&quot;)
+burnin_algorithm &lt;-  &quot;CHESSR&quot;
+##
+## Resolve this example folder without changing the working directory.
+.example_sources &lt;-  as.character(unlist(lapply(sys.frames(), function(frame) frame$ofile)))
+if (!length(.example_sources)) .example_sources &lt;-  sub(&quot;^--file=&quot;, &quot;&quot;, commandArgs()[startsWith(commandArgs(), &quot;--file=&quot;)])
+if (!length(.example_sources)) stop(&quot;Source this file or run it with Rscript.&quot;)
+.example_directory &lt;-  dirname(normalizePath(tail(.example_sources, 1), mustWork = TRUE))
+## Select a separate library only when explicitly requested.
+.example_library &lt;-  Sys.getenv(&quot;NICOSTAN_EXAMPLE_R_LIB&quot;, unset = &quot;&quot;)
+if (nzchar(.example_library)) {
+
+        if (&quot;NicoStan&quot; %in% loadedNamespaces() &amp;&amp;
+            normalizePath(getNamespaceInfo(asNamespace(&quot;NicoStan&quot;), &quot;path&quot;)) !=
+            normalizePath(file.path(.example_library, &quot;NicoStan&quot;), mustWork = FALSE)) {
+                stop(&quot;Restart R before selecting a different NicoStan library.&quot;)
+        }
+        .libPaths(c(.example_library, .libPaths()))
+}
+
+source(file.path(.example_directory, &quot;NicoStan_examples.R&quot;))
+source(file.path(.example_directory, &quot;NicoStan_benchmarks.R&quot;))
+##
+## On AVX-512 hardware this gives CmdStanR, NicoStan, and NicoStan + AVX-512.
+## On AVX2-only hardware the third arm uses AVX2 and is labelled accordingly.
+benchmark_arms &lt;-  NicoStan_benchmark_arms()
+if (identical(NicoStan_benchmark_cpu_has_isa(&quot;AVX512&quot;), FALSE)) {
+        benchmark_arms &lt;-  benchmark_arms[benchmark_arms$math_backend != &quot;AVX512&quot;, ]
+        if (isTRUE(NicoStan_benchmark_cpu_has_isa(&quot;AVX2&quot;))) {
+                avx2 &lt;-  NicoStan_benchmark_arms(include_avx2 = TRUE)
+                benchmark_arms &lt;-  rbind(benchmark_arms, avx2[avx2$math_backend == &quot;AVX2&quot;, ])
+        }
+        message(&quot;AVX-512 is unavailable on this CPU; the arm table records the supported comparisons.&quot;)
+}
+benchmark_result &lt;-  NicoStan_benchmark_run(models = model, N_grid = setNames(list(N_values), model),
+    arms = benchmark_arms, include_avx2 = any(benchmark_arms$math_backend == &quot;AVX2&quot;), profile = profile,
+    burnin_algorithm = burnin_algorithm, validate = profile == &quot;smoke&quot;,
+    output_dir = file.path(getwd(), paste0(&quot;NicoStan_benchmark_&quot;, model)),
+    model_dir = file.path(.example_directory, &quot;models&quot;))
+benchmark_result$comparison$efficiency</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/Run_stochastic_volatility_AR1.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-four-class-four-class-example-r"><summary><code>four_class/four_class_example.R</code> <span class="small">(437 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">## Synthetic four-class LC-MVOP example for NicoStan.
 ##
 ## This runtime example uses text fixtures, the bundled Stan sources, and the
 ## portable AVX headers. It never reads or copies clinical data.
@@ -8873,14 +8873,15 @@ run_four_class_nicostan_smoke &lt;- function(
         Model_type = &quot;Stan&quot;,
         Stan_data_list = fixture$data,
         Stan_model_file_path = normalizePath(stan_file),
+        nuisance_params = &quot;u_raw&quot;,
         sample_nuisance = TRUE,
         Stan_cpp_user_header = if (uses_avx_backend) normalizePath(avx_header) else NULL,
         make_args = if (uses_avx_backend)
             c(&quot;STAN_THREADS=true&quot;, paste0(&quot;USER_HEADER=&quot;, normalizePath(avx_header)), avx_level_make_args) else NULL
     )
     simd_lanes &lt;- if (uses_avx_backend) four_class_assert_simd_lanes(fit, expected_lanes = expected_simd_lanes) else NA_real_
-    ## Deliberately no n_nuisance_override: the first u_raw declaration is
-    ## recovered from stanc metadata, and its unconstrained dimension is used.
+    ## Deliberately no n_nuisance_override: the nuisance block u_raw is named with nuisance_params, and its
+    ## unconstrained dimension is read from the compiled model.
     set.seed(seed)
     fit_started &lt;- proc.time()[[&quot;elapsed&quot;]]
     fit$sample(
@@ -9080,20 +9081,20 @@ if (engine == &quot;cmdstanr&quot;) {
                                paste0(&quot;nicostan_&quot;, tolower(backend), &quot;_N&quot;, N, &quot;.rds&quot;))
     )
 }
-print(result[c(&quot;math_backend&quot;, &quot;simd_lanes&quot;, &quot;n_nuisance&quot;, &quot;n_params_main&quot;, &quot;automatic_nuisance_detection&quot;)])</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/four_class/run_four_class_example.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-random-intercepts-r"><summary><code>random_intercepts.R</code> <span class="small">(54 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
-## random_intercepts.R
+print(result[c(&quot;math_backend&quot;, &quot;simd_lanes&quot;, &quot;n_nuisance&quot;, &quot;n_params_main&quot;, &quot;automatic_nuisance_detection&quot;)])</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/four_class/run_four_class_example.R">View on GitHub</a></p></details><details class="example-file" id="file-inst-examples-logistic-reg-rand-intercepts-r"><summary><code>logistic_reg_rand_intercepts.R</code> <span class="small">(54 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-r">#### =====================================================================================================================================
+## logistic_reg_rand_intercepts.R
 ##
 ## A simulated logistic random-intercept example. This is a usage example, not a comparative benchmark.
 ##
-run_random_intercepts &lt;-  function( burnin_algorithm = &quot;CHESSR&quot;,
+run_logistic_reg_rand_intercepts &lt;-  function( burnin_algorithm = &quot;CHESSR&quot;,
                                      model_file = NULL) {
 
         ## Compile in a writable temporary directory rather than inside the installed package.
         if (is.null(model_file)) {
-                model_directory &lt;-  tempfile(pattern = &quot;nicostan_random_intercepts_&quot;)
+                model_directory &lt;-  tempfile(pattern = &quot;nicostan_logistic_reg_rand_intercepts_&quot;)
                 dir.create(path = model_directory)
-                model_file &lt;-  file.path(model_directory, &quot;random_intercepts.stan&quot;)
-                stopifnot(file.copy(from = system.file(&quot;examples&quot;, &quot;random_intercepts.stan&quot;, package = &quot;NicoStan&quot;),
+                model_file &lt;-  file.path(model_directory, &quot;logistic_reg_rand_intercepts.stan&quot;)
+                stopifnot(file.copy(from = system.file(&quot;examples&quot;, &quot;logistic_reg_rand_intercepts.stan&quot;, package = &quot;NicoStan&quot;),
                                    to = model_file))
         }
         stopifnot(file.exists(model_file))
@@ -9133,7 +9134,7 @@ run_random_intercepts &lt;-  function( burnin_algorithm = &quot;CHESSR&quot;,
                       seed = 2026, stream = 2026, reorder_cols_MVP = FALSE)
         return(model)
 
-}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/random_intercepts.R">View on GitHub</a></p></details></main></div>
+}</code></pre></div><p class="small"><a href="https://github.com/CerulloE1996/NicoStan/blob/main/inst/examples/logistic_reg_rand_intercepts.R">View on GitHub</a></p></details></main></div>
 <footer><a class="brand" href="index.html">NicoStan</a><p>Enzo Cerullo · GPL-3 · Development documentation</p></footer>
 <script>function open_the_panel_of_the_link() { const target = document.getElementById(location.hash.slice(1));
 if (target && target.tagName === "DETAILS") { target.open = true; target.scrollIntoView(); } }

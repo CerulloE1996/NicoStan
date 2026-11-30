@@ -39,8 +39,8 @@ algorithms = json.loads((SOURCE / "algorithms.json").read_text())
 references = json.loads((SOURCE / "references.json").read_text())
 
 quickstart = '''```r
-source(system.file("examples", "random_intercepts.R", package = "NicoStan"))
-fit <-  run_random_intercepts(burnin_algorithm = "CHESSR")
+source(system.file("examples", "logistic_reg_rand_intercepts.R", package = "NicoStan"))
+fit <-  run_logistic_reg_rand_intercepts(burnin_algorithm = "CHESSR")
 diagnostics <-  fit$summary(save_log_lik_trace = FALSE)
 fit$model_fit_object$summaries$summary_tibbles$summary_tibble_main_params
 
@@ -70,6 +70,7 @@ PAGE_OF_SECTION = {
     "Examples": "examples.html",
     "Worked examples": "examples.html",
     "BayesMVP: multivariate probit models": "bayesmvp.html",
+    "Dynamic column reordering": "bayesmvp.html",
     "Benchmarks": "benchmarks.html",
     "Models with nuisance parameters and diffusion-pathspace HMC": "sampler.html",
     "How NicoStan works": "sampler.html",
@@ -380,7 +381,7 @@ else:
 
 
 ## ---- The full code of every example: each Stan model (inst/examples, every folder) and each R script that runs
-##      an example (Run_*.R, random_intercepts.R and the four-class scripts), in a collapsible panel with a Copy
+##      an example (Run_*.R, logistic_reg_rand_intercepts.R and the four-class scripts), in a collapsible panel with a Copy
 ##      button and a link to the file on GitHub; a link to a file's anchor opens its panel
 ## The benchmark models of Papers 1 and 3 (the current version of each, from the benchmark's models folder): each
 ## model's unchunked version (with Stan's fused functions), its chunked version and its chunked version with the
@@ -484,7 +485,7 @@ for path in sorted(EXAMPLES.rglob("*.stan")):
     codes_already_shown.add(code)
     stan_files.append(path.relative_to(ROOT).as_posix())
 R_files = sorted(path.relative_to(ROOT).as_posix() for path in EXAMPLES.rglob("*.R")
-                 if path.name.startswith("Run_") or path.name in ("random_intercepts.R", "four_class_example.R",
+                 if path.name.startswith("Run_") or path.name in ("logistic_reg_rand_intercepts.R", "four_class_example.R",
                                                                   "run_four_class_example.R"))
 
 
