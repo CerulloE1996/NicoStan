@@ -41,9 +41,9 @@ Stan maths library
   Stan maths library, with both its core (autodiff) engine and its 500+ functions rewritten, so that the log density
   and its gradient are evaluated chunk by chunk (with the number of chunks set by the CPU's L2 and L3 caches), on the
   unchanged Stan model; the speed-ups over the standard (non-chunked) Stan model grow with N, and, in a full fit, they
-  multiply with the sampler's own gains: at large N, NicoStan is 100+ fold faster than Stan (NUTS) with Stan's own
-  maths functions (i.e., without NicoSIMD), and 250+ fold faster with NicoSIMD's fused functions, in sampling time
-  per effective sample (see [Benchmarks](https://cerulloe1996.github.io/NicoStan/benchmarks.html#benchmarks) and
+  multiply with the sampler's own gains: at large N, NicoStan is up to 100-fold faster than Stan (NUTS) with Stan's
+  own maths functions (i.e., without NicoSIMD), and up to 250-fold faster with NicoSIMD's fused functions, in sampling
+  time per effective sample (see [Benchmarks](https://cerulloe1996.github.io/NicoStan/benchmarks.html#benchmarks) and
   [Auto-chunking](https://cerulloe1996.github.io/NicoStan/chunking.html#auto-chunking)).
 ## ---------------------------------------------------------------------------------
 - NicoStan also offers rapid parallel estimation of posterior summaries,
