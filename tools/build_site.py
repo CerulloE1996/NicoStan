@@ -365,7 +365,7 @@ for file_name, page_title in PAGES:
     (DOCS / file_name).write_text(page)
 (DOCS / ".nojekyll").write_text("")
 ## NicoStan_social_card.png (1200x630) is the link-preview image for Facebook etc. (see the og:image tag in the page head).
-for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png", "fig_chunking_cache_hierarchy.svg", "fig_chunking_N_scaling.svg"]:
+for name in ["site.css", "site.js", "NicoStan_logo_720.png", "NicoStan_logo_128.png", "NicoStan_logo_64.png", "NicoStan_social_card.png", "fig_chunking_cache_hierarchy.svg", "fig_chunking_N_scaling.svg", "fig_parallel_scaling_sketch.svg"]:
     shutil.copy2(SOURCE / name, DOCS / "assets" / name)
 bibliography_source = SOURCE / "references.bib"
 if bibliography_source.exists():

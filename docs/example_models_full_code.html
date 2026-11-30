@@ -1,8 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NicoStan | Example models: full code</title><meta name="description" content="The full Stan code and R scripts of every NicoStan example model.">
-<meta name="theme-color" content="#282A36"><link rel="icon" href="assets/NicoStan_logo_64.png" type="image/png"><link rel="stylesheet" href="assets/site.css?v=3609e569aa">
+<meta name="theme-color" content="#282A36"><link rel="icon" href="assets/NicoStan_logo_64.png" type="image/png"><link rel="stylesheet" href="assets/site.css?v=be34fd267f">
 <style>.example-file{border:1px solid var(--line);border-radius:7px;margin:0 0 12px;padding:12px 18px}.example-file summary{cursor:pointer;font-weight:550}.example-file[open] summary{margin-bottom:6px}</style>
-<script src="assets/site.js?v=3609e569aa" defer></script></head><body>
+<script src="assets/site.js?v=be34fd267f" defer></script></head><body>
 <a class="skip-link" href="#content">Skip to content</a><header class="masthead"><a class="brand" href="index.html"><img class="brand-logo" src="assets/NicoStan_logo_128.png" alt="" width="34" height="34">NicoStan</a><nav aria-label="Primary"><a href="examples.html">Examples</a><a href="index.html#installation">Install</a><a href="https://github.com/CerulloE1996/NicoStan">GitHub ↗</a></nav></header>
 <div class="layout"><aside><details open><summary>On this page</summary><nav aria-label="On this page"><a href="#benchmark-models">Benchmark models</a><a href="#stan-models">Other example models</a><a href="#R-scripts">R scripts</a></nav></details></aside><main id="content"><h1>Example models: full code</h1><h2 id="benchmark-models">Benchmark models</h2><p>The models of the benchmarks of NicoStan against Stan, each in its current version: unchunked (with Stan's fused functions), chunked (tape chunking with <code>reduce_sum</code>) and chunked with the hand-written AVX functions. Click a file to see its full code.</p><h3>Weibull survival</h3><p class="small">unchunked, with Stan&#x27;s fused functions</p><details class="example-file" id="file-inst-examples-benchmark-models-weibull-survival-unchunked-no-loops-over-n-with-stan-fused-functions-stan"><summary><code>benchmark_models/Weibull_survival_unchunked_no_loops_over_N_with_Stan_fused_functions.stan</code> <span class="small">(94 lines)</span></summary><div class="code-block"><button class="copy-code" type="button" aria-label="Copy the code">Copy</button><pre><code class="language-stan">// Weibull_survival_unchunked_no_loops_over_N_with_Stan_fused_functions.stan
 // Unchunked plain Stan version of Weibull_survival_chunked_no_loops_over_N_v2 (the Stan math file of Paper 1&#x27;s
@@ -5826,7 +5826,7 @@ data {
 
 
 parameters {
-    vector[T] h_std;              // standard normal nuisance block, declared first
+    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
     real mu;                      // mean log volatility
     real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
     real&lt;lower=0&gt; sigma;          // white noise shock scale
@@ -5882,7 +5882,7 @@ data {
 
 
 parameters {
-    vector[T] h_std;              // standard normal nuisance block, declared first
+    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
     real mu;                      // mean log volatility
     real&lt;lower=-1, upper=1&gt; phi;  // persistence of volatility
     real&lt;lower=0&gt; sigma;          // white noise shock scale
@@ -6341,7 +6341,7 @@ data {
 
 
 parameters {
-  matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real&lt;lower=0&gt; sigma_long;         // residual error SD
@@ -6477,7 +6477,7 @@ data {
 
 
 parameters {
-  matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real&lt;lower=0&gt; sigma_long;         // residual error SD
@@ -6858,7 +6858,7 @@ data {
 
 
 parameters {
-    matrix[K, 2] beta_raw;             // standard normal nuisance block, declared first
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
     vector[2] mu;                      // population means for [intercept, slope]
     vector&lt;lower=0&gt;[2] sigma;          // population standard deviations
 }
@@ -6911,7 +6911,7 @@ data {
 
 
 parameters {
-    matrix[K, 2] beta_raw;             // standard normal nuisance block, declared first
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
     vector[2] mu;                      // population means for [intercept, slope]
     vector&lt;lower=0&gt;[2] sigma;          // population standard deviations
 }

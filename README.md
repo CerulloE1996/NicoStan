@@ -431,39 +431,145 @@ Only the speed-ups of NicoSIMD's own functions may be smaller with NEON (on ARM 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-A Stan model is fitted with `NicoStan::Nico_model$new()` and `$sample()`, with its nuisance blocks (if any) named
-with `nuisance_params`; e.g., for the logistic regression with random intercepts of
-[Example 1](https://cerulloe1996.github.io/NicoStan/examples.html#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block)
-(the standard normal random intercepts `z` are the nuisance block):
+This example fits a hierarchical logistic regression, i.e., a logistic regression whose intercept and slope vary
+between $K$ groups (e.g., hospitals or schools):
+
+$$
+y_i \sim \text{Bernoulli}(\text{logit}^{-1}(\beta_{g_i, 1} + \beta_{g_i, 2} \, x_i)),
+\qquad \beta_{k, j} = \mu_j + \sigma_j \, \tilde{\beta}_{k, j},
+\qquad \tilde{\beta}_{k, j} \sim N(0, 1),
+$$
+
+where $g_i$ is the group of observation $i$.
+The group effects $\tilde{\beta}$ (`beta_raw`, $K \times 2$ values, i.e., one intercept and one slope per group)
+are the nuisance block, and the population means and SDs $\mu$ and $\sigma$ are the main parameters.
+The Stan model ([hierarchical_logistic_regression.stan](inst/examples/models/hierarchical_logistic_regression.stan)) is:
+
+
+```stan
+// hierarchical_logistic_regression.stan
+
+data {
+    int<lower=0> N;                    // number of observations  
+    int<lower=1> K;                    // number of groups
+    array[N] int<lower=1, upper=K> group; // group indicator for each observation
+    vector[N] x;                       // predictor variable
+    array[N] int<lower=0, upper=1> y;  // binary outcome
+}
+
+
+parameters {
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
+    vector[2] mu;                      // population means for [intercept, slope]
+    vector<lower=0>[2] sigma;          // population standard deviations
+}
+
+transformed parameters {
+    matrix[K, 2] beta;                 // group-specific intercepts and slopes
+    for (i in 1:2) {
+      beta[, i] = mu[i] + sigma[i] * beta_raw[, i];
+    }
+}
+
+model {
+    // Priors
+    mu ~ normal(0, 2);
+    sigma ~ normal(0, 2);
+    
+    // Equivalent non-centred form of beta[, i] ~ normal(mu[i], sigma[i]).
+    to_vector(beta_raw) ~ std_normal();
+    
+    // Likelihood
+    y ~ bernoulli_logit(beta[group, 1] + beta[group, 2] .* x);
+}
+
+
+generated quantities {
+    vector[N] log_lik;
+    vector[N] y_rep;
+    
+    for (n in 1:N) {
+      real eta = beta[group[n], 1] + beta[group[n], 2] * x[n];
+      log_lik[n] = bernoulli_logit_lpmf(y[n] | eta);
+      y_rep[n] = bernoulli_rng(inv_logit(eta));
+    }
+}
+```
+
+
+The nuisance block is named with `nuisance_params`, so that NicoStan samples it with diffusion-pathspace HMC and the
+main parameters with standard HMC; note that NicoStan never guesses which parameters are nuisance parameters, so a
+model with a nuisance block always names it (any number of blocks, in any order).
+The maths functions are chosen with `Stan_model_math_functions`: `"Stan_math"` (the default) uses Stan's own
+functions, whereas `"NicoSIMD_AVX512_if_supported_else_AVX2"` makes NicoStan write the nico::math (AVX) version of
+the same model itself (i.e., the `.stan` file is not changed by hand) and compile it with NicoSIMD's AVX-512 or AVX2
+functions, whichever the CPU supports:
 
 
 ```r
-model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
-                                   Stan_data_list       = stan_data,
-                                   Stan_model_file_path = "random_intercepts.stan",
-                                   nuisance_params      = "z",
-                                   sample_nuisance      = TRUE)
-
-model$sample(n_burnin             = 125,
-             n_iter               = 250,
-             n_chains_burnin      = 4,
-             n_chains_sampling    = 4,
-             init_lists_per_chain = initial_values,
-             burnin_algorithm     = "CHESSR",
-             diffusion_HMC        = TRUE,
-             partitioned_HMC      = FALSE,
-             seed                 = 2026)
-
-fit_summary <-  model$summary(save_log_lik_trace = FALSE)
+## ---- the Stan model, copied into a writable folder
+##      (NicoStan writes its own version of the model next to it)
+model_file <-  file.path(tempdir(), "hierarchical_logistic_regression.stan")
+file.copy(from = system.file("examples", "models",
+                             "hierarchical_logistic_regression.stan",
+                             package = "NicoStan"),
+          to = model_file,
+          overwrite = TRUE)
+##
+## ---- the data: N = 5000 observations in K = 500 groups
+set.seed(2026)
+N <-  5000
+K <-  500
+group <-  rep(seq_len(K), length.out = N)
+x <-  rnorm(N)
+beta <-  cbind(rnorm(K, -0.3, 0.6), rnorm(K, 0.7, 0.4))
+y <-  rbinom(N, size = 1, prob = plogis(beta[group, 1] + beta[group, 2] * x))
+stan_data <-  list(N = N, K = K, group = group, x = x, y = y)
+##
+## ---- the initial values of each of the 4 burn-in chains
+##      (the nuisance block in its own shape)
+initial_values <-  rep(list(list(beta_raw = matrix(0, nrow = K, ncol = 2),
+                                 mu = c(0, 0),
+                                 sigma = c(0.5, 0.5))), 4)
+##
+## ---- the model, with Stan's own maths functions (Stan::math)
+model_Stan <-  NicoStan::Nico_model$new(Model_type                 = "Stan",
+                                        Stan_data_list             = stan_data,
+                                        Stan_model_file_path       = model_file,
+                                        nuisance_params            = "beta_raw",
+                                        sample_nuisance            = TRUE,
+                                        Stan_model_math_functions  = "Stan_math")
+##
+## ---- the same model, with NicoSIMD's AVX-512 / AVX2 functions (nico::math):
+##      only Stan_model_math_functions changes
+model_nico <-  NicoStan::Nico_model$new(Model_type                 = "Stan",
+                                        Stan_data_list             = stan_data,
+                                        Stan_model_file_path       = model_file,
+                                        nuisance_params            = "beta_raw",
+                                        sample_nuisance            = TRUE,
+                                        Stan_model_math_functions  =
+                                              "NicoSIMD_AVX512_if_supported_else_AVX2")
+##
+## ---- the fit (the same call for either model)
+model_nico$sample(n_burnin              = 250,
+                  n_iter                = 500,
+                  n_chains_burnin       = 4,
+                  init_lists_per_chain  = initial_values,
+                  burnin_algorithm      = "CHESSR",
+                  diffusion_HMC         = TRUE,
+                  partitioned_HMC       = FALSE,
+                  seed                  = 2026)
+fit_summary <-  model_nico$summary(save_log_lik_trace = FALSE)
 fit_summary$get_summary_main()
 ```
 
 
-The nuisance block is sampled with diffusion-pathspace HMC (`diffusion_HMC = TRUE`) and the main parameters with
-standard HMC, within the same trajectory; `burnin_algorithm = "CHESSR"` is the ChEES-R criterion of
-[Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3) (the default).
-The full script, the other examples (several nuisance blocks, the multivariate ordered probit model with the fused
-GHK function, and the network meta-analysis of test accuracy) and the example models are in [Examples](https://cerulloe1996.github.io/NicoStan/examples.html#examples).
+Since this model has no `reduce_sum`, each chain runs on one thread, and NicoStan runs one sampling chain per CPU;
+with `auto_chunking = TRUE` in `$new()` (in the development version of NicoStan), the same unchanged model is
+evaluated chunk by chunk, with $N_{\text{chunks}}$ chosen from the L2 and L3 caches of the computer
+(see [Auto-chunking](https://cerulloe1996.github.io/NicoStan/chunking.html#auto-chunking)).
+More examples (several nuisance blocks, the multivariate ordered probit model with NicoSIMD's fused GHK function,
+and the network meta-analysis of test accuracy), and the example models, are in [Examples](https://cerulloe1996.github.io/NicoStan/examples.html#examples).
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->

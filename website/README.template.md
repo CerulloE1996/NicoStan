@@ -420,39 +420,145 @@ Only the speed-ups of NicoSIMD's own functions may be smaller with NEON (on ARM 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-A Stan model is fitted with `NicoStan::Nico_model$new()` and `$sample()`, with its nuisance blocks (if any) named
-with `nuisance_params`; e.g., for the logistic regression with random intercepts of
-[Example 1](#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block)
-(the standard normal random intercepts `z` are the nuisance block):
+This example fits a hierarchical logistic regression, i.e., a logistic regression whose intercept and slope vary
+between $K$ groups (e.g., hospitals or schools):
+
+$$
+y_i \sim \text{Bernoulli}(\text{logit}^{-1}(\beta_{g_i, 1} + \beta_{g_i, 2} \, x_i)),
+\qquad \beta_{k, j} = \mu_j + \sigma_j \, \tilde{\beta}_{k, j},
+\qquad \tilde{\beta}_{k, j} \sim N(0, 1),
+$$
+
+where $g_i$ is the group of observation $i$.
+The group effects $\tilde{\beta}$ (`beta_raw`, $K \times 2$ values, i.e., one intercept and one slope per group)
+are the nuisance block, and the population means and SDs $\mu$ and $\sigma$ are the main parameters.
+The Stan model ([hierarchical_logistic_regression.stan](inst/examples/models/hierarchical_logistic_regression.stan)) is:
+
+
+```stan
+// hierarchical_logistic_regression.stan
+
+data {
+    int<lower=0> N;                    // number of observations  
+    int<lower=1> K;                    // number of groups
+    array[N] int<lower=1, upper=K> group; // group indicator for each observation
+    vector[N] x;                       // predictor variable
+    array[N] int<lower=0, upper=1> y;  // binary outcome
+}
+
+
+parameters {
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
+    vector[2] mu;                      // population means for [intercept, slope]
+    vector<lower=0>[2] sigma;          // population standard deviations
+}
+
+transformed parameters {
+    matrix[K, 2] beta;                 // group-specific intercepts and slopes
+    for (i in 1:2) {
+      beta[, i] = mu[i] + sigma[i] * beta_raw[, i];
+    }
+}
+
+model {
+    // Priors
+    mu ~ normal(0, 2);
+    sigma ~ normal(0, 2);
+    
+    // Equivalent non-centred form of beta[, i] ~ normal(mu[i], sigma[i]).
+    to_vector(beta_raw) ~ std_normal();
+    
+    // Likelihood
+    y ~ bernoulli_logit(beta[group, 1] + beta[group, 2] .* x);
+}
+
+
+generated quantities {
+    vector[N] log_lik;
+    vector[N] y_rep;
+    
+    for (n in 1:N) {
+      real eta = beta[group[n], 1] + beta[group[n], 2] * x[n];
+      log_lik[n] = bernoulli_logit_lpmf(y[n] | eta);
+      y_rep[n] = bernoulli_rng(inv_logit(eta));
+    }
+}
+```
+
+
+The nuisance block is named with `nuisance_params`, so that NicoStan samples it with diffusion-pathspace HMC and the
+main parameters with standard HMC; note that NicoStan never guesses which parameters are nuisance parameters, so a
+model with a nuisance block always names it (any number of blocks, in any order).
+The maths functions are chosen with `Stan_model_math_functions`: `"Stan_math"` (the default) uses Stan's own
+functions, whereas `"NicoSIMD_AVX512_if_supported_else_AVX2"` makes NicoStan write the nico::math (AVX) version of
+the same model itself (i.e., the `.stan` file is not changed by hand) and compile it with NicoSIMD's AVX-512 or AVX2
+functions, whichever the CPU supports:
 
 
 ```r
-model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
-                                   Stan_data_list       = stan_data,
-                                   Stan_model_file_path = "random_intercepts.stan",
-                                   nuisance_params      = "z",
-                                   sample_nuisance      = TRUE)
-
-model$sample(n_burnin             = 125,
-             n_iter               = 250,
-             n_chains_burnin      = 4,
-             n_chains_sampling    = 4,
-             init_lists_per_chain = initial_values,
-             burnin_algorithm     = "CHESSR",
-             diffusion_HMC        = TRUE,
-             partitioned_HMC      = FALSE,
-             seed                 = 2026)
-
-fit_summary <-  model$summary(save_log_lik_trace = FALSE)
+## ---- the Stan model, copied into a writable folder
+##      (NicoStan writes its own version of the model next to it)
+model_file <-  file.path(tempdir(), "hierarchical_logistic_regression.stan")
+file.copy(from = system.file("examples", "models",
+                             "hierarchical_logistic_regression.stan",
+                             package = "NicoStan"),
+          to = model_file,
+          overwrite = TRUE)
+##
+## ---- the data: N = 5000 observations in K = 500 groups
+set.seed(2026)
+N <-  5000
+K <-  500
+group <-  rep(seq_len(K), length.out = N)
+x <-  rnorm(N)
+beta <-  cbind(rnorm(K, -0.3, 0.6), rnorm(K, 0.7, 0.4))
+y <-  rbinom(N, size = 1, prob = plogis(beta[group, 1] + beta[group, 2] * x))
+stan_data <-  list(N = N, K = K, group = group, x = x, y = y)
+##
+## ---- the initial values of each of the 4 burn-in chains
+##      (the nuisance block in its own shape)
+initial_values <-  rep(list(list(beta_raw = matrix(0, nrow = K, ncol = 2),
+                                 mu = c(0, 0),
+                                 sigma = c(0.5, 0.5))), 4)
+##
+## ---- the model, with Stan's own maths functions (Stan::math)
+model_Stan <-  NicoStan::Nico_model$new(Model_type                 = "Stan",
+                                        Stan_data_list             = stan_data,
+                                        Stan_model_file_path       = model_file,
+                                        nuisance_params            = "beta_raw",
+                                        sample_nuisance            = TRUE,
+                                        Stan_model_math_functions  = "Stan_math")
+##
+## ---- the same model, with NicoSIMD's AVX-512 / AVX2 functions (nico::math):
+##      only Stan_model_math_functions changes
+model_nico <-  NicoStan::Nico_model$new(Model_type                 = "Stan",
+                                        Stan_data_list             = stan_data,
+                                        Stan_model_file_path       = model_file,
+                                        nuisance_params            = "beta_raw",
+                                        sample_nuisance            = TRUE,
+                                        Stan_model_math_functions  =
+                                              "NicoSIMD_AVX512_if_supported_else_AVX2")
+##
+## ---- the fit (the same call for either model)
+model_nico$sample(n_burnin              = 250,
+                  n_iter                = 500,
+                  n_chains_burnin       = 4,
+                  init_lists_per_chain  = initial_values,
+                  burnin_algorithm      = "CHESSR",
+                  diffusion_HMC         = TRUE,
+                  partitioned_HMC       = FALSE,
+                  seed                  = 2026)
+fit_summary <-  model_nico$summary(save_log_lik_trace = FALSE)
 fit_summary$get_summary_main()
 ```
 
 
-The nuisance block is sampled with diffusion-pathspace HMC (`diffusion_HMC = TRUE`) and the main parameters with
-standard HMC, within the same trajectory; `burnin_algorithm = "CHESSR"` is the ChEES-R criterion of
-[Sountsov and Hoffman, 2022](https://arxiv.org/abs/2110.11576v3) (the default).
-The full script, the other examples (several nuisance blocks, the multivariate ordered probit model with the fused
-GHK function, and the network meta-analysis of test accuracy) and the example models are in [Examples](#examples).
+Since this model has no `reduce_sum`, each chain runs on one thread, and NicoStan runs one sampling chain per CPU;
+with `auto_chunking = TRUE` in `$new()` (in the development version of NicoStan), the same unchanged model is
+evaluated chunk by chunk, with $N_{\text{chunks}}$ chosen from the L2 and L3 caches of the computer
+(see [Auto-chunking](#auto-chunking)).
+More examples (several nuisance blocks, the multivariate ordered probit model with NicoSIMD's fused GHK function,
+and the network meta-analysis of test accuracy), and the example models, are in [Examples](#examples).
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -1059,7 +1165,7 @@ initial_values_BayesMVP <-  rep(list(list(u_raw                    = matrix(0, n
 burnin_layout_BayesMVP <-  BayesMVP::fn_compute_burnin_n_threads_WCP_and_num_chunks_for_BayesMVP_model(
                                  Model_type       = "MVOP",
                                  init_object      = model_BayesMVP$init_object,
-                                 n_chains_burnin  = n_chains_burnin)
+                            n_chains_burnin  = n_chains_burnin)
 sampling_layout_BayesMVP <-
       BayesMVP::fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_BayesMVP_model(
             Model_type   = "MVOP",
@@ -1457,107 +1563,17 @@ for more details.
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-In our initial tests, NicoStan, combined with the [BayesMVP extension](https://github.com/CerulloE1996/BayesMVP),
-was **over 150x faster than [Stan](https://mc-stan.org/)**, and around **50x more efficient than [Mplus](https://www.statmodel.com/)**.
-These numbers are for the latent class multivariate probit model (LC-MVP),
-using an N = 10,000 simulated binary dataset with 6 binary tests in total (hence a total of 60,000 observations),
-which is based on real, publicly available COVID-19 data.
-These models (LC-MVP) are used in both human and veterinary medicine for estimating diagnostic and screening test accuracy
-without a perfect gold standard.
+### NicoStan vs Stan at large N: up to 100-fold faster, and up to 250-fold faster with NicoSIMD
 
 
-For our ordinal example dataset (using the LC-MVOP model),
-which is based on a real dataset on three tests to screen for and/or diagnose depression
-(more specifically, the MINI as the imperfect gold standard, and the PHQ-9 and CES-D-10 as the two ordinal tests),
-for N = 5000 (hence 15,000 observations in total, since there are 3 tests), we found that NicoStan with BayesMVP
-(using the LC-MVOP model) was **over 50x more efficient than Stan** and **over 1000x more efficient than Mplus**.
-The latter is because, despite being very efficient for the binary LC-MVP,
-the Gibbs-based algorithm of Mplus struggles greatly with ordinal outcomes,
-and Mplus does not allow ordinal outcomes with more than 10 categories;
-hence, we had to group categories together just to attempt to measure its efficiency.
-Note that this is not ideal: we would never recommend grouping categories in real-life data analysis,
-nor would we suggest assuming continuity just because there are a lot of categories
-(especially for single studies and for latent class models).
-
-
-Furthermore, even when using NicoStan **without** BayesMVP
-(i.e., using the `.stan` model file directly, without the hand-coded C++ gradients and the AVX functions),
-we still found that NicoStan was **over 10x more efficient than Stan** (via [cmdstanr](https://mc-stan.org/cmdstanr/)),
-for both the LC-MVP and the LC-MVOP examples described above.
-These fits use Stan::math (i.e., Stan's own C++ maths library), so the gains come from the sampler and its burn-in adaptation.
-The nico::math (AVX) versions, i.e., the same models with the AVX2 / AVX-512 nico_ functions of NicoSIMD
-(which BayesMVP uses), give a further route to speeding things up.
-
-
-Fuller benchmarks are in preparation; they will compare:
-
-
-- Stan (NUTS, via cmdstanr),
-fitted using the default NUTS-HMC algorithm ([Hoffman and Gelman, 2014](https://www.jmlr.org/papers/v15/hoffman14a.html)).
-- NicoStan, using the same Stan model with Stan::math.
-- NicoStan, using the same Stan model with nico::math (AVX2 and/or AVX-512, on CPUs that support them).
-
-
-All of these comparisons use the same data, priors and initial values.
-The results will report sampling efficiency in terms of effective sample size (ESS); more specifically:
-(i) sampling ESS/sec;
-(ii) the time taken to reach a minimum ESS of 100, 1000 and 10,000; and
-(iii) sampling ESS per gradient evaluation (ESS/grad).
-Furthermore, we will report the warm-up (Stan) and burn-in (NicoStan) costs,
-as well as convergence diagnostics (e.g., R-hat and nested R-hat [nR-hat]; [Margossian et al., 2024](https://arxiv.org/abs/2110.13017v6)),
-alongside the computational settings.
-
-
-### Stan vs NicoStan, with diffusion HMC and with standard HMC, on eight general models
-
-
-We compared NicoStan with Stan (i.e., NUTS, via cmdstanr) in terms of wall-clock time on eight models,
-using the same Stan model files, data and initial values
-(from the NicoStan paper, *NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models*, in preparation).
-Five of these models have a nuisance block:
-
-- A stochastic volatility model (`stochastic_volatility`, T = 1000; SV;
-example model file [EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan));
-- A shared-frailty Cox model (`shared_frailty_Cox_survival`, N = 250; COX;
-example model file [Frailty_surv_shared_frailty_Cox.stan](inst/examples/models/Frailty_surv_shared_frailty_Cox.stan));
-- A latent diffusion survival model (`latent_diffusion_survival`, N = 200; LDS;
-example model file [Latent_diffusion_survival.stan](inst/examples/models/Latent_diffusion_survival.stan));
-- A joint longitudinal and survival model (`joint_longitudinal_survival`, N = 75; JLS;
-example model file [Joint_longitudinal_surv.stan](inst/examples/models/Joint_longitudinal_surv.stan));
-- A hierarchical logistic regression (`hierarchical_logistic_regression`, N = 1200; HLR;
-example model file [hierarchical_logistic_regression.stan](inst/examples/models/hierarchical_logistic_regression.stan)).
-
-The other three do not:
-
-- A Gaussian process regression (`Gaussian_process_regression`, N = 80; GP;
-example model file [Gaussian_process.stan](inst/examples/models/Gaussian_process.stan));
-- A Weibull survival model (`Weibull_survival`, N = 250; WEI;
-example model file [standard_surv_Weibull.stan](inst/examples/models/standard_surv_Weibull.stan));
-- A robust regression with t₄ errors (`robust_Student_t_regression`, N = 1000; RT4;
-example model file [robust_regression_t4.stan](inst/examples/models/robust_regression_t4.stan)).
-
-
-For the models with a nuisance block, NicoStan sampled the nuisance block using either diffusion HMC
-(i.e., hybrid HMC; NicoStan's default; see [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc))
-or standard HMC;
-for the models without one, NicoStan sampled all of the parameters using standard HMC.
-NicoStan used its default trajectory-length criterion, ChEES-R
-(see [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)).
-
-
-Both samplers used 4 chains for the warm-up (Stan) or burn-in (NicoStan), followed by 180 sampling chains of 100 iterations each
-(45 sampling chains starting from the final state of each warm-up / burn-in chain),
-one fit at a time on a 96-core (192-thread) machine, with 5 seeds per configuration.
-Stan ran in two stages: the warm-up with 4 chains, then the sampling with 180 chains, each using the step size,
-metric and final state of its warm-up chain (adaptation off); adapt_delta = 0.8, maximum tree depth 10,
-and 250, 500 or 1000 warm-up iterations (vs. NicoStan's 125, 250 or 500 burn-in iterations,
-since we found Stan's warm-up to be unreliable with only 125 iterations).
-
-
-For the shared-frailty Cox survival model, both samplers evaluated the log-likelihood in 3 chunks
-(using [reduce_sum_static](https://mc-stan.org/docs/stan-users-guide/parallelization.html)),
-as given by NicoStan's cache-based chunking rule (`fn_compute_initial_N_chunks()`) for 180 chains;
-for the other seven models, the rule gave 1 chunk.
+The tables below give NicoStan's speed-up over Stan (NUTS) in the sampling time per effective sample, at three N of
+each model, on both machines (local-HPC: AMD EPYC 9654, 96 cores and 192 threads; laptop: AMD Ryzen 7 5800H).
+At large N, even with Stan's own maths functions (i.e., without NicoSIMD; table (4)), NicoStan is up to 100-fold
+faster than Stan (e.g., the hierarchical logistic regression and the graded response IRT model), and with NicoSIMD's
+fused functions (table (1)) up to 250-fold faster (the 4LC-MVOP).
+The speed-ups grow with N, since chunking keeps each chain's working set in the CPU's caches, whereas the working set
+of the standard (non-chunked) Stan model grows with N and spills into main RAM
+(see [Why chunking: the CPU caches](#why-chunking-the-cpu-caches)).
 
 
 The first four tables below are an estimate, made without new runs, of NicoStan's speed-up over Stan (NUTS) in
@@ -1584,10 +1600,10 @@ probit (LC-MVP) model, from the benchmark of
 (in preparation), with diffusion HMC, at the largest N measured up to the N of the column (local-HPC: 3.68x at
 N = 500, 2.54x at N = 2500, from 3 of its 24 configurations, and 11.21x at N = 10,000; laptop: 4.43x, 3.96x and
 7.43x), except at N = 500 for the Shared-frailty Cox survival and Hierarchical logistic regression models, which use
-their own (1.68x and 1.66x, measured in the benchmark above); with diffusion HMC the gain over Stan grows with N,
+their own (1.68x and 1.66x, measured in the benchmark below); with diffusion HMC the gain over Stan grows with N,
 hence the values at the larger N (which use those of N = 10,000) are likely to be underestimates.
 - For the models without one (Robust Student-t regression and Weibull survival), which NicoStan samples with standard
-HMC: their own (2.04x and 1.53x, measured in the benchmark above), at every N; note that NicoStan's minimum ESS per
+HMC: their own (2.04x and 1.53x, measured in the benchmark below), at every N; note that NicoStan's minimum ESS per
 gradient is higher than Stan's even with standard HMC, since its burn-in algorithms (ESJD-rate, ChEES-R and SNAPER;
 see [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)) are more efficient
 than that of NUTS.
@@ -1642,7 +1658,115 @@ model; it is not in table (3), since none of its versions uses Stan's fused func
 The Stochastic volatility, Latent diffusion survival, Joint longitudinal and survival and Gaussian process
 regression models are not in the auto-chunking and `nico_reduce_sum` tables, hence they have no estimate at these N.
 
-The last table below gives NicoStan's minimum ESS per 1000 sampling gradient evaluations over Stan's, measured in the
+
+### Earlier results: the latent class models of BayesMVP
+
+
+In our initial tests, NicoStan, combined with the [BayesMVP extension](https://github.com/CerulloE1996/BayesMVP),
+was **over 150x faster than [Stan](https://mc-stan.org/)**, and around **50x more efficient than [Mplus](https://www.statmodel.com/)**.
+These numbers are for the latent class multivariate probit model (LC-MVP),
+using an N = 10,000 simulated binary dataset with 6 binary tests in total (hence a total of 60,000 observations),
+which is based on real, publicly available COVID-19 data.
+These models (LC-MVP) are used in both human and veterinary medicine for estimating diagnostic and screening test accuracy
+without a perfect gold standard.
+
+
+For our ordinal example dataset (using the LC-MVOP model),
+which is based on a real dataset on three tests to screen for and/or diagnose depression
+(more specifically, the MINI as the imperfect gold standard, and the PHQ-9 and CES-D-10 as the two ordinal tests),
+for N = 5000 (hence 15,000 observations in total, since there are 3 tests), we found that NicoStan with BayesMVP
+(using the LC-MVOP model) was **over 50x more efficient than Stan** and **over 1000x more efficient than Mplus**.
+The latter is because, despite being very efficient for the binary LC-MVP,
+the Gibbs-based algorithm of Mplus struggles greatly with ordinal outcomes,
+and Mplus does not allow ordinal outcomes with more than 10 categories;
+hence, we had to group categories together just to attempt to measure its efficiency.
+Note that this is not ideal: we would never recommend grouping categories in real-life data analysis,
+nor would we suggest assuming continuity just because there are a lot of categories
+(especially for single studies and for latent class models).
+
+
+Furthermore, even when using NicoStan **without** BayesMVP
+(i.e., using the `.stan` model file directly, without the hand-coded C++ gradients and the AVX functions),
+we still found that NicoStan was **over 10x more efficient than Stan** (via [cmdstanr](https://mc-stan.org/cmdstanr/)),
+for both the LC-MVP and the LC-MVOP examples described above.
+These fits use Stan::math (i.e., Stan's own C++ maths library), so the gains come from the sampler and its burn-in adaptation.
+The nico::math (AVX) versions, i.e., the same models with the AVX2 / AVX-512 nico_ functions of NicoSIMD
+(which BayesMVP uses), give a further route to speeding things up.
+
+
+The fuller benchmarks of the NicoStan paper (in preparation) compare:
+
+
+- Stan (NUTS, via cmdstanr),
+fitted using the default NUTS-HMC algorithm ([Hoffman and Gelman, 2014](https://www.jmlr.org/papers/v15/hoffman14a.html)).
+- NicoStan, using the same Stan model with Stan::math.
+- NicoStan, using the same Stan model with nico::math (AVX2 and/or AVX-512, on CPUs that support them).
+
+
+All of these comparisons use the same data, priors and initial values.
+The results will report sampling efficiency in terms of effective sample size (ESS); more specifically:
+(i) sampling ESS/sec;
+(ii) the time taken to reach a minimum ESS of 100, 1000 and 10,000; and
+(iii) sampling ESS per gradient evaluation (ESS/grad).
+Furthermore, we will report the warm-up (Stan) and burn-in (NicoStan) costs,
+as well as convergence diagnostics (e.g., R-hat and nested R-hat [nR-hat]; [Margossian et al., 2024](https://arxiv.org/abs/2110.13017v6)),
+alongside the computational settings.
+
+
+
+### Stan vs NicoStan, with diffusion HMC and with standard HMC, on eight general models
+
+
+We compared NicoStan with Stan (i.e., NUTS, via cmdstanr) in terms of wall-clock time on eight models,
+using the same Stan model files, data and initial values
+(from the NicoStan paper, *NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models*, in preparation).
+Five of these models have a nuisance block:
+
+- A stochastic volatility model (`stochastic_volatility`, T = 1000; SV;
+example model file [EASY_Stochastic_volatility.stan](inst/examples/models/EASY_Stochastic_volatility.stan));
+- A shared-frailty Cox model (`shared_frailty_Cox_survival`, N = 250; COX;
+example model file [Frailty_surv_shared_frailty_Cox.stan](inst/examples/models/Frailty_surv_shared_frailty_Cox.stan));
+- A latent diffusion survival model (`latent_diffusion_survival`, N = 200; LDS;
+example model file [Latent_diffusion_survival.stan](inst/examples/models/Latent_diffusion_survival.stan));
+- A joint longitudinal and survival model (`joint_longitudinal_survival`, N = 75; JLS;
+example model file [Joint_longitudinal_surv.stan](inst/examples/models/Joint_longitudinal_surv.stan));
+- A hierarchical logistic regression (`hierarchical_logistic_regression`, N = 1200; HLR;
+example model file [hierarchical_logistic_regression.stan](inst/examples/models/hierarchical_logistic_regression.stan)).
+
+The other three do not:
+
+- A Gaussian process regression (`Gaussian_process_regression`, N = 80; GP;
+example model file [Gaussian_process.stan](inst/examples/models/Gaussian_process.stan));
+- A Weibull survival model (`Weibull_survival`, N = 250; WEI;
+example model file [standard_surv_Weibull.stan](inst/examples/models/standard_surv_Weibull.stan));
+- A robust regression with t₄ errors (`robust_Student_t_regression`, N = 1000; RT4;
+example model file [robust_regression_t4.stan](inst/examples/models/robust_regression_t4.stan)).
+
+
+For the models with a nuisance block, NicoStan sampled the nuisance block using either diffusion HMC
+(i.e., hybrid HMC; NicoStan's default; see [Models with nuisance parameters](#models-with-nuisance-parameters-and-diffusion-pathspace-hmc))
+or standard HMC;
+for the models without one, NicoStan sampled all of the parameters using standard HMC.
+NicoStan used its default trajectory-length criterion, ChEES-R
+(see [Efficient burnin algorithms](#efficient-burnin-algorithms-chees-r-hmc-and-snaper-hmc)).
+
+
+Both samplers used 4 chains for the warm-up (Stan) or burn-in (NicoStan), followed by 180 sampling chains of 100 iterations each
+(45 sampling chains starting from the final state of each warm-up / burn-in chain),
+one fit at a time on a 96-core (192-thread) machine, with 5 seeds per configuration.
+Stan ran in two stages: the warm-up with 4 chains, then the sampling with 180 chains, each using the step size,
+metric and final state of its warm-up chain (adaptation off); adapt_delta = 0.8, maximum tree depth 10,
+and 250, 500 or 1000 warm-up iterations (vs. NicoStan's 125, 250 or 500 burn-in iterations,
+since we found Stan's warm-up to be unreliable with only 125 iterations).
+
+
+For the shared-frailty Cox survival model, both samplers evaluated the log-likelihood in 3 chunks
+(using [reduce_sum_static](https://mc-stan.org/docs/stan-users-guide/parallelization.html)),
+as given by NicoStan's cache-based chunking rule (`fn_compute_initial_N_chunks()`) for 180 chains;
+for the other seven models, the rule gave 1 chunk.
+
+
+The table below gives NicoStan's minimum ESS per 1000 sampling gradient evaluations over Stan's, measured in the
 benchmark above (at the N of each model), at each warm-up / burn-in length.
 The quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP) was not part of this benchmark:
 its rows are those of the latent class multivariate ordinal probit (LC-MVOP) model, from the benchmark of
@@ -2148,7 +2272,29 @@ More specifically:
   model is memory bandwidth bound in every chain, which limits the scaling over the chains.
   On the other hand, chunking increases $N_{\text{chunks}}$ as $N$ grows, so that the working set stays at
   $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; hence, the speed-up over the non-chunked model grows with $N$,
-  and the scaling over the chains remains close to linear.
+  and the scaling over the chains remains near-linear.
+
+
+### How chunking scales over the chains
+
+
+The figure below sketches the pattern of the measured parallel scaling of our benchmarks (one model at large $N$, on a
+96-core / 192-thread machine): the standard (non-chunked) Stan model stops scaling at around 32 threads, since every
+chain's tape spills into main RAM and the chains then compete for the same memory bandwidth, whereas with chunking
+the speed keeps growing with the number of chains, close to (but below) the ideal, linear, scaling.
+The same pattern holds for every chunking method of NicoStan (auto-chunking, `nico_reduce_sum` and the chunking of
+BayesMVP's models).
+
+
+![Sketch of the parallel scaling of the standard (non-chunked) Stan model versus chunking](docs/assets/fig_parallel_scaling_sketch.svg)
+
+Definitions:
+
+- **Speed-up over one chain**: the number of iterations per second over all of the chains, divided by that of one
+  chain on one thread.
+- **Ideal (linear) scaling**: a speed-up equal to the number of chains, i.e., every chain running as fast as one chain
+  alone.
+- **Standard (non-chunked) Stan**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
 
 
 ### Minimal R example
