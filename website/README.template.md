@@ -227,6 +227,13 @@ NicoStan offers a hybrid diffusion-pathspace HMC sampling algorithm
 and [Beskos et al., 2013](https://doi.org/10.1016/j.spa.2012.12.001)),
 which can greatly increase efficiency, especially for large N.
 
+Furthermore, NicoStan comes with its own version of the Stan maths library, in which both its core (autodiff) engine
+and its functions are rewritten, so that the log density and its gradient are evaluated chunk by chunk, with the
+number of chunks set by the CPU's L2 and L3 caches
+(see [Why chunking: the CPU caches](#why-chunking-the-cpu-caches) and [Auto-chunking](#auto-chunking));
+this needs no change to the `.stan` file, and, together with NicoStan's sampler, it makes NicoStan up to 100-fold
+faster than Stan at large N, even without NicoSIMD's functions (see [Benchmarks](#benchmarks)).
+
 Furthermore, as we mentioned above (see [What is NicoStan?](#what-is-nicostan)), unlike Stan,
 NicoStan allows a dense HMC mass matrix ($\mathbf{M}$) to be set for the main model parameters
 (`metric_shape_main = "dense"`),
@@ -234,7 +241,10 @@ combined with a diagonal $\mathbf{M}$ for the high-dimensional nuisance paramete
 
 
 Note that NicoStan can also fit any Stan model (i.e., any `.stan` model file);
-however, the efficiency gains (relative to Stan) are likely to be smaller for models without high-dimensional nuisance parameters.
+the gains of diffusion-pathspace HMC are for models with high-dimensional nuisance parameters, whereas the gains of
+chunking apply to any model whose computation grows with N - e.g., even without NicoSIMD, NicoStan is around 10-fold
+faster than Stan at large N for the robust Student-t regression and the Weibull survival models, neither of which has
+a nuisance block (see [Benchmarks](#benchmarks)).
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -397,9 +407,12 @@ Note that we have not yet tested NicoStan, BayesMVP or the SIMD functions on any
 hence, bug reports are very welcome
 (please email me, see the [Installation](#installation) section for my email address,
 or open an issue on [GitHub](https://github.com/CerulloE1996/NicoStan/issues)).
-Furthermore, our benchmarks were run on an AMD EPYC 9654 (Zen 4) and an AMD Ryzen 7 5800H (Zen 3),
-so they do not apply to ARM CPUs;
-the speed-ups of the NEON versions may be smaller than those of the AVX2 and AVX-512 versions.
+Furthermore, our benchmarks were run on an AMD EPYC 9654 (Zen 4) and an AMD Ryzen 7 5800H (Zen 3).
+Note that the speed-ups of chunking do not depend on AVX2 or AVX-512: chunking runs Stan's own maths functions chunk
+by chunk (i.e., without NicoSIMD's hand-written SIMD functions), and its speed-ups come from keeping each chunk in the
+CPU's caches; hence, even without NicoSIMD, NicoStan is up to 100-fold faster than Stan at large N
+(see [Benchmarks](#benchmarks)).
+Only the speed-ups of NicoSIMD's own functions may be smaller with NEON (on ARM CPUs) than with AVX2 and AVX-512.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
