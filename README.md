@@ -3,6 +3,7 @@
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 [What is NicoStan?](#what-is-nicostan) ·
+[Why chunking: the CPU caches](#why-chunking-the-cpu-caches) ·
 [How is NicoStan different to Stan?](#how-is-nicostan-different-to-stan) ·
 [Installation](#installation) ·
 [Compatibility across devices](#compatibility-across-devices) ·
@@ -129,7 +130,9 @@ Furthermore, users can set either an empirical M or a Hessian-based M
 <!-- ----------------------------------------------------------------------------------------- -->
 
 
-### Why chunking: the CPU caches
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## Why chunking: the CPU caches
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
 The figures below summarise why chunking matters, and why the number of chunks is chosen from the CPU's caches.
