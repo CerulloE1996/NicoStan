@@ -1,0 +1,278 @@
+#pragma once
+//// gumbel_lpdf, chunk by chunk (the one density design, his BayesMVP pattern, MVOP_lp_grad_MD_AD_fns.hpp 527-562):
+//// Stan's own maths of stan/math/prim/prob/gumbel_lpdf.hpp, term for term and in its order, written into the store of
+//// the evaluation made once instead of the containers Stan makes. The forward runs the value and each row's partials
+//// chunk by chunk; the one node's reverse adds the adjoint times the partials chunk by chunk. Nothing bigger than
+//// min(50, chunk_size) is made.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <bool propto, typename T_y, typename T_loc, typename T_scale>
+stan::return_type_t<T_y, T_loc, T_scale> gumbel_lpdf_by_chunks(const T_y& y,
+                                                               const T_loc& mu,
+                                                               const T_scale& beta) {
+
+      using stan::math::include_summand;
+      using stan::math::inv;
+      static constexpr const char* function = "gumbel_lpdf";
+      stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu, "Scale parameter",
+                                         beta);
+      const long R = static_cast<long>(stan::math::max_size(y, mu, beta));
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
+          + bytes_of_a_row_of<T_scale>();
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
+      ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
+      constexpr int columns_of_vars
+          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_y>>::value && !stan::is_constant_all<T_y>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_loc>>::value && !stan::is_constant_all<T_loc>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_scale>>::value && !stan::is_constant_all<T_scale>::value);
+      //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
+                                         + number_column_copied_under_kind_3<T_scale>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      //// (operands 0, 1, 2: y, mu, beta)
+      operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(beta, R, kind_of_the_partials)};
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& mu_o = o[1];
+      operand_run_by_chunks& beta_o = o[2];
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
+      constexpr bool beta_has_vars = !stan::is_constant_all<T_scale>::value;
+      //// (a column of kind 3 takes no partial in the forward: the reverse works it out again, chunk by chunk; a scalar
+      ////  keeps its sum here)
+      const bool y_takes_it_here = y_has_vars && !(y_o.is_a_column && y_o.kind_of_the_partial == 3);
+      const bool mu_takes_it_here = mu_has_vars && !(mu_o.is_a_column && mu_o.kind_of_the_partial == 3);
+      const bool beta_takes_it_here = beta_has_vars && !(beta_o.is_a_column && beta_o.kind_of_the_partial == 3);
+      //// (Stan's summands, each kept apart and added in Stan's order at the end; a summand of scalars only is Stan's
+      ////  one value times N, as Stan's sum(...) * N / size(...))
+      constexpr bool beta_summand = include_summand<propto, T_scale>::value;
+      //// (a scalar beta: 1 / beta once, as Stan's inv(beta_val) of a scalar)
+      const double inv_beta_of_a_scalar = beta_o.is_a_column ? 0.0 : inv(beta_o.number);
+      double sum_of_the_rows = 0.0;
+      double sum_log_beta = 0.0;
+      bool every_row_checks = true;
+      //// (cut FWP1, normal_lpdf.hpp's form: one column of vars that can take its partials in the forward (the operand's
+      ////  own test): they go into the block's gradient in the forward, chunk by chunk, its rows zeroed where first
+      ////  written as every writer's are, then added; its multiple 1, so at adjoint 1 the reverse adds nothing and reads
+      ////  nothing)
+      operand_run_by_chunks* column_added_in_the_forward = nullptr;
+      constexpr int operands_of_vars = static_cast<int>(y_has_vars) + static_cast<int>(mu_has_vars) + static_cast<int>(beta_has_vars);
+      if constexpr (operands_of_vars == 1) {
+            operand_run_by_chunks& c = y_has_vars ? y_o : (mu_has_vars ? mu_o : beta_o);
+            if (c.can_take_its_partials_in_the_forward(kind_of_the_partials)) {
+                  column_added_in_the_forward = &c;
+                  c.multiple_of_the_partials_in_the_gradient = 1.0;
+            }
+      }
+      //// (Stan's own Eigen body of gumbel_lpdf on each chunk, term for term: inv_beta = inv(beta_val) (of a scalar the
+      ////  one number above), y_minus_mu_over_beta = (y_val - mu_val) inv_beta and exp_y_m_mu_over_beta =
+      ////  exp(-y_minus_mu_over_beta) held in the one workspace of the chunks (Stan's to_ref), the sum of the two,
+      ////  sum(log(beta_val)) of a column beta, scaled_diff = inv_beta exp_y_m_mu_over_beta - inv_beta and the partials
+      ////  scaled_diff, -scaled_diff, -y_minus_mu_over_beta scaled_diff - inv_beta)
+      constexpr bool beta_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_scale>>::value;
+      constexpr double infinity = std::numeric_limits<double>::infinity();
+      workspace_of_a_chunk w_inv_beta, w_y_minus_mu_over_beta, w_exp_y_m_mu_over_beta, w_scaled_diff;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, n);
+            fill_the_rows_of(mu_o, mu, s, n);
+            fill_the_rows_of(beta_o, beta, s, n);
+            const auto y_val = values_of_the_chunk(y_o, y, s, n);
+            const auto mu_val = values_of_the_chunk(mu_o, mu, s, n);
+            const auto beta_val = values_of_the_chunk(beta_o, beta, s, n);
+            //// (Stan's checks: y not NaN (equal to itself); mu finite; beta positive)
+            every_row_checks = every_row_checks && every_one_of(y_val == y_val)
+                               && every_one_of((mu_val > -infinity) && (mu_val < infinity))
+                               && every_one_of(beta_val > 0.0);
+            const auto inv_beta = [&]() {
+                  if constexpr (beta_is_a_scalar) {
+                        return inv_beta_of_a_scalar;
+                  } else {
+                        return w_inv_beta.hold(1.0 / beta_val, n);
+                  }
+            }();
+            const auto y_minus_mu_over_beta = w_y_minus_mu_over_beta.hold((y_val - mu_val) * inv_beta, n);
+            const auto exp_y_m_mu_over_beta = w_exp_y_m_mu_over_beta.hold(exp_of(-y_minus_mu_over_beta), n);
+            sum_of_the_rows += sum_of_the_chunk(y_minus_mu_over_beta + exp_y_m_mu_over_beta, n);
+            if constexpr (beta_summand && !beta_is_a_scalar) {
+                  sum_log_beta += sum_of_the_chunk(log_of(beta_val), n);
+            }
+            if (y_takes_it_here || mu_takes_it_here || beta_takes_it_here) {
+                  const auto scaled_diff = w_scaled_diff.hold(inv_beta * exp_y_m_mu_over_beta - inv_beta, n);
+                  if (y_takes_it_here) {
+                        take_the_partials_of_the_chunk(y_o, s, n, scaled_diff);
+                  }
+                  if (mu_takes_it_here) {
+                        take_the_partials_of_the_chunk(mu_o, s, n, -scaled_diff);
+                  }
+                  if (beta_takes_it_here) {
+                        take_the_partials_of_the_chunk(beta_o, s, n, -y_minus_mu_over_beta * scaled_diff - inv_beta);
+                  }
+            }
+            //// (cut FWP1: the one column's own partials of the chunk into the block's gradient, Stan's: scaled_diff =
+            ////  inv_beta exp_y_m_mu_over_beta - inv_beta; scaled_diff for y, -scaled_diff for mu, -y_minus_mu_over_beta
+            ////  scaled_diff - inv_beta for beta)
+            if (column_added_in_the_forward != nullptr) {
+                  operand_run_by_chunks& c = *column_added_in_the_forward;
+                  //// (cut FWP1-FW: the rows assigned where first written in the gradient, else added)
+                  const auto scaled_diff = w_scaled_diff.hold(inv_beta * exp_y_m_mu_over_beta - inv_beta, n);
+                  if (&c == &y_o) {
+                        c.add_the_partials_of_the_rows(s, n, scaled_diff);
+                  } else if (&c == &mu_o) {
+                        c.add_the_partials_of_the_rows(s, n, -scaled_diff);
+                  } else {
+                        c.add_the_partials_of_the_rows(s, n, -y_minus_mu_over_beta * scaled_diff - inv_beta);
+                  }
+            }
+      }
+      //// (the loop of one element at a time this body replaces, kept)
+      for (long s = 0; s < 0; s += rows_of_a_chunk) {
+            const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, n);
+            fill_the_rows_of(mu_o, mu, s, n);
+            fill_the_rows_of(beta_o, beta, s, n);
+            for (long i = s; i < s + n; i++) {
+                  const double y_i = y_o.value(i);
+                  const double mu_i = mu_o.value(i);
+                  const double beta_i = beta_o.value(i);
+                  //// (Stan's checks: y not NaN; mu finite; beta positive)
+                  every_row_checks = every_row_checks && !std::isnan(y_i) && std::isfinite(mu_i) && beta_i > 0;
+                  const double inv_beta_i = beta_o.is_a_column ? inv(beta_i) : inv_beta_of_a_scalar;
+                  const double y_minus_mu_over_beta_i = (y_i - mu_i) * inv_beta_i;
+                  const double exp_y_m_mu_over_beta_i = std::exp(-y_minus_mu_over_beta_i);
+                  sum_of_the_rows += y_minus_mu_over_beta_i + exp_y_m_mu_over_beta_i;
+                  if constexpr (beta_summand) {
+                        if (beta_o.is_a_column) sum_log_beta += std::log(beta_i);
+                  }
+                  //// (Stan's partials: scaled_diff = exp(-(y - mu) / beta) / beta - 1 / beta; d/dy = scaled_diff,
+                  ////  d/dmu = -scaled_diff, d/dbeta = -(y - mu) / beta scaled_diff - 1 / beta)
+                  if constexpr (y_has_vars || mu_has_vars || beta_has_vars) {
+                        const double scaled_diff_i = inv_beta_i * exp_y_m_mu_over_beta_i - inv_beta_i;
+                        if constexpr (y_has_vars) {
+                              y_o.take_the_partial(i, scaled_diff_i);
+                        }
+                        if constexpr (mu_has_vars) {
+                              mu_o.take_the_partial(i, -scaled_diff_i);
+                        }
+                        if constexpr (beta_has_vars) {
+                              beta_o.take_the_partial(i, -y_minus_mu_over_beta_i * scaled_diff_i - inv_beta_i);
+                        }
+                  }
+            }
+      }
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
+            stan::math::check_not_nan(function, "Random variable", stan::math::value_of(y));
+            stan::math::check_finite(function, "Location parameter", stan::math::value_of(mu));
+            stan::math::check_positive(function, "Scale parameter", stan::math::value_of(beta));
+      }
+      //// (Stan's own: no summand kept, the density is 0; gumbel_lpdf.hpp: if (!include_summand<propto, T_y, T_loc,
+      ////  T_scale>::value) return 0.0)
+      if constexpr (!include_summand<propto, T_y, T_loc, T_scale>::value) {
+            return 0.0;
+      }
+      const double N = static_cast<double>(R);
+      if constexpr (beta_summand) {
+            if (!beta_o.is_a_column) sum_log_beta = std::log(beta_o.number) * N;
+            //// (cut SN1gu, cdb946f3's 20:0x: stock's sum(log(beta)) * N / size(beta) (:81) for a column beta)
+            if (beta_o.is_a_column) sum_log_beta = sum_log_beta * N / static_cast<double>(stan::math::size(beta));
+      }
+      double logp = -sum_of_the_rows;
+      if constexpr (beta_summand) logp -= sum_log_beta;
+      if (kind_of_the_partials == 3) {
+            //// (Stan's partials of gumbel_lpdf, as the chunk loop above takes them: scaled_diff = inv_beta exp(-(y - mu)
+            ////  inv_beta) - inv_beta for y, -scaled_diff for mu, -(y - mu) inv_beta scaled_diff - inv_beta for beta
+            ////  (prim/prob/gumbel_lpdf.hpp :72-97); the operands' values read from their own records in the store, nothing
+            ////  captured)
+            const auto lines = [](const operand_run_by_chunks* operands,
+                                  const long s,
+                                  const long m,
+                                  double* const* rooms) {
+
+                  const operand_run_by_chunks& y_r = operands[0];
+                  const operand_run_by_chunks& mu_r = operands[1];
+                  const operand_run_by_chunks& beta_r = operands[2];
+                  double* const y_room = rooms[0];
+                  double* const mu_room = rooms[1];
+                  double* const beta_room = rooms[2];
+                  //// (cut NG1, NP1's form: each operand once a chunk, its one number or an Eigen Map of its plain values + s
+                  ////  (AA1's place, set by its first value(s)); then Stan's own partials of the chunk as Eigen array
+                  ////  expressions in stock's order (prim/prob/gumbel_lpdf.hpp): z = (y - mu) inv_beta, scaled_diff =
+                  ////  inv_beta exp(-z) - inv_beta written once into the first room asked for, so exp runs once an element
+                  ////  as stock's to_ref; mu's -scaled_diff and beta's -z scaled_diff - inv_beta read it from there, a
+                  ////  room that holds it turned into its own partial last. A column with no plain values, or y and mu
+                  ////  both single numbers, keeps the row loop below)
+                  double* const room_of_scaled_diff = y_room != nullptr ? y_room : (mu_room != nullptr ? mu_room : beta_room);
+                  bool the_chunk_is_done = false;
+                  const auto view_of = [s, m](const operand_run_by_chunks& r, const auto& f) {
+                        if (!r.is_a_column) {
+                              f(r.value(s));
+                              return;
+                        }
+                        (void)r.value(s);
+                        if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
+                  };
+                  if (m > 0 && room_of_scaled_diff != nullptr) {
+                        view_of(y_r, [&](const auto& y_v) {
+                              view_of(mu_r, [&](const auto& mu_v) {
+                                    view_of(beta_r, [&](const auto& beta_v) {
+                                          if constexpr (!(std::is_arithmetic<std::decay_t<decltype(y_v)>>::value
+                                                          && std::is_arithmetic<std::decay_t<decltype(mu_v)>>::value)) {
+                                                Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff(room_of_scaled_diff, m);
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(beta_v)>>::value) {
+                                                      //// (beta one number: inv_beta once, a double)
+                                                      const double inv_beta = 1.0 / beta_v;
+                                                      const auto z = (y_v - mu_v) * inv_beta;
+                                                      scaled_diff = inv_beta * exp_of(-z) - inv_beta;
+                                                      if (beta_room != nullptr && beta_room != room_of_scaled_diff) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(beta_room, m) = -z * scaled_diff - inv_beta;
+                                                      }
+                                                      if (mu_room != nullptr && mu_room != room_of_scaled_diff) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = -scaled_diff;
+                                                      }
+                                                      if (beta_room == room_of_scaled_diff) scaled_diff = -z * scaled_diff - inv_beta;
+                                                } else {
+                                                      //// (beta a column: inv_beta the column's inverse, element by element)
+                                                      const auto inv_beta = beta_v.inverse();
+                                                      const auto z = (y_v - mu_v) * inv_beta;
+                                                      scaled_diff = inv_beta * exp_of(-z) - inv_beta;
+                                                      if (beta_room != nullptr && beta_room != room_of_scaled_diff) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(beta_room, m) = -z * scaled_diff - inv_beta;
+                                                      }
+                                                      if (mu_room != nullptr && mu_room != room_of_scaled_diff) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = -scaled_diff;
+                                                      }
+                                                      if (beta_room == room_of_scaled_diff) scaled_diff = -z * scaled_diff - inv_beta;
+                                                }
+                                                //// (mu's room holding scaled_diff, y asked for no room: mu's partial in place, last)
+                                                if (mu_room == room_of_scaled_diff) scaled_diff = -scaled_diff;
+                                                the_chunk_is_done = true;
+                                          }
+                                    });
+                              });
+                        });
+                  }
+                  if (the_chunk_is_done) return;
+                  for (long n = s; n < s + m; n++) {
+                        const double inv_beta = 1.0 / beta_r.value(n);
+                        const double y_minus_mu_over_beta = (y_r.value(n) - mu_r.value(n)) * inv_beta;
+                        const double scaled_diff = inv_beta * std::exp(-y_minus_mu_over_beta) - inv_beta;
+                        if (y_room != nullptr) y_room[n - s] = scaled_diff;
+                        if (mu_room != nullptr) mu_room[n - s] = -scaled_diff;
+                        if (beta_room != nullptr) beta_room[n - s] = -y_minus_mu_over_beta * scaled_diff - inv_beta;
+                  }
+
+            };
+            return stan::math::var(new node_of_a_function_run_by_chunks<3, partial_lines_of_every_column_at_once<decltype(lines)>>(logp, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+      }
+      return stan::math::var(new node_of_a_function_run_by_chunks<3>(logp, o, R, rows_of_a_chunk));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

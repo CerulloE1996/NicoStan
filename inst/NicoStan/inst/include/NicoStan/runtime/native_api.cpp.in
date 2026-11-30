@@ -92,6 +92,9 @@ static std::atomic<long long> g_n_load{0};
 #include <stan/math/prim/prob/weibull_lpdf.hpp>
 #include <stan/math/prim/prob/gamma_lpdf.hpp>
 #include <stan/math/prim/prob/beta_lpdf.hpp>
+//// (NicoSIMD's Cholesky: Eigen 3.4.0's blocked LLT schedule with its rank-k update in Eigen's exact order of
+////  operations, so the same factor bit for bit; through DESCRIPTION's LinkingTo: NicoSIMD)
+#include <NicoSIMD/stan_external_cholesky_decompose.hpp>
 
 
 //// ---------  Eigen C++ lib. includes
@@ -429,6 +432,16 @@ Model_fn_args_struct   convert_R_List_to_Model_fn_args_struct(Rcpp::List R_List)
      model_arguments.auto_chunking_option_is_set = R_List.containsElementNamed("auto_chunking");
      model_arguments.n_held_in_chunks_main = R_List.containsElementNamed("n_held_in_chunks_main") ?
          Rcpp::as<int>(R_List["n_held_in_chunks_main"]) : 0;
+     model_arguments.n_values_of_the_first_nuisance_block = R_List.containsElementNamed("n_values_of_the_first_nuisance_block") ?
+         Rcpp::as<int>(R_List["n_values_of_the_first_nuisance_block"]) : 0;
+     if (R_List.containsElementNamed("slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block")) {
+           model_arguments.slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block =
+               Rcpp::as<Eigen::Matrix<int, -1, 1>>(R_List["slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block"]);
+           model_arguments.values_after_the_first_nuisance_block_in_the_model_order =
+               Rcpp::as<Eigen::Matrix<double, -1, 1>>(R_List["values_after_the_first_nuisance_block_in_the_model_order"]);
+           model_arguments.gradient_after_the_first_nuisance_block_in_the_model_order =
+               Rcpp::as<Eigen::Matrix<double, -1, 1>>(R_List["gradient_after_the_first_nuisance_block_in_the_model_order"]);
+     }
      return model_arguments;
 
 }
@@ -528,6 +541,10 @@ EHMC_fn_args_struct convert_R_List_EHMC_fn_args_struct(Rcpp::List R_List) {
         }
         if (R_List.containsElementNamed("record_kinetic_energy_tau_derivatives")) {
           EHMC_args_as_cpp_struct.record_kinetic_energy_tau_derivatives = Rcpp::as<bool>(R_List["record_kinetic_energy_tau_derivatives"]);
+        }
+        //// the rotation of the diffusion step's nuisance values (optional list element; FALSE = A = M if absent):
+        if (R_List.containsElementNamed("diffusion_rotation_A_equals_identity")) {
+          EHMC_args_as_cpp_struct.diffusion_rotation_A_equals_identity = Rcpp::as<bool>(R_List["diffusion_rotation_A_equals_identity"]);
         }
         //// sampling only: keep the per-chain log-lik trace (optional list element; TRUE if absent):
         if (R_List.containsElementNamed("store_log_lik_trace")) {
@@ -1842,6 +1859,71 @@ Eigen::Matrix<double, -1, -1>  Rcpp_Chol(const Eigen::Matrix<double, -1, -1>  &m
 
       Eigen::Matrix<double, -1, -1>    res_Eigen = (  (mat).llt().matrixL() ).toDenseMatrix().matrix() ;
       return  (res_Eigen);
+
+}
+
+
+//// The dense metric update of the burn-in in ONE LLT (R_fn_burnin_helper_fns.R), written in place into R's two p x p
+//// made once (the Cholesky and the inverse):
+////   - the PD test of Rcpp_near_PD: NicoSIMD's LLT of (mat + mat^T) * 0.5, the same pivots as Eigen's in
+////     is_positive_definite; FALSE (not PD, nothing else written) sends R to near_PD, then here again;
+////   - the Cholesky of Rcpp_Chol: that same L when mat is bit-for-bit symmetric (then the two matrices factored are
+////     the same), else the LLT of mat's own lower triangle again; the same L as (mat).llt().matrixL(), bit for bit;
+////   - the inverse of Rcpp_solve, by Cholesky: L^-T L^-1 by two in-place triangular solves on the identity, in place
+////     of the general LU (the same matrix; its last bits differ).
+// [[Rcpp::export]]
+bool  Rcpp_PD_test_Chol_and_inverse_in_place(const Eigen::Map<Eigen::Matrix<double, -1, -1>>  mat,
+                                             Eigen::Map<Eigen::Matrix<double, -1, -1>>  chol_result,
+                                             Eigen::Map<Eigen::Matrix<double, -1, -1>>  inverse_result) {
+
+      const Eigen::Index p = mat.rows();
+      if ((mat.cols() != p) || (chol_result.rows() != p) || (chol_result.cols() != p) || (inverse_result.rows() != p) || (inverse_result.cols() != p)) {
+            Rcpp::stop("Rcpp_PD_test_Chol_and_inverse_in_place: the three matrices are not all p x p.");
+      }
+      chol_result = (mat + mat.transpose()) * 0.50;
+      if (nico::math::cholesky::factor_lower_in_place(chol_result) >= 0) return false;
+      bool mat_is_bit_symmetric = true;
+      for (Eigen::Index j = 0; (j < p) && mat_is_bit_symmetric; j++) {
+            for (Eigen::Index i = j + 1; i < p; i++) {
+                  if (std::memcmp(&mat(i, j), &mat(j, i), sizeof(double)) != 0) { mat_is_bit_symmetric = false; break; }
+            }
+      }
+      if (!mat_is_bit_symmetric) {
+            chol_result = mat;
+            //// (mat's own lower triangle can fail where its symmetric part passed: then FALSE too, so R takes near_PD,
+            ////  never an inverse made from a partial factor)
+            if (nico::math::cholesky::factor_lower_in_place(chol_result) >= 0) return false;
+      }
+      chol_result.template triangularView<Eigen::StrictlyUpper>().setZero();
+      //// (cut IV1: the inverse from the factor, in place in inverse_result, about p^3 / 3 multiply-adds where the two
+      ////  solves on the whole identity took about p^3. The two lines it replaces, kept:)
+      // inverse_result.setIdentity();
+      // chol_result.template triangularView<Eigen::Lower>().solveInPlace(inverse_result);
+      // chol_result.template triangularView<Eigen::Lower>().transpose().solveInPlace(inverse_result);
+      //// ((1) inverse(L) into the lower triangle, by column panels of 64 (NicoSIMD's tile,
+      ////  stan_external_gp_exp_quad_cov_normal_marginal_lpdf.hpp :42, :138): the identity's panel [j0, j0 + w) is 0
+      ////  above row j0, so only L's trailing triangle from j0 is solved against it, rows j0 on; the rows above stay 0)
+      inverse_result.setIdentity();
+      for (Eigen::Index j0 = 0; j0 < p; j0 += 64) {
+            const Eigen::Index w = std::min<Eigen::Index>(64, p - j0);
+            chol_result.bottomRightCorner(p - j0, p - j0).template triangularView<Eigen::Lower>().solveInPlace(
+                  inverse_result.block(j0, j0, p - j0, w));
+      }
+      //// ((2) inverse(L)' inverse(L) into the upper triangle and the diagonal, column j from the first: rows 0..j-1 of
+      ////  column j are inverse(L)(j:, 0:j)' inverse(L)(j:, j), which reads only the lower triangle below the diagonal
+      ////  and the diagonal entry (j, j), not yet overwritten; then (j, j) itself; then the lower triangle is the
+      ////  mirror of the upper)
+      for (Eigen::Index j = 0; j < p; j++) {
+            if (j > 0) {
+                  inverse_result.col(j).head(j).noalias() = inverse_result.block(j, 0, p - j, j).transpose()
+                                                            * inverse_result.col(j).tail(p - j);
+            }
+            inverse_result(j, j) = inverse_result.col(j).tail(p - j).squaredNorm();
+      }
+      for (Eigen::Index j = 0; j < p; j++) {
+            for (Eigen::Index i = j + 1; i < p; i++) inverse_result(i, j) = inverse_result(j, i);
+      }
+      return true;
 
 }
 
@@ -3898,6 +3980,7 @@ void fn_persistent_burnin_init_resident_statistics(   SEXP worker_ptr,
         st.resident_var_draws_us              = var_draws_us;
         st.resident_wf_m_us                   = Eigen::Matrix<double, -1, 1>::Zero(n_nuisance);
         st.resident_wf_M2_us                  = Eigen::Matrix<double, -1, 1>::Zero(n_nuisance);
+        st.resident_cumulative_mean_us_n_iterations = 0.0;
         st.resident_statistics_initialised    = true;
 
 }
@@ -4346,6 +4429,10 @@ Rcpp::List fn_persistent_burnin_update_snaper_m_prop_resident(   SEXP worker_ptr
 //// set for every chain at the point of the R loop where R sets it:
 ////   "zero"         - matrix(rep(0.0, n_nuisance))                      (theta_hat_us_rule "zero", or ii <= clip_iter)
 ////   "running_mean" - matrix(EHMC_burnin_as_Rcpp_List$snaper_m_vec_us)   (the resident snaper_m_vec_us)
+////   "cumulative_mean" - theta_hat_us_rule "cumulative_mean_frozen", called once at each burn-in iteration from clip_iter + 1
+////                    to the freeze: chain 1's centre holds the plain mean of the chains' nuisance draws over those iterations;
+////                    this iteration's draws are added (m <- m (n - 1) / n + sum over the K chains of x / (n K)) and the other
+////                    chains' centres are set to it. Nothing else writes the centre between calls (R never pushes it).
 //// (a frozen centre: do not call it).
 // [[Rcpp::export]]
 void fn_persistent_burnin_set_nuisance_centre_resident(   SEXP worker_ptr,
@@ -4358,13 +4445,36 @@ void fn_persistent_burnin_set_nuisance_centre_resident(   SEXP worker_ptr,
               for (int i = 0; i < st.n_threads; i++) {
                     st.EHMC_Metric_copies[i].theta_hat_us_vec = Eigen::Matrix<double, -1, 1>::Zero(st.n_nuisance);
               }
+              st.resident_cumulative_mean_us_n_iterations = 0.0;   //// (a zero centre holds no iterations of the cumulative mean)
         } else if (centre_R == "running_mean") {
               fn_persistent_burnin_require_resident_statistics(st);
               for (int i = 0; i < st.n_threads; i++) {
                     st.EHMC_Metric_copies[i].theta_hat_us_vec = st.resident_snaper_m_vec_us;
               }
+        } else if (centre_R == "cumulative_mean") {
+              fn_persistent_burnin_require_resident_statistics(st);
+              Eigen::Matrix<double, -1, 1> &cumulative_mean = st.EHMC_Metric_copies[0].theta_hat_us_vec;
+              if (cumulative_mean.size() != st.n_nuisance) {
+                    Rcpp::stop("fn_persistent_burnin_set_nuisance_centre_resident: chain 1's centre has length " + std::to_string(cumulative_mean.size()) +
+                               ", expected " + std::to_string(st.n_nuisance) + ".");
+              }
+              st.resident_cumulative_mean_us_n_iterations += 1.0;
+              const double n_iterations = st.resident_cumulative_mean_us_n_iterations;
+              const double weight_of_one_draw = 1.0 / (n_iterations * static_cast<double>(st.n_threads));
+              cumulative_mean *= (n_iterations - 1.0) / n_iterations;
+              for (int i = 0; i < st.n_threads; i++) {
+                    const Eigen::Matrix<double, -1, 1> &draw_of_the_chain = st.HMC_inputs[i].us_theta_vec();
+                    if (draw_of_the_chain.size() != st.n_nuisance) {
+                          Rcpp::stop("fn_persistent_burnin_set_nuisance_centre_resident: a chain's nuisance draw has length " + std::to_string(draw_of_the_chain.size()) +
+                                     ", expected " + std::to_string(st.n_nuisance) + ".");
+                    }
+                    cumulative_mean += weight_of_one_draw * draw_of_the_chain;
+              }
+              for (int i = 1; i < st.n_threads; i++) {
+                    st.EHMC_Metric_copies[i].theta_hat_us_vec = cumulative_mean;
+              }
         } else {
-              Rcpp::stop("fn_persistent_burnin_set_nuisance_centre_resident: centre_R must be 'zero' or 'running_mean'.");
+              Rcpp::stop("fn_persistent_burnin_set_nuisance_centre_resident: centre_R must be 'zero', 'running_mean' or 'cumulative_mean'.");
         }
 
 }

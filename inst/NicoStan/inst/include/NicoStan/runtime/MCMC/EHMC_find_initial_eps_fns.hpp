@@ -298,7 +298,8 @@ std::vector<double>                                   fn_find_initial_eps_main_a
                                                                        Stan_model_as_cpp_struct,
                                                                        LC_MVP_ws_structs,
                                                                        1,
-                                                                       &current_lp_grad_valid);
+                                                                       &current_lp_grad_valid,
+                                                                       false);
                    }
                    
                    if (g_debug_cutpoint_grads) std::cerr << "LOOP iter " << i << " after dual HMC" << std::endl << std::flush;

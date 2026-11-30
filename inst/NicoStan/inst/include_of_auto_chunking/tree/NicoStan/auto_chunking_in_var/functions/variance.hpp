@@ -1,0 +1,133 @@
+#pragma once
+//// variance of a column of vars, chunk by chunk (his BayesMVP pattern, MVOP_lp_grad_MD_AD_fns.hpp 527-562): Stan's
+//// own maths of stan/math/rev/fun/variance.hpp internal::calc_variance (mean = the sum of the values / size; value =
+//// the sum of (x_i - mean)^2 / (size - 1); the partial of x_i is 2 (x_i - mean) / (size - 1)), here one node. The
+//// first pass over the chunks adds the values for the mean (stock's dtrs_map.val().sum()), the second takes each
+//// chunk's squares and partials into the store of the evaluation made once. Nothing bigger than min(50, chunk_size)
+//// is made. (The fixed width of 32 route in the 24 Nov CLC library tree is not his calculator and is not used.)
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+#include <stan/math/prim/err/check_nonzero_size.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <typename T_m>
+stan::math::var variance_by_chunks(const T_m& m) {
+
+      stan::math::check_nonzero_size("variance", "m", m);
+      const long R = static_cast<long>(m.size());
+      if (R == 1) {
+            return stan::math::var{0.0};
+      }
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_m>());
+      //// (cut VR2: kind 3, the partials worked out again in the reverse by the node's lines; no partials stored)
+      operand_run_by_chunks m_o = operand_of(m, R, 3);
+      //// (stock calc_variance: double mean = dtrs_map.val().sum() / size)
+      double sum_of_the_values = 0.0;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(m_o, m, s, c);
+            const auto x = values_of_the_chunk(m_o, m, s, c);
+            sum_of_the_values += x.sum();
+      }
+      const double mean = sum_of_the_values / static_cast<double>(R);
+      //// (stock: sum_of_squares = ((val - mean)^2).sum(); variance = sum_of_squares / (size - 1);
+      ////  partials 2 * (val - mean) / (size - 1))
+      const double two_over_size_less_one = 2.0 / static_cast<double>(R - 1);
+      double sum_of_squares = 0.0;
+      workspace_of_a_chunk w;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            const auto x = values_of_the_chunk(m_o, m, s, c);
+            auto centred = w.hold(x - mean, c);
+            sum_of_squares += centred.square().sum();
+      }
+      const double value = sum_of_squares / static_cast<double>(R - 1);
+      //// (cut VR2: stock's partial (v_i - mean) 2 / (R - 1), worked out chunk by chunk in the reverse)
+      //// (cut VR3: in stock's grouping, (2 diff) / size_m1 (rev/fun/variance.hpp, its std::vector overload, times adj);
+      ////  before, (v_i - mean) * two_over_size_less_one, kept)
+      (void)two_over_size_less_one;
+      const double size_less_one = static_cast<double>(R - 1);
+      const auto lines = [mean, size_less_one](const operand_run_by_chunks* operands,
+                                               const long s,
+                                               const long n,
+                                               double* const* rooms) {
+
+            const operand_run_by_chunks& m_r = operands[0];
+            double* const room = rooms[0];
+            // for (long i = s; i < s + n; i++) room[i - s] = (m_r.value(i) - mean) * two_over_size_less_one;
+            for (long i = s; i < s + n; i++) room[i - s] = (2.0 * (m_r.value(i) - mean)) / size_less_one;
+
+      };
+      return stan::math::var(new node_of_a_function_run_by_chunks<1, partial_lines_of_every_column_at_once<decltype(lines)>>(value, &m_o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+
+}
+//// (cut SD1) sd of a column of vars, chunk by chunk: Stan's own maths of stan/math/rev/fun/sd.hpp (mean = the sum of
+//// the values / size; diff = x - mean; sum_of_squares = diff.squaredNorm(); sd = sqrt(sum_of_squares / (size - 1));
+//// partials diff / (sd (size - 1)), or inv_sqrt(size) each when sum_of_squares < 1e-20), one node, as
+//// variance_by_chunks above: the first pass adds the values for the mean, the second takes each chunk's diff into the
+//// store of the partials; sd's last factor 1 / (sd (size - 1)) is the operand's factor_of_the_partials, set once,
+//// which the node's reverse multiplies every partial by (operands_of_a_function_run_by_chunks.hpp), and stock's fill
+//// is kind 1 with the factor inv_sqrt(size). The node copies the one operand record into the store of the evaluation
+//// (its constructor), so it is passed by its address. Nothing bigger than min(50, chunk_size) is made.
+template <typename T_m>
+stan::math::var sd_by_chunks(const T_m& m) {
+
+      stan::math::check_nonzero_size("sd", "x", m);
+      const long R = static_cast<long>(m.size());
+      if (R == 1) {
+            return stan::math::var{0.0};
+      }
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_m>());
+      //// (cut VR2: kind 3, the partials worked out again in the reverse by the node's lines; no partials stored)
+      operand_run_by_chunks m_o = operand_of(m, R, 3);
+      //// (stock: double mean = dtrs_val.mean())
+      double sum_of_the_values = 0.0;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(m_o, m, s, c);
+            const auto x = values_of_the_chunk(m_o, m, s, c);
+            sum_of_the_values += x.sum();
+      }
+      const double mean = sum_of_the_values / static_cast<double>(R);
+      //// (stock: diff = dtrs_val.array() - mean; sum_of_squares = diff.squaredNorm())
+      double sum_of_squares = 0.0;
+      workspace_of_a_chunk w;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            const auto x = values_of_the_chunk(m_o, m, s, c);
+            auto diff = w.hold(x - mean, c);
+            sum_of_squares += diff.square().sum();
+      }
+      //// (stock: size_m1 = size - 1; sd = sqrt(sum_of_squares / size_m1))
+      const double size_m1 = static_cast<double>(R - 1);
+      const double sd = std::sqrt(sum_of_squares / size_m1);
+      if (sum_of_squares < 1e-20) {
+            //// (stock: partials_map.fill(inv_sqrt(size)))
+            m_o.kind_of_the_partial = 1;
+            m_o.factor_of_the_partials = 1.0 / std::sqrt(static_cast<double>(R));
+      } else {
+            //// (stock: partials_map = diff / (sd * size_m1))
+            //// (cut VR3 b: the division is in the line below, stock's grouping (rev/fun/sd.hpp :57); the factor before,
+            ////  kept)
+            // m_o.factor_of_the_partials = 1.0 / (sd * size_m1);
+      }
+      //// (cut VR2: stock's partial v_i - mean, times the factor above, worked out chunk by chunk in the reverse)
+      const double sd_times_size_m1 = sd * size_m1;
+      const auto lines = [mean, sd_times_size_m1](const operand_run_by_chunks* operands,
+                                                  const long s,
+                                                  const long n,
+                                                  double* const* rooms) {
+
+            const operand_run_by_chunks& m_r = operands[0];
+            double* const room = rooms[0];
+            // for (long i = s; i < s + n; i++) room[i - s] = m_r.value(i) - mean;
+            for (long i = s; i < s + n; i++) room[i - s] = (m_r.value(i) - mean) / sd_times_size_m1;
+
+      };
+      return stan::math::var(new node_of_a_function_run_by_chunks<1, partial_lines_of_every_column_at_once<decltype(lines)>>(sd, &m_o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

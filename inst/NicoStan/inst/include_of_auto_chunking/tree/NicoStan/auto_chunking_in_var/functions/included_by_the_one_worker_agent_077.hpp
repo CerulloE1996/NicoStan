@@ -1,0 +1,9 @@
+#pragma once
+#include <NicoStan/auto_chunking_in_var/functions/inv_chi_square_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_gamma_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/logistic_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/loglogistic_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_wishart_cholesky_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_wishart_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/lkj_corr_cholesky_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/lkj_corr_rng.hpp>

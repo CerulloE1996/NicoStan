@@ -1,0 +1,335 @@
+#pragma once
+//// pareto_type_2_lpdf, chunk by chunk (the one density design, his BayesMVP pattern, MVOP_lp_grad_MD_AD_fns.hpp
+//// 527-562): Stan's own maths of stan/math/prim/prob/pareto_type_2_lpdf.hpp, term for term and in its order
+//// (log1p_scaled_diff = log1p((y - mu) / lambda); log alpha, -log lambda, -(alpha + 1) log1p_scaled_diff; its
+//// partials through inv_sum = 1 / (lambda + y - mu) and alpha_div_sum), written into the store of the evaluation made
+//// once instead of the containers Stan makes. The forward runs the value and each row's partials chunk by chunk; the
+//// one node's reverse adds the adjoint times the partials chunk by chunk. A scalar operand's log is taken once, as
+//// Stan's broadcast takes it once. Nothing bigger than min(50, chunk_size) is made.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_shape>
+stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(const T_y& y,
+                                                                               const T_loc& mu,
+                                                                               const T_scale& lambda,
+                                                                               const T_shape& alpha) {
+
+      using stan::math::include_summand;
+      static constexpr const char* function = "pareto_type_2_lpdf";
+      stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu,
+                                         "Scale parameter", lambda, "Shape parameter", alpha);
+      const long R = static_cast<long>(stan::math::max_size(y, mu, lambda, alpha));
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_scale>() + bytes_of_a_row_of<T_shape>());
+      //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
+      ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_scale>()
+                                      + bytes_of_a_row_of<T_shape>();
+      constexpr int columns_of_vars
+          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_y>>::value && !stan::is_constant_all<T_y>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_loc>>::value && !stan::is_constant_all<T_loc>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_scale>>::value && !stan::is_constant_all<T_scale>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_shape>>::value && !stan::is_constant_all<T_shape>::value);
+      //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
+                                         + number_column_copied_under_kind_3<T_scale>() + number_column_copied_under_kind_3<T_shape>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      //// (operands 0, 1, 2, 3: y, mu, lambda, alpha)
+      operand_run_by_chunks o[4] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(lambda, R, kind_of_the_partials), operand_of(alpha, R, kind_of_the_partials)};
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& mu_o = o[1];
+      operand_run_by_chunks& lambda_o = o[2];
+      operand_run_by_chunks& alpha_o = o[3];
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
+      constexpr bool lambda_has_vars = !stan::is_constant_all<T_scale>::value;
+      constexpr bool alpha_has_vars = !stan::is_constant_all<T_shape>::value;
+      //// (a column of kind 3 takes no partial in the forward: the reverse works it out again, chunk by chunk; a scalar
+      ////  keeps its sum here)
+      const bool y_takes_it_here = y_has_vars && !(y_o.is_a_column && y_o.kind_of_the_partial == 3);
+      const bool mu_takes_it_here = mu_has_vars && !(mu_o.is_a_column && mu_o.kind_of_the_partial == 3);
+      const bool lambda_takes_it_here = lambda_has_vars && !(lambda_o.is_a_column && lambda_o.kind_of_the_partial == 3);
+      const bool alpha_takes_it_here = alpha_has_vars && !(alpha_o.is_a_column && alpha_o.kind_of_the_partial == 3);
+      constexpr bool alpha_summand = include_summand<propto, T_shape>::value;
+      constexpr bool lambda_summand = include_summand<propto, T_scale>::value;
+      constexpr bool every_operand_summand = include_summand<propto, T_y, T_loc, T_scale, T_shape>::value;
+      //// (the log of a scalar operand, taken once: Stan takes it once and broadcasts it to every row)
+      const double log_alpha_of_a_scalar = alpha_o.is_a_column ? 0.0 : std::log(alpha_o.number);
+      const double log_lambda_of_a_scalar = lambda_o.is_a_column ? 0.0 : std::log(lambda_o.number);
+      double logp = 0.0;
+      bool every_row_checks = true;
+      //// (cut FWP1-FW, normal_lpdf.hpp's form: one column of vars that can take its partials in the forward (the
+      ////  operand's own test): they go into the block's gradient in the forward, chunk by chunk, assigned where first
+      ////  written, else added; its multiple 1, so at adjoint 1 the reverse adds nothing and reads nothing)
+      operand_run_by_chunks* column_added_in_the_forward = nullptr;
+      constexpr int operands_of_vars = static_cast<int>(y_has_vars) + static_cast<int>(mu_has_vars) + static_cast<int>(lambda_has_vars)
+                                       + static_cast<int>(alpha_has_vars);
+      if constexpr (operands_of_vars == 1) {
+            operand_run_by_chunks& c = y_has_vars ? y_o : (mu_has_vars ? mu_o : (lambda_has_vars ? lambda_o : alpha_o));
+            if (c.can_take_its_partials_in_the_forward(kind_of_the_partials)) {
+                  column_added_in_the_forward = &c;
+                  c.multiple_of_the_partials_in_the_gradient = 1.0;
+            }
+      }
+      //// (Stan's own Eigen body of pareto_type_2_lpdf on each chunk, term for term: log1p_scaled_diff =
+      ////  log1p((y_val - mu_val) / lambda_val) held in the one workspace of the chunks (Stan's to_ref),
+      ////  sum(log(alpha_val)), sum(log(lambda_val)) (of a scalar, the one number above, once a row as Stan's
+      ////  * N / size), sum((alpha_val + 1) log1p_scaled_diff), inv_sum = inv(lambda_val + y_val - mu_val),
+      ////  alpha_div_sum = alpha_val inv_sum, deriv_1_2 = inv_sum + alpha_div_sum and the partials -deriv_1_2, deriv_1_2,
+      ////  alpha_div_sum (y_val - mu_val) / lambda_val - inv_sum, inv(alpha_val) - log1p_scaled_diff; Stan's three
+      ////  summands kept apart and added in Stan's order after the chunks)
+      constexpr bool lambda_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_scale>>::value;
+      constexpr bool alpha_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_shape>>::value;
+      constexpr double infinity = std::numeric_limits<double>::infinity();
+      double sum_log_alpha = 0.0;
+      double sum_log_lambda = 0.0;
+      double sum_alpha_plus_1_log1p_scaled_diff = 0.0;
+      workspace_of_a_chunk w_log1p_scaled_diff, w_inv_sum, w_alpha_div_sum, w_deriv_1_2;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, n);
+            fill_the_rows_of(mu_o, mu, s, n);
+            fill_the_rows_of(lambda_o, lambda, s, n);
+            fill_the_rows_of(alpha_o, alpha, s, n);
+            const auto y_val = values_of_the_chunk(y_o, y, s, n);
+            const auto mu_val = values_of_the_chunk(mu_o, mu, s, n);
+            const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, n);
+            const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, n);
+            //// (Stan's checks: y at least mu; lambda, alpha positive finite)
+            every_row_checks = every_row_checks && every_one_of(y_val >= mu_val)
+                               && every_one_of((lambda_val > 0.0) && (lambda_val < infinity))
+                               && every_one_of((alpha_val > 0.0) && (alpha_val < infinity));
+            //// (cut SQ1j b: stock :62-63 holds log1p_scaled_diff only when alpha has vars (to_ref_if<shape>); else it is the
+            ////  lazy log1p, worked out once a row inside the sum below and never held. Before, the hold always, kept)
+            // const auto log1p_scaled_diff = w_log1p_scaled_diff.hold(log1p_of((y_val - mu_val) / lambda_val), n);
+            const auto log1p_scaled_diff = [&]() {
+                  if constexpr (alpha_has_vars) {
+                        return w_log1p_scaled_diff.hold(log1p_of((y_val - mu_val) / lambda_val), n);
+                  } else {
+                        return log1p_of((y_val - mu_val) / lambda_val);
+                  }
+            }();
+            if constexpr (alpha_summand) {
+                  if constexpr (alpha_is_a_scalar) {
+                        sum_log_alpha += sum_of_the_chunk(log_alpha_of_a_scalar, n);
+                  } else {
+                        sum_log_alpha += sum_of_the_chunk(log_of(alpha_val), n);
+                  }
+            }
+            if constexpr (lambda_summand) {
+                  if constexpr (lambda_is_a_scalar) {
+                        sum_log_lambda += sum_of_the_chunk(log_lambda_of_a_scalar, n);
+                  } else {
+                        sum_log_lambda += sum_of_the_chunk(log_of(lambda_val), n);
+                  }
+            }
+            if constexpr (every_operand_summand) {
+                  //// (cut SQ1j: stock holds log1p_scaled_diff only when alpha has vars; else it is log1p's lazy lambda, with
+                  ////  no packets, so its sum (:72) is sequential through every chunk)
+                  if constexpr (alpha_has_vars) {
+                        sum_alpha_plus_1_log1p_scaled_diff += sum_of_the_chunk((alpha_val + 1.0) * log1p_scaled_diff, n);
+                  } else {
+                        //// (cut SQ1j b: the lazy log1p_scaled_diff itself; before, log1p_of((y_val - mu_val) / lambda_val) again)
+                        add_the_sum_of_the_chunk(sum_alpha_plus_1_log1p_scaled_diff, (alpha_val + 1.0) * log1p_scaled_diff, n);
+                  }
+            }
+            //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in the
+            ////  reverse, from the lines below)
+            if (y_takes_it_here || mu_takes_it_here || lambda_takes_it_here) {
+                  const auto inv_sum = w_inv_sum.hold(1.0 / (lambda_val + y_val - mu_val), n);
+                  const auto alpha_div_sum = w_alpha_div_sum.hold(alpha_val * inv_sum, n);
+                  if (y_takes_it_here || mu_takes_it_here) {
+                        const auto deriv_1_2 = w_deriv_1_2.hold(inv_sum + alpha_div_sum, n);
+                        if (y_takes_it_here) {
+                              take_the_partials_of_the_chunk(y_o, s, n, -deriv_1_2);
+                        }
+                        if (mu_takes_it_here) {
+                              take_the_partials_of_the_chunk(mu_o, s, n, deriv_1_2);
+                        }
+                  }
+                  if (lambda_takes_it_here) {
+                        take_the_partials_of_the_chunk(lambda_o, s, n,
+                                                       alpha_div_sum * (y_val - mu_val) / lambda_val - inv_sum);
+                  }
+            }
+            if (alpha_takes_it_here) {
+                  take_the_partials_of_the_chunk(alpha_o, s, n, 1.0 / alpha_val - log1p_scaled_diff);
+            }
+            //// (cut FWP1-FW: the one column's own partials of the chunk into the block's gradient, Stan's -deriv_1_2 for
+            ////  y, deriv_1_2 for mu, alpha_div_sum (y - mu) / lambda - inv_sum for lambda, inv(alpha) - log1p_scaled_diff
+            ////  for alpha)
+            if (column_added_in_the_forward == &alpha_o) {
+                  alpha_o.add_the_partials_of_the_rows(s, n, 1.0 / alpha_val - log1p_scaled_diff);
+            } else if (column_added_in_the_forward != nullptr) {
+                  const auto inv_sum = w_inv_sum.hold(1.0 / (lambda_val + y_val - mu_val), n);
+                  const auto alpha_div_sum = w_alpha_div_sum.hold(alpha_val * inv_sum, n);
+                  if (column_added_in_the_forward == &lambda_o) {
+                        lambda_o.add_the_partials_of_the_rows(s, n, alpha_div_sum * (y_val - mu_val) / lambda_val - inv_sum);
+                  } else {
+                        const auto deriv_1_2 = w_deriv_1_2.hold(inv_sum + alpha_div_sum, n);
+                        if (column_added_in_the_forward == &y_o) {
+                              y_o.add_the_partials_of_the_rows(s, n, -deriv_1_2);
+                        } else {
+                              mu_o.add_the_partials_of_the_rows(s, n, deriv_1_2);
+                        }
+                  }
+            }
+      }
+      //// (Stan's own log density, its terms in its order)
+      //// (cut SN1pt2, cdb946f3's 20:0x: stock's sum(log(x)) * N / size(x), left to right (:69-74); a one-number
+      ////  operand's sum is its one log, size 1; the terms before, kept)
+      // if constexpr (alpha_summand) logp += sum_log_alpha;
+      // if constexpr (lambda_summand) logp -= sum_log_lambda;
+      if constexpr (alpha_summand) {
+            const double S_alpha = alpha_o.is_a_column ? sum_log_alpha : log_alpha_of_a_scalar;
+            logp += S_alpha * static_cast<double>(R) / static_cast<double>(stan::math::size(alpha));
+      }
+      if constexpr (lambda_summand) {
+            const double S_lambda = lambda_o.is_a_column ? sum_log_lambda : log_lambda_of_a_scalar;
+            logp -= S_lambda * static_cast<double>(R) / static_cast<double>(stan::math::size(lambda));
+      }
+      if constexpr (every_operand_summand) logp -= sum_alpha_plus_1_log1p_scaled_diff;
+      //// (the loop of one element at a time this body replaces, kept)
+      for (long s = 0; s < 0; s += rows_of_a_chunk) {
+            const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, n);
+            fill_the_rows_of(mu_o, mu, s, n);
+            fill_the_rows_of(lambda_o, lambda, s, n);
+            fill_the_rows_of(alpha_o, alpha, s, n);
+            for (long i = s; i < s + n; i++) {
+                  const double y_i = y_o.value(i);
+                  const double mu_i = mu_o.value(i);
+                  const double lambda_i = lambda_o.value(i);
+                  const double alpha_i = alpha_o.value(i);
+                  //// (Stan's checks: y at least mu; lambda, alpha positive finite)
+                  every_row_checks = every_row_checks && y_i >= mu_i && std::isfinite(lambda_i) && lambda_i > 0
+                      && std::isfinite(alpha_i) && alpha_i > 0;
+                  const double log1p_scaled_diff = std::log1p((y_i - mu_i) / lambda_i);
+                  //// (Stan's own log density, its terms in its order)
+                  if constexpr (alpha_summand) {
+                        logp += alpha_o.is_a_column ? std::log(alpha_i) : log_alpha_of_a_scalar;
+                  }
+                  if constexpr (lambda_summand) {
+                        logp -= lambda_o.is_a_column ? std::log(lambda_i) : log_lambda_of_a_scalar;
+                  }
+                  if constexpr (every_operand_summand) {
+                        logp -= (alpha_i + 1.0) * log1p_scaled_diff;
+                  }
+                  //// (Stan's partials)
+                  if constexpr (y_has_vars || mu_has_vars || lambda_has_vars) {
+                        const double inv_sum = 1.0 / (lambda_i + y_i - mu_i);
+                        const double alpha_div_sum = alpha_i * inv_sum;
+                        if constexpr (y_has_vars || mu_has_vars) {
+                              const double deriv_1_2 = inv_sum + alpha_div_sum;
+                              if constexpr (y_has_vars) {
+                                    y_o.take_the_partial(i, -deriv_1_2);
+                              }
+                              if constexpr (mu_has_vars) {
+                                    mu_o.take_the_partial(i, deriv_1_2);
+                              }
+                        }
+                        if constexpr (lambda_has_vars) {
+                              lambda_o.take_the_partial(i, alpha_div_sum * (y_i - mu_i) / lambda_i - inv_sum);
+                        }
+                  }
+                  if constexpr (alpha_has_vars) {
+                        alpha_o.take_the_partial(i, 1.0 / alpha_i - log1p_scaled_diff);
+                  }
+            }
+      }
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
+            stan::math::check_greater_or_equal(function, "Random variable", stan::math::value_of(y),
+                                               stan::math::value_of(mu));
+            stan::math::check_positive_finite(function, "Scale parameter", stan::math::value_of(lambda));
+            stan::math::check_positive_finite(function, "Shape parameter", stan::math::value_of(alpha));
+      }
+      if (kind_of_the_partials == 3) {
+            //// (Stan's partials of pareto_type_2_lpdf, as the chunk loop above takes them (prim/prob/pareto_type_2_lpdf.hpp
+            ////  :82-105): inv_sum = 1 / (lambda + y - mu), alpha_div_sum = alpha inv_sum, deriv_1_2 = inv_sum +
+            ////  alpha_div_sum: -deriv_1_2 for y, deriv_1_2 for mu, alpha_div_sum (y - mu) / lambda - inv_sum for lambda,
+            ////  1 / alpha - log1p((y - mu) / lambda) for alpha; the operands' values from their own records, nothing
+            ////  captured)
+            const auto lines = [](const operand_run_by_chunks* operands,
+                                  const long s,
+                                  const long m,
+                                  double* const* rooms) {
+
+                  const operand_run_by_chunks& y_r = operands[0];
+                  const operand_run_by_chunks& mu_r = operands[1];
+                  const operand_run_by_chunks& lambda_r = operands[2];
+                  const operand_run_by_chunks& alpha_r = operands[3];
+                  double* const y_room = rooms[0];
+                  double* const mu_room = rooms[1];
+                  double* const lambda_room = rooms[2];
+                  double* const alpha_room = rooms[3];
+                  //// (cut EX5j, LG1's form: each operand once a chunk, its number or a Map of its plain values + s, then
+                  ////  stock's own expressions (prim/prob/pareto_type_2_lpdf.hpp :77-104) into the rooms, log1p through
+                  ////  log1p_of as apply_scalar_unary. A column with no plain values keeps the loop below)
+                  bool the_chunk_is_done = false;
+                  const auto view_of = [s, m](const operand_run_by_chunks& r, const auto& f) {
+                        if (!r.is_a_column) {
+                              f(r.value(s));
+                              return;
+                        }
+                        (void)r.value(s);
+                        if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
+                  };
+                  const auto inverse_of = [](const auto& e) {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
+                              return 1.0 / static_cast<double>(e);
+                        } else {
+                              return e.inverse();
+                        }
+                  };
+                  if (m > 0) {
+                        view_of(y_r, [&](const auto& y_v) {
+                              view_of(mu_r, [&](const auto& mu_v) {
+                                    view_of(lambda_r, [&](const auto& lambda_v) {
+                                          view_of(alpha_r, [&](const auto& alpha_v) {
+                                                if constexpr (!(std::is_arithmetic<std::decay_t<decltype(y_v + mu_v + lambda_v + alpha_v)>>::value)) {
+                                                      const auto inv_sum = inverse_of(lambda_v + y_v - mu_v);
+                                                      const auto alpha_div_sum = alpha_v * inv_sum;
+                                                      if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(inv_sum + alpha_div_sum);
+                                                      if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = inv_sum + alpha_div_sum;
+                                                      if (lambda_room != nullptr) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(lambda_room, m) = alpha_div_sum * (y_v - mu_v) / lambda_v - inv_sum;
+                                                      }
+                                                      if (alpha_room != nullptr) {
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m) = inverse_of(alpha_v) - log1p_of((y_v - mu_v) / lambda_v);
+                                                      }
+                                                      the_chunk_is_done = true;
+                                                }
+                                          });
+                                    });
+                              });
+                        });
+                  }
+                  if (the_chunk_is_done) return;
+                  for (long n = s; n < s + m; n++) {
+                        const double y_val = y_r.value(n);
+                        const double mu_val = mu_r.value(n);
+                        const double lambda_val = lambda_r.value(n);
+                        const double alpha_val = alpha_r.value(n);
+                        const double inv_sum = 1.0 / (lambda_val + y_val - mu_val);
+                        const double alpha_div_sum = alpha_val * inv_sum;
+                        const double deriv_1_2 = inv_sum + alpha_div_sum;
+                        if (y_room != nullptr) y_room[n - s] = -deriv_1_2;
+                        if (mu_room != nullptr) mu_room[n - s] = deriv_1_2;
+                        if (lambda_room != nullptr) lambda_room[n - s] = alpha_div_sum * (y_val - mu_val) / lambda_val - inv_sum;
+                        if (alpha_room != nullptr) alpha_room[n - s] = 1.0 / alpha_val - std::log1p((y_val - mu_val) / lambda_val);
+                  }
+
+            };
+            return stan::math::var(new node_of_a_function_run_by_chunks<4, partial_lines_of_every_column_at_once<decltype(lines)>>(logp, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+      }
+      return stan::math::var(new node_of_a_function_run_by_chunks<4>(logp, o, R, rows_of_a_chunk));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

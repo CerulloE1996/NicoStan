@@ -280,6 +280,9 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
         }
         ## (the measurement's list, as fn_estimate_initial_M_bytes_per_chain() returns it: its number of bytes)
         if (is.list(M_bytes_per_chain)) M_bytes_per_chain <-  M_bytes_per_chain$M_bytes_per_chain
+        ## (M_bytes/chain of this library, for the bytes of one chunk, M_bytes_per_chain / N_chunks, at every chunk count
+        ##  timed below)
+        if (is.list(init_object)) init_object$M_bytes_per_chain_of_auto_chunking <-  M_bytes_per_chain
         ##
         ## ---- Paper 1's rule for the sampling layout and CPUs, rounded up to a power of two; no chunk cap:
         ##
@@ -288,24 +291,12 @@ fn_compute_sampling_num_chunks_for_Stan_model <-  function( model_so_file,
         #                n_chains_sampling       = n_chains_sampling,
         #                n_threads_WCP_sampling  = n_threads_WCP_sampling,
         #                gradient_type           = "autodiff")
-        ## (Paper 1's sampling equation, from the L2 cache per hardware thread and the kind of tape)
-        L2_cache_and_threads_per_core <-
-              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process(
-                                                                                      sysfs_CPU_directory = "/sys/devices/system/cpu")
-        sampling_equation_of_18_Oct <-  fn_sampling_num_chunks_of_Paper_1_equation(
-                                              M_bytes_per_chain             = M_bytes_per_chain,
-                                              N_units                       = N_units,
-                                              kind_of_tape                  = kind_of_tape,
-                                              L2_cache_size_bytes_per_core  =
-                                                    L2_cache_and_threads_per_core$L2_cache_size_bytes,
-                                              N_threads_per_core            =
-                                                    L2_cache_and_threads_per_core$N_threads_per_core,
-                                              library_is_auto_chunked       = isTRUE(init_object$auto_chunking))
-        ## (the chains and threads per chain are given: the equation's N_chunks at 1 thread per chain)
-        # rule <-  list(N_chunks = sampling_equation_of_18_Oct$num_chunks_sampling,
-        #               sampling_equation_of_18_Oct = sampling_equation_of_18_Oct)
-        rule <-  list(N_chunks = sampling_equation_of_18_Oct$num_chunks_at_one_thread_per_chain,
-                      sampling_equation_of_18_Oct = sampling_equation_of_18_Oct)
+        ## (Paper 1's rule, the one method for every chunk count)
+        rule <-  fn_compute_sampling_num_chunks_for_CPUs_of_this_process(
+                       M_bytes_per_chain       = M_bytes_per_chain,
+                       n_chains_sampling       = n_chains_sampling,
+                       n_threads_WCP_sampling  = n_threads_WCP_sampling,
+                       gradient_type           = "autodiff")
         # most_num_chunks <-  Inf
         ## (at most N chunks: exactly N_chunks chunks run, none may be empty)
         most_num_chunks <-  N_units

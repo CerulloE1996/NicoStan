@@ -111,9 +111,18 @@ inline reader_mode_of_the_call_t fn_reader_mode_of_the_call(const values_of_the_
             stan::math::ChainableStack::instance_->nested_var_stack_sizes_.size() ==
             block.nested_depth_of_the_main_tape) {
             r.mode = reader_mode_t::main_tape;
-            if (static_cast<int>(block.nodes_by_value_on_the_main_tape.size()) != block.size) {
-                block.nodes_by_value_on_the_main_tape.assign(block.size, nullptr);
-            }
+            //// (the node table: on NicoStan's tree a list of the chain's one workspace, sized at the bridge's block
+            ////  set-up and grown here only if smaller, before the seal; on the bundled page-release Stan Math the
+            ////  std::vector it always was, sized as before when the block's size differs)
+            [](auto& table, const int size) {
+                if constexpr (std::is_same<std::decay_t<decltype(table)>, std::vector<stan::math::vari*>>::value) {
+                    if (static_cast<int>(table.size()) != size) {
+                        table = std::decay_t<decltype(table)>(static_cast<std::size_t>(size), nullptr);
+                    }
+                } else {
+                    table.assign_once(static_cast<std::size_t>(size), nullptr);
+                }
+            }(block.nodes_by_value_on_the_main_tape, block.size);
         }
         return r;
     }
@@ -188,7 +197,7 @@ __attribute__((flatten)) inline void fn_nodes_of_values_on_the_main_tape_placed(
       F_place_of&& place_of) {
 
     stan::math::internal::nicostan_nuisance_block_t& block = *the_values.block;
-    stan::math::vari** const node_of_every_value = block.nodes_by_value_on_the_main_tape.data();
+    stan::math::vari** const node_of_every_value = block.size > 0 ? &block.nodes_by_value_on_the_main_tape[0] : nullptr;
     const double* const values = the_values.values;
     for (int j = 0; j < n; j++) {
         const int value = value_of(j);
@@ -225,7 +234,7 @@ inline bool fn_every_consecutive_value_read_before_on_the_main_tape(
       const int m) {
 
     stan::math::vari* const* const node_of_every_value =
-          the_values.block->nodes_by_value_on_the_main_tape.data() + first_value;
+          (the_values.block->size > 0 ? &the_values.block->nodes_by_value_on_the_main_tape[0] + first_value : nullptr);
     if (m <= 0 || node_of_every_value[0] == nullptr) return false;
     std::uintptr_t a_value_not_read_yet = 0;
     for (int k = 1; k < m; k++) a_value_not_read_yet |= (node_of_every_value[k] == nullptr);
@@ -250,7 +259,8 @@ __attribute__((flatten, noinline)) inline void fn_nodes_of_consecutive_values_on
     const int m = n * values_per_term;
     if (m <= 0) return;
     stan::math::internal::nicostan_nuisance_block_t& block = *the_values.block;
-    stan::math::vari** const node_of_every_value = block.nodes_by_value_on_the_main_tape.data() + first_value;
+    stan::math::vari** const node_of_every_value
+        = block.size > 0 ? &block.nodes_by_value_on_the_main_tape[0] + first_value : nullptr;
     if (fn_every_consecutive_value_read_before_on_the_main_tape( the_values,
                                                                  first_value,
                                                                  m)) {
@@ -475,7 +485,7 @@ nicostan_nuisance_array_of_reals(const int& first_term,
         if (mode_of_the_call.mode == readers::reader_mode_t::main_tape &&
             readers::fn_every_consecutive_value_read_before_on_the_main_tape(the_values, first_value, n)) {
             stan::math::vari* const* const nodes_of_the_terms =
-                  the_values.block->nodes_by_value_on_the_main_tape.data() + first_value;
+                  (the_values.block->size > 0 ? &the_values.block->nodes_by_value_on_the_main_tape[0] + first_value : nullptr);
             return std::vector<stan::math::var>(nodes_of_the_terms, nodes_of_the_terms + n);
         }
         values.resize(n);

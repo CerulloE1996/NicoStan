@@ -1,0 +1,9 @@
+#pragma once
+#include <NicoStan/auto_chunking_in_var/functions/cauchy_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/chi_square_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/discrete_range_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/double_exponential_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/categorical_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/categorical_logit_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/dirichlet_rng.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/dirichlet_multinomial_rng.hpp>

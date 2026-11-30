@@ -409,7 +409,6 @@ R_fn_sample_model  <-    function(      debug,
                                         ##
                                         learning_rate,
                                         ##
-                                        tau_mult,
                                         tau_initial,
                                         ##
                                         manual_tau,
@@ -473,7 +472,9 @@ R_fn_sample_model  <-    function(      debug,
                                         ## Centre of the nuisance Gaussian rotation in the MAIN burn-in: "running_mean_frozen" (default;
                                         ## running mean, frozen from theta_hat_us_freeze_iter so eps is tuned against the kernel sampling
                                         ## uses), "running_mean" (never frozen - the earlier behaviour, which tunes eps too big)
-                                        ## or "zero" (the Feb 2026 code). See init_and_run_burnin_ChESSR.
+                                        ## or "zero" (the original code), or "cumulative_mean_frozen" (the plain mean of the chains'
+                                        ## nuisance draws over every iteration from clip_iter + 1, frozen from theta_hat_us_freeze_iter;
+                                        ## resident burn-in only). See init_and_run_burnin_ChESSR.
                                         theta_hat_us_rule,
                                         theta_hat_us_freeze_iter,
                                         burnin_schedule,
@@ -599,7 +600,6 @@ R_fn_sample_model  <-    function(      debug,
                                         metric_start_iter,
                                         ##
                                         n_refresh,
-                                        use_proposed,
                                         ##
                                         beta1_adam,
                                         beta2_adam,
@@ -681,6 +681,8 @@ R_fn_sample_model  <-    function(      debug,
                                         num_chunks_burnin,
                                         num_chunks_sampling,
                                         diffusion_HMC_integrator,
+                                        ## (NULL -> FALSE below: the rotation of the diffusion step, FALSE = A = M, TRUE = A = I)
+                                        diffusion_rotation_A_equals_identity,
                                         ##
                                         ## ---- burn-in adaptation settings (documented in $sample()):
 ##
@@ -968,7 +970,7 @@ R_fn_sample_model  <-    function(      debug,
                                                                    "LQ_ESSR_spectral_long_bin_memory")
                     burnin_algorithm_requested_normalised <-  tryCatch(
                           fn_normalise_burnin_algorithm(if_null_then_set_to( burnin_algorithm,
-                                                                             "ESJD",
+                                                                             "SNAPER",
                                                                              debugging = FALSE)),
                           error = function(error_object) NA_character_)
                     if (isTRUE(burnin_algorithm_requested_normalised %in% retired_burnin_algorithms_not_selectable)) {
@@ -1050,6 +1052,7 @@ R_fn_sample_model  <-    function(      debug,
                     fn_positions_of_the_nuisance_values_to_track <- function(nuisance_to_track,
                                                                              nuisance_blocks,
                                                                              names_of_the_nuisance_blocks_held_by_Stan,
+                                                                             positions_of_each_nuisance_block,
                                                                              Stan_data_list,
                                                                              n_nuisance) {
                           ## (none: "none" or 0. NULL, the default, keeps every block NicoStan holds, in memory and
@@ -1079,14 +1082,28 @@ R_fn_sample_model  <-    function(      debug,
                               length(names_of_the_nuisance_blocks_held_by_Stan) > 0) {
 
                                 ##
-                                ## ---- A subset of the blocks stops here -----------------------------------------------------------------
+                                ## ---- A subset of the blocks: their positions, read from BridgeStan's names (get_model_info); the
+                                ##      positions not kept are set to 0 for param_constrain, so the subset must hold every block
+                                ##      the transformed parameters and generated quantities read ------------------------------------
                                 ##
                                 if (!is.null(nuisance_to_track) &&
                                     !setequal(unique(nuisance_to_track), names_of_the_nuisance_blocks_held_by_Stan)) {
 
-                                      stop(paste0("$sample(nuisance_to_track = ): the nuisance blocks ",
-                                                  paste(names_of_the_nuisance_blocks_held_by_Stan, collapse = ", "),
-                                                  " are held by Stan, declared first: keep all of them, or \"none\"."))
+                                      names_not_held <- setdiff(unique(nuisance_to_track), names_of_the_nuisance_blocks_held_by_Stan)
+                                      if ((length(names_not_held) > 0) || is.null(positions_of_each_nuisance_block)) {
+                                            stop(paste0("$sample(nuisance_to_track = ): the nuisance blocks are ",
+                                                        paste(names_of_the_nuisance_blocks_held_by_Stan, collapse = ", "),
+                                                        " (held by Stan, declared first); ",
+                                                        if (length(names_not_held) > 0)
+                                                              paste0(paste(names_not_held, collapse = ", "), " is not one of them.")
+                                                        else "their positions are not known, so keep all of them, or \"none\"."))
+                                      }
+                                      positions <- sort(unique(unlist(positions_of_each_nuisance_block[unique(nuisance_to_track)],
+                                                                      use.names = FALSE)))
+                                      message(paste0("nuisance_to_track: keeping ", length(positions), " of the ", n_nuisance,
+                                                     " nuisance values of every draw in memory (never on disk), the blocks ",
+                                                     paste(unique(nuisance_to_track), collapse = ", "), "."))
+                                      return(as.integer(positions))
 
                                 }
                                 message(paste0("nuisance_to_track: keeping all ", n_nuisance, " nuisance values of ",
@@ -1216,7 +1233,7 @@ R_fn_sample_model  <-    function(      debug,
                     max_eps_us <- max_eps_nuisance
                     ##
                     burnin_algorithm <- fn_normalise_burnin_algorithm(if_null_then_set_to( burnin_algorithm,
-                                                                                           "ESJD",
+                                                                                           "SNAPER",
                                                                                            debugging = FALSE))
                     ##
                     ## ---- CHESSR_time / SNAPER_time: settings of the time-to-target-ESS criterion (defaults filled in; NULL stays NULL for
@@ -1331,12 +1348,12 @@ R_fn_sample_model  <-    function(      debug,
                     ##
                     # ## per-chain jitter of the inherited nuisance init (see cpp_fn_post_burnin_prep_for_sampling);
                     # ## 0 = old behaviour, where n_chains_sampling / n_chains_burnin chains share one exact vector
-                    # nuisance_jitter_scale <- if_null_then_set_to(nuisance_jitter_scale, 0.25)
-                    # if (!is.numeric(nuisance_jitter_scale) || length(nuisance_jitter_scale) != 1 ||
-                    #     !is.finite(nuisance_jitter_scale) || nuisance_jitter_scale < 0) {
-                    #     stop("nuisance_jitter_scale must be a single non-negative finite number (0 disables the jitter).")
-                    # }
-                    nuisance_jitter_scale <- 0.0
+                    ## (default 0: no jitter)
+                    nuisance_jitter_scale <- if_null_then_set_to(nuisance_jitter_scale, 0.0)
+                    if (!is.numeric(nuisance_jitter_scale) || length(nuisance_jitter_scale) != 1 ||
+                        !is.finite(nuisance_jitter_scale) || nuisance_jitter_scale < 0) {
+                        stop("nuisance_jitter_scale must be a single non-negative finite number (0 disables the jitter).")
+                    }
                     ##
                     if (is.null(n_superchains)) {
                         if (n_chains_sampling < 16L) {
@@ -1396,14 +1413,14 @@ R_fn_sample_model  <-    function(      debug,
                     ## branch and left learning_rate NULL, which then propagated into LR_main / LR_us.)
                     ##
                     ## The rule now (twice the rule described above, with a flat stretch): 0.125 at 125 iterations or fewer
-                    ## (the cap), 0.10 at 250, 0.05 at every burnin length from 400 to 600, 0.025 at 1000, and
+                    ## (the cap), 0.10 at 250, 0.0375 at every burnin length from 400 to 600, 0.025 at 1000, and
                     ## 25 / n_burnin above 1000 (0.0125 at 2000, 0.005 at 5000); straight lines on the log-log scale
-                    ## between those points (0.076 at 300, 0.034 at 800).
+                    ## between those points.
                     ##
                     if (is.null(learning_rate)) {
 
                           log_n_burnin_anchors <- log(c(125, 250, 400, 600, 1000, 2000))
-                          log_learning_rate_anchors <- log(c(0.125, 0.10, 0.05, 0.05, 0.025, 0.0125))
+                          log_learning_rate_anchors <- log(c(0.125, 0.10, 0.0375, 0.0375, 0.025, 0.0125))
                           ##
                           ## all.inside = TRUE clamps to a real segment, so values below 125 / above 1000
                           ## continue the first / last segment rather than falling off the end:
@@ -1427,9 +1444,6 @@ R_fn_sample_model  <-    function(      debug,
                     ##
                     LR_main <- LR_us <- learning_rate
                     ##
-                    tau_mult <- if_null_then_set_to(tau_mult,
-                                                    1.60,
-                                                    debugging = FALSE)
                     ## tau_initial = "adaptive": the burn-in ramp targets pi and the handover sets tau = (pi/2) * sqrt(lambda_max) from the
                     ## burn-in draws (see init_and_run_burnin_ChESSR); it is passed through unchanged.
                     ## if (!is.null(x = tau_initial)) {
@@ -1449,7 +1463,8 @@ R_fn_sample_model  <-    function(      debug,
                                                          debugging = FALSE)
                     ##
                     fn_filter_built_in_lcm_families_to_active <-  function(family_vec) {
-                          if (is.null(family_vec) || !(init_object$Model_type %in% c("CLC_MVOP", "CLC-MVOP"))) {
+                          ## (the 2LC-MVOP too: p_raw or, with the CLC's prevalence regression, prevalence_regression_raw)
+                          if (is.null(family_vec) || !(init_object$Model_type %in% c("CLC_MVOP", "CLC-MVOP", "LC_MVOP"))) {
                                 return(family_vec)
                           }
                           active_main_names <-  init_object$bs_main_param_names
@@ -1498,6 +1513,10 @@ R_fn_sample_model  <-    function(      debug,
                                 parameter_families_of_interest_for_min_ESS <-
                                       fn_filter_built_in_lcm_families_to_active(
                                             fn_parameter_families_of_the_reported_quantities(Model_type = init_object$Model_type))
+                                ## (a block named in nuisance_params is not a main parameter: its transformed forms, e.g. C_vec
+                                ##  and beta of CLC_MVOP's C_unc_vec and beta_vec, stay among the families)
+                                parameter_families_of_interest_for_min_ESS <-  setdiff(parameter_families_of_interest_for_min_ESS,
+                                                                                       init_object$names_of_the_nuisance_blocks_of_a_regular_library)
                           }
                     }
                     if (!is.null(parameter_families_of_interest_for_min_ESS) &&
@@ -1601,12 +1620,26 @@ R_fn_sample_model  <-    function(      debug,
                     theta_hat_us_rule <- if_null_then_set_to( theta_hat_us_rule,
                                                               "running_mean_frozen",
                                                               debugging = FALSE)
-                    if (length(theta_hat_us_rule) != 1 || !theta_hat_us_rule %in% c("running_mean_frozen", "running_mean", "zero")) {
-                        stop("theta_hat_us_rule must be 'running_mean_frozen', 'running_mean' or 'zero'; got: ", paste(as.character(theta_hat_us_rule), collapse = ", "))
+                    if (length(theta_hat_us_rule) != 1 || !theta_hat_us_rule %in% c("running_mean_frozen", "running_mean", "zero", "cumulative_mean_frozen")) {
+                        stop("theta_hat_us_rule must be 'running_mean_frozen', 'running_mean', 'zero' or 'cumulative_mean_frozen'; got: ", paste(as.character(theta_hat_us_rule), collapse = ", "))
                     }
                     ## ---- the defaults of the options given as NULL:
                     if (is.null(pre_burnin_n_iter)) pre_burnin_n_iter <- 50
+                    ## (the pre-burn-in at 10 leapfrog steps per iteration: not set, its tau of 1.5 at the first eps took 100 to
+                    ##  190 steps per iteration)
+                    if (is.null(pre_burnin_L)) pre_burnin_L <- 10
                     if (is.null(time_the_layout_choice)) time_the_layout_choice <- FALSE
+                    if (is.null(diffusion_rotation_A_equals_identity)) diffusion_rotation_A_equals_identity <- FALSE
+                    if (!is.logical(diffusion_rotation_A_equals_identity) || length(diffusion_rotation_A_equals_identity) != 1 ||
+                        is.na(diffusion_rotation_A_equals_identity)) {
+                        stop("diffusion_rotation_A_equals_identity must be TRUE or FALSE.")
+                    }
+                    ## (the A = I rotation is written for the joint kick-flow-kick diffusion step only)
+                    if (diffusion_rotation_A_equals_identity &&
+                        (isTRUE(partitioned_HMC) ||
+                         (!is.null(diffusion_HMC_integrator) && !identical(diffusion_HMC_integrator, "kick_flow_kick")))) {
+                        stop("diffusion_rotation_A_equals_identity = TRUE needs partitioned_HMC = FALSE and diffusion_HMC_integrator = 'kick_flow_kick'.")
+                    }
                     if (!is.null(pre_burnin_n_iter) && (length(pre_burnin_n_iter) != 1 || !is.finite(pre_burnin_n_iter) || pre_burnin_n_iter < 30)) {
                         stop("pre_burnin_n_iter must be NULL or a single number >= 30.")
                     }
@@ -1745,9 +1778,6 @@ R_fn_sample_model  <-    function(      debug,
                     if (!is.numeric(n_refresh) || length(n_refresh) != 1L || !is.finite(n_refresh) || n_refresh < 1) {
                       stop("'n_refresh' must be NULL or a single finite number >= 1 (the burnin print interval, in iterations).")
                     }
-                    use_proposed <- if_null_then_set_to(use_proposed,
-                                                        TRUE,
-                                                        debugging = FALSE)
                     ##
                     beta1_adam <- if_null_then_set_to(beta1_adam,
                                                       0.00,
@@ -2960,6 +2990,7 @@ R_fn_sample_model  <-    function(      debug,
                           nuisance_blocks   = init_object$nuisance_blocks_held_by_NicoStan,
                           names_of_the_nuisance_blocks_held_by_Stan =
                                 init_object$names_of_the_nuisance_blocks_of_a_regular_library,
+                          positions_of_each_nuisance_block = init_object$positions_of_each_nuisance_block,
                           Stan_data_list    = Stan_data_list,
                           n_nuisance        = n_nuisance)
                     ##
@@ -2970,6 +3001,8 @@ R_fn_sample_model  <-    function(      debug,
                           Rcpp_fn_set_the_positions_of_the_nuisance_values_kept_in_the_trace(
                                 positions_from_0 = as.integer(positions_of_the_nuisance_values_to_keep))
                     }
+                    ## (kept with the model, for the summary's param_constrain of the trace)
+                    init_object$positions_of_the_nuisance_values_kept_in_the_trace <-  as.integer(positions_of_the_nuisance_values_to_keep)
                     # ##
                     # if (is.null(n_nuisance_to_track)) {
                     #   if (sample_nuisance == FALSE) {
@@ -3377,7 +3410,6 @@ R_fn_sample_model  <-    function(      debug,
                                                                      eps_carry_over = NULL,
                                                                      LR_main = pre_burnin_params$LR_main,
                                                                      LR_us = pre_burnin_params$LR_us,
-                                                                     tau_mult = tau_mult,
                                                                       tau_initial = if_null_then_set_to(
                                                                           x = tau_initial,
                                                                           set_to_this_if_null = 2*pi,
@@ -3401,13 +3433,13 @@ R_fn_sample_model  <-    function(      debug,
                                                                      burnin_algorithm = burnin_algorithm,
                                                                      diffusion_HMC = diffusion_HMC,
                                                                      diffusion_HMC_integrator = diffusion_HMC_integrator,
+                                                                     diffusion_rotation_A_equals_identity = diffusion_rotation_A_equals_identity,
                                                                      partitioned_HMC = partitioned_HMC,
                                                                      ##
                                                                      clip_iter = pre_burnin_params$clip_iter,
                                                                      clip_iter_tau = pre_burnin_params$clip_iter_tau,
                                                                      ##
                                                                      n_refresh = n_refresh,
-                                                                     use_proposed = use_proposed,
                                                                      ##
                                                                      beta1_adam = beta1_adam,
                                                                      beta2_adam = beta2_adam,
@@ -3473,27 +3505,27 @@ R_fn_sample_model  <-    function(      debug,
                           ##
                           theta_main_median <- pre_burnin_object$EHMC_burnin_as_Rcpp_List$snaper_m_vec_main
                           ##
+                          ## ---- param_constrain() needs the COMPLETE unconstrained vector. A skeleton or a
+                          ## user-supplied Stan model that declares its nuisance blocks FIRST takes the nuisance
+                          ## mean in front (same layout as 'snaper_m_vec_all' = c(nuisance, main) used by the
+                          ## burnin; a built-in model's u_raw is in its chunk layout there, and its skeleton never
+                          ## reads u_raw); one that declares none takes theta_main alone:
+                          ##
+                          ## (a nuisance block held by NicoStan itself - nuisance_params, e.g. u_raw held inside the
+                          ##  chunks of nico_reduce_sum - is not a parameter of the compiled model, whose unconstrained
+                          ##  vector is then theta_main alone: the length the compiled model takes decides)
+                          theta_full_median <- if ((n_nuisance > 0) &&
+                                                   (bs_model$param_unc_num() != length(theta_main_median))) {
+                                c(as.numeric(pre_burnin_object$EHMC_burnin_as_Rcpp_List$snaper_m_vec_us),
+                                  as.numeric(theta_main_median))
+                          } else {
+                                as.numeric(theta_main_median)
+                          }
+                          ##
                           ## ---- For an external Stan model a failure to read Omega back out of
                           ## the pre-burnin must NOT abort the whole (expensive) run: fall back
                           ## to the identity ordering instead:
                           if (Model_type == "Stan") {
-                                ##
-                                ## ---- param_constrain() needs the COMPLETE unconstrained vector. The
-                                ## built-in skeletons declare no nuisance block, so theta_main alone is the
-                                ## whole vector there; a user-supplied Stan model may declare one FIRST, in
-                                ## which case the nuisance mean has to be prepended (same layout as
-                                ## 'snaper_m_vec_all' = c(nuisance, main) used by the burnin):
-                                ##
-                                ## (a nuisance block held by NicoStan itself - nuisance_params, e.g. u_raw held inside the
-                                ##  chunks of nico_reduce_sum - is not a parameter of the compiled model, whose unconstrained
-                                ##  vector is then theta_main alone: the length the compiled model takes decides)
-                                theta_full_median <- if ((n_nuisance > 0) &&
-                                                         (bs_model$param_unc_num() != length(theta_main_median))) {
-                                      c(as.numeric(pre_burnin_object$EHMC_burnin_as_Rcpp_List$snaper_m_vec_us),
-                                        as.numeric(theta_main_median))
-                                } else {
-                                      as.numeric(theta_main_median)
-                                }
                                 ##
                                 Omega_hat_list <- tryCatch(
                                       BayesMVP::extract_Omega_via_bridgestan( bs_model = bs_model,
@@ -3511,7 +3543,7 @@ R_fn_sample_model  <-    function(      debug,
                                       })
                           } else {
                                 Omega_hat_list <- BayesMVP::extract_Omega_via_bridgestan( bs_model = bs_model,
-                                                                                theta_main = theta_main_median,
+                                                                                theta_main = theta_full_median,
                                                                                 n_tests = n_tests,
                                                                                 n_class = n_class_for_reorder)
                           }
@@ -3590,7 +3622,7 @@ R_fn_sample_model  <-    function(      debug,
                                   }
                                   if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
                                         constrained_tp_clc <-  bs_model$param_constrain(
-                                          theta_unc = as.numeric(theta_main_median),
+                                          theta_unc = as.numeric(theta_full_median),
                                           include_tp = TRUE,
                                           include_gq = FALSE
                                         )
@@ -4230,6 +4262,23 @@ R_fn_sample_model  <-    function(      debug,
                                                           fn_C_unc_vec_blocks_in_fitted_ordinal_slot_order(
                                                                 as.numeric(init_lists_per_chain[[kk]]$d_raw_present))
                                               }
+                                              ##
+                                              ## ---- the pooled cut-points' free values (CLC_MVOP, pool_cutpoints_across_classes = 1): [y_kappa, y_phi]
+                                              ##      of each ordinal test, n_thr + 1 values, one block per ordinal test in the fitted ordinal-slot
+                                              ##      order (CLC_MVOP_cpp_skeleton.stan): whole-block permutation, as the cut-points:
+                                              ##
+                                              if (!is.null(init_lists_per_chain[[kk]]$kappa_and_phi_of_the_pooled_cutpoints)) {
+                                                    kappa_and_phi_of_the_chain <-  as.numeric(init_lists_per_chain[[kk]]$kappa_and_phi_of_the_pooled_cutpoints)
+                                                    end_of_each_kappa_and_phi_block <-  cumsum(n_thr_old + 1)
+                                                    start_of_each_kappa_and_phi_block <-  end_of_each_kappa_and_phi_block - n_thr_old
+                                                    if (length(kappa_and_phi_of_the_chain) != sum(n_thr_old + 1)) {
+                                                          stop(paste0("test re-ordering: init_lists_per_chain[[", kk, "]]$kappa_and_phi_of_the_pooled_cutpoints has ",
+                                                                      length(kappa_and_phi_of_the_chain), " values, not the ", sum(n_thr_old + 1),
+                                                                      " (n_thr + 1 of each ordinal test) of the model."))
+                                                    }
+                                                    blocks_of_kappa_and_phi <-  lapply(seq_along(n_thr_old), function(tt) kappa_and_phi_of_the_chain[start_of_each_kappa_and_phi_block[tt]:end_of_each_kappa_and_phi_block[tt]])
+                                                    init_lists_per_chain[[kk]]$kappa_and_phi_of_the_pooled_cutpoints <-  unlist(blocks_of_kappa_and_phi[ord_of_fitted])
+                                              }
                                         }
                                     
                                   }
@@ -4384,6 +4433,7 @@ R_fn_sample_model  <-    function(      debug,
                                       nuisance_blocks   = init_object$nuisance_blocks_held_by_NicoStan,
                                       names_of_the_nuisance_blocks_held_by_Stan =
                                             init_object$names_of_the_nuisance_blocks_of_a_regular_library,
+                                      positions_of_each_nuisance_block = init_object$positions_of_each_nuisance_block,
                                       Stan_data_list    = Stan_data_list,
                                       n_nuisance        = n_nuisance)
                                 n_nuisance_to_track <- length(positions_of_the_nuisance_values_to_keep)
@@ -4391,6 +4441,8 @@ R_fn_sample_model  <-    function(      debug,
                                       Rcpp_fn_set_the_positions_of_the_nuisance_values_kept_in_the_trace(
                                             positions_from_0 = as.integer(positions_of_the_nuisance_values_to_keep))
                                 }
+                                ## (kept with the model, for the summary's param_constrain of the trace)
+                                init_object$positions_of_the_nuisance_values_kept_in_the_trace <-  as.integer(positions_of_the_nuisance_values_to_keep)
                                 # ##
                                 # if (is.null(n_nuisance_to_track)) {
                                 #   if (sample_nuisance == FALSE) {
@@ -4904,7 +4956,6 @@ R_fn_sample_model  <-    function(      debug,
                                                                  adapt_delta = adapt_delta,
                                                                  LR_main = LR_main,
                                                                  LR_us = LR_us,
-                                                                 tau_mult = tau_mult,
                                                                  ##
                                                                  # tau_initial = tau_initial,
                                                                  # tau_initial = pre_burnin_object$tau_main,
@@ -4980,13 +5031,13 @@ R_fn_sample_model  <-    function(      debug,
                                                                  burnin_algorithm = burnin_algorithm,
                                                                  diffusion_HMC = diffusion_HMC,
                                                                  diffusion_HMC_integrator = diffusion_HMC_integrator,
+                                                                 diffusion_rotation_A_equals_identity = diffusion_rotation_A_equals_identity,
                                                                  partitioned_HMC = partitioned_HMC,
                                                                  ##
                                                                  clip_iter = clip_iter,
                                                                  clip_iter_tau = clip_iter_tau,
                                                                  ##
                                                                  n_refresh = n_refresh,
-                                                                 use_proposed = use_proposed,
                                                                  ##
                                                                  beta1_adam = beta1_adam,
                                                                  beta2_adam = beta2_adam,
@@ -5147,7 +5198,19 @@ R_fn_sample_model  <-    function(      debug,
                               }
                               EHMC_Metric_as_Rcpp_List <- burnin_object$EHMC_Metric_as_Rcpp_List
                               EHMC_burnin_as_Rcpp_List <- burnin_object$EHMC_burnin_as_Rcpp_List
-            
+                              ## (a check, printed once: the metric after the burn-in's final metric update, 10 values of each, never a whole vector)
+                              cat("==== sampler check, after the burn-in's final metric update ====\n")
+                              cat("M_inv_main_vec[1:10]:", utils::head(as.numeric(EHMC_Metric_as_Rcpp_List$M_inv_main_vec), 10), "\n")
+                              for (name_of_block in names(init_object$positions_of_each_nuisance_block)) {
+                                    positions_of_block <-  init_object$positions_of_each_nuisance_block[[name_of_block]] + 1L
+                                    M_inv_us_of_block <-  as.numeric(EHMC_Metric_as_Rcpp_List$M_inv_us_vec)[positions_of_block]
+                                    theta_hat_us_of_block <-  as.numeric(EHMC_Metric_as_Rcpp_List$theta_hat_us_vec)[positions_of_block]
+                                    cat(name_of_block, "M_inv_us_vec[1:10]:", utils::head(M_inv_us_of_block, 10), "| min, mean, max:", min(M_inv_us_of_block), mean(M_inv_us_of_block), max(M_inv_us_of_block), "\n")
+                                    cat(name_of_block, "theta_hat_us_vec[1:10]:", utils::head(theta_hat_us_of_block, 10), "| min, mean, max:", min(theta_hat_us_of_block), mean(theta_hat_us_of_block), max(theta_hat_us_of_block), "\n")
+                              }
+                              cat("all(M_us_vec == 1):", all(EHMC_Metric_as_Rcpp_List$M_us_vec == 1), "| all(theta_hat_us_vec == 0):", all(EHMC_Metric_as_Rcpp_List$theta_hat_us_vec == 0), "\n")
+                              cat("eps_main:", EHMC_args_as_Rcpp_List$eps_main, "| eps_us:", EHMC_args_as_Rcpp_List$eps_us, "| tau_main:", EHMC_args_as_Rcpp_List$tau_main, "| tau_us:", EHMC_args_as_Rcpp_List$tau_us, "| diffusion_rotation_A_equals_identity:", if (is.null(EHMC_args_as_Rcpp_List$diffusion_rotation_A_equals_identity)) "NULL (not in EHMC_args_as_Rcpp_List)" else EHMC_args_as_Rcpp_List$diffusion_rotation_A_equals_identity, "\n")
+
                               time_burnin <- burnin_object$time_burnin
                               # time_burnin <- time_burnin + time_pre_burnin
                               
@@ -5249,9 +5312,9 @@ R_fn_sample_model  <-    function(      debug,
                                   (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
                                     N_for_remap       <- init_object$model_args_list$N
                                     n_tests_for_remap <- init_object$model_args_list$n_tests
-                                    if (is.null(N_for_remap) || is.null(n_tests_for_remap) || (N_for_remap * n_tests_for_remap != n_nuisance)) {
+                                    if (is.null(N_for_remap) || is.null(n_tests_for_remap) || (N_for_remap * n_tests_for_remap > n_nuisance)) {
                                       stop("Cannot re-lay-out the nuisance vector for num_chunks_sampling != num_chunks_burnin: ",
-                                           "expected n_nuisance = N * n_tests. Use the same chunk count for burn-in and sampling.")
+                                           "expected n_nuisance >= N * n_tests. Use the same chunk count for burn-in and sampling.")
                                     }
                                     nuisance_chunk_remap_index <- BayesMVP:::fn_nuisance_chunk_remap_index(
                                                                                                  N             = N_for_remap,
@@ -5259,6 +5322,9 @@ R_fn_sample_model  <-    function(      debug,
                                                                                                  n_chunks_from = num_chunks_used_in_burnin,
                                                                                                  n_chunks_to   = num_chunks_used_in_sampling,
                                                                                                  vect_type     = Model_args_as_Rcpp_List$Model_args_strings[1])
+                                    ## (the later nuisance blocks named in nuisance_params, after u_raw, are not chunked: they stay where they are)
+                                    nuisance_chunk_remap_index <- c(nuisance_chunk_remap_index,
+                                                                    N_for_remap * n_tests_for_remap + seq_len(n_nuisance - N_for_remap * n_tests_for_remap))
                                     ##
                                     ## Re-orders the rows of anything indexed by nuisance coordinate (vector of length
                                     ## n_nuisance, or matrix with n_nuisance rows); returns anything else unchanged:
@@ -5578,6 +5644,15 @@ R_fn_sample_model  <-    function(      debug,
                                        ## return(list(sampling_diagnostics = list(p_jump_main = p_jump_main,
                                                                                ## p_jump_nuisance = p_jump_nuisance)))
                                  ## }
+                                    ## (the calibration runs on the n_chains_burnin burn-in chains, from their own
+                                    ##  endpoints, with the nuisance laid out for the sampling's chunks)
+                                    theta_main_of_eps_calibration <-  burnin_object$theta_main_vectors_all_chains_input_from_R
+                                    theta_nuisance_of_eps_calibration <-  burnin_object$theta_us_vectors_all_chains_input_from_R
+                                    if ((Model_type != "Stan") && (n_nuisance > 0) &&
+                                        (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
+                                          theta_nuisance_of_eps_calibration <-
+                                                fn_remap_nuisance_indexed_rows(theta_nuisance_of_eps_calibration)
+                                    }
                                     fn_run_sampling_iterations_from_initial_states <-  function( n_iter,
                                                                                                  eps_main,
                                                                                                  eps_us,
@@ -5587,7 +5662,7 @@ R_fn_sample_model  <-    function(      debug,
                                           EHMC_args_of_calibration_call$eps_us <-  eps_us
                                           if (parallel_method == "OpenMP") {
                                                 result_of_call <-  Rcpp_fn_OpenMP_EHMC_sampling(
-                                                      n_threads_R = n_chains_sampling,
+                                                      n_threads_R = n_chains_burnin,
                                                       sample_nuisance_R = sample_nuisance,
                                                       n_nuisance_to_track = 0,
                                                       seed_R = seed,
@@ -5600,9 +5675,9 @@ R_fn_sample_model  <-    function(      debug,
                                                       force_PartialLog = force_PartialLog,
                                                       multi_attempts_R = multi_attempts,
                                                       theta_main_vectors_all_chains_input_from_R =
-                                                            theta_main_vectors_all_chains_input_from_R,
+                                                            theta_main_of_eps_calibration,
                                                       theta_us_vectors_all_chains_input_from_R =
-                                                            theta_nuisance_vectors_all_chains_input_from_R,
+                                                            theta_nuisance_of_eps_calibration,
                                                       y = y,
                                                       Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                                                       EHMC_args_as_Rcpp_List = EHMC_args_of_calibration_call,
@@ -5611,7 +5686,7 @@ R_fn_sample_model  <-    function(      debug,
                                           } else {
                                                 EHMC_args_of_calibration_call$store_log_lik_trace <-  FALSE
                                                 result_of_call <-  Rcpp_fn_RcppParallel_EHMC_sampling(
-                                                      n_threads_R = n_chains_sampling,
+                                                      n_threads_R = n_chains_burnin,
                                                       sample_nuisance_R = sample_nuisance,
                                                       n_nuisance_to_track = 0,
                                                       seed_R = seed,
@@ -5624,9 +5699,9 @@ R_fn_sample_model  <-    function(      debug,
                                                       force_PartialLog = force_PartialLog,
                                                       multi_attempts_R = multi_attempts,
                                                       theta_main_vectors_all_chains_input_from_R =
-                                                            theta_main_vectors_all_chains_input_from_R,
+                                                            theta_main_of_eps_calibration,
                                                       theta_us_vectors_all_chains_input_from_R =
-                                                            theta_nuisance_vectors_all_chains_input_from_R,
+                                                            theta_nuisance_of_eps_calibration,
                                                       y = y,
                                                       Model_args_as_Rcpp_List = Model_args_as_Rcpp_List,
                                                       EHMC_args_as_Rcpp_List = EHMC_args_of_calibration_call,
@@ -5648,7 +5723,7 @@ R_fn_sample_model  <-    function(      debug,
                                           eps_us = EHMC_args_as_Rcpp_List$eps_us,
                                           calibrate_eps_us = isTRUE(partitioned_HMC) && isTRUE(sample_nuisance),
                                           adapt_delta = adapt_delta,
-                                          n_chains_sampling = n_chains_sampling,
+                                          n_chains_sampling = n_chains_burnin,
                                           n_transitions_per_eps_calibration_block =
                                                 n_transitions_per_eps_calibration_block,
                                           n_eps_calibration_blocks = n_eps_calibration_blocks,
@@ -5732,6 +5807,18 @@ R_fn_sample_model  <-    function(      debug,
                                     burnin_object$EHMC_args_as_Rcpp_List$eps_main <-
                                           sampling_eps_from_acceptance_of_burnin_chains$eps_main
                               }
+                              ## (a check, printed once: the metric and the step sizes handed to the sampling call, 10 values of each)
+                              cat("==== sampler check, just before sampling ====\n")
+                              cat("M_inv_main_vec[1:10]:", utils::head(as.numeric(EHMC_Metric_as_Rcpp_List$M_inv_main_vec), 10), "\n")
+                              for (name_of_block in names(init_object$positions_of_each_nuisance_block)) {
+                                    positions_of_block <-  init_object$positions_of_each_nuisance_block[[name_of_block]] + 1L
+                                    M_inv_us_of_block <-  as.numeric(EHMC_Metric_as_Rcpp_List$M_inv_us_vec)[positions_of_block]
+                                    theta_hat_us_of_block <-  as.numeric(EHMC_Metric_as_Rcpp_List$theta_hat_us_vec)[positions_of_block]
+                                    cat(name_of_block, "M_inv_us_vec[1:10]:", utils::head(M_inv_us_of_block, 10), "| min, mean, max:", min(M_inv_us_of_block), mean(M_inv_us_of_block), max(M_inv_us_of_block), "\n")
+                                    cat(name_of_block, "theta_hat_us_vec[1:10]:", utils::head(theta_hat_us_of_block, 10), "| min, mean, max:", min(theta_hat_us_of_block), mean(theta_hat_us_of_block), max(theta_hat_us_of_block), "\n")
+                              }
+                              cat("all(M_us_vec == 1):", all(EHMC_Metric_as_Rcpp_List$M_us_vec == 1), "| all(theta_hat_us_vec == 0):", all(EHMC_Metric_as_Rcpp_List$theta_hat_us_vec == 0), "\n")
+                              cat("eps_main:", EHMC_args_as_Rcpp_List$eps_main, "| eps_us:", EHMC_args_as_Rcpp_List$eps_us, "| tau_main:", EHMC_args_as_Rcpp_List$tau_main, "| tau_us:", EHMC_args_as_Rcpp_List$tau_us, "| diffusion_rotation_A_equals_identity:", if (is.null(EHMC_args_as_Rcpp_List$diffusion_rotation_A_equals_identity)) "NULL (not in EHMC_args_as_Rcpp_List)" else EHMC_args_as_Rcpp_List$diffusion_rotation_A_equals_identity, "\n")
                               ## (the start of the sampling call, whose seconds a repeated sampling counts as burn-in)
                               time_start_of_sampling_call <-  Sys.time()
                               if (parallel_method == "OpenMP") {

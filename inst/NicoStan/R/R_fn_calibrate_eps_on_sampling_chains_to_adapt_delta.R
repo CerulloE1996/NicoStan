@@ -75,18 +75,32 @@
 ##      the burn-in adapts eps (eps_acceptance_mean = "harmonic"), so that adapt_delta means the same in the
 ##      over every transition, which gave a larger sampling eps than the burn-in's for the same adapt_delta:
 ##
+## (the harmonic mean over the chains at each iteration, then the mean over the iterations, falls as the number of chains
+##  grows: with 180 chains nearly every iteration has one chain with a near-0 acceptance, so 180 chains of mean acceptance
+##  0.76 to 0.89 gave 0.474. The mean over the iterations of each chain comes first, then the harmonic mean over the chains,
+##  which keeps a stuck chain's 0 and is the same for 4 or 180 chains:)
+## fn_mean_over_iterations_of_the_harmonic_mean_acceptance_over_chains <-  function(p_jump) {
+##
+##         p_jump <-  as.matrix(p_jump)
+##         harmonic_mean_of_each_iteration <-  apply(p_jump, 1, function(alpha) {
+##
+##               alpha <-  alpha[is.finite(alpha)]
+##               if (length(alpha) == 0) return(NA_real_)
+##               if (any(alpha <= 0)) return(0)
+##               return(length(alpha) / sum(1 / alpha))
+##         })
+##
+##         mean(harmonic_mean_of_each_iteration, na.rm = TRUE)
+## }
 fn_mean_over_iterations_of_the_harmonic_mean_acceptance_over_chains <-  function(p_jump) {
 
         p_jump <-  as.matrix(p_jump)
-        harmonic_mean_of_each_iteration <-  apply(p_jump, 1, function(alpha) {
-
-              alpha <-  alpha[is.finite(alpha)]
-              if (length(alpha) == 0) return(NA_real_)
-              if (any(alpha <= 0)) return(0)
-              return(length(alpha) / sum(1 / alpha))
-        })
-
-        mean(harmonic_mean_of_each_iteration, na.rm = TRUE)
+        p_jump[!is.finite(p_jump)] <-  NA_real_
+        mean_acceptance_of_each_chain <-  colMeans(p_jump, na.rm = TRUE)
+        mean_acceptance_of_each_chain <-  mean_acceptance_of_each_chain[is.finite(mean_acceptance_of_each_chain)]
+        if (length(mean_acceptance_of_each_chain) == 0) return(NA_real_)
+        if (any(mean_acceptance_of_each_chain <= 0)) return(0)
+        return(length(mean_acceptance_of_each_chain) / sum(1 / mean_acceptance_of_each_chain))
 }
 
 fn_calibrate_eps_on_sampling_chains_to_adapt_delta <-  function( fn_run_sampling_iterations_continuing_the_chains,
@@ -365,6 +379,15 @@ fn_calibrate_eps_on_sampling_chains_from_one_call_to_adapt_delta <-  function(
         eps_us_rejected_almost_always <-  NA_real_
         c_main <-  NA_real_
         c_us <-  NA_real_
+        ## (the eps and -qnorm(acceptance / 2) of the last informative call, for the slope of two calls)
+        eps_main_of_the_last_informative_call <-  NA_real_
+        z_main_of_the_last_informative_call <-  NA_real_
+        ## (the largest eps whose call had its acceptance at or above adapt_delta and the smallest eps whose call had it
+        ##  below, with their -qnorm(acceptance / 2): the bracket of the eps of adapt_delta)
+        eps_main_of_the_closest_call_at_or_above_adapt_delta <-  NA_real_
+        z_main_of_the_closest_call_at_or_above_adapt_delta <-  NA_real_
+        eps_main_of_the_closest_call_below_adapt_delta <-  NA_real_
+        z_main_of_the_closest_call_below_adapt_delta <-  NA_real_
         for (call in seq_len(max_calls)) {
               ##
               ## (a seed of its own for each call, never the sampling seed, within the range of an R integer)
@@ -446,6 +469,49 @@ fn_calibrate_eps_on_sampling_chains_from_one_call_to_adapt_delta <-  function(
               ##
               c_main <-  -stats::qnorm(mean_acceptance_main / 2) / eps_main_of_call^2
               eps_main_of_adapt_delta <-  min(max_eps_main, sqrt(minus_qnorm_of_half_adapt_delta / c_main))
+              ## ---- the power of eps in -qnorm(alpha / 2) = c eps^p: 2 from one call; from two informative calls their own
+              ##      slope, p = log(z2 / z1) / log(eps2 / eps1) (between 1.5 and 4), as the acceptance of a real model falls
+              ##      faster than eps^2 (an eps 30% too large from p = 2 gave 0.73 for 0.8)
+              z_main_of_call <-  -stats::qnorm(mean_acceptance_main / 2)
+              if (!is.na(eps_main_of_the_last_informative_call) && (eps_main_of_call != eps_main_of_the_last_informative_call)) {
+                    power_of_eps <-  log(z_main_of_call / z_main_of_the_last_informative_call) /
+                                     log(eps_main_of_call / eps_main_of_the_last_informative_call)
+                    if (is.finite(power_of_eps)) {
+                          power_of_eps <-  min(4, max(1.5, power_of_eps))
+                          eps_main_of_adapt_delta <-  min(max_eps_main,
+                                                          eps_main_of_call * (minus_qnorm_of_half_adapt_delta / z_main_of_call)^(1 / power_of_eps))
+                    }
+              }
+              eps_main_of_the_last_informative_call <-  eps_main_of_call
+              z_main_of_the_last_informative_call <-  z_main_of_call
+              ## ---- once one call has its acceptance at or above adapt_delta and another below it, the eps of adapt_delta
+              ##      lies between them: it is interpolated (log eps, linear in -qnorm(acceptance / 2)) between the
+              ##      largest eps at or above adapt_delta and the smallest eps below it, never extrapolated from the last
+              ##      two calls (which gave an eps under one already measured at 0.858, for 0.8)
+              if (mean_acceptance_main >= adapt_delta) {
+                    if (is.na(eps_main_of_the_closest_call_at_or_above_adapt_delta) ||
+                        (eps_main_of_call > eps_main_of_the_closest_call_at_or_above_adapt_delta)) {
+                          eps_main_of_the_closest_call_at_or_above_adapt_delta <-  eps_main_of_call
+                          z_main_of_the_closest_call_at_or_above_adapt_delta <-  z_main_of_call
+                    }
+              } else {
+                    if (is.na(eps_main_of_the_closest_call_below_adapt_delta) ||
+                        (eps_main_of_call < eps_main_of_the_closest_call_below_adapt_delta)) {
+                          eps_main_of_the_closest_call_below_adapt_delta <-  eps_main_of_call
+                          z_main_of_the_closest_call_below_adapt_delta <-  z_main_of_call
+                    }
+              }
+              if (!is.na(eps_main_of_the_closest_call_at_or_above_adapt_delta) &&
+                  !is.na(eps_main_of_the_closest_call_below_adapt_delta) &&
+                  (eps_main_of_the_closest_call_below_adapt_delta > eps_main_of_the_closest_call_at_or_above_adapt_delta) &&
+                  (z_main_of_the_closest_call_below_adapt_delta > z_main_of_the_closest_call_at_or_above_adapt_delta)) {
+                    fraction_of_the_way <-  (minus_qnorm_of_half_adapt_delta - z_main_of_the_closest_call_at_or_above_adapt_delta) /
+                                            (z_main_of_the_closest_call_below_adapt_delta - z_main_of_the_closest_call_at_or_above_adapt_delta)
+                    eps_main_of_adapt_delta <-  min(max_eps_main,
+                                                    exp(log(eps_main_of_the_closest_call_at_or_above_adapt_delta) +
+                                                        fraction_of_the_way * (log(eps_main_of_the_closest_call_below_adapt_delta) -
+                                                                               log(eps_main_of_the_closest_call_at_or_above_adapt_delta))))
+              }
               eps_us_of_adapt_delta <-  eps_us_of_call
               if (isTRUE(calibrate_eps_us)) {
                     c_us <-  -stats::qnorm(mean_acceptance_us / 2) / eps_us_of_call^2
@@ -479,8 +545,11 @@ fn_calibrate_eps_on_sampling_chains_from_one_call_to_adapt_delta <-  function(
                     calls[[call]]$used_in_fit <-  FALSE
                     next
               }
+              ## ---- a call more than 0.05 from adapt_delta: its eps is measured again (one more call), so that the two calls
+              ##      give the slope; otherwise this eps is the sampling eps
               eps_main_of_call <-  eps_main_of_adapt_delta
               eps_us_of_call <-  eps_us_of_adapt_delta
+              if ((abs(mean_acceptance_main - adapt_delta) > 0.05) && (call < max_calls)) next
               break
         ##
         }

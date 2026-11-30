@@ -239,6 +239,9 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                                                                           jacobian = TRUE)
         }
         if (is.list(M_bytes_per_chain)) M_bytes_per_chain <-  M_bytes_per_chain$M_bytes_per_chain
+        ## (M_bytes/chain of this library, for the bytes of one chunk, M_bytes_per_chain / N_chunks, at every chunk count
+        ##  set below)
+        if (is.list(init_object)) init_object$M_bytes_per_chain_of_auto_chunking <-  M_bytes_per_chain
         ##
         ## ---- the leapfrog steps and the timed iterations of every timed call of the check, from the model's own
         ##      lp_grad time (R_fn_seconds_per_lp_grad_call_and_L_and_N_iter_of_each_timed_call.R): the fewest
@@ -405,36 +408,16 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
         #                n_threads_WCP_sampling  = threads_per_chain_from_equations,
         #                gradient_type           = "autodiff")
         ##  tape)
-        L2_cache_and_threads_per_core <-
-              fn_read_threads_per_core_and_L2_cache_size_of_first_CPU_of_this_process(
-                                                                                      sysfs_CPU_directory = "/sys/devices/system/cpu")
-        sampling_equation_of_18_Oct <-  fn_sampling_num_chunks_of_Paper_1_equation(
-                                              M_bytes_per_chain             = M_bytes_per_chain,
-                                              N_units                       = N_units,
-                                              kind_of_tape                  = kind_of_tape,
-                                              L2_cache_size_bytes_per_core  =
-                                                    L2_cache_and_threads_per_core$L2_cache_size_bytes,
-                                              N_threads_per_core            =
-                                                    L2_cache_and_threads_per_core$N_threads_per_core,
-                                              library_is_auto_chunked       = isTRUE(init_object$auto_chunking))
-        ##
-        ## ---- Every CPU used: the equation's threads per chain and N_chunks ---------------------------------------------------------
-        ##
-        ## (when the chains are not given: the equation's threads per chain, 2 for a Stan-like tape and 1
-        ##  otherwise, and its N_chunks; otherwise the most threads per chain, a power of two, that the CPUs allow
-        ##  for the chains given, with the equation's N_chunks at 1 thread per chain)
-        threads_per_chain_from_equations <-  min(sampling_equation_of_18_Oct$n_threads_WCP_sampling,
-                                                 2^floor(log2(most_threads_per_chain)))
-        num_chunks_of_the_equation <-  sampling_equation_of_18_Oct$num_chunks_at_one_thread_per_chain /
-                                       threads_per_chain_from_equations
+        ## (Paper 1's rule, the one method for every chunk count)
+        threads_per_chain_from_equations <-  1
         if (!is.null(n_chains_given)) {
-
               threads_per_chain_from_equations <-  2^floor(log2(most_threads_per_chain))
-              num_chunks_of_the_equation <-  sampling_equation_of_18_Oct$num_chunks_at_one_thread_per_chain
-
         }
-        rule <-  list(N_chunks = num_chunks_of_the_equation,
-                      sampling_equation_of_18_Oct = sampling_equation_of_18_Oct)
+        rule <-  fn_compute_sampling_num_chunks_for_CPUs_of_this_process(
+                       M_bytes_per_chain       = M_bytes_per_chain,
+                       n_chains_sampling       = fn_n_chains_of_threads_per_chain(threads_per_chain_from_equations),
+                       n_threads_WCP_sampling  = threads_per_chain_from_equations,
+                       gradient_type           = "autodiff")
         # most_num_chunks <-  Inf
         ## (at most N chunks: exactly N_chunks chunks run, none may be empty)
         most_num_chunks <-  N_units

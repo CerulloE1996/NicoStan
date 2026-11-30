@@ -1,0 +1,21 @@
+#pragma once
+//// (agent 10's elementwise function files, one #include line each)
+#include <NicoStan/auto_chunking_in_var/functions/inv_cloglog.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_erfc.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_logit.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_Phi.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_sqrt.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv_square.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/lambert_w.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/lgamma.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log10.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log1m.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log1m_exp.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log1m_inv_logit.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log1p.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log1p_exp.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log2.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/log_inv_logit.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/logit.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/Phi.hpp>

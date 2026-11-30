@@ -1,0 +1,21 @@
+#pragma once
+//// (agent 9's elementwise function files, one #include line each)
+#include <NicoStan/auto_chunking_in_var/functions/abs.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/acos.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/acosh.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/asin.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/asinh.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/atan.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/atanh.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/cbrt.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/ceil.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/cos.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/cosh.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/digamma.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/erf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/erfc.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/exp2.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/expm1.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/fabs.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/floor.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/inv.hpp>

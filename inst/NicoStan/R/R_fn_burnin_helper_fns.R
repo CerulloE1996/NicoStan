@@ -692,12 +692,39 @@ update_M_Empirical_main <- function( debug,
                 # p <- nrow(empicical_cov_main)
                 # M_inv_dense_main_new <- 0.9 * empicical_cov_main + 0.1 * mean(diag(empicical_cov_main)) * diag(p)
                 ##
-                M_inv_dense_main_new_PD <- Rcpp_near_PD(M_inv_dense_main_new)
+                # M_inv_dense_main_new_PD <- Rcpp_near_PD(M_inv_dense_main_new)
+                # EHMC_Metric_as_Rcpp_List$M_dense_main          <- Rcpp_solve(M_inv_dense_main_new_PD)
+                # EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol <- Rcpp_Chol(M_inv_dense_main_new_PD)
+                ## ONE LLT (NicoSIMD's) for the PD test, the Cholesky (the same L as Rcpp_Chol, bit for bit) and the
+                ## inverse (by Cholesky, in place of Rcpp_solve's LU), written in place into the two p x p made once for
+                ## them. Each is its own list field (made again only if p changes), so it never shares the memory of
+                ## another matrix (as $M_inv_dense_main_chol can, e.g. line 121 above). After the assignments below each
+                ## buffer is shared by TWO fields only, and R's copy-on-modify does not see the next update's write in
+                ## C++: nothing may keep $M_dense_main or $M_inv_dense_main_chol across an update (take a copy, e.g.
+                ## M + 0, if it must be kept). The PD matrix is never written in place, as it is kept across updates:
+                p_main <- nrow(M_inv_dense_main_new)
+                if (!identical(dim(EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol_made_once), c(p_main, p_main))) {
+                      EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol_made_once <- matrix(0.0, nrow = p_main, ncol = p_main)
+                }
+                if (!identical(dim(EHMC_Metric_as_Rcpp_List$M_dense_main_made_once), c(p_main, p_main))) {
+                      EHMC_Metric_as_Rcpp_List$M_dense_main_made_once <- matrix(0.0, nrow = p_main, ncol = p_main)
+                }
+                M_inv_dense_main_new_PD <- M_inv_dense_main_new
+                if (!Rcpp_PD_test_Chol_and_inverse_in_place( M_inv_dense_main_new_PD,
+                                                             EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol_made_once,
+                                                             EHMC_Metric_as_Rcpp_List$M_dense_main_made_once)) {
+                      M_inv_dense_main_new_PD <- Rcpp_near_PD(M_inv_dense_main_new)
+                      if (!Rcpp_PD_test_Chol_and_inverse_in_place( M_inv_dense_main_new_PD,
+                                                                   EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol_made_once,
+                                                                   EHMC_Metric_as_Rcpp_List$M_dense_main_made_once)) {
+                            stop("update_M_Empirical_main: the metric made positive definite by near_PD failed its Cholesky.")
+                      }
+                }
                 ##
-                EHMC_Metric_as_Rcpp_List$M_dense_main          <- Rcpp_solve(M_inv_dense_main_new_PD)
+                EHMC_Metric_as_Rcpp_List$M_dense_main          <- EHMC_Metric_as_Rcpp_List$M_dense_main_made_once
                 if (compute_M_dense_sqrt) EHMC_burnin_as_Rcpp_List$M_dense_sqrt <- pracma::sqrtm(EHMC_Metric_as_Rcpp_List$M_dense_main)[[1]]
                 EHMC_Metric_as_Rcpp_List$M_inv_dense_main      <- M_inv_dense_main_new_PD
-                EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol <- Rcpp_Chol(M_inv_dense_main_new_PD)
+                EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol <- EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol_made_once
                 ##
                 ## And update the diagonal:
                 ##

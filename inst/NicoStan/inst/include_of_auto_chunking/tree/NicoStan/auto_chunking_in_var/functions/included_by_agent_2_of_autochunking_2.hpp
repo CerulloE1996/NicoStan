@@ -1,0 +1,33 @@
+#pragma once
+//// The densities of this list run chunk by chunk, each in its own file, included after the engine they read
+//// (declared in declarations_of_agent_2_of_autochunking_2.hpp)
+#include <NicoStan/auto_chunking_in_var/functions/pareto_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/pareto_lpdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/pareto_type_2_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/pareto_type_2_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/pareto_type_2_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/pareto_type_2_lpdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rayleigh_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rayleigh_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rayleigh_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rayleigh_lpdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_double_exponential_lpdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_double_exponential_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_double_exponential_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_double_exponential_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/scaled_inv_chi_square_lpdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/scaled_inv_chi_square_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/scaled_inv_chi_square_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/scaled_inv_chi_square_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_normal_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/skew_normal_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_lpmf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_log_lpmf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_lcdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_log_glm_lpmf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_binomial_log_probs_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_binomial_cdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_binomial_lccdf.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/poisson_binomial_lcdf.hpp>

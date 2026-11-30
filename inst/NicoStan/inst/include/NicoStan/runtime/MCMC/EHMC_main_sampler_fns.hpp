@@ -124,7 +124,7 @@ ALWAYS_INLINE  bool check_divergence(   double log_ratio,
 
 
 
-ALWAYS_INLINE  void leapfrog_integrator_dense_M_standard_HMC_main_InPlace(    Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
+inline  void leapfrog_integrator_dense_M_standard_HMC_main_InPlace(    Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
                                                                               Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,
                                                                               Eigen::Matrix<double, -1, 1> &lp_and_grad_outs,
                                                                               const Eigen::Matrix<double, -1, 1> &theta_us_vec_initial_ref,
@@ -222,7 +222,7 @@ ALWAYS_INLINE  void leapfrog_integrator_dense_M_standard_HMC_main_InPlace(    Ei
 
 
 
-ALWAYS_INLINE  void leapfrog_integrator_diag_M_standard_HMC_main_InPlace(       Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
+inline  void leapfrog_integrator_diag_M_standard_HMC_main_InPlace(       Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
                                                                                 Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,
                                                                                 Eigen::Matrix<double, -1, 1> &lp_and_grad_outs,
                                                                                 const Eigen::Matrix<double, -1, 1> &theta_us_vec_initial_ref,
@@ -363,7 +363,7 @@ ALWAYS_INLINE  void leapfrog_integrator_diag_M_standard_HMC_main_InPlace(       
  
  
 template<typename T = RNG_TYPE_dqrng>
-ALWAYS_INLINE  void                                        fn_standard_HMC_main_only_single_iter_InPlace_process(  HMCResult &result_input,
+inline  void                                        fn_standard_HMC_main_only_single_iter_InPlace_process(  HMCResult &result_input,
                                                                                                                    T &rng_main,
                                                                                                                    const std::string &Model_type,
                                                                                                                    const bool  force_autodiff,
@@ -524,8 +524,17 @@ ALWAYS_INLINE  void                                        fn_standard_HMC_main_
                 
                 if (metric_shape_main == "dense") {
                     
-                    energy_old += 0.5 * result_input.main_velocity_0_vec().transpose() * EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_0_vec();
-                    energy_new += 0.5 * result_input.main_velocity_vec_proposed().transpose() * EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_vec_proposed();
+                    // energy_old += 0.5 * result_input.main_velocity_0_vec().transpose() * EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_0_vec();
+                    // energy_new += 0.5 * result_input.main_velocity_vec_proposed().transpose() * EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_vec_proposed();
+                    //// (M v into the chain runtime workspace's vector, made before sampling, then v' (M v); nothing made here)
+                    {
+                          Eigen::Matrix<double, -1, 1>& M_times_the_velocity =
+                                fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;
+                          M_times_the_velocity.noalias() = EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_0_vec();
+                          energy_old += 0.5 * result_input.main_velocity_0_vec().dot(M_times_the_velocity);
+                          M_times_the_velocity.noalias() = EHMC_Metric_struct_as_cpp_struct.M_dense_main * result_input.main_velocity_vec_proposed();
+                          energy_new += 0.5 * result_input.main_velocity_vec_proposed().dot(M_times_the_velocity);
+                    }
                     log_ratio = - energy_new + energy_old;
                     
                 } else if (metric_shape_main == "diag") {
@@ -541,7 +550,7 @@ ALWAYS_INLINE  void                                        fn_standard_HMC_main_
                           //// if  div, reject proposal 
                           result_input.main_div() = 1;  
                           result_input.main_p_jump() = 0.0;
-                          result_input.reject_proposal_main();  // # reject proposal
+                          result_input.reject_proposal_main(false, true);  // # reject proposal
                 
               } else {  // if no main_div, carry on with MH step 
                 
@@ -552,9 +561,9 @@ ALWAYS_INLINE  void                                        fn_standard_HMC_main_
                           const double log_rand_unif = stan::math::log(rand_unif);
     
                           if  (log_rand_unif > log_ratio)   {  // # reject proposal
-                                 result_input.reject_proposal_main();  // # reject proposal
+                                 result_input.reject_proposal_main(false, true);  // # reject proposal
                           } else {   
-                                 result_input.accept_proposal_main(); // # accept proposal
+                                 result_input.accept_proposal_main(false, false); // # accept proposal
                           }
                       
               }
@@ -584,7 +593,7 @@ ALWAYS_INLINE  void                                        fn_standard_HMC_main_
           
                 result_input.main_div() = 1; // record as div 
                 result_input.main_p_jump() = 0.0; // Set p_jump to zero
-                result_input.reject_proposal_main(); // # reject proposal
+                result_input.reject_proposal_main(false, true); // # reject proposal
              
               
       }

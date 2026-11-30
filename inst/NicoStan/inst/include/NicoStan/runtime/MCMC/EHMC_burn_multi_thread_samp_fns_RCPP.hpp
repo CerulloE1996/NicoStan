@@ -405,6 +405,13 @@ public:
                                   HMC_inputs[i].main_theta_vec_0() = theta_main_vectors_all_chains_input_from_R_RcppPar.col(i);
                                   HMC_inputs[i].us_theta_vec() =     theta_us_vectors_all_chains_input_from_R_RcppPar.col(i);
                                   HMC_inputs[i].us_theta_vec_0() =   theta_us_vectors_all_chains_input_from_R_RcppPar.col(i);
+                                  //// (the frozen-chain test's previous main values, sized and written before burn-in)
+                                  Eigen::Matrix<double, -1, 1>& theta_prev_made_before_burnin =
+                                        fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).theta_prev_of_the_frozen_chain_test;
+                                  theta_prev_made_before_burnin.setZero(HMC_inputs[i].main_theta_vec().size());
+                                  Eigen::Matrix<double, -1, 1>& dense_metric_product_made_before_burnin =
+                                        fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector;
+                                  dense_metric_product_made_before_burnin.setZero(HMC_inputs[i].main_theta_vec().size());
 
                                   {
 
@@ -667,6 +674,9 @@ public:
   Eigen::Matrix<double, -1, 1> resident_wf_m_us;                    //// wf_m[index_nuisance]  (pooled metric estimator)
   Eigen::Matrix<double, -1, 1> resident_wf_M2_us;                   //// wf_M2[index_nuisance] (pooled metric estimator)
   Eigen::Matrix<double, -1, 1> resident_var_draws_us;               //// var_draws_all[index_nuisance]
+  //// (theta_hat_us_rule = "cumulative_mean_frozen": the number of burn-in iterations, from clip_iter + 1, in the plain mean of
+  ////  the chains' nuisance draws that fn_persistent_burnin_set_nuisance_centre_resident keeps in chain 1's theta_hat_us_vec)
+  double resident_cumulative_mean_us_n_iterations = 0.0;
   ////
   //// ---- staging reused across iterations (C++ side only, never visible to R):
   std::vector<double> resident_proposal_staging_matrix;             //// proposals[, valid] for the weighted proposal mean
@@ -1068,6 +1078,13 @@ public:
                     chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
                     Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
               }
+              //// (the frozen-chain test's previous main values, sized and written before burn-in)
+              Eigen::Matrix<double, -1, 1>& theta_prev_made_before_burnin =
+                    fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).theta_prev_of_the_frozen_chain_test;
+              theta_prev_made_before_burnin.setZero(HMC_inputs[i].main_theta_vec().size());
+              Eigen::Matrix<double, -1, 1>& dense_metric_product_made_before_burnin =
+                    fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector;
+              dense_metric_product_made_before_burnin.setZero(HMC_inputs[i].main_theta_vec().size());
               fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
                                                       HMC_inputs[i],
                                                       burnin_indicator,

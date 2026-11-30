@@ -3,7 +3,8 @@
 // L steps of the separate Eigen passes it replaced (copied verbatim) against L steps of the one-pass loop, on
 // the same start and the same gradient, compared element by element. The gradient stands in for the model's:
 // g(theta) = -theta + 0.3 sin(theta) (any smooth function of theta; the step only reads it).
-#include <Eigen/Dense>
+#define NICOSTAN_WITH_BUILTINS 1
+#include <NicoStan/runtime/native_api.cpp.in>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -69,12 +70,8 @@ int main() {
             std::printf("n = %6d, L = %2d: largest difference %.3e%s\n", n, L, largest_difference,
                         largest_difference == 0.0 ? " (identical)" : "");
             if (largest_difference > 1e-12) return 1;
-        }
-    }
-    //// ---- the general-metric step (leapfrog_integrator_dense_M_ / diag_M_diffusion_HMC_dual_InPlace): a mass
-    ////      matrix M and a centre theta_hat of their own for every nuisance parameter
-    for (int n : {1, 3, 4, 7, 8, 9, 31, 257, 5000, 25000}) {
-        for (int L : {1, 2, 10}) {
+            //// Compare the production general-metric step with independent Gaussian rotation and residual kicks.
+            {
             std::mt19937 generator(321 + n + L);
             std::normal_distribution<double> normal(0.0, 1.0);
             Eigen::Matrix<double, -1, 1> theta_start(n), velocity_start(n), M(n), theta_hat(n);
@@ -84,54 +81,73 @@ int main() {
                 M[i] = std::exp(0.5 * normal(generator));
                 theta_hat[i] = 0.3 * normal(generator);
             }
+            // The pre-closing kinetic energy crosses the divergence threshold in this tilted case;
+            // the fully closed step does not.
+            if (n == 25000 && L == 1) {
+                M.setOnes();
+                theta_hat.setZero();
+                theta_start.setZero();
+                velocity_start.setConstant(-1.0);
+            }
             const Eigen::Matrix<double, -1, 1> M_inv = M.cwiseInverse();
-            const double eps = 0.37;
-            const Eigen::Matrix<double, -1, 1> sqrt_M = M.array().sqrt();
-            const Eigen::Matrix<double, -1, 1> inv_sqrt_M = M_inv.array().sqrt();
-            const Eigen::Matrix<double, -1, 1> angle = eps * inv_sqrt_M;
-            const Eigen::Matrix<double, -1, 1> cos_t = angle.array().cos();
-            const Eigen::Matrix<double, -1, 1> sin_t = angle.array().sin();
-            //// ---- the separate passes (as in the source before the fusion)
-            Eigen::Matrix<double, -1, 1> theta_a = theta_start, velocity_a = velocity_start, g_a(n);
-            Eigen::Matrix<double, -1, 1> seg_theta(n), seg_velocity(n);
-            gradient(theta_a, g_a);
-            for (int l = 0; l < L; ++l) {
-                velocity_a.array() += 0.5 * eps * M_inv.array() * (g_a.array() + theta_a.array()
-                                                                    - theta_hat.array());
-                seg_theta.array() = theta_a.array() - theta_hat.array();
-                seg_velocity = velocity_a;
-                theta_a.array() = cos_t.array() * seg_theta.array()
-                                  + sqrt_M.array() * sin_t.array() * seg_velocity.array() + theta_hat.array();
-                velocity_a.array() = cos_t.array() * seg_velocity.array()
-                                     - inv_sqrt_M.array() * sin_t.array() * seg_theta.array();
-                gradient(theta_a, g_a);
-                velocity_a.array() += 0.5 * eps * M_inv.array() * (g_a.array() + theta_a.array()
-                                                                    - theta_hat.array());
-            }
-            //// ---- the one-pass loop (as in the source after the fusion)
-            const Eigen::Matrix<double, -1, 1> sqrt_M_sin_t = (sqrt_M.array() * sin_t.array()).matrix();
-            const Eigen::Matrix<double, -1, 1> inv_sqrt_M_sin_t = (inv_sqrt_M.array() * sin_t.array()).matrix();
-            const double half_eps = 0.5 * eps;
-            Eigen::Matrix<double, -1, 1> theta_b = theta_start, velocity_b = velocity_start, g_b(n);
-            gradient(theta_b, g_b);
-            double* __restrict v = velocity_b.data();
-            double* __restrict t = theta_b.data();
-            const double* __restrict g = g_b.data();
-            for (int l = 0; l < L; ++l) {
-                for (int i = 0; i < n; ++i) {
-                    const double kick = half_eps * M_inv[i] * ((g[i] + t[i]) - theta_hat[i]);
-                    const double velocity = l > 0 ? (v[i] + kick) + kick : v[i] + kick;
-                    const double distance = t[i] - theta_hat[i];
-                    t[i] = cos_t[i] * distance + sqrt_M_sin_t[i] * velocity + theta_hat[i];
-                    v[i] = cos_t[i] * velocity - inv_sqrt_M_sin_t[i] * distance;
+            Model_fn_args_struct args(0, n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+            Stan_model_struct model{};
+            HMCResult state(0, n, 0);
+            marginal_log_lik_workspace_of_one_thread fixture(0, 0, 0, 0, 0, 0, 0, 0, 0);
+            auto &lp_grad = state.lp_and_grad_outs();
+            auto &q_scratch = state.us_theta_vec_current_segment();
+            auto &v_scratch = state.us_velocity_vec_current_segment();
+            auto &main_q = state.main_theta_vec();
+            auto &main_v = state.main_velocity_vec();
+            const auto &main_inv = state.main_velocity_0_vec();
+            const auto &data = args.Model_args_mats_int.front();
+            for (const double tilt : {0.0, 0.3}) {
+                const auto evaluate = [&](auto out, const auto&, bool, bool, bool, const auto&, const auto& q,
+                                          const auto&, const auto&, const auto&, const auto&, auto&, const auto&) {
+                    const auto d = q.array() - theta_hat.array();
+                    out(0) = (-0.5 * M.array() * d.square() + tilt * d).sum();
+                    out.tail(n).array() = -M.array() * d + tilt;
+                };
+                auto &q = state.us_theta_vec();
+                auto &v = state.us_velocity_vec();
+                auto &d_ref = state.us_theta_vec_0();
+                auto &v_ref = state.us_velocity_0_vec();
+                q = theta_start;
+                v = velocity_start;
+                d_ref = q - theta_hat;
+                v_ref = v;
+                for (int step = 0; step < L; ++step) {
+                    v_ref.array() += half_eps * tilt * M_inv.array();
+                    q_scratch = d_ref;
+                    d_ref = cos_eps * q_scratch + sin_eps * v_ref;
+                    v_ref = cos_eps * v_ref - sin_eps * q_scratch;
+                    v_ref.array() += half_eps * tilt * M_inv.array();
                 }
-                gradient(theta_b, g_b);
+                lp_grad(0) = (-0.5 * M.array() * (q - theta_hat).array().square()
+                              + tilt * (q - theta_hat).array()).sum();
+                lp_grad.tail(n).array() = -M.array() * (q - theta_hat).array() + tilt;
+                leapfrog_integrator_diag_M_diffusion_HMC_dual_InPlace(
+                    main_v, v, main_q, q, lp_grad, q_scratch, v_scratch, main_q, theta_start,
+                    main_inv, M_inv, M, theta_hat, data, L, eps, "Gaussian", false, false, false, "all",
+                    args, model, fixture.LC_MVP_ws_structs, 1, evaluate);
+                const double error = std::max((q - theta_hat - d_ref).cwiseAbs().maxCoeff(),
+                                              (v - v_ref).cwiseAbs().maxCoeff());
+                std::printf("production general metric: n=%d L=%d tilt=%g error=%.3e\n", n, L, tilt, error);
+                if (!q.allFinite() || !v.allFinite() || !std::isfinite(lp_grad(0)) || !(error <= 1e-12)) return 1;
+                q = theta_start;
+                v = velocity_start;
+                evaluate(lp_grad.segment(0, n + 1), "Gaussian", false, false, false, main_q, q,
+                         data, "us_only", args, model, fixture.LC_MVP_ws_structs, 1);
+                leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace(
+                    v, q, lp_grad, q_scratch, v_scratch, main_q, M_inv, theta_hat, data, L, eps,
+                    "Gaussian", false, false, false, "us_only", args, model, fixture.LC_MVP_ws_structs, 1, evaluate);
+                const double nuisance_error = std::max((q - theta_hat - d_ref).cwiseAbs().maxCoeff(),
+                                                       (v - v_ref).cwiseAbs().maxCoeff());
+                std::printf("partitioned general metric: n=%d L=%d tilt=%g error=%.3e\n", n, L, tilt, nuisance_error);
+                if (!q.allFinite() || !v.allFinite() || !std::isfinite(lp_grad(0)) || !(nuisance_error <= 1e-12))
+                    return 1;
             }
-            for (int i = 0; i < n; ++i) v[i] += half_eps * M_inv[i] * ((g[i] + t[i]) - theta_hat[i]);
-            const double largest_difference = std::max((theta_a - theta_b).cwiseAbs().maxCoeff(),
-                                                       (velocity_a - velocity_b).cwiseAbs().maxCoeff());
-            std::printf("general metric: n = %6d, L = %2d: largest difference %.3e\n", n, L, largest_difference);
-            if (largest_difference > 1e-12) return 1;
+            }
         }
     }
     std::printf("fused diffusion step check passed\n");

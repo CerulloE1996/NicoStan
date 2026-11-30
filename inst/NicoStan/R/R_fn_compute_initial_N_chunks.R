@@ -9,12 +9,12 @@
 ##   N_active_threads/L3        = min( N_threads/core * N_cores/L3 ,  ceil(N_threads / N_L3) )
 ##   S_target                   = S_L3 / N_active_threads/L3                              (autodiff (Stan) gradients)
 ##                              = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (manual gradients)
-##   N_chunks                   = N_threads/chain * ceil( max( ceil(M_bytes/chain / S_target), N_threads/chain ) / N_threads/chain )
+##   N_chunks                   = 2^ceil( log2( max( ceil(M_bytes/chain / S_target), N_threads/chain ) ) )
 ##
 ## i.e. the threads are spread evenly over the L3 caches (at most every hardware thread of an L3 is active), an autodiff gradient
 ## shares its L3 with the other active threads of that L3, and a manual gradient shares the L2 of its core with its SMT sibling
-## when more threads than cores are active on that L3. N_chunks is a multiple of N_threads/chain, and at least N_threads/chain,
-## so that within-chain parallel threads receive equal numbers of chunks.
+## when more threads than cores are active on that L3. N_chunks is always 1 or a power of two, and at least N_threads/chain (a
+## power of two), so that within-chain parallel threads receive equal numbers of chunks.
 ##
 ## The cache topology (number of L3 caches, cores per L3, threads per core and the L3 and L2 sizes) is read from Linux sysfs
 ## (/sys/devices/system/cpu/cpu*/cache/index*/{level,type,size,shared_cpu_list} and
@@ -387,13 +387,14 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 #'   N_active_threads/L3  = min( N_threads/core * N_cores/L3 , ceil(N_threads / N_L3) )
 #'   S_target             = S_L3 / N_active_threads/L3                              (gradient_type = "autodiff")
 #'                        = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (gradient_type = "manual")
-#'   N_chunks             = N_threads/chain * ceil( max( ceil(M_bytes/chain / S_target), N_threads/chain ) / N_threads/chain )
+#'   N_chunks             = 2^ceil( log2( max( ceil(M_bytes/chain / S_target), N_threads/chain ) ) )
 #' }
 #'
 #' i.e. the smallest number of chunks for which one chunk of one chain fits in the share of the cache available to its thread:
 #' the L3 share for autodiff (Stan) gradients, whose tape does not fit in L2 at useful chunk sizes, and the L2 of the core
 #' (shared with an SMT sibling when more threads than cores are active on an L3) for manual gradients. N_chunks is rounded up
-#' to a multiple of N_threads/chain, so that the within-chain threads receive equal numbers of chunks.
+#' to the next power of two (always 1 or a power of two), at least N_threads/chain, so that the within-chain threads receive
+#' equal numbers of chunks.
 #'
 #' The number of L3 caches, cores per L3, threads per core and the L3 and L2 sizes are read from Linux sysfs when not given;
 #' any of them given as an argument replaces the value read from sysfs (on other operating systems all the quantities needed
@@ -421,7 +422,7 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 #' @examples
 #' ## Stan gradient of the LC_MVP_bin_PartialLog_v5 model at N = 50,000 (19,152 bytes per individual, so
 #' ## M_bytes/chain = 957.6e6) on a CPU with 12 L3 caches of 32 MiB,
-#' ## 8 cores per L3 and 2 threads per core, 96 chains with one thread each (gives N_chunks = 229):
+#' ## 8 cores per L3 and 2 threads per core, 96 chains with one thread each (gives N_chunks = 256, i.e. 229 rounded up to a power of two):
 #' fn_compute_initial_N_chunks( M_bytes_per_chain    = 957.6e6,
 #'                              N_chains             = 96,
 #'                              N_threads_per_chain  = 1,
@@ -568,8 +569,12 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
         ##
         N_chunks_for_one_chunk_to_fit_S_target <-  ceiling(M_bytes_per_chain / S_target_bytes)
         ##
-        N_chunks <-  N_threads_per_chain * ceiling(max( N_chunks_for_one_chunk_to_fit_S_target,
-                                                        N_threads_per_chain) / N_threads_per_chain)
+        ## N_chunks <-  N_threads_per_chain * ceiling(max( N_chunks_for_one_chunk_to_fit_S_target,
+        ##                                                 N_threads_per_chain) / N_threads_per_chain)
+        ## (N_chunks is always 1 or a power of two: rounded up to the next power of two, as num_chunks_burnin; the
+        ##  threads per chain are a power of two, so it stays a multiple of them)
+        N_chunks <-  2^ceiling(log2(max( N_chunks_for_one_chunk_to_fit_S_target,
+                                         N_threads_per_chain)))
         ##
         N_hardware_threads <-  hardware_values$N_L3_caches * N_hardware_threads_per_L3
         ##

@@ -1,0 +1,15 @@
+#pragma once
+//// inv_chi_square_lcdf_by_chunks, declared (the form of the beta_lpdf_by_chunks declaration): included by
+//// stan/math/prim/prob/inv_chi_square_lcdf.hpp after Stan's own includes; defined in functions/inv_chi_square_lcdf.hpp,
+//// included after the engine (operations.hpp).
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <typename T_y, typename T_dof>
+stan::return_type_t<T_y, T_dof> inv_chi_square_lcdf_by_chunks(const T_y& y,
+                                                              const T_dof& nu);
+
+}  // namespace chunked_functions
+}  // namespace nico

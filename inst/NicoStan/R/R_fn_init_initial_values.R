@@ -166,16 +166,24 @@ R_fn_init_initial_values <- function( Model_type,
               ## ---- built-in models: unchanged (u_raw dropped by name, as before):
 ##
               init_list_kk <- init_lists_per_chain[[kk]]
-              init_list_kk$u_raw <- NULL  # Remove nuisance
+              ## (u_raw is dropped only for a skeleton that does not declare it)
+              if (!("u_raw" %in% sub("[.:].*$", "", bs_model$param_unc_names()))) {
+                    init_list_kk$u_raw <- NULL  # Remove nuisance
+              }
               ##
               if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+                    ## (the scalars of both CLC skeletons: the one with bounds, and the one with every parameter unconstrained,
+                    ##  whose sigma_logit_A_raw, sigma_logit_B_raw and mu_logit_B_given_A_raw are the logs / raw forms)
                     clc_scalar_param_names <- c(
                           "mu_logit_A",
                           "mu_logit_B",
                           "sigma_logit_A",
                           "sigma_logit_B",
+                          "sigma_logit_A_raw",
+                          "sigma_logit_B_raw",
                           "log_OR",
-                          "mu_logit_B_given_A"
+                          "mu_logit_B_given_A",
+                          "mu_logit_B_given_A_raw"
                     )
                     for (init_field_name in names(init_list_kk)) {
                           if (init_field_name %in% clc_scalar_param_names) {
@@ -274,22 +282,42 @@ R_fn_init_initial_values <- function( Model_type,
                                   "(list(N, n_tests, n_chunks, vect_type)) is needed to lay out the u_raw ",
                                   "initial values of a built-in model."))
                     }
+                    ## (BayesMVP's, which holds the built-in models' C++ layout; named by its package, as BayesMVP does not export it)
                     position_in_nuisance_vector <-
-                          fn_nuisance_chunk_layout_positions( N = chunk_layout_in_burnin$N,
-                                                              n_tests = chunk_layout_in_burnin$n_tests,
-                                                              n_chunks = chunk_layout_in_burnin$n_chunks,
-                                                              vect_type = chunk_layout_in_burnin$vect_type)
+                          BayesMVP:::fn_nuisance_chunk_layout_positions( N = chunk_layout_in_burnin$N,
+                                                                         n_tests = chunk_layout_in_burnin$n_tests,
+                                                                         n_chunks = chunk_layout_in_burnin$n_chunks,
+                                                                         vect_type = chunk_layout_in_burnin$vect_type)
                     position_in_nuisance_vector <-  as.vector(position_in_nuisance_vector)
-                    if (!(length(position_in_nuisance_vector) == n_nuisance)) stop("length(position_in_nuisance_vector) == n_nuisance is not TRUE")
+                    n_values_of_the_first_nuisance_block <-  length(position_in_nuisance_vector)
+                    ##
+                    ## (a skeleton that declares the nuisance blocks, u_raw first (N x n_tests, read column by column), then the later
+                    ##  nuisance blocks named in nuisance_params: its unconstrained values are [nuisance blocks, main parameters], and the
+                    ##  later blocks, which the C++ does not chunk, keep their own order after u_raw; a skeleton that declares none gives
+                    ##  the main parameters alone, u_raw taken from the initial values)
+                    skeleton_declares_the_nuisance_blocks <-  (length(inits_unconstrained_vec_per_chain[[1]]) ==
+                                                               (n_nuisance + n_params_main))
+                    if (!skeleton_declares_the_nuisance_blocks &&
+                        !(n_values_of_the_first_nuisance_block == n_nuisance)) stop("length(position_in_nuisance_vector) == n_nuisance is not TRUE")
                     ##
                     for (kk in 1:n_chains_burnin) {
-                      u_raw_kk <- init_lists_per_chain[[kk]]$u_raw
-                      if (!(length(u_raw_kk) == n_nuisance)) stop("length(u_raw_kk) == n_nuisance is not TRUE")
-                      theta_main_vectors_all_chains_input_from_R[, kk] <-     inits_unconstrained_vec_per_chain[[kk]] ## [index_main]
-                      # theta_nuisance_vectors_all_chains_input_from_R[, kk] <-   u_raw_kk ##
-                      #   inits_unconstrained_vec_per_chain[[kk]][index_nuisance]
-                      theta_nuisance_vectors_all_chains_input_from_R[position_in_nuisance_vector, kk] <-
-                            as.vector(u_raw_kk)
+                      if (skeleton_declares_the_nuisance_blocks) {
+                            unconstrained_values_kk <-  inits_unconstrained_vec_per_chain[[kk]]
+                            theta_main_vectors_all_chains_input_from_R[, kk] <-  unconstrained_values_kk[n_nuisance + seq_len(n_params_main)]
+                            theta_nuisance_vectors_all_chains_input_from_R[position_in_nuisance_vector, kk] <-
+                                  unconstrained_values_kk[seq_len(n_values_of_the_first_nuisance_block)]
+                            if (n_nuisance > n_values_of_the_first_nuisance_block) {
+                                  values_of_the_later_nuisance_blocks <-  (n_values_of_the_first_nuisance_block + 1):n_nuisance
+                                  theta_nuisance_vectors_all_chains_input_from_R[values_of_the_later_nuisance_blocks, kk] <-
+                                        unconstrained_values_kk[values_of_the_later_nuisance_blocks]
+                            }
+                      } else {
+                            u_raw_kk <- init_lists_per_chain[[kk]]$u_raw
+                            if (!(length(u_raw_kk) == n_nuisance)) stop("length(u_raw_kk) == n_nuisance is not TRUE")
+                            theta_main_vectors_all_chains_input_from_R[, kk] <-     inits_unconstrained_vec_per_chain[[kk]] ## [index_main]
+                            theta_nuisance_vectors_all_chains_input_from_R[position_in_nuisance_vector, kk] <-
+                                  as.vector(u_raw_kk)
+                      }
                     }
                 
               }

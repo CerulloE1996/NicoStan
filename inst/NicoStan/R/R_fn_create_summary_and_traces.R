@@ -1101,13 +1101,22 @@ create_summary_and_traces <- function(    model_results,
                          ##      puts the kept values back at their positions, so the transformed parameters and the
                          ##      generated quantities use each draw's own nuisance values. A value that was NOT kept
                          ##      cannot be reconstructed: a quantity computed from it would not be the posterior's,
-                         ##      so this STOPS rather than save a wrong one (e.g. Se / Sp from the cutpoints of a
+                         ##      so this STOPS rather than save a wrong one (e.g. a quantity from the cutpoints of a
                          ##      random-cutpoint model); a model whose constrain takes the main block alone
                          ##      (n_nuisance_for_constrain = 0, the built-in skeletons) needs none of them:
                          if (n_nuisance > 0 && n_nuisance_for_constrain > 0) {
                                ## (the positions are re-set here because they are one per library and another model
                                ##  may have sampled since; with every value kept they are simply all of them)
-                               if (n_nuisance_for_constrain == n_nuisance) {
+                               ## (a trace of a subset of the nuisance blocks named in nuisance_to_track, e.g. CLC_MVOP's
+                               ##  C_unc_vec without u_raw: its rows go back at their positions, the others are 0)
+                               positions_kept_in_the_trace <-  model_results$init_object$positions_of_the_nuisance_values_kept_in_the_trace
+                               rows_of_the_trace <-  if (is.list(nuisance_trace_for_constrain) && (length(nuisance_trace_for_constrain) > 0))
+                                                           NROW(nuisance_trace_for_constrain[[1]]) else 0L
+                               if ((n_nuisance_for_constrain == n_nuisance) && (rows_of_the_trace > 0) &&
+                                   (rows_of_the_trace < n_nuisance) && (length(positions_kept_in_the_trace) == rows_of_the_trace)) {
+                                     Rcpp_fn_set_the_positions_of_the_nuisance_values_kept_in_the_trace(
+                                           positions_from_0 = as.integer(positions_kept_in_the_trace))
+                               } else if (n_nuisance_for_constrain == n_nuisance) {
                                      Rcpp_fn_set_the_positions_of_the_nuisance_values_kept_in_the_trace(
                                            positions_from_0 = as.integer(seq_len(n_nuisance) - 1L))
                                } else {
@@ -1339,7 +1348,7 @@ create_summary_and_traces <- function(    model_results,
             ##      reorder_cols_MVP = TRUE). The sampler works in the fitted test order: fitted slot j holds
             ##      original test test_perm[j], so original test t sits in fitted slot order(test_perm)[t]. The
             ##      skeleton returns Omega_orig, L_Omega_orig, Xbeta_baseline_nd / _d and the generated quantities
-            ##      (Se / Sp / Fp_baseline, p) in the original order, but beta (parameters block) and Omega / L_Omega
+            ##      in the original order, but beta (parameters block) and Omega / L_Omega
             ##      (transformed parameters) come back in the fitted order under the same names. Here, draw by draw:
             ##        beta[c,k,t]     <-  beta[c,k,order(test_perm)[t]] of the sampler (the same draws, re-indexed);
             ##        Omega[c,i,j]    <-  Omega_orig[c,i,j]   (= Omega[c,order(test_perm)[i],order(test_perm)[j]]);
@@ -1412,6 +1421,55 @@ create_summary_and_traces <- function(    model_results,
                   ##
                   ## ---- CLC_MVOP: beta, C_vec, Omega_orig and L_Omega_orig in transformed parameters
                   ##      are already returned in ORIGINAL test order by CLC_MVOP_cpp_skeleton.stan.
+                  ##
+                  ## ---- CLC_MVOP: beta_vec (parameters block, flat) holds the coefficients class by class, then fitted
+                  ##      slot by fitted slot, then covariate by covariate (n_covs_per_outcome[c, j] of fitted slot j; the
+                  ##      skeleton's beta_fitted). Returned in the ORIGINAL test order: the k-th coefficient of class c and
+                  ##      original test t takes the draws of the k-th coefficient of class c and fitted slot
+                  ##      fitted_slot_of_original_test[t] (the same order as the skeleton's transformed beta[c, t, k]):
+                  ##
+                  if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+                        beta_vec_rows <-  grep("^beta_vec\\[[0-9]+\\]$", names_of_main_trace_rows)
+                        n_covs_in_fitted_order <-  init_object$model_args_list$n_covariates_per_outcome_mat
+                        if ((length(beta_vec_rows) > 0) && is.null(n_covs_in_fitted_order)) {
+                              stop("create_summary_and_traces: no n_covariates_per_outcome_mat for the CLC_MVOP beta_vec layout.")
+                        }
+                        if (length(beta_vec_rows) > 0) {
+                              start_of_fitted_block <-  matrix(0, nrow = nrow(n_covs_in_fitted_order), ncol = ncol(n_covs_in_fitted_order))
+                              position <-  0
+                              for (c in 1:nrow(n_covs_in_fitted_order)) {
+                                    for (j in 1:ncol(n_covs_in_fitted_order)) {
+                                          start_of_fitted_block[c, j] <-  position
+                                          position <-  position + n_covs_in_fitted_order[c, j]
+                                    }
+                              }
+                              ## fitted_index_of_original_index[i] = the beta_vec index, in the fitted layout, of the i-th
+                              ## coefficient of the original layout:
+                              fitted_index_of_original_index <-  c()
+                              for (c in 1:nrow(n_covs_in_fitted_order)) {
+                                    for (t in 1:ncol(n_covs_in_fitted_order)) {
+                                          j <-  fitted_slot_of_original_test[t]
+                                          fitted_index_of_original_index <-  c(fitted_index_of_original_index,
+                                                                               start_of_fitted_block[c, j] + seq_len(n_covs_in_fitted_order[c, j]))
+                                    }
+                              }
+                              if (length(fitted_index_of_original_index) != length(beta_vec_rows)) {
+                                    stop("create_summary_and_traces: the CLC_MVOP beta_vec layout does not match the number of beta_vec rows.")
+                              }
+                              original_indices_of_beta_vec_rows <-  as.integer(sub("^beta_vec\\[(.*)\\]$", "\\1",
+                                                                                   names_of_main_trace_rows[beta_vec_rows]))
+                              rows_holding_the_original_coefficients <-
+                                    match(paste0("beta_vec[", fitted_index_of_original_index[original_indices_of_beta_vec_rows], "]"),
+                                          names_of_main_trace_rows)
+                              if (anyNA(rows_holding_the_original_coefficients)) {
+                                    stop("create_summary_and_traces: a beta_vec row of the fitted layout is missing.")
+                              }
+                              trace_params_main[beta_vec_rows, , ] <-  trace_params_main[rows_holding_the_original_coefficients, , ,
+                                                                                         drop = FALSE]
+                              parameter_families_re_indexed_into_original_test_order <-
+                                    c(parameter_families_re_indexed_into_original_test_order, "beta_vec")
+                        }
+                  }
                   ##
                   ##
                   ## ---- Omega and L_Omega (transformed parameters) <- the skeleton's Omega_orig and L_Omega_orig:
@@ -1517,14 +1575,14 @@ create_summary_and_traces <- function(    model_results,
                   }
                   ##
                   parameter_families_left_in_fitted_test_order <-
-                        intersect("Omega_unconstrained_vec", sub("\\[.*$", "", names_of_main_trace_rows))
+                        intersect(c("Omega_unconstrained_vec", "kappa_and_phi_of_the_pooled_cutpoints"), sub("\\[.*$", "", names_of_main_trace_rows))
                   ##
                   message(colourise(paste0("test order of the fit (fitted slot j holds original test test_perm[j]): ",
                                            paste(test_perm, collapse = " "),
                                            " | returned in the ORIGINAL test order: ",
                                            paste(parameter_families_re_indexed_into_original_test_order,
                                                  collapse = ", "),
-                                           " (Omega_orig, L_Omega_orig, Xbeta_baseline, Se / Sp / Fp_baseline ",
+                                           " (Omega_orig, L_Omega_orig, Xbeta_baseline and the generated quantities ",
                                            "already were) | left in the fitted order (the sampler's coordinates): ",
                                            paste(parameter_families_left_in_fitted_test_order, collapse = ", ")),
                                     "cyan",

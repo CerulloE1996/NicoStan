@@ -1291,6 +1291,10 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file,
                                       env            = child_process_environment,
                                       system_profile = FALSE,
                                       user_profile   = FALSE,
+                                      ## (the child's stderr kept in a file beside the library, so a child that dies
+                                      ##  (a C++ stop, a crash) leaves its own message, not only callr's "could not")
+                                      stderr         = paste0(tools::file_path_sans_ext(model_so_file),
+                                                              "_M_bytes_child_stderr_of_repeat_", repeat_index, ".log"),
                                       error          = "error"),
                     error = function(condition) {
 
@@ -1301,6 +1305,16 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file,
                           ## (bridgestan's errors can contain the whole data; only the start is kept):
                           if (nchar(x = child_error_message) > 500) {
                                 child_error_message <-  paste0(substr(x = child_error_message, start = 1, stop = 500), " ...")
+                          }
+                          ##
+                          ## (the last lines the child wrote to its stderr, from the file kept above)
+                          file_of_the_child_stderr <-  paste0(tools::file_path_sans_ext(model_so_file),
+                                                              "_M_bytes_child_stderr_of_repeat_", repeat_index, ".log")
+                          if (file.exists(file_of_the_child_stderr)) {
+                                lines_of_the_child_stderr <-  readLines(file_of_the_child_stderr, warn = FALSE)
+                                child_error_message <-  paste0(child_error_message, "\nthe child's last stderr lines (",
+                                                               file_of_the_child_stderr, "):\n",
+                                                               paste(tail(lines_of_the_child_stderr, 40), collapse = "\n"))
                           }
                           ##
                           stop(paste0("fn_estimate_initial_M_bytes_per_chain: repeat ", repeat_index, " failed in the child process: ",

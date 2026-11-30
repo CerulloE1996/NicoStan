@@ -163,6 +163,7 @@ struct Stan_model_struct {
    ////  positions after the call; null otherwise)
    int (*nicostan_bs_log_density_gradient_with_the_nuisance_block_first)(const bs_model*, bool, bool,
                                                                          const double*, int, double*, double*,
+                                                                         nicostan_chunk_local_leapfrog_step_t*,
                                                                          char**) = nullptr;
    //// (the nuisance-block form an auto-chunked library states it was built in: 1 = NicoStan's nuisance-block
    ////  form, 0 = no block held, 2 = the blocks first in the whole theta; -1 = not stated)
@@ -375,7 +376,8 @@ Stan_model_struct fn_load_Stan_model_and_data( const std::string &model_so_file,
            //// Optional extension: an auto-chunked library with NicoStan's nuisance block (null otherwise): the
            //// whole-theta gradient whose nuisance coordinates come first.
            using gradient_with_the_nuisance_block_first_func = int (*)(const bs_model*, bool, bool, const double*,
-                                                                       int, double*, double*, char**);
+                                                                       int, double*, double*,
+                                                                       nicostan_chunk_local_leapfrog_step_t*, char**);
            auto nicostan_bs_log_density_gradient_with_the_nuisance_block_first =
                  reinterpret_cast<gradient_with_the_nuisance_block_first_func>(
                        dlsym(bs_handle, "nicostan_bs_log_density_gradient_with_the_nuisance_block_first"));

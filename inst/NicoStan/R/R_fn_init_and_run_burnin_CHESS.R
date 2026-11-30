@@ -68,7 +68,6 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##
                                            learning_rate_initial,
                                            learning_rate_initial_iter,
-                                           tau_mult,
                                            tau_initial,
                                            ## tau_initial: one positive number (e.g. pi, 2*pi), or "adaptive".
                                            ## With "adaptive" the ramp before the handover targets pi (exactly as
@@ -187,6 +186,13 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            ##                           kernel sampling uses.
                                            ##   "zero"                - centre fixed at 0 throughout (the original
                                            ##                           behaviour).
+                                           ##   "cumulative_mean_frozen" - 0 up to clip_iter, then the PLAIN mean of
+                                           ##                           the chains' nuisance draws over every
+                                           ##                           iteration from clip_iter + 1 (SNAPER's
+                                           ##                           running mean above remembers about the
+                                           ##                           last ii / 8 iterations only), FROZEN from
+                                           ##                           theta_hat_us_freeze_iter on. Resident
+                                           ##                           burn-in only.
                                            theta_hat_us_rule,
                                            ## automatic: linked to the final metric update; legacy: round(0.6 *
                                            ## n_adapt)
@@ -319,7 +325,6 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            clip_iter_tau,
                                            ##
                                            n_refresh,
-                                           use_proposed,
                                            ##
                                            beta1_adam,
                                            beta2_adam,
@@ -432,6 +437,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                            eps_initial_iter,
                                            ##
                                            diffusion_HMC_integrator,
+                                           ## (the rotation of the diffusion step's nuisance values: FALSE = A = M, TRUE = A = I)
+                                           diffusion_rotation_A_equals_identity,
                                            ##
                                            ## ---- burn-in adaptation settings (arguments of $sample(), documented
                                            ##      there):
@@ -530,6 +537,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
     
     EHMC_args_as_Rcpp_List <- init_EHMC_args_as_Rcpp_List( diffusion_HMC = diffusion_HMC,
                                                        diffusion_HMC_integrator = diffusion_HMC_integrator)
+    EHMC_args_as_Rcpp_List$diffusion_rotation_A_equals_identity <-  diffusion_rotation_A_equals_identity
     EHMC_args_as_Rcpp_List$max_L <-  max_L
     ##
     if (diffusion_HMC_integrator == "flow_kick_flow" &&
@@ -565,7 +573,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
       stop("eps_reinit_at_ChEES_handover must be TRUE or FALSE.")
     }
     theta_hat_us_rule <-  match.arg(arg = theta_hat_us_rule,
-                                    choices = c("running_mean", "running_mean_frozen", "zero"))
+                                    choices = c("running_mean", "running_mean_frozen", "zero", "cumulative_mean_frozen"))
     resolved_burnin_schedule <-  fn_burnin_adaptation_schedule(
         n_burnin = n_burnin,
         n_adapt = n_adapt,
@@ -807,7 +815,7 @@ init_and_run_burnin_ChESSR   <- function(  debug,
         ", eps re-init at handover = ", eps_reinit_at_ChEES_handover,
         " | eps acceptance mean = ", eps_acceptance_mean,
         " | nuisance centre: ", theta_hat_us_rule,
-        if (identical(theta_hat_us_rule, "running_mean_frozen"))
+        if (theta_hat_us_rule %in% c("running_mean_frozen", "cumulative_mean_frozen"))
             paste0(" (frozen from iteration ", theta_hat_us_freeze_iter, ")") else "",
         ", weight by p_jump = ", tau_weight_by_p_jump,
         ", manual_tau = ", manual_tau,
@@ -3007,6 +3015,9 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ## NA = no rescale), main and nuisance block:
   metric_update_eps_tau_rescale_factor_vec    <-  rep(x = NA_real_, times = n_burnin)
   metric_update_eps_tau_rescale_factor_us_vec <-  rep(x = NA_real_, times = n_burnin)
+  ## (RS1: the dense main M_inv whose log-determinant is known from the factor its update made, and that log-determinant)
+  M_inv_main_with_its_log_determinant <-  NULL
+  log_determinant_of_that_M_inv_main  <-  NA_real_
   ## (TRUE where a metric update's factor fell outside M_update_rescale_guard, so its rescale was skipped;
   ##  FALSE where the rescale was applied; NA where there was no metric update at that iteration)
   metric_update_rescale_skipped_by_the_guard_vec    <-  rep(x = NA, times = n_burnin)
@@ -3050,9 +3061,13 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ## ---- The factor from the whole metric matrix (a dense main metric): c = the ratio of the two
   ##      determinants to the power 1 / d, i.e. the geometric mean of the eigenvalues' ratios; a
   ##      diagonal metric gives the factor of fn_metric_update_eps_tau_rescale_factor above.
+  ## (RS1: a log-determinant given by the caller, made from the Cholesky factor the metric update made, is taken as it
+  ##  is; NA: made here by R's chol, as before)
   fn_metric_update_eps_tau_rescale_factor_from_the_whole_matrix <-  function( M_inv_matrix_before,
                                                                               M_inv_matrix_after,
-                                                                              metric_update_weight_factor) {
+                                                                              metric_update_weight_factor,
+                                                                              log_determinant_before_given,
+                                                                              log_determinant_after_given) {
         if (!isTRUE(metric_update_weight_factor > 0)) return(NA_real_)
         M_inv_matrix_before <-  as.matrix(M_inv_matrix_before)
         M_inv_matrix_after  <-  as.matrix(M_inv_matrix_after)
@@ -3066,11 +3081,23 @@ init_and_run_burnin_ChESSR   <- function(  debug,
             !isSymmetric(M_inv_matrix_after,  tol = 1e-8)) {
               return(NA_real_)
         }
-        chol_before <-  tryCatch(chol(M_inv_matrix_before), error = function(error_condition) NULL)
-        chol_after  <-  tryCatch(chol(M_inv_matrix_after),  error = function(error_condition) NULL)
-        if (is.null(chol_before) || is.null(chol_after)) return(NA_real_)
-        log_determinant_before <-  2 * sum(log(diag(chol_before)))
-        log_determinant_after  <-  2 * sum(log(diag(chol_after)))
+        # chol_before <-  tryCatch(chol(M_inv_matrix_before), error = function(error_condition) NULL)
+        # chol_after  <-  tryCatch(chol(M_inv_matrix_after),  error = function(error_condition) NULL)
+        # if (is.null(chol_before) || is.null(chol_after)) return(NA_real_)
+        # log_determinant_before <-  2 * sum(log(diag(chol_before)))
+        # log_determinant_after  <-  2 * sum(log(diag(chol_after)))
+        log_determinant_before <-  log_determinant_before_given
+        if (!is.finite(log_determinant_before)) {
+              chol_before <-  tryCatch(chol(M_inv_matrix_before), error = function(error_condition) NULL)
+              if (is.null(chol_before)) return(NA_real_)
+              log_determinant_before <-  2 * sum(log(diag(chol_before)))
+        }
+        log_determinant_after <-  log_determinant_after_given
+        if (!is.finite(log_determinant_after)) {
+              chol_after  <-  tryCatch(chol(M_inv_matrix_after),  error = function(error_condition) NULL)
+              if (is.null(chol_after)) return(NA_real_)
+              log_determinant_after  <-  2 * sum(log(diag(chol_after)))
+        }
         d <-  nrow(M_inv_matrix_before)
         inverse_metric_scale_change <-  exp((log_determinant_after - log_determinant_before) / d)
         rescale_factor <-  1 / sqrt(inverse_metric_scale_change)
@@ -4154,8 +4181,14 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                          delta <- m_b - wf_m
                          n_new <- wf_n + K
                          wf_M2 <- wf_M2 + rowSums(D_b^2) + delta^2 * (wf_n * K / n_new)
-                         if (identical(metric_shape_main, "dense")) wf_C2 <- wf_C2 + tcrossprod(D_b) +
-                                          tcrossprod(delta) * (wf_n * K / n_new)
+                         ## (the dense cross-products added in place, in C++: R's own values element by element, and no
+                         ##  p x p matrix made, where these two lines made four)
+                         # if (identical(metric_shape_main, "dense")) wf_C2 <- wf_C2 + tcrossprod(D_b) +
+                         #                  tcrossprod(delta) * (wf_n * K / n_new)
+                         if (identical(metric_shape_main, "dense")) fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(wf_C2,
+                                                                          D_b,
+                                                                          delta,
+                                                                          (wf_n * K / n_new))
                          wf_m  <- wf_m + delta * (K / n_new)
                          wf_n  <- n_new
                          if (metric_pooled_offdiagonal_shrinkage_adaptive_active) {
@@ -4178,8 +4211,20 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                              w <- wf_n / (wf_n + 5)
                              empicical_var_main <- as.numeric(w * wf_M2 / (wf_n - 1) + (1 - w) * 1e-3)
                              if (identical(metric_shape_main, "dense")) {
-                             cov_draws     <- wf_C2 / (wf_n - 1)
-                             empicical_cov_main <- w * cov_draws + (1 - w) * 1e-3 * diag(n_params_main)
+                             ## (the covariance, its off-diagonal shrinkage and its symmetrisation in ONE C++ pass, one
+                             ##  p x p matrix where the lines kept below made about eight, R's own arithmetic element by
+                             ##  element; the adaptive shrinkage takes it unshrunk (exactly symmetric, so the pass's
+                             ##  halving leaves it as it is) and keeps its own lines)
+                             # cov_draws     <- wf_C2 / (wf_n - 1)
+                             # empicical_cov_main <- w * cov_draws + (1 - w) * 1e-3 * diag(n_params_main)
+                             offdiagonal_shrinkage_of_the_pass <-  if (metric_pooled_offdiagonal_shrinkage_adaptive_active) 0 else
+                                   if (identical(metric_pooled_offdiagonal_shrinkage, "adaptive"))
+                                         metric_pooled_offdiagonal_shrinkage_numeric else metric_pooled_offdiagonal_shrinkage
+                             empicical_cov_main <-  fn_dense_pooled_covariance_of_the_metric_in_one_pass(wf_C2,
+                                                                                                         (wf_n - 1),
+                                                                                                         w,
+                                                                                                         (1 - w) * 1e-3,
+                                                                                                         offdiagonal_shrinkage_of_the_pass)
                              if (metric_pooled_offdiagonal_shrinkage_adaptive_active) {
                                    adaptive_shrinkage_resolution <-  fn_resolve_adaptive_metric_shrinkage(
                                          state = adaptive_metric_shrinkage_state,
@@ -4189,23 +4234,25 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                        adaptive_shrinkage_resolution$shrinkage
                                    adaptive_metric_shrinkage_last_diagnostics <-
                                        adaptive_shrinkage_resolution$diagnostics
-                             } else {
-                                   ## off-diagonals x (1 - metric_pooled_offdiagonal_shrinkage), diagonal kept (0
-                                   ## = unchanged):
-                                   empicical_cov_main <- if (identical(metric_pooled_offdiagonal_shrinkage,
-                                                                       "adaptive")) {
-                                         fn_shrink_metric_pooled_offdiagonal(
-                                             covariance_matrix                   = empicical_cov_main,
-                                             metric_pooled_offdiagonal_shrinkage =
-                                                 metric_pooled_offdiagonal_shrinkage_numeric)
-                                   } else {
-                                         fn_shrink_metric_pooled_offdiagonal(
-                                             covariance_matrix                   = empicical_cov_main,
-                                             metric_pooled_offdiagonal_shrinkage =
-                                                 metric_pooled_offdiagonal_shrinkage)
-                                   }
+                                   empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
                              }
-                             empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
+                             # } else {
+                             #       ## off-diagonals x (1 - metric_pooled_offdiagonal_shrinkage), diagonal kept (0
+                             #       ## = unchanged):
+                             #       empicical_cov_main <- if (identical(metric_pooled_offdiagonal_shrinkage,
+                             #                                           "adaptive")) {
+                             #             fn_shrink_metric_pooled_offdiagonal(
+                             #                 covariance_matrix                   = empicical_cov_main,
+                             #                 metric_pooled_offdiagonal_shrinkage =
+                             #                     metric_pooled_offdiagonal_shrinkage_numeric)
+                             #       } else {
+                             #             fn_shrink_metric_pooled_offdiagonal(
+                             #                 covariance_matrix                   = empicical_cov_main,
+                             #                 metric_pooled_offdiagonal_shrinkage =
+                             #                     metric_pooled_offdiagonal_shrinkage)
+                             #       }
+                             # }
+                             # empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
                              }
                              metric_ready <- TRUE
                              pooled_metric_weight_factor <-  if (identical(pooled_metric_warm_up, "soft"))
@@ -4242,8 +4289,13 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                     delta <- m_b - wf_m
                     n_new <- wf_n + K
                     wf_M2 <- wf_M2 + rowSums(D_b^2) + delta^2 * (wf_n * K / n_new)
-                    if (identical(metric_shape_main, "dense")) wf_C2 <- wf_C2 + tcrossprod(D_b[index_main, , drop = FALSE]) +
-                                     tcrossprod(delta[index_main]) * (wf_n * K / n_new)
+                    ## (the dense cross-products added in place, in C++, as in the branch above)
+                    # if (identical(metric_shape_main, "dense")) wf_C2 <- wf_C2 + tcrossprod(D_b[index_main, , drop = FALSE]) +
+                    #                  tcrossprod(delta[index_main]) * (wf_n * K / n_new)
+                    if (identical(metric_shape_main, "dense")) fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(wf_C2,
+                                                                     D_b[index_main, , drop = FALSE],
+                                                                     delta[index_main],
+                                                                     (wf_n * K / n_new))
                     wf_m  <- wf_m + delta * (K / n_new)
                     wf_n  <- n_new
                     if (metric_pooled_offdiagonal_shrinkage_adaptive_active) {
@@ -4259,8 +4311,17 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                         w <- wf_n / (wf_n + 5)
                         empicical_var_main <- as.numeric(w * wf_M2[index_main] / (wf_n - 1) + (1 - w) * 1e-3)
                         if (identical(metric_shape_main, "dense")) {
-                        cov_draws     <- wf_C2 / (wf_n - 1)
-                        empicical_cov_main <- w * cov_draws + (1 - w) * 1e-3 * diag(n_params_main)
+                        ## (the covariance, its shrinkage and its symmetrisation in ONE C++ pass, as in the branch above)
+                        # cov_draws     <- wf_C2 / (wf_n - 1)
+                        # empicical_cov_main <- w * cov_draws + (1 - w) * 1e-3 * diag(n_params_main)
+                        offdiagonal_shrinkage_of_the_pass <-  if (metric_pooled_offdiagonal_shrinkage_adaptive_active) 0 else
+                              if (identical(metric_pooled_offdiagonal_shrinkage, "adaptive"))
+                                    metric_pooled_offdiagonal_shrinkage_numeric else metric_pooled_offdiagonal_shrinkage
+                        empicical_cov_main <-  fn_dense_pooled_covariance_of_the_metric_in_one_pass(wf_C2,
+                                                                                                    (wf_n - 1),
+                                                                                                    w,
+                                                                                                    (1 - w) * 1e-3,
+                                                                                                    offdiagonal_shrinkage_of_the_pass)
                         if (metric_pooled_offdiagonal_shrinkage_adaptive_active) {
                               adaptive_shrinkage_resolution <-  fn_resolve_adaptive_metric_shrinkage(
                                     state = adaptive_metric_shrinkage_state,
@@ -4270,24 +4331,26 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                                   adaptive_shrinkage_resolution$shrinkage
                               adaptive_metric_shrinkage_last_diagnostics <-
                                   adaptive_shrinkage_resolution$diagnostics
-                        } else {
-                              ## off-diagonals x (1 - metric_pooled_offdiagonal_shrinkage), diagonal kept (0 =
-                              ## unchanged):
-                              empicical_cov_main <- if (identical(metric_pooled_offdiagonal_shrinkage,
-                                                                  "adaptive")) {
-                                    fn_shrink_metric_pooled_offdiagonal(
-                                        covariance_matrix                   =
-                                            empicical_cov_main,
-                                        metric_pooled_offdiagonal_shrinkage =
-                                            metric_pooled_offdiagonal_shrinkage_numeric)
-                              } else {
-                                    fn_shrink_metric_pooled_offdiagonal( covariance_matrix                   =
-                                                                             empicical_cov_main,
-                                                                         metric_pooled_offdiagonal_shrinkage =
-                                                                             metric_pooled_offdiagonal_shrinkage)
-                              }
+                              empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
                         }
-                        empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
+                        # } else {
+                        #       ## off-diagonals x (1 - metric_pooled_offdiagonal_shrinkage), diagonal kept (0 =
+                        #       ## unchanged):
+                        #       empicical_cov_main <- if (identical(metric_pooled_offdiagonal_shrinkage,
+                        #                                           "adaptive")) {
+                        #             fn_shrink_metric_pooled_offdiagonal(
+                        #                 covariance_matrix                   =
+                        #                     empicical_cov_main,
+                        #                 metric_pooled_offdiagonal_shrinkage =
+                        #                     metric_pooled_offdiagonal_shrinkage_numeric)
+                        #       } else {
+                        #             fn_shrink_metric_pooled_offdiagonal( covariance_matrix                   =
+                        #                                                      empicical_cov_main,
+                        #                                                  metric_pooled_offdiagonal_shrinkage =
+                        #                                                      metric_pooled_offdiagonal_shrinkage)
+                        #       }
+                        # }
+                        # empicical_cov_main <- 0.5 * (empicical_cov_main + t(empicical_cov_main))
                         }
                         metric_ready <- TRUE
                         pooled_metric_weight_factor <-  if (identical(pooled_metric_warm_up, "soft"))
@@ -4718,6 +4781,17 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                     if (identical(theta_hat_us_rule, "zero") || (ii <= clip_iter)) {
                       resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
                                                                                      "zero")
+                    } else if (identical(theta_hat_us_rule, "cumulative_mean_frozen")) {
+                      ## (each iteration from clip_iter + 1 to the freeze adds its draws to the plain mean, which is the centre;
+                      ##  past the freeze nothing is called, so the centre stays exactly as it is)
+                      if (ii <= theta_hat_us_freeze_iter) {
+                        resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
+                                                                                       "cumulative_mean")
+                      }
+                      if (ii == theta_hat_us_freeze_iter) {
+                        cat("nuisance centre (theta_hat_us) FROZEN from iteration", ii,
+                            "(theta_hat_us_rule = cumulative_mean_frozen, the plain mean of iterations", clip_iter + 1, "to", ii, ")\n")
+                      }
                     } else if (identical(theta_hat_us_rule, "running_mean") || (ii < theta_hat_us_freeze_iter)) {
                       resident_api$fn_persistent_burnin_set_nuisance_centre_resident(worker_ptr,
                                                                                      "running_mean")
@@ -4730,6 +4804,8 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                   } else {
                   if (identical(theta_hat_us_rule, "zero") || (ii <= clip_iter)) {
                     EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <- theta_hat_us_vec_zero   ## = matrix(rep(0.0, n_nuisance)), built once before the loop
+                  } else if (identical(theta_hat_us_rule, "cumulative_mean_frozen")) {
+                    stop("theta_hat_us_rule = 'cumulative_mean_frozen' is written for the resident burn-in only (use_resident_burnin = TRUE); this burn-in is not resident")
                   } else if (identical(theta_hat_us_rule, "running_mean") || (ii < theta_hat_us_freeze_iter)) {
                     EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <- matrix(EHMC_burnin_as_Rcpp_List$snaper_m_vec_us)
                   } else if (ii == theta_hat_us_freeze_iter) {
@@ -5056,11 +5132,34 @@ init_and_run_burnin_ChESSR   <- function(  debug,
                          ##      the eps of the warm start:
                          if (metric_update_rescale_active) {
                                rescale_factor_main <-  if (identical(metric_shape_main, "dense")) {
-                                     fn_metric_update_eps_tau_rescale_factor_from_the_whole_matrix(
-                                           M_inv_main_matrix_before_update,
-                                           EHMC_Metric_as_Rcpp_List$M_inv_dense_main,
-                                           if (identical(metric_type_main, "Empirical"))
-                                                 pooled_metric_weight_factor else 1)
+                                     ## (RS1: the two log-determinants without R's chol where they are known. after: the
+                                     ##  factor update_M_Empirical_main has just made with M_inv (burnin_helper :726-727),
+                                     ##  when the metric is Empirical and M_inv changed; before: the scalar kept from the
+                                     ##  previous update, when M_inv before is that update's M_inv. Else NA: R's chol.)
+                                     log_determinant_of_M_inv_main_after_update <-
+                                           if (identical(metric_type_main, "Empirical") &&
+                                               is.matrix(EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol) &&
+                                               identical(dim(EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol),
+                                                         dim(EHMC_Metric_as_Rcpp_List$M_inv_dense_main)) &&
+                                               !identical(M_inv_main_matrix_before_update,
+                                                          EHMC_Metric_as_Rcpp_List$M_inv_dense_main))
+                                                 2 * sum(log(diag(EHMC_Metric_as_Rcpp_List$M_inv_dense_main_chol))) else NA_real_
+                                     log_determinant_of_M_inv_main_before_update <-
+                                           if (!is.null(M_inv_main_with_its_log_determinant) &&
+                                               identical(M_inv_main_matrix_before_update,
+                                                         M_inv_main_with_its_log_determinant))
+                                                 log_determinant_of_that_M_inv_main else NA_real_
+                                     rescale_factor_of_the_whole_matrix <-  fn_metric_update_eps_tau_rescale_factor_from_the_whole_matrix(M_inv_main_matrix_before_update,
+                                                                                                                                           EHMC_Metric_as_Rcpp_List$M_inv_dense_main,
+                                                                                                                                           if (identical(metric_type_main, "Empirical"))
+                                                                                                                                                 pooled_metric_weight_factor else 1,
+                                                                                                                                           log_determinant_of_M_inv_main_before_update,
+                                                                                                                                           log_determinant_of_M_inv_main_after_update)
+                                     if (is.finite(log_determinant_of_M_inv_main_after_update)) {
+                                           M_inv_main_with_its_log_determinant <-  EHMC_Metric_as_Rcpp_List$M_inv_dense_main
+                                           log_determinant_of_that_M_inv_main  <-  log_determinant_of_M_inv_main_after_update
+                                     }
+                                     rescale_factor_of_the_whole_matrix
                                } else {
                                      fn_metric_update_eps_tau_rescale_factor(
                                            M_inv_main_diagonal_before_update,

@@ -11,6 +11,52 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// fn_update_the_pooled_adaptive_shrinkage_moments_in_place
+void fn_update_the_pooled_adaptive_shrinkage_moments_in_place(const Rcpp::NumericMatrix feature_draws, const Rcpp::NumericVector feature_block_mean, const Rcpp::IntegerMatrix pair_indices, const Rcpp::IntegerMatrix feature_pair_indices, Rcpp::NumericMatrix feature_mean, Rcpp::NumericMatrix feature_M2, Rcpp::NumericMatrix batch_sum, Rcpp::NumericMatrix batch_mean, Rcpp::NumericMatrix batch_M2, const double n_chains, const double n_events, const double n_batches, const bool the_batch_completes, const double batch_length);
+RcppExport SEXP _NicoStan_fn_update_the_pooled_adaptive_shrinkage_moments_in_place(SEXP feature_drawsSEXP, SEXP feature_block_meanSEXP, SEXP pair_indicesSEXP, SEXP feature_pair_indicesSEXP, SEXP feature_meanSEXP, SEXP feature_M2SEXP, SEXP batch_sumSEXP, SEXP batch_meanSEXP, SEXP batch_M2SEXP, SEXP n_chainsSEXP, SEXP n_eventsSEXP, SEXP n_batchesSEXP, SEXP the_batch_completesSEXP, SEXP batch_lengthSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type feature_draws(feature_drawsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector >::type feature_block_mean(feature_block_meanSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix >::type pair_indices(pair_indicesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix >::type feature_pair_indices(feature_pair_indicesSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type feature_mean(feature_meanSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type feature_M2(feature_M2SEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type batch_sum(batch_sumSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type batch_mean(batch_meanSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type batch_M2(batch_M2SEXP);
+    Rcpp::traits::input_parameter< const double >::type n_chains(n_chainsSEXP);
+    Rcpp::traits::input_parameter< const double >::type n_events(n_eventsSEXP);
+    Rcpp::traits::input_parameter< const double >::type n_batches(n_batchesSEXP);
+    Rcpp::traits::input_parameter< const bool >::type the_batch_completes(the_batch_completesSEXP);
+    Rcpp::traits::input_parameter< const double >::type batch_length(batch_lengthSEXP);
+    fn_update_the_pooled_adaptive_shrinkage_moments_in_place(feature_draws, feature_block_mean, pair_indices, feature_pair_indices, feature_mean, feature_M2, batch_sum, batch_mean, batch_M2, n_chains, n_events, n_batches, the_batch_completes, batch_length);
+    return R_NilValue;
+END_RCPP
+}
+// fn_noise_and_signal_of_the_adaptive_shrinkage_pairs
+Rcpp::NumericVector fn_noise_and_signal_of_the_adaptive_shrinkage_pairs(const Rcpp::NumericMatrix unshrunk_covariance, const Rcpp::NumericVector variances, const Rcpp::NumericVector centre, const Rcpp::IntegerMatrix pair_indices, const Rcpp::IntegerMatrix feature_pair_indices, const Rcpp::NumericMatrix feature_M2, const Rcpp::NumericMatrix batch_M2, const double n_events, const double n_batches, const double batch_length, const double covariance_scale_n, const double noise_multiplier, const double batch_noise_multiplier);
+RcppExport SEXP _NicoStan_fn_noise_and_signal_of_the_adaptive_shrinkage_pairs(SEXP unshrunk_covarianceSEXP, SEXP variancesSEXP, SEXP centreSEXP, SEXP pair_indicesSEXP, SEXP feature_pair_indicesSEXP, SEXP feature_M2SEXP, SEXP batch_M2SEXP, SEXP n_eventsSEXP, SEXP n_batchesSEXP, SEXP batch_lengthSEXP, SEXP covariance_scale_nSEXP, SEXP noise_multiplierSEXP, SEXP batch_noise_multiplierSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type unshrunk_covariance(unshrunk_covarianceSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector >::type variances(variancesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector >::type centre(centreSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix >::type pair_indices(pair_indicesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix >::type feature_pair_indices(feature_pair_indicesSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type feature_M2(feature_M2SEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type batch_M2(batch_M2SEXP);
+    Rcpp::traits::input_parameter< const double >::type n_events(n_eventsSEXP);
+    Rcpp::traits::input_parameter< const double >::type n_batches(n_batchesSEXP);
+    Rcpp::traits::input_parameter< const double >::type batch_length(batch_lengthSEXP);
+    Rcpp::traits::input_parameter< const double >::type covariance_scale_n(covariance_scale_nSEXP);
+    Rcpp::traits::input_parameter< const double >::type noise_multiplier(noise_multiplierSEXP);
+    Rcpp::traits::input_parameter< const double >::type batch_noise_multiplier(batch_noise_multiplierSEXP);
+    rcpp_result_gen = Rcpp::wrap(fn_noise_and_signal_of_the_adaptive_shrinkage_pairs(unshrunk_covariance, variances, centre, pair_indices, feature_pair_indices, feature_M2, batch_M2, n_events, n_batches, batch_length, covariance_scale_n, noise_multiplier, batch_noise_multiplier));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cpp_fn_post_burnin_prep_for_sampling
 Rcpp::List cpp_fn_post_burnin_prep_for_sampling(int n_chains_burnin, int n_chains_sampling, int n_superchains, int n_params_main, int n_nuisance, const Eigen::Matrix<double, -1, -1>& theta_main_in, const Eigen::Matrix<double, -1, -1>& theta_us_in, double nuisance_jitter_scale, int seed);
 RcppExport SEXP _NicoStan_cpp_fn_post_burnin_prep_for_sampling(SEXP n_chains_burninSEXP, SEXP n_chains_samplingSEXP, SEXP n_superchainsSEXP, SEXP n_params_mainSEXP, SEXP n_nuisanceSEXP, SEXP theta_main_inSEXP, SEXP theta_us_inSEXP, SEXP nuisance_jitter_scaleSEXP, SEXP seedSEXP) {
@@ -27,6 +73,34 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type nuisance_jitter_scale(nuisance_jitter_scaleSEXP);
     Rcpp::traits::input_parameter< int >::type seed(seedSEXP);
     rcpp_result_gen = Rcpp::wrap(cpp_fn_post_burnin_prep_for_sampling(n_chains_burnin, n_chains_sampling, n_superchains, n_params_main, n_nuisance, theta_main_in, theta_us_in, nuisance_jitter_scale, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
+// fn_add_the_pooled_draws_to_the_dense_cross_products_in_place
+void fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(Rcpp::NumericMatrix wf_C2, const Rcpp::NumericMatrix D_b, const Rcpp::NumericVector delta, const double weight_of_the_mean_shift);
+RcppExport SEXP _NicoStan_fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(SEXP wf_C2SEXP, SEXP D_bSEXP, SEXP deltaSEXP, SEXP weight_of_the_mean_shiftSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type wf_C2(wf_C2SEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type D_b(D_bSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericVector >::type delta(deltaSEXP);
+    Rcpp::traits::input_parameter< const double >::type weight_of_the_mean_shift(weight_of_the_mean_shiftSEXP);
+    fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(wf_C2, D_b, delta, weight_of_the_mean_shift);
+    return R_NilValue;
+END_RCPP
+}
+// fn_dense_pooled_covariance_of_the_metric_in_one_pass
+Rcpp::NumericMatrix fn_dense_pooled_covariance_of_the_metric_in_one_pass(const Rcpp::NumericMatrix wf_C2, const double wf_n_minus_one, const double w, const double weight_of_the_identity, const double offdiagonal_shrinkage);
+RcppExport SEXP _NicoStan_fn_dense_pooled_covariance_of_the_metric_in_one_pass(SEXP wf_C2SEXP, SEXP wf_n_minus_oneSEXP, SEXP wSEXP, SEXP weight_of_the_identitySEXP, SEXP offdiagonal_shrinkageSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type wf_C2(wf_C2SEXP);
+    Rcpp::traits::input_parameter< const double >::type wf_n_minus_one(wf_n_minus_oneSEXP);
+    Rcpp::traits::input_parameter< const double >::type w(wSEXP);
+    Rcpp::traits::input_parameter< const double >::type weight_of_the_identity(weight_of_the_identitySEXP);
+    Rcpp::traits::input_parameter< const double >::type offdiagonal_shrinkage(offdiagonal_shrinkageSEXP);
+    rcpp_result_gen = Rcpp::wrap(fn_dense_pooled_covariance_of_the_metric_in_one_pass(wf_C2, wf_n_minus_one, w, weight_of_the_identity, offdiagonal_shrinkage));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -154,6 +228,23 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const std::string >::type grad_option(grad_optionSEXP);
     Rcpp::traits::input_parameter< const Rcpp::List >::type Model_args_as_Rcpp_List(Model_args_as_Rcpp_ListSEXP);
     rcpp_result_gen = Rcpp::wrap(Rcpp_wrapper_fn_lp_grad(Model_type, force_autodiff, force_PartialLog, multi_attempts, theta_main_vec, theta_us_vec, y, grad_option, Model_args_as_Rcpp_List));
+    return rcpp_result_gen;
+END_RCPP
+}
+// Rcpp_marginal_log_lik_of_each_draw
+Rcpp::NumericMatrix Rcpp_marginal_log_lik_of_each_draw(const std::string Model_type, const Rcpp::NumericMatrix theta_main_draws, const Rcpp::IntegerMatrix y, const int n_nuisance_values, const double seed, const int n_threads, const Rcpp::List Model_args_as_Rcpp_List);
+RcppExport SEXP _NicoStan_Rcpp_marginal_log_lik_of_each_draw(SEXP Model_typeSEXP, SEXP theta_main_drawsSEXP, SEXP ySEXP, SEXP n_nuisance_valuesSEXP, SEXP seedSEXP, SEXP n_threadsSEXP, SEXP Model_args_as_Rcpp_ListSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const std::string >::type Model_type(Model_typeSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::NumericMatrix >::type theta_main_draws(theta_main_drawsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::IntegerMatrix >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const int >::type n_nuisance_values(n_nuisance_valuesSEXP);
+    Rcpp::traits::input_parameter< const double >::type seed(seedSEXP);
+    Rcpp::traits::input_parameter< const int >::type n_threads(n_threadsSEXP);
+    Rcpp::traits::input_parameter< const Rcpp::List >::type Model_args_as_Rcpp_List(Model_args_as_Rcpp_ListSEXP);
+    rcpp_result_gen = Rcpp::wrap(Rcpp_marginal_log_lik_of_each_draw(Model_type, theta_main_draws, y, n_nuisance_values, seed, n_threads, Model_args_as_Rcpp_List));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -504,6 +595,19 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const Eigen::Matrix<double, -1, -1>& >::type mat(matSEXP);
     rcpp_result_gen = Rcpp::wrap(Rcpp_Chol(mat));
+    return rcpp_result_gen;
+END_RCPP
+}
+// Rcpp_PD_test_Chol_and_inverse_in_place
+bool Rcpp_PD_test_Chol_and_inverse_in_place(const Eigen::Map<Eigen::Matrix<double, -1, -1>> mat, Eigen::Map<Eigen::Matrix<double, -1, -1>> chol_result, Eigen::Map<Eigen::Matrix<double, -1, -1>> inverse_result);
+RcppExport SEXP _NicoStan_Rcpp_PD_test_Chol_and_inverse_in_place(SEXP matSEXP, SEXP chol_resultSEXP, SEXP inverse_resultSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Eigen::Matrix<double, -1, -1>> >::type mat(matSEXP);
+    Rcpp::traits::input_parameter< Eigen::Map<Eigen::Matrix<double, -1, -1>> >::type chol_result(chol_resultSEXP);
+    Rcpp::traits::input_parameter< Eigen::Map<Eigen::Matrix<double, -1, -1>> >::type inverse_result(inverse_resultSEXP);
+    rcpp_result_gen = Rcpp::wrap(Rcpp_PD_test_Chol_and_inverse_in_place(mat, chol_result, inverse_result));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1164,7 +1268,11 @@ RcppExport void bs_param_unconstrain_R(void *, void *, void *, void *, void *, v
 RcppExport void bs_rng_construct_R(void *, void *, void *, void *);
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_NicoStan_fn_update_the_pooled_adaptive_shrinkage_moments_in_place", (DL_FUNC) &_NicoStan_fn_update_the_pooled_adaptive_shrinkage_moments_in_place, 14},
+    {"_NicoStan_fn_noise_and_signal_of_the_adaptive_shrinkage_pairs", (DL_FUNC) &_NicoStan_fn_noise_and_signal_of_the_adaptive_shrinkage_pairs, 13},
     {"_NicoStan_cpp_fn_post_burnin_prep_for_sampling", (DL_FUNC) &_NicoStan_cpp_fn_post_burnin_prep_for_sampling, 9},
+    {"_NicoStan_fn_add_the_pooled_draws_to_the_dense_cross_products_in_place", (DL_FUNC) &_NicoStan_fn_add_the_pooled_draws_to_the_dense_cross_products_in_place, 4},
+    {"_NicoStan_fn_dense_pooled_covariance_of_the_metric_in_one_pass", (DL_FUNC) &_NicoStan_fn_dense_pooled_covariance_of_the_metric_in_one_pass, 5},
     {"_NicoStan_set_debug_cutpoint_grads", (DL_FUNC) &_NicoStan_set_debug_cutpoint_grads, 1},
     {"_NicoStan_fn_get_stan_load_time_sec", (DL_FUNC) &_NicoStan_fn_get_stan_load_time_sec, 0},
     {"_NicoStan_fn_get_stan_load_count", (DL_FUNC) &_NicoStan_fn_get_stan_load_count, 0},
@@ -1176,6 +1284,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_NicoStan_Rcpp_wrapper_EIGEN_double_mat", (DL_FUNC) &_NicoStan_Rcpp_wrapper_EIGEN_double_mat, 4},
     {"_NicoStan_Rcpp_wrapper_EIGEN_double_colvec", (DL_FUNC) &_NicoStan_Rcpp_wrapper_EIGEN_double_colvec, 4},
     {"_NicoStan_Rcpp_wrapper_fn_lp_grad", (DL_FUNC) &_NicoStan_Rcpp_wrapper_fn_lp_grad, 9},
+    {"_NicoStan_Rcpp_marginal_log_lik_of_each_draw", (DL_FUNC) &_NicoStan_Rcpp_marginal_log_lik_of_each_draw, 7},
     {"_NicoStan_Rcpp_compute_chain_stats", (DL_FUNC) &_NicoStan_Rcpp_compute_chain_stats, 3},
     {"_NicoStan_Rcpp_compute_MCMC_diagnostics", (DL_FUNC) &_NicoStan_Rcpp_compute_MCMC_diagnostics, 3},
     {"_NicoStan_Rcpp_compute_all_summaries", (DL_FUNC) &_NicoStan_Rcpp_compute_all_summaries, 6},
@@ -1196,6 +1305,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_NicoStan_Rcpp_log_det", (DL_FUNC) &_NicoStan_Rcpp_log_det, 1},
     {"_NicoStan_Rcpp_solve", (DL_FUNC) &_NicoStan_Rcpp_solve, 1},
     {"_NicoStan_Rcpp_Chol", (DL_FUNC) &_NicoStan_Rcpp_Chol, 1},
+    {"_NicoStan_Rcpp_PD_test_Chol_and_inverse_in_place", (DL_FUNC) &_NicoStan_Rcpp_PD_test_Chol_and_inverse_in_place, 3},
     {"_NicoStan_Rcpp_near_PD", (DL_FUNC) &_NicoStan_Rcpp_near_PD, 1},
     {"_NicoStan_Rcpp_shrink_matrix", (DL_FUNC) &_NicoStan_Rcpp_shrink_matrix, 2},
     {"_NicoStan_fn_compute_param_constrain_from_trace_parallel", (DL_FUNC) &_NicoStan_fn_compute_param_constrain_from_trace_parallel, 12},

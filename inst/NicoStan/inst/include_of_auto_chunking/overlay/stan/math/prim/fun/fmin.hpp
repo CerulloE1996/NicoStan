@@ -1,0 +1,74 @@
+#ifndef STAN_MATH_PRIM_FUN_FMIN_HPP
+#define STAN_MATH_PRIM_FUN_FMIN_HPP
+
+#include <NicoStan/auto_chunking_in_var/hooks.hpp>
+#include <stan/math/prim/meta.hpp>
+#include <stan/math/prim/functor/apply_scalar_binary.hpp>
+#include <cmath>
+
+namespace stan {
+namespace math {
+
+#ifdef NICOSTAN_AUTO_CHUNKING
+#ifndef NICOSTAN_FALLBACK_OF_NICO_UNHOOKED_FMIN
+#define NICOSTAN_FALLBACK_OF_NICO_UNHOOKED_FMIN
+template <typename... NicoArgs>
+inline auto nico_unhooked_fmin(const NicoArgs&... args) -> decltype(fmin(args...)) {
+  return fmin(args...);
+}
+#endif
+#endif
+
+/**
+ * Return the lesser of the two specified arguments.  If one is
+ * not-a-number, return the other.
+ *
+ * @param x First argument.
+ * @param y Second argument.
+ * @return minimum of x or y and if one is NaN return the other
+ */
+template <typename T1, typename T2, require_all_arithmetic_t<T1, T2>* = nullptr>
+inline double fmin(T1 x, T2 y) {
+  using std::fmin;
+  return fmin(x, y);
+}
+
+/**
+ * Enables the vectorized application of the fmin function,
+ * when the first and/or second arguments are containers.
+ *
+ * @tparam T1 type of first input
+ * @tparam T2 type of second input
+ * @param a First input
+ * @param b Second input
+ * @return fmin function applied to the two inputs.
+ */
+template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr>
+inline auto fmin(const T1& a, const T2& b) {
+#ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (::nico::chunked_var::hook<::nico::chunked_var::tag_fmin, decltype(a), decltype(b)>::takes_over) {
+    if (::nico::chunked_var::hook<::nico::chunked_var::tag_fmin, decltype(a), decltype(b)>::takes_over_now(a, b)) {
+      return ::nico::chunked_var::hook<::nico::chunked_var::tag_fmin, decltype(a), decltype(b)>::apply(a, b);
+    }
+    return ::nico::chunked_var::hook<::nico::chunked_var::tag_fmin, decltype(a), decltype(b)>::stans_own(a, b);
+  } else {
+#endif
+  return apply_scalar_binary(
+      a, b, [&](const auto& c, const auto& d) { return fmin(c, d); });
+#ifdef NICOSTAN_AUTO_CHUNKING
+  }
+#endif
+}
+
+#ifdef NICOSTAN_AUTO_CHUNKING
+template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr>
+inline auto nico_unhooked_fmin(const T1& a, const T2& b) {
+  return apply_scalar_binary(
+      a, b, [&](const auto& c, const auto& d) { return fmin(c, d); });
+}
+#endif
+
+}  // namespace math
+}  // namespace stan
+
+#endif

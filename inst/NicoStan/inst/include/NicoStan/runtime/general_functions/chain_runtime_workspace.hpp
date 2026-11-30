@@ -69,6 +69,20 @@ struct chain_runtime_workspace_t {
       ////  n_params_main numbers, resized once per sampling or burn-in call, before the seal, in the setup of
       ////  EHMC_pb_multi_thread_samp_fns_RCPP.hpp and EHMC_burn_multi_thread_samp_fns_RCPP.hpp, then filled in place)
       Eigen::Matrix<double, -1, 1> theta_prev_of_the_frozen_chain_test;
+      //// (the product of a dense metric of the main block with a main vector, M_inv_dense_main * gradient in a
+      ////  kick and M_dense_main * velocity in an energy: n_params_main numbers, sized once per sampling or burn-in
+      ////  call in the same setups, then written in place)
+      Eigen::Matrix<double, -1, 1> dense_metric_times_a_main_vector;
+      //// (the rotation of the diffusion step's nuisance values, from EHMC_fn_args_struct, set by the joint iteration
+      ////  before its integrator: false = A = M, true = A = I)
+      bool diffusion_rotation_A_equals_identity = false;
+      //// (a check: the joint iteration prints which integrator it takes once per chain per call, then sets this)
+      bool integrator_of_this_chain_printed = false;
+      //// (the nuisance part of the kinetic energy, (v^2 * M_us).sum(), at the start and at the end of this trajectory:
+      ////  made once by the diag diffusion integrator and read by the joint iteration's energy_old / energy_new; NaN
+      ////  from the start of each iteration until the integrator makes it)
+      double nuisance_kinetic_sum_at_the_start = 0.0;
+      double nuisance_kinetic_sum_at_the_end = 0.0;
       std::shared_ptr<const factors_of_the_nuisance_rotation_t> nuisance_rotation_factors;
       next_nuisance_values_of_this_chain_thread_t next_nuisance_values;
       int n_threads_serial_order_lp_grad = 1;

@@ -1,0 +1,6 @@
+#define STAN_MAJOR 2
+#define STAN_MINOR 36
+#define STAN_PATCH 0
+#define STAN_MATH_MAJOR 5
+#define STAN_MATH_MINOR 0
+#define STAN_MATH_PATCH 0

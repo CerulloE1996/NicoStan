@@ -34,7 +34,7 @@ class HMCResult {
            Eigen::Matrix<double, -1, 1> main_velocity_0_vec_;
            Eigen::Matrix<double, -1, 1> main_velocity_vec_proposed_;
            Eigen::Matrix<double, -1, 1> main_velocity_vec_;
-           
+
            double main_p_jump_;
 double main_energy_change_;
            int main_div_;
@@ -188,26 +188,61 @@ const double &main_energy_change() const { return main_energy_change_; }
              us_velocity_0_vec_   = us_velocity_vec_;
            }  
            
-           void accept_proposal_main() {
-             main_theta_vec_    = main_theta_vec_proposed_;
-             main_velocity_vec_ = main_velocity_vec_proposed_;
+           //// (by_swap: the two vectors' storage swapped, O(1), when the caller knows the proposal (or the kept start)
+           ////  is dead until the next iteration's start rewrites it: sampling, not burn-in, not debug; else the copies)
+           //// (with_the_gradient, LP-SWAP: the dual samplers write the trajectory's gradient into lp_and_grad_outs_0 and keep
+           ////  lp_and_grad_outs as the current state's, so the accept moves the proposal's gradient over and the reject
+           ////  leaves lp_and_grad_outs as it is; the main-only sampler passes false here and true to its reject, as before)
+           void accept_proposal_main(const bool by_swap, const bool with_the_gradient) {
+             if (by_swap) {
+                   main_theta_vec_.swap(main_theta_vec_proposed_);
+                   main_velocity_vec_.swap(main_velocity_vec_proposed_);
+                   if (with_the_gradient) lp_and_grad_outs_.swap(lp_and_grad_outs_0_);
+             } else {
+                   main_theta_vec_    = main_theta_vec_proposed_;
+                   main_velocity_vec_ = main_velocity_vec_proposed_;
+                   if (with_the_gradient) lp_and_grad_outs_ = lp_and_grad_outs_0_;
+             }
+           }
+           
+           void accept_proposal_us(const bool by_swap) {
+             if (by_swap) {
+                   us_theta_vec_.swap(us_theta_vec_proposed_);
+                   us_velocity_vec_.swap(us_velocity_vec_proposed_);
+             } else {
+                   us_theta_vec_    = us_theta_vec_proposed_;
+                   us_velocity_vec_ = us_velocity_vec_proposed_;
+             }
            }  
            
-           void accept_proposal_us() {
-             us_theta_vec_    = us_theta_vec_proposed_;
-             us_velocity_vec_ = us_velocity_vec_proposed_;
-           }  
-           
-           void reject_proposal_main() {
-             main_theta_vec_    = main_theta_vec_0_;
-             main_velocity_vec_ = main_velocity_0_vec_;
-             lp_and_grad_outs_  = lp_and_grad_outs_0_;
-           } 
+           void reject_proposal_main(const bool by_swap, const bool with_the_gradient) {
+             if (by_swap) {
+                   //// (TZ1: no line of an iteration writes the current main theta but the accept and this reject, so on
+                   ////  a reject it already holds the start values; theta_0 is not written under the swap gate)
+                   // main_theta_vec_.swap(main_theta_vec_0_);
+                   main_velocity_vec_.swap(main_velocity_0_vec_);
+                   if (with_the_gradient) lp_and_grad_outs_.swap(lp_and_grad_outs_0_);
+             } else {
+                   main_theta_vec_    = main_theta_vec_0_;
+                   main_velocity_vec_ = main_velocity_0_vec_;
+                   if (with_the_gradient) lp_and_grad_outs_  = lp_and_grad_outs_0_;
+             }
+           }
             
-           void reject_proposal_us() {
-             us_theta_vec_    = us_theta_vec_0_;
-             us_velocity_vec_ = us_velocity_0_vec_;
-             lp_and_grad_outs_ = lp_and_grad_outs_0_;
+           //// (with_the_gradient: false when reject_proposal_main has just restored lp_and_grad_outs, as in the dual samplers'
+           ////  reject pairs (DR1): the gradient is restored once, never twice)
+           void reject_proposal_us(const bool by_swap, const bool with_the_gradient) {
+             if (by_swap) {
+                   //// (TZ1-us: no line of an iteration writes the current nuisance theta but the accept and this reject,
+                   ////  so on a reject it already holds the start values; theta_0 is not written under the swap gate)
+                   // us_theta_vec_.swap(us_theta_vec_0_);
+                   us_velocity_vec_.swap(us_velocity_0_vec_);
+                   if (with_the_gradient) lp_and_grad_outs_.swap(lp_and_grad_outs_0_);
+             } else {
+                   us_theta_vec_    = us_theta_vec_0_;
+                   us_velocity_vec_ = us_velocity_0_vec_;
+                   if (with_the_gradient) lp_and_grad_outs_ = lp_and_grad_outs_0_;
+             }
            }  
            
            //// fn to check state validity
@@ -453,11 +488,15 @@ class HMC_output_single_chain {
           }
           
           //// Helper function to store current iteration results
-          void store_iteration(int ii, 
+          //// (main_draw_already_in_the_trace, ST1: the caller's frozen-chain pass has written this column, from the same
+          ////  values, so it is not copied again)
+          void store_iteration(int ii,
                                bool sample_nuisance,
-                               const HMCResult &result) {
-            
-                  trace_main().col(ii) = result.main_theta_vec();
+                               const HMCResult &result,
+                               const bool main_draw_already_in_the_trace) {
+
+                  // trace_main().col(ii) = result.main_theta_vec();
+                  if (!main_draw_already_in_the_trace) trace_main().col(ii) = result.main_theta_vec();
                   
                   if (sample_nuisance == true) {
                     trace_div()(0, ii) = 0.5 * (result.main_div() + result.us_div());

@@ -16,7 +16,7 @@
 //// Four flat variants (dense/diag main metric x general/identity nuisance),
 //// mirroring the existing kick-flow-kick integrator dispatch exactly.
 
-ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow_InPlace(
+inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow_InPlace(
         Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,
@@ -98,8 +98,11 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow
                                     LC_MVP_ws_structs,
                                     n_threads_WCP);
                 if (!std::isfinite(lp_and_grad_outs(0))) return;
-                velocity_main_vec_proposed_ref.array() +=
-                    (eps * M_inv_dense_main * lp_and_grad_outs.segment(1 + n_nuisance, n_params_main)).array();
+                //// (the product into the chain runtime workspace's vector, made before sampling; nothing made here)
+                Eigen::Matrix<double, -1, 1>& M_inv_times_the_main_gradient =
+                      fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;
+                M_inv_times_the_main_gradient.noalias() = M_inv_dense_main * lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);
+                velocity_main_vec_proposed_ref += eps * M_inv_times_the_main_gradient;
                 velocity_us_vec_proposed_ref.array() +=
                     eps * (M_inv_us_vec.array() * lp_and_grad_outs.segment(1, n_nuisance).array()
                            + (theta_us_vec_proposed_ref.array() - theta_hat_us_vec.array()));
@@ -137,7 +140,7 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_flow_kick_flow
 }
 
 
-ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
+inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
         Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,
@@ -216,8 +219,11 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_t
                                     LC_MVP_ws_structs,
                                     n_threads_WCP);
                 if (!std::isfinite(lp_and_grad_outs(0))) return;
-                velocity_main_vec_proposed_ref.array() +=
-                    (eps * M_inv_dense_main * lp_and_grad_outs.segment(1 + n_nuisance, n_params_main)).array();
+                //// (the product into the chain runtime workspace's vector, made before sampling; nothing made here)
+                Eigen::Matrix<double, -1, 1>& M_inv_times_the_main_gradient =
+                      fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;
+                M_inv_times_the_main_gradient.noalias() = M_inv_dense_main * lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);
+                velocity_main_vec_proposed_ref += eps * M_inv_times_the_main_gradient;
                 velocity_us_vec_proposed_ref.array() +=
                     eps * (lp_and_grad_outs.segment(1, n_nuisance).array() + theta_us_vec_proposed_ref.array());
                 //// Full interior flows; the trajectory finishes with a half flow.
@@ -253,7 +259,7 @@ ALWAYS_INLINE void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_t
 }
 
 
-ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_flow_kick_flow_InPlace(
+inline void leapfrog_integrator_diag_M_diffusion_HMC_dual_flow_kick_flow_InPlace(
         Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,
@@ -375,7 +381,7 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_flow_kick_flow_
 }
 
 
-ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
+inline void leapfrog_integrator_diag_M_diffusion_HMC_dual_Id_M_us_zero_theta_us_flow_kick_flow_InPlace(
         Eigen::Matrix<double, -1, 1> &velocity_main_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
         Eigen::Matrix<double, -1, 1> &theta_main_vec_proposed_ref,

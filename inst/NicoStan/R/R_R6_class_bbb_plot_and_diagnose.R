@@ -44,19 +44,25 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     summary_object = NULL,
                                     #' @field init_object Initialization object, obtained from the main "MVP_model" R6 class. 
                                     init_object = NULL,
-                                    #' @field n_nuisance The total number of nuisance parameters; see the "MVP_model" R6 class documentation for more details. 
+                                    #' @field n_nuisance The total number of nuisance parameters; see the "MVP_model" R6 class documentation for more details.
                                     n_nuisance = NULL,
-                                    
-                                    #' @param model_summary The summary object, obtained from the main "MVP_model" R6 class. 
-                                    #' @param init_object The Initialization object, obtained from the main "MVP_model" R6 class. 
-                                    #' @param n_nuisance The total number of nuisance parameters; see the "MVP_model" R6 class documentation for more details. 
-                                    initialize = function(model_summary,  
+                                    #' @field main_trace The sampler's raw draws of the main parameters (the $sample() result's sampling_object[[1]]: one
+                                    #' matrix per chain, parameters x iterations, unconstrained, in the fitted test order).
+                                    main_trace = NULL,
+
+                                    #' @param model_summary The summary object, obtained from the main "MVP_model" R6 class.
+                                    #' @param init_object The Initialization object, obtained from the main "MVP_model" R6 class.
+                                    #' @param n_nuisance The total number of nuisance parameters; see the "MVP_model" R6 class documentation for more details.
+                                    #' @param main_trace The sampler's raw draws of the main parameters, from the main "MVP_model" R6 class.
+                                    initialize = function(model_summary,
                                                           init_object,
-                                                          n_nuisance) {   
-                                      
-                                              self$summary_object <- model_summary   
+                                                          n_nuisance,
+                                                          main_trace) {
+
+                                              self$summary_object <- model_summary
                                               self$init_object <- init_object
                                               self$n_nuisance <- n_nuisance
+                                              self$main_trace <- main_trace
                                           
                                     },
                                     
@@ -121,6 +127,33 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     get_nuisance_trace = function() {
 
                                       return(self$summary_object$traces$nuisance_trace)
+                                    },
+
+
+                                    #'Marginal leave-one-out cross-validation (built-in models: MVP, MVOP, LC_MVP, LC_MVOP, CLC_MVOP)
+                                    #'@description Each person's likelihood with the nuisance (latent) values integrated out: at each draw used,
+                                    #'the average of the likelihood over fresh nuisance values, all in the model package's C++ (BayesMVP); then
+                                    #'PSIS-LOO (loo::loo) with the relative efficiency of each chain. This is the LOO to compare models with; the
+                                    #'log-lik trace conditions on the sampled nuisance values.
+                                    #'@param n_draws_per_chain The draws used from each chain, evenly spaced over its iterations (e.g. 32).
+                                    #'@param n_nuisance_values The fresh nuisance values the likelihood of each person is averaged over at each
+                                    #'draw (e.g. 200).
+                                    #'@param n_threads The threads of the C++ marginal likelihood (e.g. 16).
+                                    #'@param seed The seed of the fresh nuisance values.
+                                    #'@return A list: loo (the loo object), log_lik_marginal (draws x people), chain_of_each_draw,
+                                    #'iteration_of_each_draw, n_nuisance_values.
+                                    marginal_loo = function(n_draws_per_chain,
+                                                            n_nuisance_values,
+                                                            n_threads,
+                                                            seed) {
+
+                                      return(fn_marginal_loo_of_a_fit(Model_type = self$init_object$Model_type,
+                                                                      main_trace = self$main_trace,
+                                                                      init_object = self$init_object,
+                                                                      n_draws_per_chain = n_draws_per_chain,
+                                                                      n_nuisance_values = n_nuisance_values,
+                                                                      n_threads = n_threads,
+                                                                      seed = seed))
                                     },
 
                                     
@@ -305,7 +338,15 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                         
                                         force_autodiff = self$summary_object$summaries$HMC_info$force_autodiff,
                                         force_PartialLog = self$summary_object$summaries$HMC_info$force_PartialLog,
-                                        multi_attempts = self$summary_object$summaries$HMC_info$multi_attempts
+                                        multi_attempts = self$summary_object$summaries$HMC_info$multi_attempts,
+
+                                        ## the test order the fit used (fitted slot j holds original test test_perm[j]) and the
+                                        ## parameter families returned in the original test order or left in the fitted order:
+                                        test_perm = self$summary_object$summaries$HMC_info$test_perm,
+                                        parameter_families_re_indexed_into_original_test_order =
+                                              self$summary_object$summaries$HMC_info$parameter_families_re_indexed_into_original_test_order,
+                                        parameter_families_left_in_fitted_test_order =
+                                              self$summary_object$summaries$HMC_info$parameter_families_left_in_fitted_test_order
                                       )
                                       
                                     },

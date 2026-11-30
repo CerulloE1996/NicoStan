@@ -559,12 +559,12 @@ MVP_model <- R6Class("MVP_model",
                           #'   interest_only), so that fits with different blocks are compared on the same
                           #'   parameters. The min ESS over every main parameter (the parameters block except
                           #'   the nuisance parameters) is reported as well. NULL: interest_only when it is
-                          #'   given; otherwise, for LC_MVP / LC_MVOP, the parameters Se, Sp and prevalence
-                          #'   depend on; otherwise every main parameter.
+                          #'   given; otherwise the parameter families of the model's reported quantities (the model
+                          #'   package's own); otherwise every main parameter.
                           #'@param tau_criteria_monitor_reported_quantities FALSE (default) or TRUE: every
                           #'   position-based trajectory criterion computes its statistic on the reported
                           #'   quantities, i.e. the generated quantities that the efficiency endpoint (E_min) is
-                          #'   computed on (Se, Sp and prevalence for LC_MVP / LC_MVOP), instead of on the metric
+                          #'   computed on (the model package's own, e.g. BayesMVP's built-in models), instead of on the metric
                           #'   coordinates of the main parameters: the criterion's endpoints are f(theta) at the
                           #'   main block's trajectory endpoints, its velocities d/dt f(theta + t v) at t = 0
                           #'   along the endpoint velocities, its centre and diagonal metric the mean and the
@@ -578,7 +578,7 @@ MVP_model <- R6Class("MVP_model",
                           #'   matrix of main parameters (n_params_main rows in the sampler's main-block order,
                           #'   unconstrained scale, x chains) that returns a numeric matrix of the reported
                           #'   quantities (one row per quantity, with rownames, x chains). NULL: the built-in
-                          #'   reported quantities of LC_MVP / LC_MVOP (Se, Sp and prevalence); any other model
+                          #'   reported quantities of the model package (fn_reported_quantities_function_of_the_model()); any other model
                           #'   stops and needs this function. Used only with
                           #'   tau_criteria_monitor_reported_quantities = TRUE.
                           #'@param reported_quantities_centre_and_scale_from_last_n_iterations A whole number of
@@ -705,7 +705,6 @@ MVP_model <- R6Class("MVP_model",
                           #'@param multi_attempts Whether 
                           #'@param max_L The maximum number of leapfrog steps. This is similar to \code{max_treedepth} in Stan. The default is 1024 (which is equivalent to the default
                           #'\code{max_treedepth = 10} in Stan). 
-                          #'@param tau_mult The SNAPER-HMC algorithm multiplier to use when adjusting the path length during the burnin phase. 
                           #'@param metric_type_main The type of metric to use for the main parameters, which is adapted during the burnin period. Can be either \code{"Hessian"} or 
                           #'\code{"Empirical"}, where the former uses second derivative information and the latter uses the SD of the posterior computed whilst sampling. The default
                           #'is \code{"Hessian"} if \code{n_params_main < 250} and \code{"Empirical"} otherwise. 
@@ -1026,9 +1025,8 @@ MVP_model <- R6Class("MVP_model",
                                               n_iter = NULL,
                                               ##
                                               adapt_delta = NULL,
-                                              learning_rate = 0.05,
+                                              learning_rate = 0.0375,
                                               ##
-                                              tau_mult  = NULL,
                                               tau_initial = pi,
                                               ##
                                               manual_tau = NULL,
@@ -1043,7 +1041,6 @@ MVP_model <- R6Class("MVP_model",
                                               metric_start_iter = NULL,
                                               ##
                                               n_refresh = NULL,
-                                              use_proposed = NULL,
                                               ##
                                               beta1_adam = 0.00,
                                               beta2_adam = 0.95,
@@ -1122,13 +1119,15 @@ MVP_model <- R6Class("MVP_model",
                                               ## NULL: TRUE for LC_MVP and LC_MVOP, FALSE for other models:
                                               reorder_cols_MVP = NULL,
                                               diffusion_HMC_integrator = "kick_flow_kick",
+                                              ## NULL: FALSE (A = M); TRUE: the A = I rotation of the diffusion step
+                                              diffusion_rotation_A_equals_identity = NULL,
                                               debug_burnin_timing = FALSE,
                                               ##
                                               ## Explicit access to the options already supported by
                                               ## R_fn_sample_model.
                                               debug = FALSE,
                                               stream = NULL,
-                                              nuisance_jitter_scale = 0.25,
+                                              nuisance_jitter_scale = NULL,
                                               tau_if_manual_in_L_units = NULL,
                                               tau_weight_by_p_jump = NULL,
                                               tau_ramp = NULL,
@@ -1166,9 +1165,9 @@ MVP_model <- R6Class("MVP_model",
                                               parameter_families_of_interest_for_min_ESS = NULL,
                                               ## TRUE = every position-based trajectory criterion computes its
                                               ## statistic on the reported quantities f(theta_main) (the
-                                              ## generated quantities of the efficiency endpoint, e.g. Se, Sp
-                                              ## and prevalence), f = reported_quantities_function (NULL = the
-                                              ## built-in one of LC_MVP / LC_MVOP), each centred and scaled over
+                                              ## generated quantities of the efficiency endpoint), f =
+                                              ## reported_quantities_function (NULL = the model package's
+                                              ## built-in one), each centred and scaled over
                                               ## the trajectory starts of the last n burn-in iterations; FALSE
                                               ## (default) = the main parameters, unchanged:
                                               tau_criteria_monitor_reported_quantities = FALSE,
@@ -1318,10 +1317,10 @@ MVP_model <- R6Class("MVP_model",
                                               tau_learning_rate_restart_at_metric_end = FALSE,
                                               eps_adam_reset_at_metric_end = TRUE,
                                               eps_learning_rate_restart_at_metric_end = TRUE,
-                                              calibrate_eps_on_sampling_chains_before_sampling = FALSE,
+                                              calibrate_eps_on_sampling_chains_before_sampling = TRUE,
                                               n_transitions_per_eps_calibration_block = 300,
                                               n_eps_calibration_blocks = 4,
-                                              max_n_iter_of_eps_calibration_call = 10,
+                                              max_n_iter_of_eps_calibration_call = 16,
                                               repeat_sampling_with_eps_refitted_if_mean_acceptance_outside = NULL,
                                               n_eps_refits_and_repeated_samplings = 2,
                                               set_sampling_eps_to_adapt_delta_from_acceptance_of_burnin_chains =
@@ -1635,7 +1634,6 @@ MVP_model <- R6Class("MVP_model",
                                                             adapt_delta = adapt_delta,
                                                             learning_rate = learning_rate,
                                                             ##
-                                                            tau_mult = tau_mult,
                                                             tau_initial = tau_initial,
                                                             ##
                                                             manual_tau = manual_tau,
@@ -1644,6 +1642,7 @@ MVP_model <- R6Class("MVP_model",
                                                             burnin_algorithm = burnin_algorithm,
                                                             diffusion_HMC = diffusion_HMC,
                                                             diffusion_HMC_integrator = diffusion_HMC_integrator,
+                                                            diffusion_rotation_A_equals_identity = diffusion_rotation_A_equals_identity,
                                                             debug_burnin_timing = debug_burnin_timing,
                                                             debug = debug,
                                                             stream = stream,
@@ -1743,7 +1742,6 @@ MVP_model <- R6Class("MVP_model",
                                                             metric_start_iter = metric_start_iter,
                                                             ##
                                                             n_refresh = n_refresh,
-                                                            use_proposed = use_proposed,
                                                             ##
                                                             beta1_adam = beta1_adam,
                                                             beta2_adam = beta2_adam,
@@ -1926,7 +1924,8 @@ MVP_model <- R6Class("MVP_model",
                                 # return the plotting class instance with the summary
                                 MVP_class_plot_object <- MVP_plot_and_diagnose$new(  model_summary =   self$model_fit_object,
                                                                                                init_object = self$init_object,
-                                                                                               n_nuisance = self$n_nuisance)
+                                                                                               n_nuisance = self$n_nuisance,
+                                                                                               main_trace = self$result$sampling_object[[1]])
                                 
                                 return(MVP_class_plot_object)
                             

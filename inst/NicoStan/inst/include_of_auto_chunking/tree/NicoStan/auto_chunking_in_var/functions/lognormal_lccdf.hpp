@@ -1,0 +1,267 @@
+#pragma once
+//// lognormal_lccdf, chunk by chunk (the one density design, his BayesMVP pattern, MVOP_lp_grad_MD_AD_fns.hpp 527-562):
+//// Stan's own maths of stan/math/prim/prob/lognormal_lccdf.hpp, term for term and in its order, written into the store
+//// of the evaluation made once instead of the containers Stan makes. Each chunk runs Stan's own Eigen expressions
+//// (log_y, scaled_diff, erfc_calc, log(erfc_calc), exp_m_sq_diff, rep_deriv and the partials) on the chunk's view of
+//// the operands (values_of_the_chunk), its to_ref intermediates held in the one workspace of the chunks, taken once and
+//// reused for every chunk. The forward runs the value (N * LOG_HALF plus a sum over the rows) and each row's partials
+//// chunk by chunk; the one node's reverse adds the adjoint times the partials chunk by chunk. Nothing bigger than
+//// min(50, chunk_size) is made.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/lognormal_lccdf_declared.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <typename T_y, typename T_loc, typename T_scale>
+stan::return_type_t<T_y, T_loc, T_scale> lognormal_lccdf_by_chunks(const T_y& y,
+                                                                   const T_loc& mu,
+                                                                   const T_scale& sigma) {
+
+      using stan::math::erfc;
+      using stan::math::exp;
+      using stan::math::log;
+      using stan::math::LOG_HALF;
+      using stan::math::SQRT_TWO;
+      using stan::math::SQRT_TWO_OVER_SQRT_PI;
+      static constexpr const char* function = "lognormal_lccdf";
+      //// (Stan's lognormal_lccdf reads the operands as columns of one size; the sizes checked here so no row is read
+      ////  past an operand's end)
+      stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu, "Scale parameter",
+                                         sigma);
+      const long R = static_cast<long>(stan::math::max_size(y, mu, sigma));
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
+          + bytes_of_a_row_of<T_scale>();
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
+      ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
+      constexpr int columns_of_vars
+          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_y>>::value && !stan::is_constant_all<T_y>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_loc>>::value && !stan::is_constant_all<T_loc>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_scale>>::value && !stan::is_constant_all<T_scale>::value);
+      //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
+                                         + number_column_copied_under_kind_3<T_scale>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      //// (operands 0, 1, 2: y, mu, sigma)
+      operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(sigma, R, kind_of_the_partials)};
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& mu_o = o[1];
+      operand_run_by_chunks& sigma_o = o[2];
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
+      constexpr bool sigma_has_vars = !stan::is_constant_all<T_scale>::value;
+      //// (a column of kind 3 takes no partial in the forward: the reverse works it out again, chunk by chunk; a scalar
+      ////  keeps its sum here)
+      const bool y_takes_it_here = y_has_vars && !(y_o.is_a_column && y_o.kind_of_the_partial == 3);
+      const bool mu_takes_it_here = mu_has_vars && !(mu_o.is_a_column && mu_o.kind_of_the_partial == 3);
+      const bool sigma_takes_it_here = sigma_has_vars && !(sigma_o.is_a_column && sigma_o.kind_of_the_partial == 3);
+      //// (Stan's erfc of a number or of a chunk's array: Stan's scalar erfc, std::erfc, on each element, as
+      ////  apply_scalar_unary runs it)
+      const auto erfc_of = [](const auto& e) {
+            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
+                  return std::erfc(static_cast<double>(e));
+            } else {
+                  return e.unaryExpr([](const double x) { return std::erfc(x); });
+            }
+      };
+      double sum_log_erfc_calc = 0.0;
+      bool every_row_checks = true;
+      bool a_y_is_zero = false;
+      constexpr double infinity = std::numeric_limits<double>::infinity();
+      workspace_of_a_chunk w_scaled_diff, w_erfc_calc, w_rep_deriv;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, n);
+            fill_the_rows_of(mu_o, mu, s, n);
+            fill_the_rows_of(sigma_o, sigma, s, n);
+            const auto y_val = values_of_the_chunk(y_o, y, s, n);
+            const auto mu_val = values_of_the_chunk(mu_o, mu, s, n);
+            const auto sigma_val = values_of_the_chunk(sigma_o, sigma, s, n);
+            //// (Stan's checks: y nonnegative; mu finite; sigma positive finite; then any y == 0 returns 0, Stan's
+            ////  result before its maths, so the maths of such a chunk is not read)
+            every_row_checks = every_row_checks && every_one_of(y_val >= 0.0)
+                               && every_one_of((mu_val > -infinity) && (mu_val < infinity))
+                               && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
+            a_y_is_zero = a_y_is_zero || any_one_of(y_val == 0.0);
+            const auto scaled_diff = w_scaled_diff.hold((log_of(y_val) - mu_val) / (sigma_val * SQRT_TWO), n);
+            const auto erfc_calc = w_erfc_calc.hold(erfc_of(scaled_diff), n);
+            sum_log_erfc_calc += sum_of_the_chunk(log_of(erfc_calc), n);
+            //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in the
+            ////  reverse, from the lines below)
+            if (y_takes_it_here || mu_takes_it_here || sigma_takes_it_here) {
+                  const auto rep_deriv = w_rep_deriv.hold(
+                      SQRT_TWO_OVER_SQRT_PI * exp_of(-scaled_diff * scaled_diff) / (sigma_val * erfc_calc), n);
+                  if (y_takes_it_here) take_the_partials_of_the_chunk(y_o, s, n, -rep_deriv / y_val);
+                  if (mu_takes_it_here) take_the_partials_of_the_chunk(mu_o, s, n, rep_deriv);
+                  if (sigma_takes_it_here) {
+                        take_the_partials_of_the_chunk(sigma_o, s, n, rep_deriv * scaled_diff * SQRT_TWO);
+                  }
+            }
+      }
+      //// (the loop of one element at a time this body replaces, kept)
+      // for (long s = 0; s < R; s += rows_of_a_chunk) {
+      //       const long n = std::min(R - s, rows_of_a_chunk);
+      //       fill_the_rows_of(y_o, y, s, n);
+      //       fill_the_rows_of(mu_o, mu, s, n);
+      //       fill_the_rows_of(sigma_o, sigma, s, n);
+      //       for (long i = s; i < s + n; i++) {
+      //             const double y_val = y_o.value(i);
+      //             const double mu_val = mu_o.value(i);
+      //             const double sigma_val = sigma_o.value(i);
+      //             //// (Stan's checks: y nonnegative; mu finite; sigma positive finite; then any y == 0 returns 0)
+      //             const bool row_checks = y_val >= 0 && std::isfinite(mu_val) && std::isfinite(sigma_val)
+      //                 && sigma_val > 0;
+      //             every_row_checks = every_row_checks && row_checks;
+      //             a_y_is_zero = a_y_is_zero || y_val == 0;
+      //             if (!row_checks || y_val == 0) {
+      //                   if constexpr (y_has_vars) y_o.take_the_partial(i, 0.0);
+      //                   if constexpr (mu_has_vars) mu_o.take_the_partial(i, 0.0);
+      //                   if constexpr (sigma_has_vars) sigma_o.take_the_partial(i, 0.0);
+      //                   continue;
+      //             }
+      //             const double log_y = log(y_val);
+      //             const double scaled_diff = (log_y - mu_val) / (sigma_val * SQRT_TWO);
+      //             const double erfc_calc = erfc(scaled_diff);
+      //             sum_log_erfc_calc += log(erfc_calc);
+      //             if constexpr (y_has_vars || mu_has_vars || sigma_has_vars) {
+      //                   const double exp_m_sq_diff = exp(-scaled_diff * scaled_diff);
+      //                   const double rep_deriv = SQRT_TWO_OVER_SQRT_PI * exp_m_sq_diff / (sigma_val * erfc_calc);
+      //                   if constexpr (y_has_vars) y_o.take_the_partial(i, -rep_deriv / y_val);
+      //                   if constexpr (mu_has_vars) mu_o.take_the_partial(i, rep_deriv);
+      //                   if constexpr (sigma_has_vars) sigma_o.take_the_partial(i, rep_deriv * scaled_diff * SQRT_TWO);
+      //             }
+      //       }
+      // }
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
+            stan::math::check_nonnegative(function, "Random variable", stan::math::value_of(y));
+            stan::math::check_finite(function, "Location parameter", stan::math::value_of(mu));
+            stan::math::check_positive_finite(function, "Scale parameter", stan::math::value_of(sigma));
+      }
+      if (a_y_is_zero) {
+            return stan::math::var(0.0);
+      }
+      //// (Stan: ccdf_log = N * LOG_HALF + sum(log(erfc_calc)))
+      const double ccdf_log = static_cast<double>(R) * LOG_HALF + sum_log_erfc_calc;
+      if (kind_of_the_partials == 3) {
+            //// (Stan's partials of lognormal_lccdf, as the chunk loop above takes them
+            ////  (prim/prob/lognormal_lccdf.hpp :64-84): scaled_diff = (log y - mu) / (sigma sqrt 2), erfc_calc =
+            ////  erfc(scaled_diff), rep_deriv = sqrt(2 / pi) exp(-scaled_diff^2) / (sigma erfc_calc): -rep_deriv / y for y,
+            ////  rep_deriv for mu, rep_deriv scaled_diff sqrt 2 for sigma; the operands' values from their own records,
+            ////  nothing captured)
+            //// (cut KL1lnc: the lines run stock's to_ref sequence into the forward's own pieces, as KL1glc: scaled_diff
+            ////  (Eigen's log of y inside it) and erfc_calc (std::erfc on each element); rep_deriv, Eigen's exp, into
+            ////  erfc_calc's piece (its last read); then y, mu and sigma, each into its own room, every operand read before
+            ////  any room is written but y in its own line at its own index. The row loop of std::log and std::exp before,
+            ////  kept below, no longer reached)
+            const auto lines = [erfc_of, piece_of_scaled_diff = w_scaled_diff, piece_of_erfc_calc = w_erfc_calc](const operand_run_by_chunks* operands,
+                                                                                                             const long s,
+                                                                                                             const long m,
+                                                                                                             double* const* rooms) {
+
+                  const operand_run_by_chunks& y_r = operands[0];
+                  const operand_run_by_chunks& mu_r = operands[1];
+                  const operand_run_by_chunks& sigma_r = operands[2];
+                  double* const y_room = rooms[0];
+                  double* const mu_room = rooms[1];
+                  double* const sigma_room = rooms[2];
+                  if (y_r.is_a_column && m > 0) (void)y_r.value(s);
+                  if (mu_r.is_a_column && m > 0) (void)mu_r.value(s);
+                  if (sigma_r.is_a_column && m > 0) (void)sigma_r.value(s);
+                  const bool y_is_held_here = y_r.is_a_column && y_r.plain_values == nullptr;
+                  const bool mu_is_held_here = mu_r.is_a_column && mu_r.plain_values == nullptr;
+                  const bool sigma_is_held_here = sigma_r.is_a_column && sigma_r.plain_values == nullptr;
+                  const bool the_rooms_are_there = (!y_is_held_here || y_room != nullptr) && (!mu_is_held_here || mu_room != nullptr)
+                                                   && (!sigma_is_held_here || sigma_room != nullptr);
+                  const bool a_room_is_asked = y_room != nullptr || mu_room != nullptr || sigma_room != nullptr;
+                  if (m > 0 && !the_rooms_are_there && a_room_is_asked) {
+                        ::nico::auto_chunking::never_run_unchunked("lognormal_lccdf's lines with a held column and no room for its values", m);
+                  }
+                  if (m > 0 && a_room_is_asked) {
+                        if (y_is_held_here) {
+                              for (long i = 0; i < m; i++) y_room[i] = y_r.value(s + i);
+                        }
+                        if (mu_is_held_here) {
+                              for (long i = 0; i < m; i++) mu_room[i] = mu_r.value(s + i);
+                        }
+                        if (sigma_is_held_here) {
+                              for (long i = 0; i < m; i++) sigma_room[i] = sigma_r.value(s + i);
+                        }
+                        const double* const values_of_y = y_is_held_here ? y_room : y_r.plain_values + (y_r.is_a_column ? s : 0);
+                        const double* const values_of_mu = mu_is_held_here ? mu_room : mu_r.plain_values + (mu_r.is_a_column ? s : 0);
+                        const double* const values_of_sigma = sigma_is_held_here ? sigma_room : sigma_r.plain_values + (sigma_r.is_a_column ? s : 0);
+                        //// (stock's to_ref into the forward's piece of the same intermediate, as workspace_of_a_chunk::hold, with
+                        ////  the piece made in the forward: a number stays a number; an array with no piece stops by name)
+                        const auto into_its_piece = [m](const workspace_of_a_chunk& piece, const auto& e) {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
+                                    return static_cast<double>(e);
+                              } else {
+                                    if (piece.place == nullptr || piece.room < m) {
+                                          ::nico::auto_chunking::never_run_unchunked("lognormal_lccdf's lines with no piece of the forward for an intermediate", m);
+                                    }
+                                    partials_of_a_chunk held(piece.place, m);
+                                    held = e;
+                                    return array_of_a_chunk(piece.place, m);
+                              }
+                        };
+                        const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& mu_val, const auto& sigma_val) {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype((y_val - mu_val) / sigma_val)>>::value) {
+                                    ::nico::auto_chunking::never_run_unchunked("lognormal_lccdf's lines with every operand a number", m);
+                              } else {
+                                    const auto scaled_diff = into_its_piece(piece_of_scaled_diff, (log_of(y_val) - mu_val) / (sigma_val * stan::math::SQRT_TWO));
+                                    const auto erfc_calc = into_its_piece(piece_of_erfc_calc, erfc_of(scaled_diff));
+                                    const auto rep_deriv = into_its_piece(piece_of_erfc_calc, stan::math::SQRT_TWO_OVER_SQRT_PI * exp_of(-scaled_diff * scaled_diff) / (sigma_val * erfc_calc));
+                                    if (y_room != nullptr) partials_of_a_chunk(y_room, m) = -rep_deriv / y_val;
+                                    if (mu_room != nullptr) partials_of_a_chunk(mu_room, m) = rep_deriv;
+                                    if (sigma_room != nullptr) partials_of_a_chunk(sigma_room, m) = rep_deriv * scaled_diff * stan::math::SQRT_TWO;
+                              }
+                        };
+                        const auto with_sigma = [&](const auto& y_val, const auto& mu_val) {
+                              if (sigma_r.is_a_column) {
+                                    the_lines_of_the_chunk(y_val, mu_val, array_of_a_chunk(values_of_sigma, m));
+                              } else {
+                                    the_lines_of_the_chunk(y_val, mu_val, sigma_r.value(s));
+                              }
+                        };
+                        const auto with_mu = [&](const auto& y_val) {
+                              if (mu_r.is_a_column) {
+                                    with_sigma(y_val, array_of_a_chunk(values_of_mu, m));
+                              } else {
+                                    with_sigma(y_val, mu_r.value(s));
+                              }
+                        };
+                        if (y_r.is_a_column) {
+                              with_mu(array_of_a_chunk(values_of_y, m));
+                        } else {
+                              with_mu(y_r.value(s));
+                        }
+                        return;
+                  }
+                  //// (cut EX4f: a scalar y's log once, as stock's log_y = log(y_val) sized to y,
+                  ////  prim/prob/lognormal_lccdf.hpp :59)
+                  const double log_y_of_a_scalar = !y_r.is_a_column ? std::log(y_r.value(s)) : 0.0;
+                  for (long n = s; n < s + 0; n++) {
+                        const double y_val = y_r.value(n);
+                        const double sigma_val = sigma_r.value(n);
+                        // const double scaled_diff = (std::log(y_val) - mu_r.value(n)) / (sigma_val * stan::math::SQRT_TWO);
+                        const double scaled_diff = ((y_r.is_a_column ? std::log(y_val) : log_y_of_a_scalar) - mu_r.value(n))
+                                                   / (sigma_val * stan::math::SQRT_TWO);
+                        const double erfc_calc = std::erfc(scaled_diff);
+                        const double rep_deriv = stan::math::SQRT_TWO_OVER_SQRT_PI * std::exp(-scaled_diff * scaled_diff) / (sigma_val * erfc_calc);
+                        if (y_room != nullptr) y_room[n - s] = -rep_deriv / y_val;
+                        if (mu_room != nullptr) mu_room[n - s] = rep_deriv;
+                        if (sigma_room != nullptr) sigma_room[n - s] = rep_deriv * scaled_diff * stan::math::SQRT_TWO;
+                  }
+
+            };
+            return stan::math::var(new node_of_a_function_run_by_chunks<3, partial_lines_of_every_column_at_once<decltype(lines)>>(ccdf_log, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+      }
+      return stan::math::var(new node_of_a_function_run_by_chunks<3>(ccdf_log, o, R, rows_of_a_chunk));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

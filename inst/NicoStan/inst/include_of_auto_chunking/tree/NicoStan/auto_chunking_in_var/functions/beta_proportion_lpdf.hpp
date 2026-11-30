@@ -1,0 +1,406 @@
+#pragma once
+//// beta_proportion_lpdf, chunk by chunk (the one density design, his BayesMVP pattern, MVOP_lp_grad_MD_AD_fns.hpp
+//// 527-562): Stan's own maths of stan/math/prim/prob/beta_proportion_lpdf.hpp, term for term and in its order, written
+//// into the store of the evaluation made once instead of the containers Stan makes (its log_y, log1m_y, mukappa and
+//// digamma arrays become one row's numbers; an array of scalars only is Stan's one number, made once here as there).
+//// The forward runs the value and each row's partials chunk by chunk; the one node's reverse adds the adjoint times the
+//// partials chunk by chunk. Nothing bigger than min(50, chunk_size) is made.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+//// (Stan's lgamma, digamma and log1m of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each
+////  element; a number takes the scalar function)
+template <typename E>
+inline auto lgamma_of_beta_proportion_lpdf(const E& e) {
+
+      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
+            return stan::math::lgamma(static_cast<double>(e));
+      } else {
+            return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
+      }
+
+}
+template <typename E>
+inline auto digamma_of_beta_proportion_lpdf(const E& e) {
+
+      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
+            return stan::math::digamma(static_cast<double>(e));
+      } else {
+            return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
+      }
+
+}
+template <typename E>
+inline auto log1m_of_beta_proportion_lpdf(const E& e) {
+
+      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
+            return stan::math::log1m(static_cast<double>(e));
+      } else {
+            return e.unaryExpr([](const double x) { return stan::math::log1m(x); });
+      }
+
+}
+
+template <bool propto, typename T_y, typename T_loc, typename T_prec>
+stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y& y,
+                                                                       const T_loc& mu,
+                                                                       const T_prec& kappa) {
+
+      using stan::math::digamma;
+      using stan::math::include_summand;
+      using stan::math::lgamma;
+      using stan::math::log;
+      using stan::math::log1m;
+      static constexpr const char* function = "beta_proportion_lpdf";
+      stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu,
+                                         "Precision parameter", kappa);
+      const long R = static_cast<long>(stan::math::max_size(y, mu, kappa));
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
+          + bytes_of_a_row_of<T_prec>();
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
+      ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
+      constexpr int columns_of_vars
+          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_y>>::value && !stan::is_constant_all<T_y>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_loc>>::value && !stan::is_constant_all<T_loc>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_prec>>::value && !stan::is_constant_all<T_prec>::value);
+      //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
+                                         + number_column_copied_under_kind_3<T_prec>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      //// (operands 0, 1, 2: y, mu, kappa)
+      operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(kappa, R, kind_of_the_partials)};
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& mu_o = o[1];
+      operand_run_by_chunks& kappa_o = o[2];
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
+      constexpr bool kappa_has_vars = !stan::is_constant_all<T_prec>::value;
+      //// (a column of kind 3 takes no partial in the forward: the reverse works it out again, chunk by chunk; a scalar
+      ////  keeps its sum here)
+      const bool y_takes_it_here = y_has_vars && !(y_o.is_a_column && y_o.kind_of_the_partial == 3);
+      const bool mu_takes_it_here = mu_has_vars && !(mu_o.is_a_column && mu_o.kind_of_the_partial == 3);
+      const bool kappa_takes_it_here = kappa_has_vars && !(kappa_o.is_a_column && kappa_o.kind_of_the_partial == 3);
+      if constexpr (!include_summand<propto, T_y, T_loc, T_prec>::value) {
+            return 0.0;
+      }
+      constexpr bool kappa_summand = include_summand<propto, T_prec>::value;
+      constexpr bool mu_kappa_summand = include_summand<propto, T_loc, T_prec>::value;
+      //// (Stan's arrays whose operands are all scalars: one number each, made once, here only when those scalars pass
+      ////  Stan's checks; a scalar that fails them fails every row, and Stan's checks throw)
+      const bool y_is_a_number = !y_o.is_a_column;
+      const bool mu_kappa_are_numbers = !mu_o.is_a_column && !kappa_o.is_a_column;
+      const double y0 = y_o.number;
+      const double mu0 = mu_o.number;
+      const double kappa0 = kappa_o.number;
+      const bool y0_checks = y0 >= 0 && y0 <= 1;
+      const bool mu0_checks = mu0 > 0 && mu0 < 1;
+      const bool kappa0_checks = std::isfinite(kappa0) && kappa0 > 0;
+      const double log_y_once = (y_is_a_number && y0_checks) ? log(y0) : 0.0;
+      const double log1m_y_once = (y_is_a_number && y0_checks) ? log1m(y0) : 0.0;
+      const double mukappa_once = mu0 * kappa0;
+      const bool once_mk = mu_kappa_are_numbers && mu0_checks && kappa0_checks;
+      const double digamma_mukappa_once = (once_mk && (mu_has_vars || kappa_has_vars)) ? digamma(mukappa_once) : 0.0;
+      const double digamma_kappa_mukappa_once
+          = (once_mk && (mu_has_vars || kappa_has_vars)) ? digamma(kappa0 - mukappa_once) : 0.0;
+      //// (Stan's summands, each kept apart and added in Stan's order at the end: sum(...) * N / size)
+      double sum_lgamma_kappa = 0.0;
+      double sum_lgamma_mukappa = 0.0;
+      double sum_of_the_y_terms = 0.0;
+      bool every_row_checks = true;
+      //// (cut FWP1-FW, normal_lpdf.hpp's form: one column of vars that can take its partials in the forward (the
+      ////  operand's own test): they go into the block's gradient in the forward, chunk by chunk, assigned where first
+      ////  written, else added; its multiple 1, so at adjoint 1 the reverse adds nothing and reads nothing)
+      operand_run_by_chunks* column_added_in_the_forward = nullptr;
+      constexpr int operands_of_vars = static_cast<int>(y_has_vars) + static_cast<int>(mu_has_vars) + static_cast<int>(kappa_has_vars);
+      if constexpr (operands_of_vars == 1) {
+            operand_run_by_chunks& c = y_has_vars ? y_o : (mu_has_vars ? mu_o : kappa_o);
+            if (c.can_take_its_partials_in_the_forward(kind_of_the_partials)) {
+                  column_added_in_the_forward = &c;
+                  c.multiple_of_the_partials_in_the_gradient = 1.0;
+            }
+      }
+      //// (Stan's own Eigen body of beta_proportion_lpdf on each chunk, term for term: log_y = log(y), log1m_y =
+      ////  log1m(y), mukappa = mu kappa, the sums of lgamma(kappa), lgamma(mukappa) + lgamma(kappa - mukappa) and
+      ////  (mukappa - 1) log_y + (kappa - mukappa - 1) log1m_y, digamma(mukappa), digamma(kappa - mukappa) and the
+      ////  partials; its to_ref intermediates held in the one workspace of the chunks, taken once and reused for every
+      ////  chunk; a chunk that fails Stan's checks takes no maths, as Stan's checks throw before its maths)
+      constexpr double infinity = std::numeric_limits<double>::infinity();
+      workspace_of_a_chunk w_log_y, w_log1m_y, w_mukappa, w_digamma_mukappa, w_digamma_kappa_mukappa;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long m = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, m);
+            fill_the_rows_of(mu_o, mu, s, m);
+            fill_the_rows_of(kappa_o, kappa, s, m);
+            const auto y_val = values_of_the_chunk(y_o, y, s, m);
+            const auto mu_val = values_of_the_chunk(mu_o, mu, s, m);
+            const auto kappa_val = values_of_the_chunk(kappa_o, kappa, s, m);
+            //// (Stan's checks: mu in (0, 1); kappa positive finite; y in [0, 1])
+            if (!(every_one_of((mu_val > 0.0) && (mu_val < 1.0)) && every_one_of((kappa_val > 0.0) && (kappa_val < infinity))
+                  && every_one_of((y_val >= 0.0) && (y_val <= 1.0)))) {
+                  every_row_checks = false;
+                  break;
+            }
+            //// (cut SQ1l b: stock :83-86 holds log_y and log1m_y only when mu or kappa has vars (to_ref_if<loc, prec>);
+            ////  else they are lazy, read by nothing but the y terms' sum. Before, the holds always, kept)
+            // const auto log_y = w_log_y.hold(log_of(y_val), m);
+            // const auto log1m_y = w_log1m_y.hold(log1m_of_beta_proportion_lpdf(y_val), m);
+            const auto log_y = [&]() {
+                  if constexpr (mu_has_vars || kappa_has_vars) {
+                        return w_log_y.hold(log_of(y_val), m);
+                  } else {
+                        return log_of(y_val);
+                  }
+            }();
+            const auto log1m_y = [&]() {
+                  if constexpr (mu_has_vars || kappa_has_vars) {
+                        return w_log1m_y.hold(log1m_of_beta_proportion_lpdf(y_val), m);
+                  } else {
+                        return log1m_of_beta_proportion_lpdf(y_val);
+                  }
+            }();
+            const auto mukappa = w_mukappa.hold(mu_val * kappa_val, m);
+            //// (cut SQ1: stock's sum(lgamma(kappa)) and sum(lgamma(mukappa) + lgamma(kappa - mukappa)) have no packets,
+            ////  each one sequential redux through every chunk; before, sum_of_the_chunk, kept)
+            if constexpr (kappa_summand) {
+                  // if (kappa_o.is_a_column) sum_lgamma_kappa += sum_of_the_chunk(lgamma_of_beta_proportion_lpdf(kappa_val), m);
+                  if (kappa_o.is_a_column) add_the_sum_of_the_chunk(sum_lgamma_kappa, lgamma_of_beta_proportion_lpdf(kappa_val), m);
+            }
+            if constexpr (mu_kappa_summand) {
+                  if (!mu_kappa_are_numbers) {
+                        // sum_lgamma_mukappa += sum_of_the_chunk(lgamma_of_beta_proportion_lpdf(mukappa)
+                        //                                            + lgamma_of_beta_proportion_lpdf(kappa_val - mukappa),
+                        //                                        m);
+                        add_the_sum_of_the_chunk(sum_lgamma_mukappa,
+                                                 lgamma_of_beta_proportion_lpdf(mukappa) + lgamma_of_beta_proportion_lpdf(kappa_val - mukappa),
+                                                 m);
+                  }
+            }
+            //// (cut SQ1l: stock's own expression (:83-86, :95): its int 1 (no packets with an array mukappa, Stan's
+            ////  ScalarBinaryOpTraits<double, int>), log_y and log1m_y held when mu or kappa has vars, else lazy (log1m's
+            ////  lambda, log then std::log each element); the sum follows its flags. Before, sum_of_the_chunk, kept)
+            // sum_of_the_y_terms += sum_of_the_chunk((mukappa - 1.0) * log_y + (kappa_val - mukappa - 1.0) * log1m_y, m);
+            if constexpr (mu_has_vars || kappa_has_vars) {
+                  add_the_sum_of_the_chunk(sum_of_the_y_terms, (mukappa - 1) * log_y + (kappa_val - mukappa - 1) * log1m_y, m);
+            } else {
+                  add_the_sum_of_the_chunk(sum_of_the_y_terms,
+                                           (mukappa - 1) * log_of(y_val) + (kappa_val - mukappa - 1) * log1m_of_beta_proportion_lpdf(y_val), m);
+            }
+            if (y_takes_it_here) {
+                  //// (cut SQ1l b: stock :102-103's int 1s, so a one-number y's sum follows stock's flags (no packets with an
+                  ////  array mukappa); before, 1.0, kept)
+                  // take_the_partials_of_the_chunk(y_o, s, m,
+                  //                                (mukappa - 1.0) / y_val + (kappa_val - mukappa - 1.0) / (y_val - 1.0));
+                  take_the_partials_of_the_chunk(y_o, s, m, (mukappa - 1) / y_val + (kappa_val - mukappa - 1) / (y_val - 1));
+            }
+            if (mu_takes_it_here || kappa_takes_it_here) {
+                  //// (cut SQ1l b: stock :106-111 holds the two digammas only when mu and kappa both have vars; else they are
+                  ////  lazy lambdas, each read once, so a one-number operand's sum follows stock's flags. Before, the holds
+                  ////  always, kept)
+                  // const auto digamma_mukappa = w_digamma_mukappa.hold(digamma_of_beta_proportion_lpdf(mukappa), m);
+                  // const auto digamma_kappa_mukappa
+                  //     = w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
+                  const auto digamma_mukappa = [&]() {
+                        if constexpr (mu_has_vars && kappa_has_vars) {
+                              return w_digamma_mukappa.hold(digamma_of_beta_proportion_lpdf(mukappa), m);
+                        } else {
+                              return digamma_of_beta_proportion_lpdf(mukappa);
+                        }
+                  }();
+                  const auto digamma_kappa_mukappa = [&]() {
+                        if constexpr (mu_has_vars && kappa_has_vars) {
+                              return w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
+                        } else {
+                              return digamma_of_beta_proportion_lpdf(kappa_val - mukappa);
+                        }
+                  }();
+                  if (mu_takes_it_here) {
+                        take_the_partials_of_the_chunk(mu_o, s, m,
+                                                       kappa_val
+                                                           * (digamma_kappa_mukappa - digamma_mukappa + log_y - log1m_y));
+                  }
+                  if (kappa_takes_it_here) {
+                        //// (cut SQ1l b: stock :117's int 1 in (1 - mu_val); before, 1.0)
+                        take_the_partials_of_the_chunk(kappa_o, s, m,
+                                                       digamma_of_beta_proportion_lpdf(kappa_val)
+                                                           + mu_val * (log_y - digamma_mukappa)
+                                                           + (1 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                  }
+            }
+            //// (cut FWP1-FW: the one column's own partials of the chunk into the block's gradient, Stan's lines above)
+            if (column_added_in_the_forward == &y_o) {
+                  y_o.add_the_partials_of_the_rows(s, m, (mukappa - 1.0) / y_val + (kappa_val - mukappa - 1.0) / (y_val - 1.0));
+            } else if (column_added_in_the_forward != nullptr) {
+                  const auto digamma_mukappa = w_digamma_mukappa.hold(digamma_of_beta_proportion_lpdf(mukappa), m);
+                  const auto digamma_kappa_mukappa
+                      = w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
+                  if (column_added_in_the_forward == &mu_o) {
+                        mu_o.add_the_partials_of_the_rows(s, m, kappa_val * (digamma_kappa_mukappa - digamma_mukappa + log_y - log1m_y));
+                  } else {
+                        kappa_o.add_the_partials_of_the_rows(s, m, digamma_of_beta_proportion_lpdf(kappa_val) + mu_val * (log_y - digamma_mukappa)
+                                                                       + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                  }
+            }
+      }
+      (void)log_y_once;
+      (void)log1m_y_once;
+      (void)digamma_mukappa_once;
+      (void)digamma_kappa_mukappa_once;
+      //// (the loop of one element at a time this body replaces, kept)
+      for (long s = 0; s < 0; s += rows_of_a_chunk) {
+            const long m = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, s, m);
+            fill_the_rows_of(mu_o, mu, s, m);
+            fill_the_rows_of(kappa_o, kappa, s, m);
+            for (long i = s; i < s + m; i++) {
+                  const double y_i = y_o.value(i);
+                  const double mu_i = mu_o.value(i);
+                  const double kappa_i = kappa_o.value(i);
+                  //// (Stan's checks: mu in (0, 1); kappa positive finite; y in [0, 1]; a row out of bounds takes no
+                  ////  maths)
+                  if (!(mu_i > 0 && mu_i < 1 && std::isfinite(kappa_i) && kappa_i > 0 && y_i >= 0 && y_i <= 1)) {
+                        every_row_checks = false;
+                        continue;
+                  }
+                  const double log_y = y_is_a_number ? log_y_once : log(y_i);
+                  const double log1m_y = y_is_a_number ? log1m_y_once : log1m(y_i);
+                  const double mukappa = mu_kappa_are_numbers ? mukappa_once : mu_i * kappa_i;
+                  if constexpr (kappa_summand) {
+                        if (kappa_o.is_a_column) sum_lgamma_kappa += lgamma(kappa_i);
+                  }
+                  if constexpr (mu_kappa_summand) {
+                        if (!mu_kappa_are_numbers) sum_lgamma_mukappa += lgamma(mukappa) + lgamma(kappa_i - mukappa);
+                  }
+                  sum_of_the_y_terms += (mukappa - 1) * log_y + (kappa_i - mukappa - 1) * log1m_y;
+                  if constexpr (y_has_vars) {
+                        y_o.take_the_partial(i, (mukappa - 1) / y_i + (kappa_i - mukappa - 1) / (y_i - 1));
+                  }
+                  if constexpr (mu_has_vars || kappa_has_vars) {
+                        const double digamma_mukappa = mu_kappa_are_numbers ? digamma_mukappa_once : digamma(mukappa);
+                        const double digamma_kappa_mukappa = mu_kappa_are_numbers ? digamma_kappa_mukappa_once
+                                                                                  : digamma(kappa_i - mukappa);
+                        if constexpr (mu_has_vars) {
+                              mu_o.take_the_partial(i,
+                                                    kappa_i
+                                                        * (digamma_kappa_mukappa - digamma_mukappa + log_y - log1m_y));
+                        }
+                        if constexpr (kappa_has_vars) {
+                              kappa_o.take_the_partial(i,
+                                                       digamma(kappa_i) + mu_i * (log_y - digamma_mukappa)
+                                                           + (1 - mu_i) * (log1m_y - digamma_kappa_mukappa));
+                        }
+                  }
+            }
+      }
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
+            stan::math::check_positive(function, "Location parameter", stan::math::value_of(mu));
+            stan::math::check_less(function, "Location parameter", stan::math::value_of(mu), 1.0);
+            stan::math::check_positive_finite(function, "Precision parameter", stan::math::value_of(kappa));
+            stan::math::check_bounded(function, "Random variable", stan::math::value_of(y), 0, 1);
+      }
+      const size_t N = static_cast<size_t>(R);
+      double logp = 0.0;
+      if constexpr (kappa_summand) {
+            if (!kappa_o.is_a_column) sum_lgamma_kappa = lgamma(kappa0);
+            logp += sum_lgamma_kappa * N / (kappa_o.is_a_column ? N : size_t(1));
+      }
+      if constexpr (mu_kappa_summand) {
+            if (mu_kappa_are_numbers) sum_lgamma_mukappa = lgamma(mukappa_once) + lgamma(kappa0 - mukappa_once);
+            logp -= sum_lgamma_mukappa * N / (mu_kappa_are_numbers ? size_t(1) : N);
+      }
+      logp += sum_of_the_y_terms;
+      if (kind_of_the_partials == 3) {
+            //// (Stan's partials of beta_proportion_lpdf (prim/prob/beta_proportion_lpdf.hpp), as the chunk loop above
+            ////  takes them: mukappa = mu kappa; (mukappa - 1) / y + (kappa - mukappa - 1) / (y - 1) for y; kappa
+            ////  (digamma(kappa - mukappa) - digamma(mukappa) + log(y) - log1m(y)) for mu; digamma(kappa) + mu (log(y) -
+            ////  digamma(mukappa)) + (1 - mu) (log1m(y) - digamma(kappa - mukappa)) for kappa; the operands' values from
+            ////  their own records)
+            const auto lines = [piece_of_log_y = w_log_y](const operand_run_by_chunks* operands,
+                                  const long s,
+                                  const long m,
+                                  double* const* rooms) {
+
+                  const operand_run_by_chunks& y_r = operands[0];
+                  const operand_run_by_chunks& mu_r = operands[1];
+                  const operand_run_by_chunks& kappa_r = operands[2];
+                  double* const y_room = rooms[0];
+                  double* const mu_room = rooms[1];
+                  double* const kappa_room = rooms[2];
+                  //// (cut EX4e: a one-value operand's log / digamma once, as stock's log_y and log1m_y sized to y,
+                  ////  digamma(mukappa) and digamma(kappa_val - mukappa) sized to mu kappa, and digamma(kappa_val),
+                  ////  prim/prob/beta_proportion_lpdf.hpp :83-87, :106-120)
+                  const bool either_room = mu_room != nullptr || kappa_room != nullptr;
+                  const bool y_is_one_value = !y_r.is_a_column;
+                  const bool mukappa_is_one_value = !mu_r.is_a_column && !kappa_r.is_a_column;
+                  const double log_y_of_a_scalar = (either_room && y_is_one_value) ? std::log(y_r.value(s)) : 0.0;
+                  const double log1m_y_of_a_scalar
+                      = (either_room && y_is_one_value) ? stan::math::log1m(y_r.value(s)) : 0.0;
+                  const double mukappa_of_scalars = mukappa_is_one_value ? mu_r.value(s) * kappa_r.value(s) : 0.0;
+                  const double digamma_mukappa_of_scalars
+                      = (either_room && mukappa_is_one_value) ? stan::math::digamma(mukappa_of_scalars) : 0.0;
+                  const double digamma_kappa_mukappa_of_scalars
+                      = (either_room && mukappa_is_one_value)
+                            ? stan::math::digamma(kappa_r.value(s) - mukappa_of_scalars)
+                            : 0.0;
+                  const double digamma_kappa_of_a_scalar
+                      = (kappa_room != nullptr && !kappa_r.is_a_column) ? stan::math::digamma(kappa_r.value(s)) : 0.0;
+                  //// (cut KL1bp: a column y's log_y as stock's held log(y_val) (:83-84), Eigen's packet log over the chunk,
+                  ////  in the forward's piece; a one-number y keeps its scalar log above)
+                  double* place_of_log_y = nullptr;
+                  if (either_room && !y_is_one_value && m > 0) {
+                        if (piece_of_log_y.place == nullptr || piece_of_log_y.room < m) {
+                              ::nico::auto_chunking::never_run_unchunked("beta_proportion_lpdf's lines with no piece of the forward for log_y", m);
+                        }
+                        place_of_log_y = piece_of_log_y.place;
+                        for (long i = s; i < s + m; i++) place_of_log_y[i - s] = y_r.value(i);
+                        partials_of_a_chunk log_y_of_the_chunk(place_of_log_y, m);
+                        log_y_of_the_chunk = log_y_of_the_chunk.log();
+                  }
+                  for (long i = s; i < s + m; i++) {
+                        const double y_val = y_r.value(i);
+                        const double mu_val = mu_r.value(i);
+                        const double kappa_val = kappa_r.value(i);
+                        const double mukappa = mu_val * kappa_val;
+                        if (y_room != nullptr) {
+                              y_room[i - s] = (mukappa - 1.0) / y_val + (kappa_val - mukappa - 1.0) / (y_val - 1.0);
+                        }
+                        if (mu_room != nullptr || kappa_room != nullptr) {
+                              // const double log_y = std::log(y_val);
+                              // const double log1m_y = stan::math::log1m(y_val);
+                              // const double digamma_mukappa = stan::math::digamma(mukappa);
+                              // const double digamma_kappa_mukappa = stan::math::digamma(kappa_val - mukappa);
+                              // const double log_y = y_is_one_value ? log_y_of_a_scalar : std::log(y_val);
+                              const double log_y = y_is_one_value ? log_y_of_a_scalar : place_of_log_y[i - s];
+                              const double log1m_y = y_is_one_value ? log1m_y_of_a_scalar : stan::math::log1m(y_val);
+                              const double digamma_mukappa
+                                  = mukappa_is_one_value ? digamma_mukappa_of_scalars : stan::math::digamma(mukappa);
+                              const double digamma_kappa_mukappa = mukappa_is_one_value
+                                                                       ? digamma_kappa_mukappa_of_scalars
+                                                                       : stan::math::digamma(kappa_val - mukappa);
+                              if (mu_room != nullptr) {
+                                    mu_room[i - s] = kappa_val * (digamma_kappa_mukappa - digamma_mukappa + log_y - log1m_y);
+                              }
+                              if (kappa_room != nullptr) {
+                                    // kappa_room[i - s] = stan::math::digamma(kappa_val) + mu_val * (log_y - digamma_mukappa)
+                                    //                     + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa);
+                                    kappa_room[i - s]
+                                        = (kappa_r.is_a_column ? stan::math::digamma(kappa_val) : digamma_kappa_of_a_scalar)
+                                          + mu_val * (log_y - digamma_mukappa) + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa);
+                              }
+                        }
+                  }
+
+            };
+            return stan::math::var(new node_of_a_function_run_by_chunks<3, partial_lines_of_every_column_at_once<decltype(lines)>>(logp, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+      }
+      return stan::math::var(new node_of_a_function_run_by_chunks<3>(logp, o, R, rows_of_a_chunk));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

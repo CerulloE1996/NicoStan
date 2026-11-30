@@ -289,6 +289,11 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
                            repeated_calls_made                     = FALSE,
                            n_unconstrained_parameters              = n_unconstrained_parameters,
                            log_density                             = first_call$val,
+                           ## (every derivative and the point of the first call, the nuisance first as in
+                           ##  NicoStan's complete vector, so that the output can be compared with stock's)
+                           gradient_of_the_first_call              = c(first_call$nuisance_gradient,
+                                                                       first_call$gradient),
+                           point_of_the_first_call                 = theta,
                            model_so_file                           = model_so_file,
                            memory_of_one_gradient                  = memory_of_one_gradient,
                            seconds_of_memory_measurement           = seconds_of_memory_measurement,
@@ -342,6 +347,10 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
                      repeated_calls_made                     = TRUE,
                      n_unconstrained_parameters              = n_unconstrained_parameters,
                      log_density                             = first_call$val,
+                     ## (every derivative and the point of the first call, as above)
+                     gradient_of_the_first_call              = c(first_call$nuisance_gradient,
+                                                                 first_call$gradient),
+                     point_of_the_first_call                 = theta,
                      model_so_file                           = model_so_file,
                      memory_of_one_gradient                  = memory_of_one_gradient,
                      seconds_of_memory_measurement           = seconds_of_memory_measurement,
@@ -798,6 +807,7 @@ fn_L_and_N_iter_of_each_timed_call_from_seconds_per_lp_grad_call <-  function(
         if (!is.finite(seconds_per_lp_grad_call) || (seconds_per_lp_grad_call <= 0)) {
               stop(paste0("seconds_per_lp_grad_call must be a positive number, not ", seconds_per_lp_grad_call))
         }
+        ## (the fewest leapfrog steps of a timed call; rows are seconds_per_leapfrog_step)
         minimum_L <-  1L
         L <-  max(minimum_L, L_preferred)
         N_iter_of_long_call <-  floor(target_seconds_of_long_call / (L * seconds_per_lp_grad_call))

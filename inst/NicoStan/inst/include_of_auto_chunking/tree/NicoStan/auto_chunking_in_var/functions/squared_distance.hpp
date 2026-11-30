@@ -1,0 +1,69 @@
+#pragma once
+//// squared_distance of two columns, either or both of vars, chunk by chunk (his BayesMVP pattern,
+//// MVOP_lp_grad_MD_AD_fns.hpp 527-562): Stan's own maths of stan/math/rev/fun/squared_distance.hpp (sizes checked as
+//// stock, the value the sum of (v1_i - v2_i)^2 in row order, the partial of v1_i is 2 (v1_i - v2_i) and of v2_i is
+//// -2 (v1_i - v2_i), as squared_distance_vv_vari / _vd_vari chain), here one node. Copied from functions/dot_product.hpp.
+//// Nothing bigger than min(50, chunk_size) is made: the operands' stores are the evaluation's, taken once.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+#include <stan/math/prim/err/check_matching_sizes.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <typename T_v1, typename T_v2>
+stan::math::var squared_distance_by_chunks(const T_v1& v1, const T_v2& v2) {
+      stan::math::check_matching_sizes("squared_distance", "v1", v1, "v2", v2);
+      const long R = static_cast<long>(stan::math::size(v1));
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_v1>() + bytes_of_a_row_of<T_v2>());
+      //// (cut SQ1, DP2's rule: kind 3 for the columns of vars when they outnumber the number columns kind 3 copies and
+      ////  their partials of R would take more bytes than a chunk of the calculator; the reverse works them out again)
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_v1>() + bytes_of_a_row_of<T_v2>();
+      constexpr int columns_of_vars = static_cast<int>(!stan::is_constant_all<T_v1>::value)
+                                      + static_cast<int>(!stan::is_constant_all<T_v2>::value);
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_v1>() + number_column_copied_under_kind_3<T_v2>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      operand_run_by_chunks o[2] = {operand_of(v1, R, kind_of_the_partials), operand_of(v2, R, kind_of_the_partials)};
+      operand_run_by_chunks& v1_o = o[0];
+      operand_run_by_chunks& v2_o = o[1];
+      double value = 0.0;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(v1_o, v1, s, c);
+            fill_the_rows_of(v2_o, v2, s, c);
+            const auto x1 = values_of_the_chunk(v1_o, v1, s, c);
+            const auto x2 = values_of_the_chunk(v2_o, v2, s, c);
+            //// (Stan's own body on the chunk: (v1_val - v2_val).squaredNorm(), partials 2 * diff and -2 * diff)
+            value += (x1.matrix() - x2.matrix()).squaredNorm();
+            if (kind_of_the_partials != 3) {
+                  if (v1_o.has_vars) take_the_partials_of_the_chunk(v1_o, s, c, 2.0 * (x1 - x2));
+                  if (v2_o.has_vars) take_the_partials_of_the_chunk(v2_o, s, c, -2.0 * (x1 - x2));
+            }
+      }
+      if (kind_of_the_partials == 3) {
+            //// (cut SQ1: the partials 2 (v1_i - v2_i) and -2 (v1_i - v2_i), chunk by chunk in the reverse)
+            const auto lines = [](const operand_run_by_chunks* operands,
+                                  const long s,
+                                  const long n,
+                                  double* const* rooms) {
+
+                  for (long i = s; i < s + n; i++) {
+                        const double diff = operands[0].value(i) - operands[1].value(i);
+                        if (rooms[0] != nullptr) rooms[0][i - s] = 2.0 * diff;
+                        if (rooms[1] != nullptr) rooms[1][i - s] = -2.0 * diff;
+                  }
+
+            };
+            auto* node = new node_of_a_function_run_by_chunks<2, partial_lines_of_every_column_at_once<decltype(lines)>>(value, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines});
+            node->adds_row_by_row_ = v1_o.has_vars && v2_o.has_vars;
+            return stan::math::var(node);
+      }
+      //// (stock squared_distance_vv_vari::chain adds v1 then v2 element by element: the node keeps that order)
+      auto* node = new node_of_a_function_run_by_chunks<2>(value, o, R, rows_of_a_chunk);
+      node->adds_row_by_row_ = v1_o.has_vars && v2_o.has_vars;
+      return stan::math::var(node);
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

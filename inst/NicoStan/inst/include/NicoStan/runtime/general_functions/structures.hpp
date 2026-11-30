@@ -95,6 +95,18 @@ struct   Model_fn_args_struct {
     //// gradient, as a nuisance block is held, declared right after the nuisance blocks; the sampler still treats them
     //// as main parameters (never a user option; 0 for a list without the entry)
     int n_held_in_chunks_main = 0;
+    //// a built-in model whose nuisance blocks are named in nuisance_params (e.g. CLC_MVOP's c("u_raw", "C_unc_vec")): the number
+    //// of values of u_raw, the block its C++ holds chunk by chunk at the start of theta_us, and entry k the slot, in the C++'s
+    //// own theta_main order, of the k-th value after it in the sampler's order (the later nuisance blocks, then the main
+    //// parameters), read from BridgeStan's names in R (get_model_info); empty: the two orders are the same
+    int n_values_of_the_first_nuisance_block = 0;
+    Eigen::Matrix<int, -1, 1> slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block;
+    //// (the values after u_raw gathered into the C++'s own theta_main order, and their gradient as the C++ writes it: one
+    //// value per slot each, sized in R and read in once before sampling by convert_R_List_to_Model_fn_args_struct; every
+    //// chain thread has its own copy of this struct (replicate_Model_fn_args_struct), so each is filled in place by one
+    //// chain only)
+    mutable Eigen::Matrix<double, -1, 1> values_after_the_first_nuisance_block_in_the_model_order;
+    mutable Eigen::Matrix<double, -1, 1> gradient_after_the_first_nuisance_block_in_the_model_order;
 
                int N;
                int n_nuisance;
@@ -260,6 +272,8 @@ struct   Model_fn_args_struct {
     bool randomize_tau = true;
     //// Optional burn-in KE objective diagnostics; no extra target evaluations or sampling-phase work.
     bool record_kinetic_energy_tau_derivatives = false;
+    //// (the rotation of the diffusion step's nuisance values: FALSE = A = M, today's; TRUE = A = I)
+    bool diffusion_rotation_A_equals_identity = false;
     //// set per iteration by the burn-in worker when share_tau_ii_across_chains is TRUE: the joint (dual)
     //// samplers then use tau_main_ii as given instead of drawing their own. Never set during sampling.
     bool use_given_tau_main_ii = false;

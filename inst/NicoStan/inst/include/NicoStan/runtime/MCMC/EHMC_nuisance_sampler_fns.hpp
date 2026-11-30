@@ -29,7 +29,7 @@
 
 
 
-ALWAYS_INLINE  void leapfrog_integrator_diag_M_standard_HMC_nuisance_InPlace(   Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
+inline  void leapfrog_integrator_diag_M_standard_HMC_nuisance_InPlace(   Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
                                                                                 Eigen::Matrix<double, -1, 1> &theta_us_vec_proposed_ref,
                                                                                 Eigen::Matrix<double, -1, 1> &lp_and_grad_outs,
                                                                                 const Eigen::Matrix<double, -1, 1> &theta_main_vec_initial_ref,
@@ -325,7 +325,7 @@ ALWAYS_INLINE  void leapfrog_integrator_diag_M_standard_HMC_nuisance_InPlace(   
 
 
 
-ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
+inline void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Eigen::Matrix<double, -1, 1> &velocity_us_vec_proposed_ref,
                                                                               Eigen::Matrix<double, -1, 1> &theta_us_vec_proposed_ref,
                                                                               Eigen::Matrix<double, -1, 1> &lp_and_grad_outs,
                                                                               Eigen::Matrix<double, -1, 1> &us_theta_vec_current_segment,
@@ -438,7 +438,7 @@ ALWAYS_INLINE void leapfrog_integrator_diag_M_diffusion_HMC_nuisance_InPlace( Ei
 
 
 template<typename T = RNG_TYPE_dqrng>
-ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process(        HMCResult &result_input,
+inline  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_process(        HMCResult &result_input,
                                                                                                T &rng_nuisance,
                                                                                                const std::string &Model_type,
                                                                                                const bool force_autodiff,
@@ -661,7 +661,7 @@ ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_p
                   //// if  div, reject proposal 
                   result_input.us_div() = 1;
                   result_input.us_p_jump() = 0.0;
-                  result_input.reject_proposal_us();  // # reject proposal
+                  result_input.reject_proposal_us(false, true);  // # reject proposal
             
           }  else {  // if no us_div, carry on with MH step 
             
@@ -672,9 +672,9 @@ ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_p
                     const double log_rand_unif = stan::math::log(rand_unif);
                     
                     if  (log_rand_unif > log_ratio)   {  // # reject proposal
-                       result_input.reject_proposal_us();  // # reject proposal
+                       result_input.reject_proposal_us(false, true);  // # reject proposal
                     } else {   // # accept proposal
-                       result_input.accept_proposal_us(); // # accept proposal
+                       result_input.accept_proposal_us(false); // # accept proposal
                     }
                   
           }
@@ -704,7 +704,7 @@ ALWAYS_INLINE  void         fn_Diffusion_HMC_nuisance_only_single_iter_InPlace_p
 
                 result_input.us_div() = 1; // record as div 
                 result_input.us_p_jump() = 0.0; // set p_jump to zero
-                result_input.reject_proposal_us(); // # reject proposal
+                result_input.reject_proposal_us(false, true); // # reject proposal
 
       }
       

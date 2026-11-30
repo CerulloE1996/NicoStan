@@ -1,0 +1,2 @@
+#pragma once
+#include <NicoStan/auto_chunking_in_var/functions/real_and_imaginary_parts_of_an_array_of_complex_vars.hpp>

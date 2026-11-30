@@ -1,0 +1,535 @@
+
+#pragma once
+
+ 
+ 
+
+#include <tbb/task_arena.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+#include <cstdlib>
+#include <memory>
+#include <sstream>
+#include <stdexcept>  
+#include <complex>
+///#include <dlfcn.h> // For dynamic loading 
+#include <map>
+#include <vector>  
+#include <string> 
+#include <stdexcept>
+#include <stdio.h>
+#include <iostream>
+ 
+#include <stan/model/model_base.hpp>  
+ 
+#include <stan/io/array_var_context.hpp>
+#include <stan/io/var_context.hpp>
+#include <stan/io/dump.hpp> 
+
+ 
+#include <stan/io/json/json_data.hpp>
+#include <stan/io/json/json_data_handler.hpp>
+#include <stan/io/json/json_error.hpp>
+#include <stan/io/json/rapidjson_parser.hpp>   
+ 
+ 
+
+
+#include <Eigen/Dense>
+ 
+ 
+
+  
+  
+  
+  
+  
+
+
+inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>> lp_and_grad_outs,
+                                         const std::string  &Model_type,
+                                         const bool force_autodiff,
+                                         const bool force_PartialLog,
+                                         const bool multi_attempts,
+                                         const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_main_vec_ref,
+                                         const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_us_vec_ref,
+                                         const Eigen::Ref<const Eigen::Matrix<int, -1, -1>> y_ref,
+                                         const std::string &grad_option,
+                                         const Model_fn_args_struct  &Model_args_as_cpp_struct,
+                                         const Stan_model_struct &Stan_model_as_cpp_struct,
+                                         std::vector<LC_MVP_workspace_struct> &LC_MVP_ws_structs,
+                                         const int n_threads_WCP
+) {
+
+#ifndef NICOSTAN_WITH_BUILTINS
+  if (Model_type != "Stan") throw std::invalid_argument("NicoStan requires Model_type = Stan.");
+#endif
+  const int N = Model_args_as_cpp_struct.N;
+  const int n_nuisance =  Model_args_as_cpp_struct.n_nuisance;
+  int n_params_main = Model_args_as_cpp_struct.n_params_main;
+  int n_params = n_params_main + n_nuisance;
+   
+#ifdef NICOSTAN_WITH_BUILTINS
+   if  ((Model_type == "latent_trait") || (Model_type == "MVP") ||  (Model_type == "MVOP") || (Model_type == "LC_MVP") || (Model_type == "LC_MVOP")) { //// use a built-in, fast manual-gradient model
+
+       // The latent-trait partial-log implementation is not a supported
+       // execution path.  Fail before dispatch so that callers never receive
+       // an uninitialised or partially populated output vector.
+       if (Model_type == "latent_trait" && force_PartialLog) {
+         throw std::invalid_argument("force_PartialLog = TRUE is unsupported for Model_type = latent_trait; use force_PartialLog = FALSE.");
+       }
+     
+       if (multi_attempts == true) {
+                     
+                        if ((Model_type == "LC_MVP") || (Model_type == "MVP")) {
+                          
+                                          //// force_autodiff / force_PartialLog are passed on and honoured there
+                                          //// (they used to stop here, so the multi-attempt chain ignored them):
+                                          fn_lp_grad_MVP_multi_attempts_InPlace_process(lp_and_grad_outs,
+                                                                                        theta_main_vec_ref,
+                                                                                        theta_us_vec_ref,
+                                                                                        y_ref,
+                                                                                        grad_option,
+                                                                                        Model_args_as_cpp_struct,
+                                                                                        LC_MVP_ws_structs,
+                                                                                        n_threads_WCP,
+                                                                                        Model_args_as_cpp_struct.autodiff_fallback,
+                                                                                        Model_type == "MVP",
+                                                                                        force_autodiff,
+                                                                                        force_PartialLog);
+                          
+                        } else if (Model_type == "latent_trait") {
+                          
+                          //// #if COMPILE_LATENT_TRAIT
+                                          fn_lp_grad_LT_LC_multi_attempts_InPlace_process(lp_and_grad_outs,
+                                                                                          theta_main_vec_ref,
+                                                                                          theta_us_vec_ref,
+                                                                                          y_ref,
+                                                                                          grad_option,
+                                                                                          Model_args_as_cpp_struct,
+                                                                                          !Model_args_as_cpp_struct.autodiff_fallback_option_is_set ||
+                                                                                              Model_args_as_cpp_struct.autodiff_fallback);
+                          ////  #endif
+                                         
+                        } else if ((Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                          
+                                          //// force_autodiff / force_PartialLog are passed on and honoured there
+                                          //// (they used to stop here, so the multi-attempt chain ignored them):
+                                          fn_lp_grad_MVOP_multi_attempts_InPlace_process(lp_and_grad_outs,
+                                                                                         theta_main_vec_ref,
+                                                                                         theta_us_vec_ref,
+                                                                                         y_ref,
+                                                                                         grad_option,
+                                                                                         Model_args_as_cpp_struct,
+                                                                                         LC_MVP_ws_structs,
+                                                                                         n_threads_WCP,
+                                                                                         Model_args_as_cpp_struct.
+                                                                                               autodiff_fallback,
+                                                                                         force_autodiff,
+                                                                                         force_PartialLog);
+                          
+                        }
+           
+       } else {
+           
+                        if (force_autodiff == false) {  // Handle cases where autodiff is not forced
+                           
+                                 if ((Model_type == "LC_MVP") || (Model_type == "MVP")) {
+                                   
+                                       if (force_PartialLog == true) {
+                                         
+                                              fn_lp_grad_MVP_LC_Pinkney_PartialLog_MD_and_AD_InPlace_process(lp_and_grad_outs,
+                                                                                                             theta_main_vec_ref, 
+                                                                                                             theta_us_vec_ref,
+                                                                                                             y_ref, 
+                                                                                                             grad_option, 
+                                                                                                             Model_args_as_cpp_struct,
+                                                                                                             LC_MVP_ws_structs,
+                                                                                                             n_threads_WCP);
+                                         
+                                       } else {
+                                         
+                                              fn_lp_grad_MVP_LC_Pinkney_NoLog_MD_and_AD_Inplace_process(  lp_and_grad_outs, 
+                                                                                                          theta_main_vec_ref,
+                                                                                                          theta_us_vec_ref,
+                                                                                                          y_ref, 
+                                                                                                          grad_option, 
+                                                                                                          Model_args_as_cpp_struct,
+                                                                                                          LC_MVP_ws_structs,
+                                                                                                          n_threads_WCP);
+                                         
+                                       }
+                                       
+                                 } else if (Model_type == "latent_trait") {
+                                   
+                                       //// #if COMPILE_LATENT_TRAIT
+                                       if (force_PartialLog == true) {
+                                                
+                                                fn_lp_grad_LT_LC_PartialLog_MD_and_AD_InPlace_process(  lp_and_grad_outs, 
+                                                                                                        theta_main_vec_ref,
+                                                                                                        theta_us_vec_ref, 
+                                                                                                        y_ref, 
+                                                                                                        grad_option, 
+                                                                                                        Model_args_as_cpp_struct);
+                                               //// bookmark
+                                               //  std::cout << "ERROR: For the latent_trait model, the MANUAL-LOG-SCALE lp_grad function isn't yet working fully, so set force_PartialLog = FALSE" << std::endl;
+                                              
+                                       } else {
+                                         
+                                               fn_lp_grad_LT_LC_NoLog_MD_and_AD_InPlace_process(  lp_and_grad_outs,
+                                                                                                  theta_main_vec_ref, 
+                                                                                                  theta_us_vec_ref, 
+                                                                                                  y_ref, 
+                                                                                                  grad_option,
+                                                                                                  Model_args_as_cpp_struct);
+                                         
+                                       }
+                                       //// #endif
+                                       
+                                 } else if ((Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                                   
+                                       // fn_lp_grad_MVOP_LC_Pinkney_NoLog_MD_and_AD_Inplace_process(
+                                       //       lp_and_grad_outs, theta_main_vec_ref, theta_us_vec_ref, y_ref,
+                                       //       grad_option, Model_args_as_cpp_struct, LC_MVP_ws_structs,
+                                       //       n_threads_WCP);
+                                       ////
+                                       //// force_PartialLog = TRUE runs the PartialLog path, as for LC_MVP / MVP
+                                       //// above (the call above ran NoLog whatever force_PartialLog was):
+                                       ////
+                                       if (force_PartialLog == true) {
+                                         
+                                              fn_lp_grad_MVOP_LC_Pinkney_PartialLog_MD_and_AD_Inplace_process(
+                                                    lp_and_grad_outs, theta_main_vec_ref, theta_us_vec_ref,
+                                                    y_ref, grad_option, Model_args_as_cpp_struct,
+                                                    LC_MVP_ws_structs, n_threads_WCP);
+                                         
+                                       } else {
+                                         
+                                              fn_lp_grad_MVOP_LC_Pinkney_NoLog_MD_and_AD_Inplace_process(
+                                                    lp_and_grad_outs, theta_main_vec_ref, theta_us_vec_ref,
+                                                    y_ref, grad_option, Model_args_as_cpp_struct,
+                                                    LC_MVP_ws_structs, n_threads_WCP);
+                                         
+                                       }
+                                   
+                                 }
+                           
+                        } else if (force_autodiff == true) { /// autodiff
+                           
+                                 if (Model_type == "LC_MVP") {
+                                   
+                                           fn_lp_and_grad_MVP_Pinkney_AD_log_scale_InPlace_process(lp_and_grad_outs,
+                                                                                                   theta_main_vec_ref, 
+                                                                                                   theta_us_vec_ref, 
+                                                                                                   y_ref,  
+                                                                                                   grad_option, 
+                                                                                                   Model_args_as_cpp_struct,
+                                                                                                   LC_MVP_ws_structs,
+                                                                                                   n_threads_WCP);
+                                   
+                                 } else if (Model_type == "MVP") {
+                                   
+                                           fn_lp_and_grad_std_MVP_Pinkney_AD_log_scale_InPlace_process(lp_and_grad_outs,
+                                                                                                       theta_main_vec_ref, 
+                                                                                                       theta_us_vec_ref, 
+                                                                                                       y_ref,  
+                                                                                                       grad_option,
+                                                                                                       Model_args_as_cpp_struct,
+                                                                                                       LC_MVP_ws_structs,
+                                                                                                       n_threads_WCP); 
+                                   
+                                 } else if (Model_type == "latent_trait") {
+                                   
+                                   //// #if COMPILE_LATENT_TRAIT
+                                           fn_lp_and_grad_LC_LT_AD_log_scale_InPlace_process(lp_and_grad_outs, 
+                                                                                             theta_main_vec_ref, 
+                                                                                             theta_us_vec_ref, 
+                                                                                             y_ref,
+                                                                                             grad_option, 
+                                                                                             Model_args_as_cpp_struct); 
+                                   //// #endif
+                                   
+                                 } else if ((Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
+                                    
+                                           fn_lp_and_grad_MVOP_Pinkney_AD_log_scale_InPlace_process(lp_and_grad_outs,
+                                                                                                    theta_main_vec_ref,
+                                                                                                    theta_us_vec_ref,
+                                                                                                    y_ref,
+                                                                                                    grad_option,
+                                                                                                    Model_args_as_cpp_struct,
+                                                                                                    LC_MVP_ws_structs,
+                                                                                                    n_threads_WCP);
+                                           
+                                 }
+                               
+                        }
+             
+       }
+         
+  } else
+#endif
+  if (Model_type == "Stan" ) { 
+     
+     //// #if HAS_BRIDGESTAN_H
+                 
+                 //// ---- Build the COMPLETE unconstrained vector: nuisance block FIRST,
+                 //// main block SECOND. This must hold for EVERY n_nuisance (including 0
+                 //// and small blocks <= 10): the Stan log-density is defined on all
+                 //// declared coordinates. The previous "n_nuisance > 10" shortcut
+                 //// silently dropped small nuisance blocks (and misplaced the gradient),
+                 //// which is wrong whenever the model has nuisance parameters.
+                 Eigen::Matrix<double, -1, 1> params(n_params);
+                 params.head(n_nuisance) = theta_us_vec_ref;
+                 params.tail(n_params_main) = theta_main_vec_ref;
+                 
+                 //// ---- full (log_prob, gradient) on the complete vector:
+                 Eigen::Matrix<double, -1, 1> full_lp_grad(1 + n_params);
+                 //// ---- the Stan model's gradient runs inside THIS CHAIN'S OWN TBB arena of exactly n_threads_WCP
+                 //// threads (1 reserved for the chain's thread): before 15 Oct 2026 every chain's reduce_sum put its
+                 //// tasks on the one global TBB pool of the process, so the chains fought over the same workers
+                 //// (4 x 4 burn-in: 11 ms per gradient against 8.2 ms for one chain alone on 4 CPUs, PK at
+                 //// N = 25,000), and with 1 thread per chain a chain's chunks could run on other chains' CPUs.
+                 //// (thread_local: one arena per chain thread, made again only when n_threads_WCP changes)
+                 //// Measured 15 Oct 2026, 20:36-20:4x (PK, N = 25,000, local-HPC): with the strict per-chain arena
+                 //// Stan math's burn-in was SLOWER at every WCP (4 x 4: 0.222 against 0.159 s per iteration; 4 x 45:
+                 //// 0.117 against 0.095), because with the shared pool a chain in its serial part lends its idle
+                 //// CPUs to the other chains' tasks. So the arena is OFF by default and switched on with the
+                 //// environment variable NICOSTAN_PER_CHAIN_TBB_ARENA=1 (read once per process).
+                 //// (the chain's OpenMP team for a model library compiled with NICOSTAN_REDUCE_SUM_OPENMP: the
+                 ////  thread count is this thread's own OpenMP setting, read by the library's reduce_sum)
+                 #ifdef _OPENMP
+                 omp_set_num_threads(std::max(1, n_threads_WCP));
+                 #endif
+                 //// 15 Oct 2026, 22:33 (sampling at full load, 180 threads, SV at N = 25,000, GPT's block-summary
+                 //// version, one process): with the shared pool the AVX2 library's best layout gave TP_iter 3295
+                 //// (180 x 1 / 32) against Stan math's 2660, i.e. 1.24x, whilst one chain per process kept 2.06x;
+                 //// with the per-chain arena the AVX2 best became 90 x 2 / 8 at 4947 (Stan math 2581): 1.92x. The
+                 //// shared pool hands a chain's chunks to the other chains' workers (cold caches, oversubscription),
+                 //// which also stopped the AVX libraries scaling over the within-chain threads. So the arena is ON
+                 //// by default; NICOSTAN_PER_CHAIN_TBB_ARENA=0 switches it off (read once per process).
+                 static const bool use_per_chain_TBB_arena = [] {
+                       const char *value = std::getenv("NICOSTAN_PER_CHAIN_TBB_ARENA");
+                       return (value == nullptr) || (std::string(value) != "0");
+                 }();
+                 if (use_per_chain_TBB_arena) {
+                       static thread_local std::unique_ptr<tbb::task_arena> arena_of_this_chain;
+                       static thread_local int n_threads_of_arena_of_this_chain = -1;
+                       if (n_threads_of_arena_of_this_chain != n_threads_WCP) {
+                             arena_of_this_chain.reset(new tbb::task_arena(std::max(1, n_threads_WCP), 1));
+                             n_threads_of_arena_of_this_chain = n_threads_WCP;
+                       }
+                       arena_of_this_chain->execute([&]() {
+                             full_lp_grad = fn_Stan_compute_log_prob_grad(Stan_model_as_cpp_struct,
+                                                                          params, n_params_main, n_nuisance,
+                                                                          full_lp_grad);
+                       });
+                 } else {
+                       full_lp_grad = fn_Stan_compute_log_prob_grad(Stan_model_as_cpp_struct,
+                                                                    params, n_params_main, n_nuisance,
+                                                                    full_lp_grad);
+                 }
+                 
+                 lp_and_grad_outs(0) = full_lp_grad(0);
+                 
+                 if (grad_option == "main_only") { 
+                     
+                     //// only the MAIN gradient block is copied back (nuisance slots stay 0)
+                     lp_and_grad_outs.segment(1 + n_nuisance, n_params_main) = full_lp_grad.segment(1 + n_nuisance, n_params_main);
+                   
+                 } else if (grad_option == "us_only") {  // only nuisance 
+                    
+                     //// only the NUISANCE gradient block is copied back (main slots stay 0)
+                     lp_and_grad_outs.segment(1, n_nuisance) = full_lp_grad.segment(1, n_nuisance);
+                   
+                 } else {  /// otherwise compute entire gradient
+                   
+                     lp_and_grad_outs.segment(1, n_params) = full_lp_grad.segment(1, n_params);
+                   
+                 }
+                 
+            
+            //// #endif
+              
+  }
+   
+}
+
+
+
+
+
+
+
+
+
+
+inline  Eigen::Matrix<double, -1, 1 >         fn_lp_grad(    const std::string  &Model_type,
+                                                             const bool force_autodiff,
+                                                             const bool force_PartialLog,
+                                                             const bool multi_attempts,
+                                                             const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_main_vec_ref,
+                                                             const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_us_vec_ref,
+                                                             const Eigen::Ref<const Eigen::Matrix<int, -1, -1>> y_ref,
+                                                             const std::string &grad_option,
+                                                             const Model_fn_args_struct  &Model_args_as_cpp_struct,
+                                                             const Stan_model_struct &Stan_model_as_cpp_struct,
+                                                             std::vector<LC_MVP_workspace_struct> &LC_MVP_ws_structs,
+                                                             const int n_threads_WCP
+) {
+ 
+     
+      const int N = Model_args_as_cpp_struct.N;
+      const int n_nuisance =  Model_args_as_cpp_struct.n_nuisance;
+      const int n_params_main = Model_args_as_cpp_struct.n_params_main;
+      const int n_params = n_params_main + n_nuisance;
+     
+       Eigen::Matrix<double, -1, 1> lp_and_grad_outs =     Eigen::Matrix<double, -1, 1>::Zero(1 + N + n_params);
+       
+       
+       fn_lp_grad_InPlace(        lp_and_grad_outs, 
+                                  Model_type, 
+                                  force_autodiff, force_PartialLog, multi_attempts,
+                                  theta_main_vec_ref,
+                                  theta_us_vec_ref, 
+                                  y_ref,
+                                  grad_option,
+                                  Model_args_as_cpp_struct,
+                                  Stan_model_as_cpp_struct,
+                                  LC_MVP_ws_structs,
+                                  n_threads_WCP);
+       
+       
+       return  lp_and_grad_outs;
+ 
+}
+
+
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+//   void  fn_lp_only_InPlace(      double &lp,
+//                                        const std::string  &Model_type,
+//                                        const bool force_autodiff,
+//                                        const bool force_PartialLog,
+//                                        const bool multi_attempts,
+//                                        const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_main_vec_ref,
+//                                        const Eigen::Ref<const Eigen::Matrix<double, -1, 1>> theta_us_vec_ref,
+//                                        const Eigen::Ref<const Eigen::Matrix<int, -1, -1>> y_ref,
+//                                        const Model_fn_args_struct  &Model_args_as_cpp_struct,
+//                                        const Stan_model_struct &Stan_model_as_cpp_struct) {
+// 
+//   const int N = Model_args_as_cpp_struct.N;
+//   const int n_nuisance =  Model_args_as_cpp_struct.n_nuisance;
+//   int n_params_main = Model_args_as_cpp_struct.n_params_main;
+//   int n_params = n_params_main + n_nuisance;
+// 
+//   const std::string  grad_option = "none";
+//   
+//   if  ((Model_type == "latent_trait") || (Model_type == "MVP") || (Model_type == "LC_MVP")) { //// use a built-in, fast manual-gradient model
+//         
+//           // Handle cases where autodiff is not forced
+//           if (force_autodiff == false) {
+//             
+//                   if ((Model_type == "LC_MVP") || (Model_type == "MVP")) {
+//                     
+//                         if (force_PartialLog == true) {
+//                           lp = (   fn_lp_grad_MVP_LC_Pinkney_PartialLog_MD_and_AD(theta_main_vec_ref, theta_us_vec_ref, y_ref, grad_option, Model_args_as_cpp_struct)  ).head(1).eval()(0);
+//                         } else {
+//                           lp =  (  fn_lp_grad_MVP_LC_Pinkney_NoLog_MD_and_AD(theta_main_vec_ref, theta_us_vec_ref, y_ref, grad_option, Model_args_as_cpp_struct) ).head(1).eval()(0);
+//                         }
+//                         
+//                   } else if (Model_type == "latent_trait") {
+//                     //// #if COMPILE_LATENT_TRAIT
+//                     
+//                         if (force_PartialLog == true) {  
+//                           lp = (   fn_lp_grad_LT_LC_PartialLog_MD_and_AD(theta_main_vec_ref, theta_us_vec_ref, y_ref, grad_option, Model_args_as_cpp_struct)  ).head(1).eval()(0);
+//                           //// bookmark
+//                           // std::cout << "ERROR: For the latent_trait model, the MANUAL-LOG-SCALE lp_grad function isn't yet working fully, so set force_PartialLog = FALSE" << std::endl; 
+//                         } else { 
+//                           lp =  (  fn_lp_grad_LT_LC_NoLog_MD_and_AD(theta_main_vec_ref, theta_us_vec_ref, y_ref, grad_option, Model_args_as_cpp_struct) ).head(1).eval()(0);
+//                         }
+//                         //// #endif
+//                         
+//                   }
+//           } else {  /// use autodiff 
+//             
+//             if ((Model_type == "LC_MVP") || (Model_type == "MVP")) {
+//                     
+//                     lp =  (  fn_lp_and_grad_MVP_Pinkney_AD_log_scale(theta_main_vec_ref, theta_us_vec_ref, y_ref,  grad_option, Model_args_as_cpp_struct) ).head(1).eval()(0);
+//                     
+//                   } else if (Model_type == "latent_trait") {
+//                     //// #if COMPILE_LATENT_TRAIT
+//                     lp =  (  fn_lp_and_grad_LC_LT_AD_log_scale(theta_main_vec_ref, theta_us_vec_ref, y_ref,  grad_option, Model_args_as_cpp_struct) ).head(1).eval()(0);
+//                     //// #endif
+//                     
+//                   } 
+//             
+//           }
+// 
+//   }  else if (Model_type == "Stan" )  { 
+//     
+//     
+//               //// #if HAS_BRIDGESTAN_H
+//               
+//               Eigen::Matrix<double, -1, 1> params(n_params);
+//               if (n_nuisance > 10) {
+//                   params.head(n_nuisance) = theta_us_vec_ref;
+//                   params.tail(n_params_main) = theta_main_vec_ref;
+//               } else { 
+//                   params = theta_main_vec_ref;
+//                   n_params = n_params_main;
+//                   params.resize(n_params_main);
+//               }
+//               
+//               Eigen::Matrix<double, -1, 1> lp_and_grad_outs(1 + N + n_params);
+//               
+//               if (grad_option == "main_only") { 
+//                 
+//                 lp  =    fn_Stan_compute_log_prob_grad(Stan_model_as_cpp_struct,  params, n_params_main, n_nuisance, lp_and_grad_outs).head(1).eval()(0);
+//                 
+//               } else if (grad_option == "us_only") {  // only nuisance 
+//                 
+//                 lp  =  fn_Stan_compute_log_prob_grad(Stan_model_as_cpp_struct,   params, n_params_main, n_nuisance, lp_and_grad_outs).head(1).eval()(0);
+//                 
+//               } else {  /// otherwise compute entire gradient
+//                 
+//                 lp  =  fn_Stan_compute_log_prob_grad(Stan_model_as_cpp_struct,  params, n_params_main, n_nuisance, lp_and_grad_outs).head(1).eval()(0);
+//                 
+//               }
+//               
+//               //// #endif
+//     
+//   }
+//   
+// }
+
+
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+
+
+
+
+
+
+
+
+
+

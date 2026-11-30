@@ -1,35 +1,24 @@
 ##
 ##
-#### ---- Paper 1's check of N_chunks: doubling (or halving) while it gets faster --------------------------------
+#### ---- Paper 1's chunk check of N_chunks, for $sample() and BayesMVP: the one chunk search ---------------------
 ##
-#' Paper 1's check of the number of chunks: doubling (or halving) while it gets faster
+#' Paper 1's chunk check of N_chunks, for $sample() and BayesMVP: the one chunk search
 #'
-#' The check of Paper 1's algorithm for choosing N_chunks for any model (algorithm "Choosing the number of chunks
-#' (N_chunks) for any model", after its line for equation 7h): the gradient is timed at N_chunks, 2 N_chunks and
-#' N_chunks / 2 (with WCP, rounded up to multiples of N_threads/chain); while 2 N_chunks or N_chunks / 2 is faster
-#' than N_chunks, N_chunks becomes the faster of these, and the next doubling (or halving) is timed; the fastest
-#' value timed is returned. Each next doubling (or halving) is timed in the same rounds as the current N_chunks,
-#' so that the two are compared under the same conditions.
+#' The chunk check of NicoStan's $sample() (fn_compute_sampling_num_chunks_for_Stan_model()) and of BayesMVP, by the
+#' one chunk search of NicoStan, BayesMVP and their runners (fn_next_num_chunks_of_the_chunk_search()): from the
+#' equations' N_chunks X (as given, at least fewest_num_chunks), X/2, X and 2X are timed in the same rounds; X the
+#' fastest ends the check; X/2 or 2X the fastest goes on in that ONE direction, one count after another, and the
+#' check ends once it is slower twice in a row (two counts past the fastest); the fastest timed is returned.
 #'
-#' @param num_chunks_start N_chunks from Paper 1's equations (equation 7h; for reduce_sum_static, the power of two
-#'   of partial sums which it runs).
+#' @param num_chunks_start N_chunks from Paper 1's equations.
 #' @param fn_median_seconds_per_iteration_of_each_num_chunks A function of a vector of chunk counts which times
 #'   them, in the same rounds, and returns the median seconds per iteration of each, in the same order.
-#' @param fewest_num_chunks The fewest chunks allowed (with WCP, N_threads/chain: at least one chunk per thread;
-#'   default 1).
-#' @param multiple_of_num_chunks Every chunk count is rounded up to a multiple of this (with WCP,
-#'   N_threads/chain; default 1).
-#' @param powers_of_two TRUE: every chunk count is a power of two (the partial sums of reduce_sum_static, see
-#'   Paper 1's online appendix); FALSE (default): a multiple of multiple_of_num_chunks.
-#' @param fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed When the check stops
-#'   because the doubling of N_chunks is not faster, but its seconds are within this fraction of the current
-#'   N_chunks' (a tie, i.e. a flat step), the doubling after it (4 times N_chunks) is timed too, with the current
-#'   N_chunks, and the check goes on from it only if it is faster than the current N_chunks by more than this
-#'   fraction (default 0.03, the move threshold of Paper 1's layout search; NULL: the check stops at a flat step,
-#'   as before).
-#' @return A list: num_chunks (the fastest value timed), num_chunks_start, timings (a data frame: num_chunks and
-#'   median_seconds_per_iteration of every chunk count timed, its latest timing) and n_timings (the number of
-#'   chunk-count timings, counting a chunk count each time it was timed).
+#' @param fewest_num_chunks The fewest chunks allowed (with WCP, N_threads/chain: at least one chunk per thread).
+#' @param most_num_chunks The most chunks allowed (the N of the data for a model with its own chunk data).
+#' @param multiple_of_num_chunks,powers_of_two,fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed
+#'   Settings of the check this function made before the one chunk search; still given by its callers, not used.
+#' @return A list: num_chunks (the fastest value timed), num_chunks_start (X), timings (a data frame: num_chunks
+#'   and median_seconds_per_iteration of every chunk count timed) and n_timings (the number of chunk counts timed).
 #' @export
 fn_check_num_chunks_by_doubling_and_halving <-  function( num_chunks_start,
                                                           fn_median_seconds_per_iteration_of_each_num_chunks,
@@ -41,158 +30,47 @@ fn_check_num_chunks_by_doubling_and_halving <-  function( num_chunks_start,
 ) {
 
         ##
+        ## ---- X (the equations' N_chunks as given, at least fewest_num_chunks) and X/2, X and 2X within
+        ##      [fewest_num_chunks, most_num_chunks] (most_num_chunks is the N of the data: exactly N_chunks chunks
+        ##      run, so that more chunks than units would leave chunks empty), timed in the same rounds:
         ##
-        ## ---- a chunk count as allowed: a power of two, or rounded up to a multiple of multiple_of_num_chunks,
-        ##      at least fewest_num_chunks, with no upper limit:
-        ##
-        fn_allowed_num_chunks <-  function(num_chunks) {
-
-              if (isTRUE(powers_of_two)) {
-                    num_chunks <-  2^ceiling(log2(num_chunks))
-              } else {
-                    num_chunks <-  multiple_of_num_chunks * ceiling(num_chunks / multiple_of_num_chunks)
-              }
-              return(max(fewest_num_chunks, num_chunks))
-        }
-
-        ##
-        ## ---- N_chunks, 2 N_chunks and N_chunks / 2, timed in the same rounds:
-        ##
-        num_chunks_current <-  fn_allowed_num_chunks(num_chunks_start)
-        num_chunks_doubled <-  fn_allowed_num_chunks(2 * num_chunks_current)
-        num_chunks_halved <-  fn_allowed_num_chunks(num_chunks_current / 2)
-        num_chunks_timed <-  unique(c(num_chunks_current, num_chunks_doubled, num_chunks_halved))
-        ## (most_num_chunks is the N of the data: exactly N_chunks chunks run, so that more chunks than units
-        ##  would leave chunks empty)
-        num_chunks_timed <-  num_chunks_timed[num_chunks_timed <= most_num_chunks]
-        if (num_chunks_current > most_num_chunks) {
-              stop(paste0("fn_check_num_chunks_by_doubling_and_halving: the starting N_chunks = ", num_chunks_current,
+        X <-  max(fewest_num_chunks, num_chunks_start)
+        if (X > most_num_chunks) {
+              stop(paste0("fn_check_num_chunks_by_doubling_and_halving: the starting N_chunks = ", X,
                           " is larger than most_num_chunks = ", most_num_chunks, " (the N of the data)."))
         }
+        first_num_chunks <-  sort(unique(c(floor(X / 2), X, 2 * X)))
+        first_num_chunks <-  first_num_chunks[(first_num_chunks >= fewest_num_chunks) &
+                                              (first_num_chunks <= most_num_chunks)]
+        num_chunks_timed <-  first_num_chunks
         seconds_timed <-  fn_median_seconds_per_iteration_of_each_num_chunks(num_chunks_timed)
+        ##
+        ## ---- then one count after another from the one chunk search, until it ends:
+        ##
+        search_goes_on <-  TRUE
+        while (search_goes_on) {
+
+              next_count <-  fn_next_num_chunks_of_the_chunk_search(
+                                   num_chunks_timed                  = num_chunks_timed,
+                                   seconds_of_each_num_chunks_timed  = seconds_timed,
+                                   first_num_chunks                  = first_num_chunks,
+                                   fewest_num_chunks                 = fewest_num_chunks,
+                                   most_num_chunks                   = most_num_chunks)
+              search_goes_on <-  !is.na(next_count)
+              if (search_goes_on) {
+                    num_chunks_timed <-  c(num_chunks_timed, next_count)
+                    seconds_timed <-  c(seconds_timed, fn_median_seconds_per_iteration_of_each_num_chunks(next_count))
+              }
+
+        }
         timings <-  data.frame( num_chunks                    = num_chunks_timed,
                                 median_seconds_per_iteration  = seconds_timed)
-        n_timings <-  length(num_chunks_timed)
-        ##
-        ## ---- the direction: towards the faster of 2 N_chunks and N_chunks / 2, when it is faster than N_chunks:
-        ##
-        seconds_current <-  seconds_timed[num_chunks_timed == num_chunks_current]
-        multiplier <-  0
-        if (min(seconds_timed) < seconds_current) {
-              num_chunks_fastest <-  num_chunks_timed[which.min(seconds_timed)]
-              multiplier <-  if (num_chunks_fastest > num_chunks_current) 2 else 1 / 2
-              num_chunks_current <-  num_chunks_fastest
-        }
-        ##
-        ## ---- a tie at the doubling of N_chunks (within the fraction of the current N_chunks' seconds, faster
-        ##      or slower): the doubling after it, timed with the current N_chunks, and N_chunks moved to it only
-        ##      when it is faster by more than the fraction (otherwise NULL). Returns that N_chunks with the pair of
-        ##      chunk counts timed and their seconds (both NULL when nothing is timed):
-        ##
-        fn_num_chunks_past_a_tie_at_the_doubling <-  function( num_chunks,
-                                                               seconds_of_num_chunks,
-                                                               seconds_of_doubling) {
-
-              nothing_timed <-  list( num_chunks_past_a_tie  = NULL,
-                                      num_chunks_pair        = NULL,
-                                      seconds_pair           = NULL)
-              fraction <-  fraction_within_which_a_doubling_is_a_tie_and_the_doubling_after_it_is_timed
-              if (is.null(fraction)) return(nothing_timed)
-              num_chunks_doubled <-  fn_allowed_num_chunks(2 * num_chunks)
-              num_chunks_doubled_twice <-  fn_allowed_num_chunks(4 * num_chunks)
-              # if ((num_chunks_doubled == num_chunks) || (num_chunks_doubled_twice == num_chunks_doubled)) {
-              if ((num_chunks_doubled == num_chunks) || (num_chunks_doubled_twice == num_chunks_doubled) ||
-                  (num_chunks_doubled_twice > most_num_chunks)) {
-                    return(nothing_timed)
-              }
-              if (abs(seconds_of_doubling - seconds_of_num_chunks) > fraction * seconds_of_num_chunks) {
-                    return(nothing_timed)
-              }
-              num_chunks_pair <-  c(num_chunks, num_chunks_doubled_twice)
-              seconds_pair <-  fn_median_seconds_per_iteration_of_each_num_chunks(num_chunks_pair)
-              num_chunks_past_a_tie <-  if (seconds_pair[2] < (1 - fraction) * seconds_pair[1]) num_chunks_doubled_twice else NULL
-              return(list( num_chunks_past_a_tie  = num_chunks_past_a_tie,
-                           num_chunks_pair        = num_chunks_pair,
-                           seconds_pair           = seconds_pair))
-        }
-        ##
-        ## ---- the timings with a pair of chunk counts timed again (the latest timing of each chunk count is kept):
-        ##
-        fn_timings_with_a_pair_timed_again <-  function( timings,
-                                                         num_chunks_pair,
-                                                         seconds_pair) {
-
-              return(rbind(timings[!(timings$num_chunks %in% num_chunks_pair), , drop = FALSE],
-                           data.frame( num_chunks                    = num_chunks_pair,
-                                       median_seconds_per_iteration  = seconds_pair)))
-        }
-
-        if (multiplier == 0) {
-              num_chunks_doubled <-  fn_allowed_num_chunks(2 * num_chunks_current)
-              past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
-                                   num_chunks             = num_chunks_current,
-                                   seconds_of_num_chunks  = seconds_current,
-                                   seconds_of_doubling    = seconds_timed[num_chunks_timed ==
-                                                                          num_chunks_doubled][1])
-              if (!is.null(past_a_tie$num_chunks_pair)) {
-                    n_timings <-  n_timings + 2
-                    timings <-  fn_timings_with_a_pair_timed_again( timings,
-                                                                    past_a_tie$num_chunks_pair,
-                                                                    past_a_tie$seconds_pair)
-              }
-              num_chunks_past_a_tie <-  past_a_tie$num_chunks_past_a_tie
-              if (!is.null(num_chunks_past_a_tie)) {
-                    num_chunks_current <-  num_chunks_past_a_tie
-                    multiplier <-  2
-              }
-        }
-        ##
-        ## ---- the next doubling (or halving), timed with the current N_chunks, for as long as it is faster:
-        ##
-        while (multiplier != 0) {
-              ##
-              num_chunks_next <-  fn_allowed_num_chunks(multiplier * num_chunks_current)
-              # if (num_chunks_next == num_chunks_current) break
-              ## (and never more chunks than most_num_chunks, the N of the data)
-              if ((num_chunks_next == num_chunks_current) || (num_chunks_next > most_num_chunks)) break
-              num_chunks_pair <-  c(num_chunks_current, num_chunks_next)
-              seconds_pair <-  fn_median_seconds_per_iteration_of_each_num_chunks(num_chunks_pair)
-              n_timings <-  n_timings + 2
-              ## (the latest timing of each chunk count is kept)
-              timings <-  rbind(timings[!(timings$num_chunks %in% num_chunks_pair), , drop = FALSE],
-                                data.frame( num_chunks                    = num_chunks_pair,
-                                            median_seconds_per_iteration  = seconds_pair))
-              if (seconds_pair[2] < seconds_pair[1]) {
-                    num_chunks_current <-  num_chunks_next
-              } else {
-                    multiplier <-  0
-                    ## (a flat step of the doubling: the doubling after it, as above)
-                    if (num_chunks_next > num_chunks_current) {
-                          past_a_tie <-  fn_num_chunks_past_a_tie_at_the_doubling(
-                                               num_chunks             = num_chunks_current,
-                                               seconds_of_num_chunks  = seconds_pair[1],
-                                               seconds_of_doubling    = seconds_pair[2])
-                          if (!is.null(past_a_tie$num_chunks_pair)) {
-                                n_timings <-  n_timings + 2
-                                timings <-  fn_timings_with_a_pair_timed_again( timings,
-                                                                                past_a_tie$num_chunks_pair,
-                                                                                past_a_tie$seconds_pair)
-                          }
-                          num_chunks_past_a_tie <-  past_a_tie$num_chunks_past_a_tie
-                          if (!is.null(num_chunks_past_a_tie)) {
-                                num_chunks_current <-  num_chunks_past_a_tie
-                                multiplier <-  2
-                          }
-                    }
-              }
-        ##
-        }
         timings <-  timings[order(timings$num_chunks), , drop = FALSE]
         rownames(timings) <-  NULL
-        return(list( num_chunks        = num_chunks_current,
-                     num_chunks_start  = fn_allowed_num_chunks(num_chunks_start),
+        return(list( num_chunks        = num_chunks_timed[which.min(seconds_timed)],
+                     num_chunks_start  = X,
                      timings           = timings,
-                     n_timings         = n_timings))
+                     n_timings         = length(num_chunks_timed)))
 ##
 }
 

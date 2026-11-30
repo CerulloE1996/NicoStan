@@ -292,10 +292,9 @@ fn_time_to_target_ESS_tau_penalty <-  function( tau_values,
 ##        time_criterion_ess_parameter_set              the parameters whose minimum ESS the ESS target and
 ##                                                      ESS_per_iter_sampling_expected refer to: "diagnostic"
 ##                                                      (default; the model's diagnostic parameters = the
-##                                                      generated quantities of its Stan skeleton file, e.g. the
-##                                                      accuracy parameters Se, Sp and prevalence), "main" (the
+##                                                      generated quantities of its Stan skeleton file), "main" (the
 ##                                                      parameters block), or a character vector of parameter
-##                                                      names ("Se_baseline[1]") and / or base names
+##                                                      names ("p[1]") and / or base names
 ##                                                      ("Se_baseline" = every element). Used to read
 ##                                                      ESS_per_iter_sampling_expected from previous saved run(s).
 ##        sampling_overhead_in_leapfrog_steps           also "auto": a value for the sampling configuration (see
@@ -1452,7 +1451,7 @@ fn_time_criterion_min_ESS_of_saved_run <-  function( saved_run,
 #' @param time_criterion_previous_run_path One or more paths of saved runs (RDS files), or a list of already-read
 #' runs.
 #' @param time_criterion_ess_parameter_set The parameters whose minimum ESS gives ESS_per_iter_sampling_expected:
-#'   "diagnostic" (default; the model's diagnostic parameters, e.g. Se, Sp and prevalence), "main" (the parameters
+#'   "diagnostic" (default; the model's diagnostic parameters, the generated quantities), "main" (the parameters
 #'   block) or parameter names / base names. See fn_time_criterion_min_ESS_of_saved_run.
 #' @param model_diagnostic_parameter_names The generated quantities of the current model's Stan skeleton file,
 #'   used for "diagnostic" when a saved run does not record its own diagnostic_parameter_names; NULL = not used.

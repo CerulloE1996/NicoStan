@@ -82,7 +82,65 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
        if (Model_type == "latent_trait" && force_PartialLog) {
          throw std::invalid_argument("force_PartialLog = TRUE is unsupported for Model_type = latent_trait; use force_PartialLog = FALSE.");
        }
-     
+
+       //// ---- Nuisance blocks named after u_raw (e.g. CLC_MVOP's C_unc_vec): the C++ of the model reads u_raw at the start of
+       ////      theta_us and every other value in its own theta_main order. The values after u_raw, as the sampler holds them (the
+       ////      later nuisance blocks, then the main parameters), are gathered into that order in the chain's own copy of the
+       ////      argument struct (its two buffers, sized before sampling), the model runs on them, and their gradient goes back in
+       ////      the sampler's order. (The model's call below gets the gathered values, n_params_main + the later blocks' values,
+       ////      so it never comes back here.)
+       {
+             const Eigen::Matrix<int, -1, 1> &slot_in_the_model_order =
+                   Model_args_as_cpp_struct.slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block;
+             if ((slot_in_the_model_order.rows() > 0) && (theta_main_vec_ref.rows() == n_params_main)) {
+                   const int n_values_of_u_raw = Model_args_as_cpp_struct.n_values_of_the_first_nuisance_block;
+                   const int n_later_nuisance_values = static_cast<int>(theta_us_vec_ref.rows()) - n_values_of_u_raw;
+                   const int n_values_after_u_raw = n_later_nuisance_values + n_params_main;
+                   Eigen::Matrix<double, -1, 1> &values_in_the_model_order =
+                         Model_args_as_cpp_struct.values_after_the_first_nuisance_block_in_the_model_order;
+                   Eigen::Matrix<double, -1, 1> &gradient_in_the_model_order =
+                         Model_args_as_cpp_struct.gradient_after_the_first_nuisance_block_in_the_model_order;
+                   if ((n_values_of_u_raw <= 0) || (n_later_nuisance_values <= 0) ||
+                       (slot_in_the_model_order.rows() != n_values_after_u_raw) ||
+                       (values_in_the_model_order.rows() != n_values_after_u_raw) ||
+                       (gradient_in_the_model_order.rows() != n_values_after_u_raw)) {
+                         throw std::invalid_argument("fn_lp_grad_InPlace: the slots and buffers of the nuisance blocks named after u_raw ("
+                                                     + std::to_string(slot_in_the_model_order.rows()) + ", "
+                                                     + std::to_string(values_in_the_model_order.rows()) + ", "
+                                                     + std::to_string(gradient_in_the_model_order.rows()) + ") do not match the "
+                                                     + std::to_string(n_values_after_u_raw) + " values after u_raw ("
+                                                     + std::to_string(n_values_of_u_raw) + " values of u_raw, "
+                                                     + std::to_string(theta_us_vec_ref.rows()) + " nuisance values).");
+                   }
+                   for (int value_index = 0; value_index < n_later_nuisance_values; value_index++) {
+                         values_in_the_model_order(slot_in_the_model_order(value_index)) = theta_us_vec_ref(n_values_of_u_raw + value_index);
+                   }
+                   for (int value_index = 0; value_index < n_params_main; value_index++) {
+                         values_in_the_model_order(slot_in_the_model_order(n_later_nuisance_values + value_index)) = theta_main_vec_ref(value_index);
+                   }
+                   fn_lp_grad_InPlace(lp_and_grad_outs,
+                                      Model_type,
+                                      force_autodiff,
+                                      force_PartialLog,
+                                      multi_attempts,
+                                      values_in_the_model_order,
+                                      theta_us_vec_ref.head(n_values_of_u_raw),
+                                      y_ref,
+                                      grad_option,
+                                      Model_args_as_cpp_struct,
+                                      Stan_model_as_cpp_struct,
+                                      LC_MVP_ws_structs,
+                                      n_threads_WCP);
+                   //// (the model wrote the gradient of u_raw at 1 and that of the values after it at 1 + n_values_of_u_raw, in its
+                   ////  own order: back in the sampler's order, the later nuisance blocks first, in place)
+                   gradient_in_the_model_order = lp_and_grad_outs.segment(1 + n_values_of_u_raw, n_values_after_u_raw);
+                   for (int value_index = 0; value_index < n_values_after_u_raw; value_index++) {
+                         lp_and_grad_outs(1 + n_values_of_u_raw + value_index) = gradient_in_the_model_order(slot_in_the_model_order(value_index));
+                   }
+                   return;
+             }
+       }
+
        if (multi_attempts == true) {
                      
                         if ((Model_type == "LC_MVP") || (Model_type == "MVP")) {
@@ -429,6 +487,14 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                  const bool make_the_chunk_local_leapfrog_step =
                        nuisance_block_owned_by_NicoStan && (chunk_local_leapfrog_step != nullptr) &&
                        write_straight_into_outputs && (gradient_with_the_chunk_local_leapfrog_step != nullptr);
+                 //// (cut CLM1: in the call with the held values first, the step of the main values held in the chunks:
+                 ////  only when the held values are the main values themselves, read in place, so each chunk's values
+                 ////  are the sampler's theta, and the gradient lands straight in lp_and_grad_outs, where the step
+                 ////  reads it; the sampler sets the step only in the gradient call of a diag leapfrog step)
+                 const bool make_the_chunk_local_leapfrog_step_of_the_held_main_values =
+                       auto_chunking_with_the_nuisance_block_first && the_main_values_are_the_whole_theta &&
+                       (Model_args_as_cpp_struct.n_held_in_chunks_main > 0) &&
+                       (chunk_local_leapfrog_step != nullptr) && write_straight_into_outputs;
                  if (chunk_local_leapfrog_step != nullptr) {
                        chunk_local_leapfrog_step->step_made_inside_the_chunks = 0;
                  }
@@ -447,7 +513,10 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                                          the_main_values_are_the_whole_theta ? theta_main_vec_ref.data() :
                                                                                params.data(),
                                          n_held, &log_density,
-                                         full_lp_grad.data() + 1, &error_message);
+                                         full_lp_grad.data() + 1,
+                                         make_the_chunk_local_leapfrog_step_of_the_held_main_values ?
+                                               chunk_local_leapfrog_step : nullptr,
+                                         &error_message);
                              if (result != 0) {
                                    throw std::runtime_error("Gradient computation failed: " +
                                                             std::string(error_message ? error_message :

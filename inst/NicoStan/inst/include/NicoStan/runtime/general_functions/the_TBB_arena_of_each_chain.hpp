@@ -62,7 +62,9 @@ inline tbb::task_arena &fn_TBB_arena_of_this_chain(
 ////      layouts also appear between two runs of the same build, at 1 thread per chain too).
 ////
 const int minimum_values_per_range_of_the_nuisance_pass_on_the_WCP_threads = 1024;
-const int values_per_block_of_the_nuisance_pass_on_the_WCP_threads = 64;
+//// (32: the block arrays of the nuisance step in EHMC_dual_sampler_fns.hpp are then 32 and 33 doubles; it was 64)
+// const int values_per_block_of_the_nuisance_pass_on_the_WCP_threads = 64;
+const int values_per_block_of_the_nuisance_pass_on_the_WCP_threads = 32;
 
 template <typename Pass_over_a_range>
 inline void fn_pass_over_the_nuisance_values_on_the_WCP_threads_of_this_chain(

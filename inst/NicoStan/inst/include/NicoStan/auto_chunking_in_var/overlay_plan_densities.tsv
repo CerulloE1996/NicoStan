@@ -1,0 +1,15 @@
+relative_file	function_name	tag
+stan/math/prim/prob/normal_lpdf.hpp	normal_lpdf	tag_normal_lpdf<propto>
+stan/math/prim/prob/std_normal_lpdf.hpp	std_normal_lpdf	tag_std_normal_lpdf<propto>
+stan/math/prim/prob/student_t_lpdf.hpp	student_t_lpdf	tag_student_t_lpdf<propto>
+stan/math/prim/prob/exponential_lpdf.hpp	exponential_lpdf	tag_exponential_lpdf<propto>
+stan/math/prim/prob/lognormal_lpdf.hpp	lognormal_lpdf	tag_lognormal_lpdf<propto>
+stan/math/prim/prob/weibull_lpdf.hpp	weibull_lpdf	tag_weibull_lpdf<propto>
+stan/math/prim/prob/inv_gamma_lpdf.hpp	inv_gamma_lpdf	tag_inv_gamma_lpdf<propto>
+stan/math/prim/prob/uniform_lpdf.hpp	uniform_lpdf	tag_uniform_lpdf<propto>
+stan/math/prim/prob/beta_lpdf.hpp	beta_lpdf	tag_beta_lpdf<propto>
+stan/math/prim/prob/bernoulli_logit_lpmf.hpp	bernoulli_logit_lpmf	tag_bernoulli_logit_lpmf<propto>
+stan/math/prim/prob/ordered_logistic_lpmf.hpp	ordered_logistic_lpmf	tag_ordered_logistic_lpmf<propto>
+stan/math/prim/prob/poisson_log_glm_lpmf.hpp	poisson_log_glm_lpmf	tag_poisson_log_glm_lpmf<propto>
+stan/math/prim/prob/bernoulli_logit_glm_lpmf.hpp	bernoulli_logit_glm_lpmf	tag_bernoulli_logit_glm_lpmf<propto>
+stan/math/prim/prob/ordered_logistic_glm_lpmf.hpp	ordered_logistic_glm_lpmf	tag_ordered_logistic_glm_lpmf<propto>

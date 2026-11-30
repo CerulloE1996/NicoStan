@@ -5,6 +5,47 @@
 ##
 .nicostan_model_types <-  "Stan"
 .nicostan_provider_package <-  "NicoStan"
+##
+## ---- General hooks of the sampler that a model package (e.g. BayesMVP) defines for its own built-in models; the
+##      backend below takes the provider's functions first, so the package's own definitions win for its models.
+##      NicoStan is general: its own defaults know nothing of any model (a Stan model has no inputs to re-order, and no
+##      built-in reported quantities):
+##
+## (the model's own inputs indexed by ordinal test, put into fitted ordinal-slot order by reorder_cols_MVP)
+fn_put_model_inputs_in_fitted_ordinal_slot_order <-  function( model_args_list,
+                                                               ord_of_fitted) {
+
+        return(model_args_list)
+
+}
+## (the parameter families of the model's built-in reported quantities, for interest_only and the min ESS; NULL = none)
+fn_parameter_families_of_the_reported_quantities <-  function(Model_type) {
+
+        return(NULL)
+
+}
+## (the function of the model's built-in reported quantities, for the tau criteria; NULL = none)
+fn_reported_quantities_function_of_the_model <-  function( init_object,
+                                                           n_params_main) {
+
+        return(NULL)
+
+}
+## (the marginal LOO of a fit, each person's likelihood with the nuisance values integrated out, for $marginal_loo() of the
+##  summary object: a model package gives it for its own built-in models, e.g. BayesMVP's fn_marginal_loo_of_a_fit(); NicoStan
+##  has none for a user's Stan model, whose nuisance values it cannot integrate out)
+fn_marginal_loo_of_a_fit <-  function( Model_type,
+                                       main_trace,
+                                       init_object,
+                                       n_draws_per_chain,
+                                       n_nuisance_values,
+                                       n_threads,
+                                       seed) {
+
+        stop(paste0("$marginal_loo() is given by the model package for its own built-in models (BayesMVP: MVP, MVOP, LC_MVP, LC_MVOP, ",
+                    "CLC_MVOP); there is none for Model_type = \"", Model_type, "\""))
+
+}
 
 #' Create a package-local interface to the common sampler
 #'

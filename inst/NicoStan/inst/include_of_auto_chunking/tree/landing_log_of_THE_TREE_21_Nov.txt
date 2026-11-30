@@ -1,0 +1,1 @@
+2026-11-21 18:24:59 laptop landed F1+F3+F4 into NicoStan/auto_chunking_in_var/operations.hpp (14e5785f3f1e8648 -> 60febc7ad7601c97); Lock 3: F1 personal_support+SV PASS, F3 laptop PASS, F4 personal_support+SV PASS; part 01 builds with F1 (0.99-1.07x); F4 = Enzo's order 18:2x no unchunked run ever

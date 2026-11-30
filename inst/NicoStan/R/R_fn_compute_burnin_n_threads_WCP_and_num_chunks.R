@@ -997,6 +997,8 @@ fn_JSON_text_of_Stan_data_list_with_the_chunks_of_N_chunks <-  function(
         N,
         N_chunks ) {
 
+        ## (N = 0: the model of an auto-chunking library has no N; its unchanged model reads no chunk field)
+        if (identical(as.numeric(N), 0)) return(JSON_text_of_Stan_data_list)
         key_of_text <-  paste0(nchar(JSON_text_of_Stan_data_list, type = "bytes"), "_",
                                substr(x = JSON_text_of_Stan_data_list, start = 1, stop = 400))
         text_without_the_chunks <-  texts_of_the_JSON_data_without_their_chunks[[key_of_text]]
@@ -1497,6 +1499,9 @@ fn_compute_burnin_n_threads_WCP_and_num_chunks_for_Stan_model <-  function(
               M_bytes_measurement_as_returned$M_bytes_per_chain
         } else M_bytes_measurement_as_returned
         M_bytes_per_chain_of_the_equations <-  M_bytes_measurement
+        ## (M_bytes/chain of this library, for the bytes of one chunk, M_bytes_per_chain / N_chunks, at every chunk count
+        ##  set or timed below)
+        if (is.list(init_object)) init_object$M_bytes_per_chain_of_auto_chunking <-  M_bytes_per_chain_of_the_equations
         seconds_of_memory_measurement <-  proc.time()[["elapsed"]] - time_of_memory_measurement_start
 ##         ##
 ##         ## ---- the rule (T threads, 2 pieces per thread), and its configurations for 1, 2 and 4 pieces per
@@ -2337,8 +2342,11 @@ fn_compute_burnin_n_threads_WCP_and_num_chunks_for_Stan_model <-  function(
                                 fn_seconds_of_each_layout       = fn_seconds_per_burnin_iteration_of_each_layout,
                                 most_threads_per_chain          = rule$n_threads_per_chain_from_hardware,
                                 # most_num_chunks                 = Inf,
-                                ## (at most N chunks: exactly N_chunks chunks run, none may be empty)
-                                most_num_chunks                 = fn_N_of_the_model(init_object),
+                                ## (at most N chunks for a model with its own chunk data: exactly N_chunks chunks
+                                ##  run, none may be empty; none for auto-chunking, whose chunks are cut from the
+                                ##  calculator's bytes)
+                                most_num_chunks                 = if (isTRUE(init_object$auto_chunking)) Inf else
+                                                                        fn_N_of_the_model(init_object),
                                 fraction_faster_needed_to_move  = fraction_faster_needed_to_move,
                                 timings_already_made            = starting_candidates,
                                 fn_another_timing_fits_in_the_budget  = fn_another_timing_fits_in_the_budget,
@@ -2494,7 +2502,7 @@ fn_Stan_data_has_N_and_chunk_size <-  function( Stan_data_list,
 #' @param Stan_data_list The Stan data.
 #' @param init_object The model's initialisation object (NULL: not known).
 #' @return TRUE when the data follow NicoStan's N / chunk_size data contract, or when the library is built with
-#'   auto_chunking = TRUE and the data have a positive whole-number N (auto-chunking is given N and N_chunks).
+#'   auto_chunking = TRUE (auto-chunking cuts its chunks from the calculator's bytes, N or no N).
 #' @keywords internal
 fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking <-  function( Stan_data_list,
                                                                       init_object ) {
@@ -2502,7 +2510,8 @@ fn_Stan_data_has_N_and_chunk_size_or_N_of_auto_chunking <-  function( Stan_data_
         if (fn_Stan_data_has_N_and_chunk_size(Stan_data_list = Stan_data_list,
                                               init_object = init_object)) return(TRUE)
         if (!isTRUE(init_object$auto_chunking)) return(FALSE)
-        return(fn_N_is_given(init_object))
+        ## (auto-chunking cuts its chunks from the calculator's bytes and reads no N, which a model need not have)
+        return(TRUE)
 
 }
 

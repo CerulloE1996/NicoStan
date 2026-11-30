@@ -1,0 +1,5 @@
+relative_file	function_name	tag
+stan/math/rev/fun/rows_dot_product.hpp	rows_dot_product	tag_rows_dot_product
+stan/math/rev/fun/columns_dot_product.hpp	columns_dot_product	tag_columns_dot_product
+stan/math/rev/fun/diag_pre_multiply.hpp	diag_pre_multiply	tag_diag_pre_multiply
+stan/math/rev/fun/diag_post_multiply.hpp	diag_post_multiply	tag_diag_post_multiply

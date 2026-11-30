@@ -95,6 +95,8 @@ fn_Stan_data_list_with_the_chunks_of_N_chunks <-  function(
         N,
         N_chunks ) {
 
+        ## (N = 0: the model of an auto-chunking library has no N; its unchanged model reads no chunk field)
+        if (identical(as.numeric(N), 0)) return(Stan_data_list)
         chunks <-  fn_chunk_size_and_number_of_blocks_from_N_and_N_chunks(N         = N,
                                                                            N_chunks  = N_chunks)
         Stan_data_list$chunk_size <-  chunks$chunk_size
@@ -133,6 +135,8 @@ fn_N_is_given <-  function( init_object ) {
 fn_N_of_the_model <-  function( init_object ) {
 
         if (!fn_N_is_given(init_object)) {
+              ## (auto-chunking reads no N, which a model need not have: 0)
+              if (isTRUE(init_object$auto_chunking)) return(0L)
               stop(paste0("N (the number of units the chunks cut) was not given to initialise_model(): NicoStan reads ",
                           "no variable of the data by name; give N = <the number of units> to initialise_model()."))
         }

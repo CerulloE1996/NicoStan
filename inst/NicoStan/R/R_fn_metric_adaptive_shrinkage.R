@@ -133,18 +133,48 @@ fn_update_adaptive_metric_shrinkage <-  function( state,
               if (state$n_events == 0) state$reference_centre <-  block_mean
               feature_draws <-  main_draws - state$reference_centre
               feature_block_mean <-  rowMeans(feature_draws)
-              raw_second_moment <-  tcrossprod(feature_draws) / state$n_chains
+              # raw_second_moment <-  tcrossprod(feature_draws) / state$n_chains
               delta <-  block_mean - state$pooled_mean
               n_new <-  state$n_draws + state$n_chains
-              state$pooled_M2 <-  state$pooled_M2 + tcrossprod(centred_draws) +
-                  tcrossprod(delta) * (state$n_draws * state$n_chains / n_new)
+              ## (AS1: the cross-products added in place by the C++ of the dense metric's pooled draws, R's arithmetic
+              ##  bit for bit, no p x p matrix made; dense_metric_pooled_cross_products_and_covariance.cpp)
+              # state$pooled_M2 <-  state$pooled_M2 + tcrossprod(centred_draws) +
+              #     tcrossprod(delta) * (state$n_draws * state$n_chains / n_new)
+              fn_add_the_pooled_draws_to_the_dense_cross_products_in_place(state$pooled_M2,
+                                                                           centred_draws,
+                                                                           delta,
+                                                                           (state$n_draws * state$n_chains / n_new))
               state$pooled_mean <-  state$pooled_mean + delta * (state$n_chains / n_new)
               state$n_draws <-  n_new
               if (n_new > 1) state$unshrunk_covariance <-  state$pooled_M2 / (n_new - 1)
               ##
-              raw_diagonal <-  diag(raw_second_moment)
-              feature <-  cbind(feature_block_mean[pairs[, 1]], feature_block_mean[pairs[, 2]],
-                                 raw_diagonal[pairs[, 1]], raw_diagonal[pairs[, 2]], raw_second_moment[pairs])
+              # raw_diagonal <-  diag(raw_second_moment)
+              # feature <-  cbind(feature_block_mean[pairs[, 1]], feature_block_mean[pairs[, 2]],
+              #                    raw_diagonal[pairs[, 1]], raw_diagonal[pairs[, 2]], raw_second_moment[pairs])
+              ## (AS1: the per-pair features, their moments and the batch, in place on the state's matrices, R's
+              ##  arithmetic bit for bit; adaptive_metric_shrinkage_moments_and_noise_of_the_pairs.cpp)
+              the_batch_completes <-  (state$batch_count + 1 == state$batch_length)
+              fn_update_the_pooled_adaptive_shrinkage_moments_in_place(feature_draws,
+                                                                       feature_block_mean,
+                                                                       pairs,
+                                                                       state$feature_pair_indices,
+                                                                       state$feature_mean,
+                                                                       state$feature_M2,
+                                                                       state$batch_sum,
+                                                                       state$batch_mean,
+                                                                       state$batch_M2,
+                                                                       state$n_chains,
+                                                                       state$n_events,
+                                                                       state$n_batches,
+                                                                       the_batch_completes,
+                                                                       state$batch_length)
+              state$n_events <-  state$n_events + 1
+              state$batch_count <-  state$batch_count + 1
+              if (the_batch_completes) {
+                    state$n_batches <-  state$n_batches + 1
+                    state$batch_count <-  0
+              }
+              return(state)
         } else {
               .fn_metric_shrinkage_check_covariance(covariance_proposal,
                                                     state$n_main)
@@ -263,32 +293,9 @@ fn_resolve_adaptive_metric_shrinkage <-  function( state,
                              rep(0, state$n_main)
               if (identical(state$metric_estimator, "pooled")) {
                     variances <-  variances * (state$n_draws - 1) / state$n_draws
-                    raw_covariance <-  raw_covariance * (state$n_draws - 1) / state$n_draws
+                    ## (AS1: each pair's covariance is scaled as this line scaled the whole matrix, inside the C++ below)
+                    # raw_covariance <-  raw_covariance * (state$n_draws - 1) / state$n_draws
               }
-              ##
-              variance_first <-  variances[pairs[, 1]]
-              variance_second <-  variances[pairs[, 2]]
-              sd_product <-  sqrt(variance_first) * sqrt(variance_second)
-              correlation <-  raw_covariance[pairs] / sd_product
-              mean_first <-  centre[pairs[, 1]]
-              mean_second <-  centre[pairs[, 2]]
-              coefficients <-  cbind(-mean_second / sd_product + correlation * mean_first / variance_first,
-                                       -mean_first / sd_product + correlation * mean_second / variance_second,
-                                       -0.5 * correlation / variance_first,
-                                       -0.5 * correlation / variance_second,
-                                       1 / sd_product)
-              valid <-  is.finite(variance_first) & variance_first > 0 & is.finite(variance_second) &
-                        variance_second > 0 &
-                  is.finite(correlation) & rowSums(!is.finite(coefficients)) == 0
-              ##
-              raw_variance <-  .fn_metric_shrinkage_influence_variance(coefficients, state$feature_M2,
-                                                                        state$n_events,
-                                                                       state$feature_pair_indices)
-              batch_variance <-  state$batch_length *
-                  .fn_metric_shrinkage_influence_variance(coefficients, state$batch_M2,
-                                                            state$n_batches, state$feature_pair_indices)
-              valid <-  valid & is.finite(raw_variance) & is.finite(batch_variance)
-              valid_pairs <-  sum(valid)
               ##
               noise_multiplier <-  if (identical(state$metric_estimator, "pooled")) {
                     1 / state$n_events
@@ -300,12 +307,33 @@ fn_resolve_adaptive_metric_shrinkage <-  function( state,
               } else {
                     state$weight_sum_squared
               }
+              ## (AS1: the per-pair correlations, the 5 coefficients, the two influence variances and the valid test of
+              ##  the R lines of this file before AS1 (237b9aeb), and their four sums over the valid pairs in long
+              ##  double as sum() makes them, in one C++ pass, R's arithmetic bit for bit, no n_pairs vector made;
+              ##  adaptive_metric_shrinkage_moments_and_noise_of_the_pairs.cpp)
+              sums_of_the_pairs <-  fn_noise_and_signal_of_the_adaptive_shrinkage_pairs(raw_covariance,
+                                                                                         variances,
+                                                                                         centre,
+                                                                                         pairs,
+                                                                                         state$feature_pair_indices,
+                                                                                         state$feature_M2,
+                                                                                         state$batch_M2,
+                                                                                         state$n_events,
+                                                                                         state$n_batches,
+                                                                                         state$batch_length,
+                                                                                         if (identical(state$metric_estimator, "pooled"))
+                                                                                               state$n_draws else 0,
+                                                                                         noise_multiplier,
+                                                                                         batch_noise_multiplier)
+              valid_pairs <-  as.integer(sums_of_the_pairs[1])
               if (valid_pairs > 0) {
-                    correlation_signal <-  sum(correlation[valid]^2)
-                    raw_noise <-  sum(raw_variance[valid]) * noise_multiplier
-                    batch_noise <-  sum(batch_variance[valid]) * batch_noise_multiplier
-                    correlation_noise <-  sum(pmax(raw_variance[valid] * noise_multiplier,
-                                                   batch_variance[valid] * batch_noise_multiplier))
+                    # correlation_signal <-  sum(correlation[valid]^2)
+                    # raw_noise <-  sum(raw_variance[valid]) * noise_multiplier
+                    # batch_noise <-  sum(batch_variance[valid]) * batch_noise_multiplier
+                    correlation_signal <-  sums_of_the_pairs[2]
+                    raw_noise <-  sums_of_the_pairs[3] * noise_multiplier
+                    batch_noise <-  sums_of_the_pairs[4] * batch_noise_multiplier
+                    correlation_noise <-  sums_of_the_pairs[5]
                     if (is.finite(correlation_signal) && correlation_signal > 0 && is.finite(correlation_noise)) {
                           lambda <-  min(1, max(0, correlation_noise / correlation_signal))
                           reason <-  "estimated"

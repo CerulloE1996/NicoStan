@@ -267,6 +267,16 @@ initialise_model <- function( Model_type,
               nuisance_params <-  NULL
 
         }
+        ##
+        ## ---- A built-in model's nuisance blocks, named (e.g. CLC_MVOP's c("u_raw", "C_unc_vec")): the first is the block its C++
+        ##      holds chunk by chunk, the others are sampled with it as nuisance; get_model_info finds each by its name in the
+        ##      skeleton's unconstrained names, as a regular library's
+        ##
+        if ((Model_type %in% hard_coded_models_vec) && is.character(nuisance_params) && length(nuisance_params) > 0) {
+              names_of_the_nuisance_blocks_of_a_regular_library <-  nuisance_params
+              sample_nuisance <-  TRUE
+              nuisance_params <-  NULL
+        }
         if (!is.null(nuisance_params) && (Model_type != "Stan" || !is.character(nuisance_params) ||
                                        length(nuisance_params) > 0)) {
               ##
@@ -426,6 +436,8 @@ initialise_model <- function( Model_type,
                                             model_args_list = model_args_list)
         ##
         bs_model <- outs_model_info$outs_bs_model$bs_model
+        ## (the nuisance blocks as get_model_info resolved them: a built-in skeleton's u_raw first)
+        names_of_the_nuisance_blocks_of_a_regular_library <-  outs_model_info$names_of_the_nuisance_blocks_of_a_regular_library
         # print(paste("bs_model = "))
         # print(bs_model)
         ##
@@ -515,11 +527,34 @@ initialise_model <- function( Model_type,
         ## ---- Make "Model_args_as_Rcpp_List":
         ##
         if (Model_type %in% hard_coded_models_vec) {
-          
+
               # Already created above
               # Model_args_as_Rcpp_List already set from init_hard_coded_model
-          
-        } else if (Model_type == "Stan") { 
+              ##
+              ## (the nuisance blocks named: the sampler's sizes, and for the C++ the number of values of its own nuisance block
+              ##  and the slot, in its own theta_main order, of each value after it, read from the skeleton's names)
+              if (!is.null(names_of_the_nuisance_blocks_of_a_regular_library)) {
+                    Model_args_as_Rcpp_List$n_nuisance <-  as.integer(n_nuisance)
+                    Model_args_as_Rcpp_List$n_params_main <-  as.integer(n_params_main)
+                    Model_args_as_Rcpp_List$n_values_of_the_first_nuisance_block <-
+                          as.integer(outs_model_info$n_values_of_the_first_nuisance_block)
+                    Model_args_as_Rcpp_List$slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block <-
+                          as.integer(outs_model_info$slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block)
+                    ## (the two buffers the C++ gathers and scatters those values in, one value per slot each, made here once)
+                    Model_args_as_Rcpp_List$values_after_the_first_nuisance_block_in_the_model_order <-
+                          double(length(Model_args_as_Rcpp_List$slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block))
+                    Model_args_as_Rcpp_List$gradient_after_the_first_nuisance_block_in_the_model_order <-
+                          double(length(Model_args_as_Rcpp_List$slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block))
+                    message(colourise(paste0(Model_type, ": the nuisance blocks ",
+                                             paste(names_of_the_nuisance_blocks_of_a_regular_library, collapse = ", "),
+                                             " (", n_nuisance, " values: ",
+                                             paste(lengths(outs_model_info$positions_of_each_nuisance_block), collapse = " + "),
+                                             ") are sampled as nuisance; ", n_params_main, " main parameters"),
+                                      "cyan",
+                                      bg = NULL))
+              }
+
+        } else if (Model_type == "Stan") {
           
               Model_args_as_Rcpp_List <- list()
               ##
@@ -582,6 +617,8 @@ initialise_model <- function( Model_type,
                        nuisance_blocks_held_by_NicoStan = nuisance_blocks_held_by_NicoStan,
                        names_of_the_nuisance_blocks_of_a_regular_library =
                              names_of_the_nuisance_blocks_of_a_regular_library,
+                       positions_of_each_nuisance_block = outs_model_info$positions_of_each_nuisance_block,
+                       n_values_of_the_first_nuisance_block = outs_model_info$n_values_of_the_first_nuisance_block,
                        ##
                        n_nuisance = n_nuisance,
                        n_params_main = n_params_main,

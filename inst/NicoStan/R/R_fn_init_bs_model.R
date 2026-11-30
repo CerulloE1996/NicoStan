@@ -78,7 +78,7 @@ R_fn_create_BridgeStan_model <-  function( lib,
 
                 R_fn_verify_auto_chunking_library_abi(
                       model_so_file = lib,
-                      expected_abi_version = 1L)
+                      expected_abi_version = 2L)
 
         }
         ##

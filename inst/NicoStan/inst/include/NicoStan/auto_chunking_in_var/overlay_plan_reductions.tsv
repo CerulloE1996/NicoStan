@@ -1,0 +1,8 @@
+relative_file	function_name	tag
+stan/math/rev/fun/dot_self.hpp	dot_self	tag_dot_self
+stan/math/rev/fun/dot_product.hpp	dot_product	tag_dot_product
+stan/math/rev/fun/squared_distance.hpp	squared_distance	tag_squared_distance
+stan/math/rev/fun/log_sum_exp.hpp	log_sum_exp	tag_log_sum_exp
+stan/math/prim/fun/mean.hpp	mean	tag_mean
+stan/math/rev/fun/variance.hpp	variance	tag_variance
+stan/math/rev/fun/sd.hpp	sd	tag_sd

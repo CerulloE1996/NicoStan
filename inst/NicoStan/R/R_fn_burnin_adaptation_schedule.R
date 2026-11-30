@@ -23,7 +23,7 @@
 #'   min(metric_adaptation_end_iter, round(0.7 * n_adapt)) in automatic
 #'   mode, or round(0.6 * n_adapt) in legacy mode.
 #' @param theta_hat_us_rule Centre rule. Automatic mode requires
-#'   "running_mean_frozen" or "zero"; use legacy for an unfrozen running mean.
+#'   "running_mean_frozen", "cumulative_mean_frozen" or "zero"; use legacy for an unfrozen running mean.
 #' @param clip_iter End of the initial epsilon-only ramp. NULL interpolates the
 #'   existing 125/250/500/1000-iteration reference schedules in automatic mode.
 #' @param clip_iter_tau Start of adaptive tau. NULL uses the same interpolation.
@@ -42,7 +42,9 @@ fn_burnin_adaptation_schedule <-  function( n_burnin,
   
         burnin_schedule <-  match.arg(arg = burnin_schedule, choices = c("automatic", "legacy"))
         theta_hat_us_rule <-  match.arg( arg = theta_hat_us_rule,
-                                         choices = c("running_mean_frozen", "zero", "running_mean"))
+                                         choices = c("running_mean_frozen", "zero", "running_mean", "cumulative_mean_frozen"))
+        ## (the two frozen rules share their schedule: the centre is learned from clip_iter + 1 and frozen at theta_hat_us_freeze_iter)
+        centre_is_learned_then_frozen <-  theta_hat_us_rule %in% c("running_mean_frozen", "cumulative_mean_frozen")
         ##
         fn_check_iteration <-  function(value, 
                                         name, 
@@ -123,7 +125,7 @@ fn_burnin_adaptation_schedule <-  function( n_burnin,
                 ##
                 if (is.null(x = clip_iter)) clip_iter <-  max(1, min(fn_scale_ramp_boundary(reference_iterations = c(20, 50, 70, 150)),
                                                                    metric_adaptation_end_iter - 1,
-                                                                   if (theta_hat_us_rule == "running_mean_frozen") theta_hat_us_freeze_iter - 1 else Inf))
+                                                                   if (centre_is_learned_then_frozen) theta_hat_us_freeze_iter - 1 else Inf))
                 ##
                 if (is.null(x = clip_iter_tau)) clip_iter_tau <-  max(clip_iter + 1, min(n_adapt - 1,
                                                                      fn_scale_ramp_boundary(reference_iterations = c(50, 125, 200, 350))))
@@ -138,7 +140,7 @@ fn_burnin_adaptation_schedule <-  function( n_burnin,
                                                       minimum = clip_iter + 1, 
                                                       maximum = n_adapt - 1)
                 ##
-                if (theta_hat_us_rule == "running_mean_frozen" && theta_hat_us_freeze_iter <= clip_iter) {
+                if (centre_is_learned_then_frozen && theta_hat_us_freeze_iter <= clip_iter) {
                     stop("theta_hat_us_freeze_iter must follow clip_iter so that a running-mean centre can be learned.")
                 }
         }
@@ -146,7 +148,8 @@ fn_burnin_adaptation_schedule <-  function( n_burnin,
         centre_adaptation_end_iter <-  switch(theta_hat_us_rule, 
                                               zero = 0, 
                                               running_mean = n_burnin,
-                                              running_mean_frozen = theta_hat_us_freeze_iter)
+                                              running_mean_frozen = theta_hat_us_freeze_iter,
+                                              cumulative_mean_frozen = theta_hat_us_freeze_iter)
         ##
         geometry_adaptation_end_iter <-  max(metric_adaptation_end_iter, centre_adaptation_end_iter)
         fn_iteration_range <-  function( first,

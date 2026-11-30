@@ -48,6 +48,50 @@
 ##
 ##
 ##
+#### ---- The one chunk search: the next N_chunks of a chunk search ----------------------------------------------
+#' The next N_chunks of the chunk search: the one chunk search of NicoStan, BayesMVP and their runners
+#'
+#' Paper 1's chunk search, from the equations' N_chunks X. X/2, X and 2X are timed first (first_num_chunks). X the
+#' fastest of them ends the search. X/2 or 2X the fastest goes on in that ONE direction, one count at a time (the
+#' smallest count timed halved, or the largest doubled), and the search ends once it is slower twice in a row: two
+#' counts past the fastest timed. The fastest timed is then taken. Every count stays within [fewest_num_chunks,
+#' most_num_chunks]. Every chunk search calls it: the E5 runners' (in this file), $sample()'s and BayesMVP's
+#' (fn_search_threads_per_chain_and_num_chunks_by_doubling_and_halving() and
+#' fn_check_num_chunks_by_doubling_and_halving()) and the BayesMVP layout runner's.
+#'
+#' @param num_chunks_timed The N_chunks of the search timed so far: the first counts and every count after them.
+#' @param seconds_of_each_num_chunks_timed Their seconds (lower is faster), in the same order.
+#' @param first_num_chunks The first counts: X/2, X and 2X, those within the bounds.
+#' @param fewest_num_chunks,most_num_chunks The bounds of every count.
+#' @return The next N_chunks to time, or NA once the search has ended.
+#' @export
+fn_next_num_chunks_of_the_chunk_search <-  function(num_chunks_timed,
+                                                     seconds_of_each_num_chunks_timed,
+                                                     first_num_chunks,
+                                                     fewest_num_chunks,
+                                                     most_num_chunks) {
+
+        in_first <-  num_chunks_timed %in% first_num_chunks
+        fastest_first_count <-  num_chunks_timed[in_first][which.min(seconds_of_each_num_chunks_timed[in_first])]
+        next_count <-  NA
+        if ((length(first_num_chunks) > 1) && isTRUE(fastest_first_count == max(first_num_chunks))) {
+              next_count <-  2 * max(num_chunks_timed)
+              if (isTRUE(next_count > most_num_chunks)) next_count <-  NA
+        } else if ((length(first_num_chunks) > 1) && isTRUE(fastest_first_count == min(first_num_chunks))) {
+              next_count <-  floor(min(num_chunks_timed) / 2)
+              if (isTRUE(next_count < fewest_num_chunks)) next_count <-  NA
+        }
+        ## (the search ends once it is slower twice in a row: two counts past the fastest; the fastest is taken)
+        fastest_so_far <-  which.min(seconds_of_each_num_chunks_timed)
+        counts_past_the_fastest <-  if (isTRUE(fastest_first_count == max(first_num_chunks)))
+                                         sum(num_chunks_timed > num_chunks_timed[fastest_so_far]) else
+                                         sum(num_chunks_timed < num_chunks_timed[fastest_so_far])
+        if (counts_past_the_fastest >= 2) next_count <-  NA
+        return(next_count)
+
+}
+##
+##
 #### ---- the timings ------------------------------------------------------------------------------------------
 #' Fastest burn-in and sampling layouts of a Stan model, for each math backend and N, with Paper 1's method
 #'
@@ -147,6 +191,7 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
 ) {
 
         wall_start_of_the_search <-  proc.time()[["elapsed"]]
+        ## (the fewest leapfrog steps of a timed call; every row is saved as seconds_per_leapfrog_step only)
         minimum_L <-  1L
         L_preferred <-  max(minimum_L, L_preferred)
         ## (the nuisance_params and .stan file a library is built from: a library built with auto_chunking = TRUE
@@ -409,10 +454,50 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
         }
         ## (the chunk search, with the option NicoStan.chunk_search_from_the_equations = TRUE: X = the equations'
         ##  N_chunks; X/2, X and 2X are timed; X the fastest ends it; X/2 or 2X the fastest goes on in that ONE direction,
-        ##  one count at a time, whilst the newest count is within 10% of the fastest so far, and ends at the first count
-        ##  10% or more slower; every count within [max(1, N_threads/chain), min(N, most_num_chunks_of_grid)])
+        ##  one count at a time, and ends once it is slower twice in a row (two counts past the fastest); the fastest
+        ##  timed is taken; every count within [max(1, N_threads/chain), min(N, most_num_chunks_of_grid)])
         chunk_search_from_the_equations <-  isTRUE(getOption("NicoStan.chunk_search_from_the_equations"))
-        most_num_chunks_of_the_chunk_search <-  min(32768, if (missing(most_num_chunks_of_grid)) Inf else most_num_chunks_of_grid)
+        ## (no fixed cap on N_chunks: only the runner's own most_num_chunks_of_grid, Inf unless given, and N; it was
+        ##  min(32768, ...))
+        # most_num_chunks_of_the_chunk_search <-  min(32768, if (missing(most_num_chunks_of_grid)) Inf else most_num_chunks_of_grid)
+        most_num_chunks_of_the_chunk_search <-  if (missing(most_num_chunks_of_grid)) Inf else most_num_chunks_of_grid
+        ##
+        ## ---- The chunk search: the grid with its next N_chunks, from the counts timed so far ------------------------------
+        ##
+        ## (the grid of the four chunk searches here, sampling and burn-in, each with a full call or a saved row, with
+        ##  its next N_chunks from the one chunk search of NicoStan, BayesMVP and their runners,
+        ##  fn_next_num_chunks_of_the_chunk_search(); a layout left out for memory has no TP_iter, so the timed counts
+        ##  are the last length(TP_iter_of_grid) of the grid; a search here lasts at most 120 seconds)
+        fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search <-  function(num_chunks_of_grid,
+                                                                                   index_of_num_chunks,
+                                                                                   TP_iter_of_grid,
+                                                                                   first_counts_of_the_chunk_search,
+                                                                                   all_rows,
+                                                                                   N,
+                                                                                   threads_per_chain) {
+
+              counts_timed <-  num_chunks_of_grid[(index_of_num_chunks - length(TP_iter_of_grid) + 1):index_of_num_chunks]
+              ## (the one chunk search; TP_iter is per second, so the seconds compared are 1 / TP_iter)
+              next_count <-  fn_next_num_chunks_of_the_chunk_search(
+                                   num_chunks_timed                  = counts_timed,
+                                   seconds_of_each_num_chunks_timed  = 1 / TP_iter_of_grid,
+                                   first_num_chunks                  = first_counts_of_the_chunk_search,
+                                   fewest_num_chunks                 = max(1, threads_per_chain),
+                                   most_num_chunks                   = min(N, most_num_chunks_of_the_chunk_search))
+              ## (a chunk search lasts at most 20 seconds: the wall seconds of its layouts' own rows, no count after that)
+              seconds_of_this_chunk_search <-  sum(unlist(lapply(X    = utils::tail(all_rows, length(TP_iter_of_grid)),
+                                                                 FUN  = function(row) row$wall_seconds_of_layout[1])),
+                                                   na.rm = TRUE)
+              ## (a chunk search lasts at most 40 seconds, set by hand: the wall seconds of its layouts' own rows, no count after
+              ##  that; it was 20)
+              # if (seconds_of_this_chunk_search > 20) next_count <-  NA
+              ## (5 minutes, set by hand; it was 120 s)
+              # if (seconds_of_this_chunk_search > 120) next_count <-  NA
+              if (seconds_of_this_chunk_search > 300) next_count <-  NA
+              if (!is.na(next_count)) num_chunks_of_grid <-  c(num_chunks_of_grid, next_count)
+              return(num_chunks_of_grid)
+
+        }
         ##
         ## ---- The layouts of the grids ----------------------------------------------------------------------------------------------
         ##
@@ -510,6 +595,42 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     for (column in setdiff(names(rows_saved), names(rows))) rows[[column]] <-  NA
                     rows <-  rbind(rows_saved, rows[, names(rows_saved)])
               }
+              ## (ONLY seconds per LEAPFROG STEP are ever written, for every row of the file, saved before or new,
+              ##  sampling and burn-in alike: a row's seconds_per_leapfrog_step is its timed call over its iterations
+              ##  times its own L; seconds_per_iteration, seconds_per_draw_over_all_chains and TP_iter are put in that
+              ##  same unit; every other seconds column is blanked, so nothing at another L or another number of
+              ##  iterations is ever saved; a row with no per-step seconds, e.g. a layout NOT TIMED, keeps no seconds)
+              if (!("seconds_per_leapfrog_step" %in% names(rows))) rows$seconds_per_leapfrog_step <-  NA_real_
+              if (!("time_unit" %in% names(rows))) rows$time_unit <-  NA_character_
+              for (column in setdiff(c("seconds_per_iteration", "seconds_per_draw_over_all_chains", "TP_iter"), names(rows))) {
+                    rows[[column]] <-  NA_real_
+              }
+              had_seconds_per_iteration <-  !is.na(rows$seconds_per_iteration)
+              not_per_step_yet <-  is.na(rows$time_unit) | rows$time_unit != "seconds per leapfrog step"
+              if (any(not_per_step_yet)) {
+                    raw_of_a_step <-  c("seconds_of_the_timed_call", "n_iterations_of_long_call", "L_of_the_timed_call")
+                    step <-  rep(NA_real_, nrow(rows))
+                    if (all(raw_of_a_step %in% names(rows))) {
+                          step <-  rows$seconds_of_the_timed_call / (rows$n_iterations_of_long_call * rows$L_of_the_timed_call)
+                    }
+                    factor_to_a_step <-  step / rows$seconds_per_iteration
+                    rows$seconds_per_leapfrog_step[not_per_step_yet] <-  step[not_per_step_yet]
+                    rows$seconds_per_draw_over_all_chains[not_per_step_yet] <-  (rows$seconds_per_draw_over_all_chains * factor_to_a_step)[not_per_step_yet]
+                    rows$TP_iter[not_per_step_yet] <-  (rows$TP_iter / factor_to_a_step)[not_per_step_yet]
+                    rows$seconds_per_iteration[not_per_step_yet] <-  step[not_per_step_yet]
+                    rows$time_unit[not_per_step_yet] <-  "seconds per leapfrog step"
+              }
+              ## (a row that had seconds but cannot give seconds_per_leapfrog_step, e.g. a row saved before the timed
+              ##  call's seconds were kept: the file is never rewritten, so no saved row is lost and nothing that is not
+              ##  per leapfrog step is written; the run stops and is run again under a new label)
+              if (any(had_seconds_per_iteration & is.na(rows$seconds_per_leapfrog_step))) {
+                    stop(paste0("E5_DEBUG: ", output_file, " holds rows with no seconds_per_leapfrog_step (no timed call, ",
+                                "iterations and L saved); it is never rewritten: run again under a new label."))
+              }
+              columns_of_seconds_kept <-  c("seconds_per_leapfrog_step", "seconds_per_iteration", "seconds_per_draw_over_all_chains",
+                                            "seconds_cap", "seconds_per_lp_grad_call", "seconds_of_the_timed_call",
+                                            "user_CPU_seconds_of_long_call", "kernel_CPU_seconds_of_long_call")
+              for (column in setdiff(grep("seconds", names(rows), value = TRUE), columns_of_seconds_kept)) rows[[column]] <-  NA_real_
               utils::write.csv(rows, output_file, row.names = FALSE)
               return(value_not_printed <- rows_of_this_layout)
 
@@ -790,7 +911,7 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     L_of_the_call <-  min(L, ceiling(fewest_seconds_of_each_ground_truth_timed_call /
                                                      seconds_per_leapfrog_step))
               }
-              while (L_of_the_call > 1L &&
+              while (L_of_the_call > minimum_L &&
                      L_of_the_call * seconds_per_leapfrog_step > most_seconds_of_each_ground_truth_timed_call &&
                      (L_of_the_call - 1L) * seconds_per_leapfrog_step >=
                      fewest_seconds_of_each_ground_truth_timed_call) {
@@ -822,7 +943,8 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
               }
               ## (a call of one leapfrog step - 1 iteration at L = 1 - cannot be made shorter: it is kept when it
               ##  lasts at most most_seconds_of_a_ground_truth_timed_call_of_one_leapfrog_step)
-              is_a_call_of_one_leapfrog_step <-  isTRUE(L_of_the_call == 1 &&
+              ## (the fewest leapfrog steps, minimum_L, in seconds_per_leapfrog_step's own call: one iteration)
+              is_a_call_of_one_leapfrog_step <-  isTRUE(L_of_the_call <= minimum_L &&
                                                         abs(seconds_of_the_call -
                                                             seconds_per_iteration_of_the_call) <=
                                                         1e-9 * seconds_of_the_call)
@@ -836,7 +958,8 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
 
                     if (is_a_call_of_one_leapfrog_step || seconds_of_the_call <= 0 ||
                         seconds_per_iteration_of_the_call <= 0) return(NULL)
-                    return(list(N_iter = 1L, L = 1L))
+                    ## (one iteration at the fewest leapfrog steps; its row is seconds_per_leapfrog_step)
+                    return(list(N_iter = 1L, L = minimum_L))
 
               }
               ## (keep the under-limit call when another whole iteration would exceed the upper limit)
@@ -889,7 +1012,8 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
               ## (a call of one leapfrog step - 1 iteration at L = 1 - cannot be made shorter: it may last up to
               ##  most_seconds_of_a_ground_truth_timed_call_of_one_leapfrog_step)
               most_seconds_of_this_call <-  most_seconds_of_each_ground_truth_timed_call
-              if (isTRUE(N_iter_of_the_call == 1 && L_of_the_call == 1)) {
+              ## (one iteration at the fewest leapfrog steps; its row is seconds_per_leapfrog_step)
+              if (isTRUE(N_iter_of_the_call == 1 && L_of_the_call <= minimum_L)) {
                     most_seconds_of_this_call <-  most_seconds_of_a_ground_truth_timed_call_of_one_leapfrog_step
                     if (isTRUE(is.finite(seconds_of_the_call) && seconds_of_the_call > 0 &&
                                seconds_of_the_call <= most_seconds_of_this_call)) return(value_not_printed <- NULL)
@@ -1211,11 +1335,41 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
               ##
               ## ---- (2) M_bytes/chain, (3) L and N_iter from the seconds of one lp_grad call:
               ##
+              ## (this N's M_bytes/chain is not measured yet: the bytes of one chunk are not set at this one chunk)
+              init_object$M_bytes_per_chain_of_auto_chunking <-  NULL
               fn_set_the_chunks_of_auto_chunking_of_the_library(init_object  = init_object,
                                                                 N            = N,
                                                                 N_chunks     = 1)
-              M_bytes <-  fn_estimate_initial_M_bytes_per_chain(
-                                model_so_file                 = init_object$model_so_file,
+              ## (the set-up is done once for each library and N, then kept and used again by every later pass: its
+              ##  M_bytes/chain and its lp_grad timing, and the chunk counts its first pass timed, sit in one file of the
+              ##  working folder under the library's md5 and N; a later pass of the same library and N reads them, with
+              ##  no fresh-process M child, no lp_grad timing and no chunk search, and times the same counts, so that
+              ##  every count has one row a pass to average. A rebuilt library (a new md5) or a new N sets up again.)
+              key_of_the_setup <-  paste0(unname(tools::md5sum(init_object$model_so_file)), "_N_", N)
+              ## (one store file for each library and N: the one store of every library and N had grown to 241 MB, and
+              ##  the first pass read and wrote all of it again at every chunk count, about 27 s a count against about
+              ##  1 s of timed sampling. Nothing timed changes: the same set-up is kept and read again, from a file of
+              ##  this library and N only. A library and N whose set-up sits only in the old store reads it from there,
+              ##  once, so passes already started go on as they were.)
+              file_of_the_setup_store <-  file.path(getwd(), paste0("store_of_the_set_up_of_E5_DEBUG_", key_of_the_setup, ".rds"))
+              file_of_the_old_setup_store <-  file.path(getwd(), "store_of_the_set_up_of_each_library_and_N_of_E5_DEBUG.rds")
+              setup_store <-  list()
+              if (file.exists(file_of_the_setup_store)) {
+                    setup_store <-  readRDS(file_of_the_setup_store)
+              } else if (file.exists(file_of_the_old_setup_store)) {
+                    setup_store[[key_of_the_setup]] <-  readRDS(file_of_the_old_setup_store)[[key_of_the_setup]]
+              }
+              setup_kept <-  setup_store[[key_of_the_setup]]
+              grid_number_of_this_N <-  0
+              ## (the check of this library's output against stock at this N, below: NA until it runs)
+              relative_difference_of_the_log_density_vs_stock <-  NA_real_
+              worst_relative_difference_of_every_derivative_vs_stock <-  NA_real_
+              passes_vs_stock <-  NA
+              if (!is.null(setup_kept$M_bytes)) {
+                    message(paste0("M_bytes/chain and the lp_grad timing of this library at N = ", N,
+                                   " read from the set-up store (", basename(file_of_the_setup_store), "), not measured again"))
+              }
+              M_bytes <-  if (!is.null(setup_kept$M_bytes)) setup_kept$M_bytes else fn_estimate_initial_M_bytes_per_chain(model_so_file = init_object$model_so_file,
                                 Stan_data_list                = Stan_data_list_of_the_set_up,
                                 n_repeats                     = 1,
                                 n_nuisance_owned_by_NicoStan  = n_nuisance_owned_by_NicoStan,
@@ -1232,7 +1386,18 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                 N_observations = NULL,
                                                                 propto = TRUE,
                                                                 jacobian = TRUE,
-                                                                N_and_N_chunks_of_auto_chunking = NULL)$M_bytes_per_chain
+                                                                ## (the chunks of auto-chunking set in the measuring
+                                                                ##  child too, 1 chunk, as the burn-in's M call does
+                                                                ##  (R_fn_compute_burnin_n_threads_WCP_and_num_chunks.R
+                                                                ##  1477-1481): a setting of this process is not seen
+                                                                ##  there, and a held block whose function runs only by
+                                                                ##  chunks (a simplex's constrain) stops without it)
+                                                                N_and_N_chunks_of_auto_chunking = fn_N_and_N_chunks_of_auto_chunking_or_NULL(init_object  = init_object,
+                                                                                                                                             N            = N,
+                                                                                                                                             N_chunks     = 1))$M_bytes_per_chain
+              ## (this N's M_bytes/chain, for the bytes of one chunk, M_bytes_per_chain / N_chunks, at every chunk count
+              ##  set below, the layouts' own libraries included)
+              init_object$M_bytes_per_chain_of_auto_chunking <-  M_bytes
               ##  calls of its Stan file, and the L2 cache per core, threads per core and cores of this process's
               ##  CPUs)
               kind_of_tape_of_this_library <-  fn_kind_of_tape_of_Stan_model_from_the_nico_calls_in_its_Stan_file(
@@ -1249,8 +1414,7 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
               N_cores_of_the_equations <-
                     max(1, floor(topology_of_the_equations$N_hardware_threads_available /
                                  L2_cache_and_threads_per_core$N_threads_per_core))
-              lp_grad <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(
-                                model_so_file                   = init_object$model_so_file,
+              lp_grad <-  if (!is.null(setup_kept$lp_grad)) setup_kept$lp_grad else fn_seconds_per_lp_grad_call_of_compiled_Stan_model(model_so_file = init_object$model_so_file,
                                 JSON_text_of_Stan_data          = JSON_text_of_the_set_up,
                                 stop_if_library_already_loaded  = FALSE,
                                 n_nuisance_owned_by_NicoStan    = n_nuisance_owned_by_NicoStan,
@@ -1267,6 +1431,15 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                              jacobian = TRUE,
                                                                              seed = 123,
                                                                              measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
+              ## (the set-up of this library and N kept for its later passes, when it was measured here)
+              if (is.null(setup_kept$M_bytes)) {
+                    setup_store_now <-  setup_store
+                    if (file.exists(file_of_the_setup_store)) setup_store_now <-  readRDS(file_of_the_setup_store)
+                    setup_store_now[[key_of_the_setup]]$M_bytes <-  M_bytes
+                    setup_store_now[[key_of_the_setup]]$lp_grad <-  lp_grad
+                    saveRDS(setup_store_now, paste0(file_of_the_setup_store, ".part"))
+                    file.rename(paste0(file_of_the_setup_store, ".part"), file_of_the_setup_store)
+              }
               L_and_N_iter <-  fn_L_and_N_iter_of_each_timed_call_from_seconds_per_lp_grad_call(
                                      seconds_per_lp_grad_call     = lp_grad$seconds_per_lp_grad_call,
                                      target_seconds_of_long_call  = target_seconds_of_timed_call,
@@ -1318,17 +1491,6 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                         n_threads_WCP_sampling  = threads_per_chain,
                                         gradient_type           = "autodiff")
                     num_chunks_from_equations <-  2^ceiling(log2(max(1, equations$N_chunks)))
-                    ##  thread per chain only; more threads per chain keep the rule above)
-                    if (threads_per_chain == 1) {
-                          num_chunks_from_equations <-  fn_sampling_num_chunks_of_Paper_1_equation(
-                                M_bytes_per_chain             = M_bytes,
-                                N_units                       = N,
-                                kind_of_tape                  = kind_of_tape_of_this_library,
-                                L2_cache_size_bytes_per_core  = L2_cache_and_threads_per_core$L2_cache_size_bytes,
-                                N_threads_per_core            = L2_cache_and_threads_per_core$N_threads_per_core,
-                                library_is_auto_chunked       = library_is_auto_chunked
-                          )$num_chunks_at_one_thread_per_chain
-                    }
                     ## (a search already started for these chains and threads: the equations' N_chunks saved with
                     ##  its rows, so that the grid, and hence the search's path, is the same as before it stopped)
                     rows_saved_of_these_threads <-  fn_saved_rows_of_layouts(rows_saved_of_the_case,
@@ -1347,6 +1509,13 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                   isTRUE(is.finite(num_chunks_from_equations))
                     if (chunk_search_of_this_grid) {
                           X <-  round(num_chunks_from_equations)
+                          ## (an X above the most chunks N allows, e.g. 1110 at N 324, would leave the grid below empty and
+                          ##  no layout saved: X is capped at the largest power of 2 not above that limit, so the search
+                          ##  starts from the most chunks N allows; an X within the limit is left as it is)
+                          limit_of_the_chunks <-  min(N, most_num_chunks_of_the_chunk_search)
+                          if (is.finite(limit_of_the_chunks) && X > limit_of_the_chunks && limit_of_the_chunks >= 1) {
+                                X <-  2^floor(log2(limit_of_the_chunks))
+                          }
                           ## (X, the calculator's own count, is timed first, then X/2 and 2X on either side of it;
                           ##  the search then goes on from whichever of the three is fastest, in that one direction)
                           num_chunks_of_grid <-  c(X, floor(X / 2), 2 * X)
@@ -1360,6 +1529,123 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     ## (stock, most N_chunks 1: its one layout, whatever X is, e.g. X = 8 gives the grid 4, 8, 16, all
                     ##  above 1, so otherwise no layout runs and no row is saved)
                     if (isTRUE(most_num_chunks_of_the_chunk_search <= 1)) num_chunks_of_grid <-  1
+                    ## (the first counts of the chunk search, X, X/2 and 2X as the bounds leave them, kept once here,
+                    ##  before any count is appended to the grid: the search's direction is read from these alone, so
+                    ##  a count appended after an X/2 or 2X dropped at the bounds is never taken for one of them)
+                    first_counts_of_the_chunk_search <-  num_chunks_of_grid
+                    ## (a later pass of this library and N: the counts its first pass timed in this grid, from the
+                    ##  set-up store, each timed once more, with no search and no doubling; the grids of an N are
+                    ##  numbered in the order they run, so the sampling grid and a burn-in grid are kept apart)
+                    grid_number_of_this_N <-  grid_number_of_this_N + 1
+                    key_of_the_counts <-  paste0("counts_of_grid_", grid_number_of_this_N, "_", n_chains, "_chains_x_",
+                                                 threads_per_chain, "_threads")
+                    counts_of_the_first_pass_reused <-  !is.null(setup_kept[[key_of_the_counts]])
+                    if (counts_of_the_first_pass_reused) {
+                          num_chunks_of_grid <-  setup_kept[[key_of_the_counts]]
+                          ## (no limit on N_chunks, only the search's seconds: the first pass's counts are timed again,
+                          ##  and the search goes on from them, so a fastest largest (or smallest) count is doubled (or
+                          ##  halved) on, as on the first pass; its first counts are the stored grid's leading ones, X, X/2
+                          ##  and 2X as the first pass kept them)
+                          # chunk_search_of_this_grid <-  FALSE
+                          first_counts_of_the_chunk_search <-  utils::head(num_chunks_of_grid,
+                                                                           length(first_counts_of_the_chunk_search))
+                          message(paste0("Stan, N = ", N, ", ", n_chains, " chains: the chunk counts of the first pass (",
+                                         paste(num_chunks_of_grid, collapse = ", "), "), read from the set-up store, the search going on from them"))
+                    }
+                    ## (the check of the output against stock, once for each library and N, on its first pass: the log
+                    ##  density and every derivative of the chunked library at the first count of the grid (the
+                    ##  calculator's X), at the point of the lp_grad timing, against the stock library at the same point;
+                    ##  log density 1e-6 and every derivative 1e-4, each relative to max(1, |stock|), as in
+                    ##  R_fn_check_the_value_and_every_derivative_of_an_auto_chunked_library.R; on every row of the N)
+                    if (library_is_auto_chunked && (grid_number_of_this_N == 1) && is.null(setup_kept$check_vs_stock) &&
+                        !is.null(lp_grad$gradient_of_the_first_call) && isTRUE(num_chunks_of_grid[1] > 1)) {
+                          stock_library_of_the_check <-  fn_stock_library_of_the_auto_chunked_cell(arguments_of_build = arguments_of_build)
+                          if (is.na(stock_library_of_the_check$why_it_is_not_used)) {
+                                fn_set_the_chunks_of_auto_chunking_of_the_library(init_object = init_object, N = N, N_chunks = num_chunks_of_grid[1])
+                                JSON_text_of_the_check <-  sub(pattern = "^\\s*\\{",
+                                                               replacement = paste0("{\"N_chunks_of_auto_chunking\": ", as.integer(num_chunks_of_grid[1]), ", "),
+                                                               x = fn_JSON_text_of_Stan_data_list_with_the_chunks_of_N_chunks(JSON_text_of_Stan_data_list = JSON_text,
+                                                                                                                              N = N,
+                                                                                                                              N_chunks = num_chunks_of_grid[1]))
+                                ## (stock's side of the check, kept once for the stock library and N: its point, log density
+                                ##  and gradient; a chunked library built again is checked at that same point, stock never
+                                ##  called again)
+                                file_of_the_stock_reference <-  file.path(getwd(), paste0("store_of_the_stock_reference_of_E5_DEBUG_",
+                                                                                         unname(tools::md5sum(stock_library_of_the_check$stock_so_file)),
+                                                                                         "_N_", N, ".rds"))
+                                stock_reference <-  NULL
+                                if (file.exists(file_of_the_stock_reference)) stock_reference <-  readRDS(file_of_the_stock_reference)
+                                point_of_the_check <-  if (!is.null(stock_reference)) stock_reference$point else lp_grad$point_of_the_first_call
+                                chunked_of_the_check <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(model_so_file = init_object$model_so_file,
+                                                                                                           JSON_text_of_Stan_data = JSON_text_of_the_check,
+                                                                                                           stop_if_library_already_loaded = FALSE,
+                                                                                                           n_nuisance_owned_by_NicoStan = n_nuisance_owned_by_NicoStan,
+                                                                                                           n_nuisance_of_a_regular_library = fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(init_object = init_object),
+                                                                                                           auto_chunking = TRUE,
+                                                                                                           BridgeStan_model_already_built_from_the_same_JSON_text = NULL,
+                                                                                                           fn_whether_the_repeated_calls_are_needed = function(seconds_per_lp_grad_call) FALSE,
+                                                                                                           seconds_of_repeated_calls = 0.1,
+                                                                                                           n_batches = 5,
+                                                                                                           unconstrained_parameter_vector = point_of_the_check,
+                                                                                                           propto = TRUE,
+                                                                                                           jacobian = TRUE,
+                                                                                                           seed = 123,
+                                                                                                           measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
+                                fn_set_the_chunks_of_auto_chunking_of_the_library(init_object = init_object, N = N, N_chunks = 1)
+                                stock_of_the_check <-  if (!is.null(stock_reference)) stock_reference else fn_seconds_per_lp_grad_call_of_compiled_Stan_model(model_so_file = stock_library_of_the_check$stock_so_file,
+                                                                                                         JSON_text_of_Stan_data = JSON_text,
+                                                                                                         stop_if_library_already_loaded = FALSE,
+                                                                                                         n_nuisance_owned_by_NicoStan = n_nuisance_owned_by_NicoStan,
+                                                                                                         n_nuisance_of_a_regular_library = 0,
+                                                                                                         auto_chunking = FALSE,
+                                                                                                         BridgeStan_model_already_built_from_the_same_JSON_text = NULL,
+                                                                                                         fn_whether_the_repeated_calls_are_needed = function(seconds_per_lp_grad_call) FALSE,
+                                                                                                         seconds_of_repeated_calls = 0.1,
+                                                                                                         n_batches = 5,
+                                                                                                         unconstrained_parameter_vector = lp_grad$point_of_the_first_call,
+                                                                                                         propto = TRUE,
+                                                                                                         jacobian = TRUE,
+                                                                                                         seed = 123,
+                                                                                                         measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
+                                values_chunked <-  c(chunked_of_the_check$log_density, chunked_of_the_check$gradient_of_the_first_call)
+                                values_stock <-  c(stock_of_the_check$log_density, stock_of_the_check$gradient_of_the_first_call)
+                                if (is.null(stock_reference)) {
+                                      saveRDS(list(point = point_of_the_check,
+                                                   log_density = stock_of_the_check$log_density,
+                                                   gradient_of_the_first_call = stock_of_the_check$gradient_of_the_first_call),
+                                              paste0(file_of_the_stock_reference, ".part"))
+                                      file.rename(paste0(file_of_the_stock_reference, ".part"), file_of_the_stock_reference)
+                                }
+                                if (length(values_chunked) == length(values_stock)) {
+                                      relative_differences <-  abs(values_chunked - values_stock) / pmax(1, abs(values_stock))
+                                      relative_difference_of_the_log_density_vs_stock <-  relative_differences[1]
+                                      worst_relative_difference_of_every_derivative_vs_stock <-  max(c(0, relative_differences[-1]))
+                                      passes_vs_stock <-  (relative_difference_of_the_log_density_vs_stock <= 1e-6) &&
+                                                          (worst_relative_difference_of_every_derivative_vs_stock <= 1e-4)
+                                }
+                                message(paste0("CHECK vs stock, N = ", N, ", ", num_chunks_of_grid[1], " chunks: log density ",
+                                               signif(relative_difference_of_the_log_density_vs_stock, 3), ", worst derivative ",
+                                               signif(worst_relative_difference_of_every_derivative_vs_stock, 3), ": ",
+                                               if (isTRUE(passes_vs_stock)) "PASS" else "FLAG"))
+                                ## (the check's result kept with the set-up of this library and N, so every later pass
+                                ##  fills its rows from it: no call made again, stock not run again)
+                                setup_store_now <-  setup_store
+                                if (file.exists(file_of_the_setup_store)) setup_store_now <-  readRDS(file_of_the_setup_store)
+                                setup_store_now[[key_of_the_setup]]$check_vs_stock <-  list(relative_difference_of_the_log_density_vs_stock = relative_difference_of_the_log_density_vs_stock,
+                                                                                            worst_relative_difference_of_every_derivative_vs_stock = worst_relative_difference_of_every_derivative_vs_stock,
+                                                                                            passes_vs_stock = passes_vs_stock,
+                                                                                            num_chunks = num_chunks_of_grid[1])
+                                saveRDS(setup_store_now, paste0(file_of_the_setup_store, ".part"))
+                                file.rename(paste0(file_of_the_setup_store, ".part"), file_of_the_setup_store)
+                          }
+                    } else if (library_is_auto_chunked && (grid_number_of_this_N == 1) && !is.null(setup_kept$check_vs_stock)) {
+                          ## (a later pass: the first pass's check of this library and N, read from the set-up store)
+                          relative_difference_of_the_log_density_vs_stock <-  setup_kept$check_vs_stock$relative_difference_of_the_log_density_vs_stock
+                          worst_relative_difference_of_every_derivative_vs_stock <-  setup_kept$check_vs_stock$worst_relative_difference_of_every_derivative_vs_stock
+                          passes_vs_stock <-  setup_kept$check_vs_stock$passes_vs_stock
+                          message(paste0("CHECK vs stock, N = ", N, ", ", setup_kept$check_vs_stock$num_chunks, " chunks (read from the set-up store): ",
+                                         if (isTRUE(passes_vs_stock)) "PASS" else "FLAG"))
+                    }
                     TP_iter_of_grid <-  c()
                     index_of_num_chunks <-  1
                     while (index_of_num_chunks <= length(num_chunks_of_grid)) {
@@ -1401,40 +1687,28 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                       min(fastest_seconds_per_draw_of_sampling_so_far,
                                           saved_row$seconds_per_draw_over_all_chains, na.rm = TRUE)
                                 if (isTRUE(saved_row$seconds_per_iteration > 0)) {
+                                      ## (a row saved per leapfrog step sizes the next call at this library's L)
+                                      seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
+                                                                                       saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
                                       N_iter_of_sampling_calls <-  max(1, round(
                                             seconds_aimed_at_by_the_call_after_a_saved_layout /
-                                            saved_row$seconds_per_iteration))
+                                            seconds_per_iteration_of_the_saved_row))
                                 }
                                 all_rows[[length(all_rows) + 1]] <-  saved_row
                                 TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
                                 ## (the largest N_chunks is the fastest: twice it is timed too, as below)
                                 if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
-      ## (the chunk search: one direction from the fastest of X/2, X and 2X, one count at a time, whilst the newest
-      ##  count is within 10% of the fastest so far; a layout left out for memory has no TP_iter, so the timed counts
-      ##  are the last length(TP_iter_of_grid) of the grid)
-      counts_timed <-  num_chunks_of_grid[(index_of_num_chunks - length(TP_iter_of_grid) + 1):index_of_num_chunks]
-      first_counts <-  num_chunks_of_grid[seq_len(min(3, length(num_chunks_of_grid)))]
-      in_first <-  counts_timed %in% first_counts
-      fastest_first_count <-  counts_timed[in_first][which.max(TP_iter_of_grid[in_first])]
-      next_count <-  NA
-      if ((length(first_counts) > 1) && isTRUE(fastest_first_count == max(first_counts))) {
-            newest <-  which.max(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  2 * counts_timed[newest]
-            if (isTRUE(next_count > min(N, most_num_chunks_of_the_chunk_search))) next_count <-  NA
-      } else if ((length(first_counts) > 1) && isTRUE(fastest_first_count == min(first_counts))) {
-            newest <-  which.min(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  floor(counts_timed[newest] / 2)
-            if (isTRUE(next_count < max(1, threads_per_chain))) next_count <-  NA
-      }
-      ## (a chunk search lasts at most 20 seconds: the wall seconds of its layouts' own rows, no count after that)
-      seconds_of_this_chunk_search <-  sum(unlist(lapply(X    = utils::tail(all_rows, length(TP_iter_of_grid)),
-                                                         FUN  = function(row) row$wall_seconds_of_layout[1])),
-                                           na.rm = TRUE)
-      ## (a chunk search lasts at most 40 seconds, set by hand: the wall seconds of its layouts' own rows, no count after
-      ##  that; it was 20)
-      # if (seconds_of_this_chunk_search > 20) next_count <-  NA
-      if (seconds_of_this_chunk_search > 120) next_count <-  NA
-      if (!is.na(next_count)) num_chunks_of_grid <-  c(num_chunks_of_grid, next_count)
+                                      num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
+                                            num_chunks_of_grid               = num_chunks_of_grid,
+                                            index_of_num_chunks              = index_of_num_chunks,
+                                            TP_iter_of_grid                  = TP_iter_of_grid,
+                                            first_counts_of_the_chunk_search = first_counts_of_the_chunk_search,
+                                            all_rows                         = all_rows,
+                                            N                                = N,
+                                            threads_per_chain                = threads_per_chain)
+## (no count limit, only time: a later pass that reuses the first pass's counts also doubles past its largest
+##  count whilst it is within 10% of the fastest, until a count is at least 10% slower or the 5 minutes; it was
+##  the first pass only)
 } else if ((index_of_num_chunks == length(num_chunks_of_grid)) &&
                                     # (which.max(TP_iter_of_grid) == length(TP_iter_of_grid)) &&
                                     ##  of the fastest)
@@ -1485,6 +1759,12 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                           ## (the short call's own measure, saved for every layout that had one, so that the short
                           ##  and the full call of each layout timed both ways can be compared)
                           seconds_per_draw_or_iteration_of_the_short_call <-  NA_real_
+                          ## (a later pass of this library and N: the short call and sizing calls of this count are set
+                          ##  up once, by the first pass, and the call they ended with is read from the set-up store,
+                          ##  so that this pass makes only its timed call, sized from it by the runner as always)
+                          key_of_the_short_timing <-  paste0("short_timing_of_", n_chains, "_x_", threads_per_chain, "_",
+                                                             layout$num_chunks)
+                          short_timing_kept <-  setup_kept[[key_of_the_short_timing]]
                           ## (in the ground truth every layout gets its short call, which sizes its full call; it
                           ##  screens as above only when a full call is already timed)
                           # if (screening_is_on && (layout$num_chunks > 1) &&
@@ -1502,9 +1782,7 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                                seconds_of_short_call /
                                                                                target_seconds_of_timed_call))
                                 seconds_spent_on_the_short_call <-  system.time({
-                                short_timing <-  fn_time_sampling_of_Stan_model_for_each_layout(
-                                      # init_object                           = init_object,
-                                      init_object                           = library_of_the_layout$init_object,
+                                short_timing <-  if (!is.null(short_timing_kept)) short_timing_kept else fn_time_sampling_of_Stan_model_for_each_layout(init_object = library_of_the_layout$init_object,
                                       Stan_data_list                        = Stan_data_list,
                                       # layouts                               = layout,
                                       layouts                               = layout_given_to_the_library,
@@ -1540,8 +1818,9 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                formatC(seconds_of_the_short_call, format = "f", digits = 2),
                                                " s"))
                                 if ((layout$num_chunks > 1) &&
-                                    isTRUE(short_timing$seconds_per_draw_over_all_chains *
-                                           L_and_N_iter$L / short_timing$L_of_the_timed_call[1] >
+                                    ## (both sides per leapfrog step, the unit of seconds_per_leapfrog_step)
+                                    isTRUE(short_timing$seconds_per_draw_over_all_chains /
+                                           short_timing$L_of_the_timed_call[1] >
                                            most_ratio_to_the_fastest_for_the_full_call *
                                            fastest_seconds_per_draw_of_sampling_so_far)) {
                                       timing <-  short_timing
@@ -1556,7 +1835,7 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                       ##  library are slower per iteration than its later calls, e.g. Weibull v2 AVX-512,
                                       ##  N = 50,000, 180 x 1 / 1: short call 0.02 s, a second sizing call of 15 iterations in
                                       ##  0.08 s, then the timed call of 144 iterations in 0.46 s)
-                                      for (sizing_call in 1:4) {
+                                      for (sizing_call in seq_len(if (is.null(short_timing_kept)) 4 else 0)) {
                                         if (isTRUE(short_timing$seconds_per_iteration >= 0.4)) break
                                         N_iter_of_the_second_sizing_call <-  max(1, round(0.5 / short_timing$seconds_per_iteration))
                                         short_timing <-  fn_time_sampling_of_Stan_model_for_each_layout(
@@ -1586,6 +1865,14 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                        " iterations, ", formatC(seconds_of_the_second_sizing_call, format = "f",
                                                                                 digits = 2), " s"))
                                         if (isTRUE(seconds_of_the_second_sizing_call >= 0.4)) break
+                                      }
+                                      ## (the call the sizing ended with, kept for the later passes of this library and N)
+                                      if (is.null(short_timing_kept)) {
+                                            setup_store_now <-  setup_store
+                                            if (file.exists(file_of_the_setup_store)) setup_store_now <-  readRDS(file_of_the_setup_store)
+                                            setup_store_now[[key_of_the_setup]][[key_of_the_short_timing]] <-  short_timing
+                                            saveRDS(setup_store_now, paste0(file_of_the_setup_store, ".part"))
+                                            file.rename(paste0(file_of_the_setup_store, ".part"), file_of_the_setup_store)
                                       }
                                       N_iter_and_L <-  fn_N_iter_and_L_of_a_ground_truth_timed_call(
                                             seconds_per_iteration_at_L  = short_timing$seconds_per_iteration,
@@ -1727,12 +2014,13 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                           timing$L_of_the_timed_call <-  L_of_the_timed_call
                           timing$seconds_of_the_timed_call <-  timing$seconds_per_iteration *
                                                                timing$n_iterations_of_long_call
-                          if (L_of_the_timed_call != L_and_N_iter$L) {
-                                scale_to_L <-  L_and_N_iter$L / L_of_the_timed_call
-                                timing$seconds_per_iteration <-  timing$seconds_per_iteration * scale_to_L
-                                timing$seconds_per_draw_over_all_chains <-
-                                      timing$seconds_per_draw_over_all_chains * scale_to_L
-                          }
+                          ## (per LEAPFROG STEP only, every library alike: the timed call over its iterations times its
+                          ##  own L, so no two rows can ever be compared at different L or iterations)
+                          timing$seconds_per_leapfrog_step <-  timing$seconds_of_the_timed_call /
+                                                               (timing$n_iterations_of_long_call * L_of_the_timed_call)
+                          timing$seconds_per_iteration <-  timing$seconds_per_leapfrog_step
+                          timing$seconds_per_draw_over_all_chains <-  timing$seconds_per_draw_over_all_chains / L_of_the_timed_call
+                          timing$time_unit <-  "seconds per leapfrog step"
                           ## (the next layout's timed call: its iterations from this layout's measured speed,
                           ##  so that it lasts about target_seconds_of_timed_call and is rarely timed twice)
                           # N_iter_of_sampling_calls <-  max(1, ceiling(target_seconds_of_timed_call /
@@ -1740,8 +2028,9 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                           seconds_aimed_at_by_the_next_call <-  if (is_the_ground_truth)
                                                                       seconds_aimed_at_by_each_ground_truth_timed_call
                                                                 else target_seconds_of_timed_call
+                          ## (sized at this library's L from timing$seconds_per_leapfrog_step, as before the per-step unit)
                           N_iter_of_sampling_calls <-  max(1, round(seconds_aimed_at_by_the_next_call /
-                                                                    timing$seconds_per_iteration))
+                                                                    (timing$seconds_per_leapfrog_step * L_and_N_iter$L)))
                           timing$phase <-  "sampling"
                           timing$timed_with_the_short_call_only <-  timed_with_the_short_call_only
                           timing$L_of_the_untimed_warm_up_iteration <-
@@ -1774,37 +2063,25 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                           timing$L <-  L_and_N_iter$L
                           timing$seconds_per_lp_grad_call <-  lp_grad$seconds_per_lp_grad_call
                           timing$M_bytes_per_chain <-  M_bytes
+                          timing$relative_difference_of_the_log_density_vs_stock <-  relative_difference_of_the_log_density_vs_stock
+                          timing$worst_relative_difference_of_every_derivative_vs_stock <-  worst_relative_difference_of_every_derivative_vs_stock
+                          timing$passes_vs_stock <-  passes_vs_stock
                           timing <-  fn_write_rows(timing)
                           all_rows[[length(all_rows) + 1]] <-  timing
                           TP_iter_of_grid <-  c(TP_iter_of_grid, timing$TP_iter)
                           ## (the largest N_chunks is the fastest: twice it is timed too)
                           if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
-      ## (the chunk search: one direction from the fastest of X/2, X and 2X, one count at a time, whilst the newest
-      ##  count is within 10% of the fastest so far; a layout left out for memory has no TP_iter, so the timed counts
-      ##  are the last length(TP_iter_of_grid) of the grid)
-      counts_timed <-  num_chunks_of_grid[(index_of_num_chunks - length(TP_iter_of_grid) + 1):index_of_num_chunks]
-      first_counts <-  num_chunks_of_grid[seq_len(min(3, length(num_chunks_of_grid)))]
-      in_first <-  counts_timed %in% first_counts
-      fastest_first_count <-  counts_timed[in_first][which.max(TP_iter_of_grid[in_first])]
-      next_count <-  NA
-      if ((length(first_counts) > 1) && isTRUE(fastest_first_count == max(first_counts))) {
-            newest <-  which.max(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  2 * counts_timed[newest]
-            if (isTRUE(next_count > min(N, most_num_chunks_of_the_chunk_search))) next_count <-  NA
-      } else if ((length(first_counts) > 1) && isTRUE(fastest_first_count == min(first_counts))) {
-            newest <-  which.min(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  floor(counts_timed[newest] / 2)
-            if (isTRUE(next_count < max(1, threads_per_chain))) next_count <-  NA
-      }
-      ## (a chunk search lasts at most 20 seconds: the wall seconds of its layouts' own rows, no count after that)
-      seconds_of_this_chunk_search <-  sum(unlist(lapply(X    = utils::tail(all_rows, length(TP_iter_of_grid)),
-                                                         FUN  = function(row) row$wall_seconds_of_layout[1])),
-                                           na.rm = TRUE)
-      ## (a chunk search lasts at most 40 seconds, set by hand: the wall seconds of its layouts' own rows, no count after
-      ##  that; it was 20)
-      # if (seconds_of_this_chunk_search > 20) next_count <-  NA
-      if (seconds_of_this_chunk_search > 120) next_count <-  NA
-      if (!is.na(next_count)) num_chunks_of_grid <-  c(num_chunks_of_grid, next_count)
+                                num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
+                                      num_chunks_of_grid               = num_chunks_of_grid,
+                                      index_of_num_chunks              = index_of_num_chunks,
+                                      TP_iter_of_grid                  = TP_iter_of_grid,
+                                      first_counts_of_the_chunk_search = first_counts_of_the_chunk_search,
+                                      all_rows                         = all_rows,
+                                      N                                = N,
+                                      threads_per_chain                = threads_per_chain)
+## (no count limit, only time: a later pass that reuses the first pass's counts also doubles past its largest
+##  count whilst it is within 10% of the fastest, until a count is at least 10% slower or the 5 minutes; it was
+##  the first pass only)
 } else if ((index_of_num_chunks == length(num_chunks_of_grid)) &&
                               # (which.max(TP_iter_of_grid) == length(TP_iter_of_grid)) &&
                               fn_the_largest_is_doubled_again(TP_iter_of_grid)) {
@@ -1831,6 +2108,16 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                 }
                           }
                           index_of_num_chunks <-  index_of_num_chunks + 1
+                    }
+                    ## (the counts this first pass timed, kept for the later passes of this library and N; a later pass
+                    ##  whose search went on past them keeps its longer grid)
+                    if (!counts_of_the_first_pass_reused ||
+                        (length(num_chunks_of_grid) > length(setup_kept[[key_of_the_counts]]))) {
+                          setup_store_now <-  setup_store
+                          if (file.exists(file_of_the_setup_store)) setup_store_now <-  readRDS(file_of_the_setup_store)
+                          setup_store_now[[key_of_the_setup]][[key_of_the_counts]] <-  num_chunks_of_grid
+                          saveRDS(setup_store_now, paste0(file_of_the_setup_store, ".part"))
+                          file.rename(paste0(file_of_the_setup_store, ".part"), file_of_the_setup_store)
                     }
 
               }
@@ -1881,6 +2168,13 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                   isTRUE(is.finite(num_chunks_from_equations))
                     if (chunk_search_of_this_grid) {
                           X <-  round(num_chunks_from_equations)
+                          ## (an X above the most chunks N allows, e.g. 1110 at N 324, would leave the grid below empty and
+                          ##  no layout saved: X is capped at the largest power of 2 not above that limit, so the search
+                          ##  starts from the most chunks N allows; an X within the limit is left as it is)
+                          limit_of_the_chunks <-  min(N, most_num_chunks_of_the_chunk_search)
+                          if (is.finite(limit_of_the_chunks) && X > limit_of_the_chunks && limit_of_the_chunks >= 1) {
+                                X <-  2^floor(log2(limit_of_the_chunks))
+                          }
                           ## (X, the calculator's own count, is timed first, then X/2 and 2X on either side of it;
                           ##  the search then goes on from whichever of the three is fastest, in that one direction)
                           num_chunks_of_grid <-  c(X, floor(X / 2), 2 * X)
@@ -1894,6 +2188,123 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     ## (stock, most N_chunks 1: its one layout, whatever X is, e.g. X = 8 gives the grid 4, 8, 16, all
                     ##  above 1, so otherwise no layout runs and no row is saved)
                     if (isTRUE(most_num_chunks_of_the_chunk_search <= 1)) num_chunks_of_grid <-  1
+                    ## (the first counts of the chunk search, X, X/2 and 2X as the bounds leave them, kept once here,
+                    ##  before any count is appended to the grid: the search's direction is read from these alone, so
+                    ##  a count appended after an X/2 or 2X dropped at the bounds is never taken for one of them)
+                    first_counts_of_the_chunk_search <-  num_chunks_of_grid
+                    ## (a later pass of this library and N: the counts its first pass timed in this grid, from the
+                    ##  set-up store, each timed once more, with no search and no doubling; the grids of an N are
+                    ##  numbered in the order they run, so the sampling grid and a burn-in grid are kept apart)
+                    grid_number_of_this_N <-  grid_number_of_this_N + 1
+                    key_of_the_counts <-  paste0("counts_of_grid_", grid_number_of_this_N, "_", n_chains, "_chains_x_",
+                                                 threads_per_chain, "_threads")
+                    counts_of_the_first_pass_reused <-  !is.null(setup_kept[[key_of_the_counts]])
+                    if (counts_of_the_first_pass_reused) {
+                          num_chunks_of_grid <-  setup_kept[[key_of_the_counts]]
+                          ## (no limit on N_chunks, only the search's seconds: the first pass's counts are timed again,
+                          ##  and the search goes on from them, so a fastest largest (or smallest) count is doubled (or
+                          ##  halved) on, as on the first pass; its first counts are the stored grid's leading ones, X, X/2
+                          ##  and 2X as the first pass kept them)
+                          # chunk_search_of_this_grid <-  FALSE
+                          first_counts_of_the_chunk_search <-  utils::head(num_chunks_of_grid,
+                                                                           length(first_counts_of_the_chunk_search))
+                          message(paste0("Stan, N = ", N, ", ", n_chains, " chains: the chunk counts of the first pass (",
+                                         paste(num_chunks_of_grid, collapse = ", "), "), read from the set-up store, the search going on from them"))
+                    }
+                    ## (the check of the output against stock, once for each library and N, on its first pass: the log
+                    ##  density and every derivative of the chunked library at the first count of the grid (the
+                    ##  calculator's X), at the point of the lp_grad timing, against the stock library at the same point;
+                    ##  log density 1e-6 and every derivative 1e-4, each relative to max(1, |stock|), as in
+                    ##  R_fn_check_the_value_and_every_derivative_of_an_auto_chunked_library.R; on every row of the N)
+                    if (library_is_auto_chunked && (grid_number_of_this_N == 1) && is.null(setup_kept$check_vs_stock) &&
+                        !is.null(lp_grad$gradient_of_the_first_call) && isTRUE(num_chunks_of_grid[1] > 1)) {
+                          stock_library_of_the_check <-  fn_stock_library_of_the_auto_chunked_cell(arguments_of_build = arguments_of_build)
+                          if (is.na(stock_library_of_the_check$why_it_is_not_used)) {
+                                fn_set_the_chunks_of_auto_chunking_of_the_library(init_object = init_object, N = N, N_chunks = num_chunks_of_grid[1])
+                                JSON_text_of_the_check <-  sub(pattern = "^\\s*\\{",
+                                                               replacement = paste0("{\"N_chunks_of_auto_chunking\": ", as.integer(num_chunks_of_grid[1]), ", "),
+                                                               x = fn_JSON_text_of_Stan_data_list_with_the_chunks_of_N_chunks(JSON_text_of_Stan_data_list = JSON_text,
+                                                                                                                              N = N,
+                                                                                                                              N_chunks = num_chunks_of_grid[1]))
+                                ## (stock's side of the check, kept once for the stock library and N: its point, log density
+                                ##  and gradient; a chunked library built again is checked at that same point, stock never
+                                ##  called again)
+                                file_of_the_stock_reference <-  file.path(getwd(), paste0("store_of_the_stock_reference_of_E5_DEBUG_",
+                                                                                         unname(tools::md5sum(stock_library_of_the_check$stock_so_file)),
+                                                                                         "_N_", N, ".rds"))
+                                stock_reference <-  NULL
+                                if (file.exists(file_of_the_stock_reference)) stock_reference <-  readRDS(file_of_the_stock_reference)
+                                point_of_the_check <-  if (!is.null(stock_reference)) stock_reference$point else lp_grad$point_of_the_first_call
+                                chunked_of_the_check <-  fn_seconds_per_lp_grad_call_of_compiled_Stan_model(model_so_file = init_object$model_so_file,
+                                                                                                           JSON_text_of_Stan_data = JSON_text_of_the_check,
+                                                                                                           stop_if_library_already_loaded = FALSE,
+                                                                                                           n_nuisance_owned_by_NicoStan = n_nuisance_owned_by_NicoStan,
+                                                                                                           n_nuisance_of_a_regular_library = fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0(init_object = init_object),
+                                                                                                           auto_chunking = TRUE,
+                                                                                                           BridgeStan_model_already_built_from_the_same_JSON_text = NULL,
+                                                                                                           fn_whether_the_repeated_calls_are_needed = function(seconds_per_lp_grad_call) FALSE,
+                                                                                                           seconds_of_repeated_calls = 0.1,
+                                                                                                           n_batches = 5,
+                                                                                                           unconstrained_parameter_vector = point_of_the_check,
+                                                                                                           propto = TRUE,
+                                                                                                           jacobian = TRUE,
+                                                                                                           seed = 123,
+                                                                                                           measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
+                                fn_set_the_chunks_of_auto_chunking_of_the_library(init_object = init_object, N = N, N_chunks = 1)
+                                stock_of_the_check <-  if (!is.null(stock_reference)) stock_reference else fn_seconds_per_lp_grad_call_of_compiled_Stan_model(model_so_file = stock_library_of_the_check$stock_so_file,
+                                                                                                         JSON_text_of_Stan_data = JSON_text,
+                                                                                                         stop_if_library_already_loaded = FALSE,
+                                                                                                         n_nuisance_owned_by_NicoStan = n_nuisance_owned_by_NicoStan,
+                                                                                                         n_nuisance_of_a_regular_library = 0,
+                                                                                                         auto_chunking = FALSE,
+                                                                                                         BridgeStan_model_already_built_from_the_same_JSON_text = NULL,
+                                                                                                         fn_whether_the_repeated_calls_are_needed = function(seconds_per_lp_grad_call) FALSE,
+                                                                                                         seconds_of_repeated_calls = 0.1,
+                                                                                                         n_batches = 5,
+                                                                                                         unconstrained_parameter_vector = lp_grad$point_of_the_first_call,
+                                                                                                         propto = TRUE,
+                                                                                                         jacobian = TRUE,
+                                                                                                         seed = 123,
+                                                                                                         measure_the_memory_of_one_gradient_in_this_R_process = FALSE)
+                                values_chunked <-  c(chunked_of_the_check$log_density, chunked_of_the_check$gradient_of_the_first_call)
+                                values_stock <-  c(stock_of_the_check$log_density, stock_of_the_check$gradient_of_the_first_call)
+                                if (is.null(stock_reference)) {
+                                      saveRDS(list(point = point_of_the_check,
+                                                   log_density = stock_of_the_check$log_density,
+                                                   gradient_of_the_first_call = stock_of_the_check$gradient_of_the_first_call),
+                                              paste0(file_of_the_stock_reference, ".part"))
+                                      file.rename(paste0(file_of_the_stock_reference, ".part"), file_of_the_stock_reference)
+                                }
+                                if (length(values_chunked) == length(values_stock)) {
+                                      relative_differences <-  abs(values_chunked - values_stock) / pmax(1, abs(values_stock))
+                                      relative_difference_of_the_log_density_vs_stock <-  relative_differences[1]
+                                      worst_relative_difference_of_every_derivative_vs_stock <-  max(c(0, relative_differences[-1]))
+                                      passes_vs_stock <-  (relative_difference_of_the_log_density_vs_stock <= 1e-6) &&
+                                                          (worst_relative_difference_of_every_derivative_vs_stock <= 1e-4)
+                                }
+                                message(paste0("CHECK vs stock, N = ", N, ", ", num_chunks_of_grid[1], " chunks: log density ",
+                                               signif(relative_difference_of_the_log_density_vs_stock, 3), ", worst derivative ",
+                                               signif(worst_relative_difference_of_every_derivative_vs_stock, 3), ": ",
+                                               if (isTRUE(passes_vs_stock)) "PASS" else "FLAG"))
+                                ## (the check's result kept with the set-up of this library and N, so every later pass
+                                ##  fills its rows from it: no call made again, stock not run again)
+                                setup_store_now <-  setup_store
+                                if (file.exists(file_of_the_setup_store)) setup_store_now <-  readRDS(file_of_the_setup_store)
+                                setup_store_now[[key_of_the_setup]]$check_vs_stock <-  list(relative_difference_of_the_log_density_vs_stock = relative_difference_of_the_log_density_vs_stock,
+                                                                                            worst_relative_difference_of_every_derivative_vs_stock = worst_relative_difference_of_every_derivative_vs_stock,
+                                                                                            passes_vs_stock = passes_vs_stock,
+                                                                                            num_chunks = num_chunks_of_grid[1])
+                                saveRDS(setup_store_now, paste0(file_of_the_setup_store, ".part"))
+                                file.rename(paste0(file_of_the_setup_store, ".part"), file_of_the_setup_store)
+                          }
+                    } else if (library_is_auto_chunked && (grid_number_of_this_N == 1) && !is.null(setup_kept$check_vs_stock)) {
+                          ## (a later pass: the first pass's check of this library and N, read from the set-up store)
+                          relative_difference_of_the_log_density_vs_stock <-  setup_kept$check_vs_stock$relative_difference_of_the_log_density_vs_stock
+                          worst_relative_difference_of_every_derivative_vs_stock <-  setup_kept$check_vs_stock$worst_relative_difference_of_every_derivative_vs_stock
+                          passes_vs_stock <-  setup_kept$check_vs_stock$passes_vs_stock
+                          message(paste0("CHECK vs stock, N = ", N, ", ", setup_kept$check_vs_stock$num_chunks, " chunks (read from the set-up store): ",
+                                         if (isTRUE(passes_vs_stock)) "PASS" else "FLAG"))
+                    }
                     TP_iter_of_grid <-  c()
                     index_of_num_chunks <-  1
                     while (index_of_num_chunks <= length(num_chunks_of_grid)) {
@@ -1906,49 +2317,39 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                                  num_chunks)
                           if (!is.null(saved_rows_of_this_layout)) {
                                 saved_row <-  saved_rows_of_this_layout[nrow(saved_rows_of_this_layout), ]
+                                ## (a saved row is per leapfrog step, as fn_write_rows writes every row: its seconds
+                                ##  per iteration at this library's L, the unit of the burn-in seconds timed here, from
+                                ##  seconds_per_leapfrog_step, as the sampling saved-row reader does)
+                                seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
+                                      saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
                                 message(paste0("  burn-in ", n_chains_burnin, " x ", threads_per_chain, " / ",
                                                num_chunks, ": already timed (saved at ", saved_row$saved_at,
-                                               ", ", formatC(saved_row$seconds_per_iteration, format = "f",
+                                               ", ", formatC(saved_row$seconds_per_leapfrog_step, format = "e",
                                                              digits = 4),
-                                               " s per iteration): not timed again"))
+                                               " s per leapfrog step): not timed again"))
                                 fastest_seconds_per_iteration_of_burnin_so_far <-
                                       min(fastest_seconds_per_iteration_of_burnin_so_far,
-                                          saved_row$seconds_per_iteration, na.rm = TRUE)
-                                if (isTRUE(saved_row$seconds_per_iteration > 0)) {
+                                          seconds_per_iteration_of_the_saved_row, na.rm = TRUE)
+                                if (isTRUE(seconds_per_iteration_of_the_saved_row > 0)) {
                                       N_iter_of_burnin_calls <-  max(1, round(
                                             seconds_aimed_at_by_the_call_after_a_saved_layout /
-                                            saved_row$seconds_per_iteration))
+                                            seconds_per_iteration_of_the_saved_row))
                                 }
                                 all_rows[[length(all_rows) + 1]] <-  saved_row
                                 TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
                                 ## (the largest N_chunks is the fastest: twice it is timed too, as below)
                                 if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
-      ## (the chunk search: one direction from the fastest of X/2, X and 2X, one count at a time, whilst the newest
-      ##  count is within 10% of the fastest so far; a layout left out for memory has no TP_iter, so the timed counts
-      ##  are the last length(TP_iter_of_grid) of the grid)
-      counts_timed <-  num_chunks_of_grid[(index_of_num_chunks - length(TP_iter_of_grid) + 1):index_of_num_chunks]
-      first_counts <-  num_chunks_of_grid[seq_len(min(3, length(num_chunks_of_grid)))]
-      in_first <-  counts_timed %in% first_counts
-      fastest_first_count <-  counts_timed[in_first][which.max(TP_iter_of_grid[in_first])]
-      next_count <-  NA
-      if ((length(first_counts) > 1) && isTRUE(fastest_first_count == max(first_counts))) {
-            newest <-  which.max(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  2 * counts_timed[newest]
-            if (isTRUE(next_count > min(N, most_num_chunks_of_the_chunk_search))) next_count <-  NA
-      } else if ((length(first_counts) > 1) && isTRUE(fastest_first_count == min(first_counts))) {
-            newest <-  which.min(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  floor(counts_timed[newest] / 2)
-            if (isTRUE(next_count < max(1, threads_per_chain))) next_count <-  NA
-      }
-      ## (a chunk search lasts at most 20 seconds: the wall seconds of its layouts' own rows, no count after that)
-      seconds_of_this_chunk_search <-  sum(unlist(lapply(X    = utils::tail(all_rows, length(TP_iter_of_grid)),
-                                                         FUN  = function(row) row$wall_seconds_of_layout[1])),
-                                           na.rm = TRUE)
-      ## (a chunk search lasts at most 40 seconds, set by hand: the wall seconds of its layouts' own rows, no count after
-      ##  that; it was 20)
-      # if (seconds_of_this_chunk_search > 20) next_count <-  NA
-      if (seconds_of_this_chunk_search > 120) next_count <-  NA
-      if (!is.na(next_count)) num_chunks_of_grid <-  c(num_chunks_of_grid, next_count)
+                                      num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
+                                            num_chunks_of_grid               = num_chunks_of_grid,
+                                            index_of_num_chunks              = index_of_num_chunks,
+                                            TP_iter_of_grid                  = TP_iter_of_grid,
+                                            first_counts_of_the_chunk_search = first_counts_of_the_chunk_search,
+                                            all_rows                         = all_rows,
+                                            N                                = N,
+                                            threads_per_chain                = threads_per_chain)
+## (no count limit, only time: a later pass that reuses the first pass's counts also doubles past its largest
+##  count whilst it is within 10% of the fastest, until a count is at least 10% slower or the 5 minutes; it was
+##  the first pass only)
 } else if ((index_of_num_chunks == length(num_chunks_of_grid)) &&
                                     # (which.max(TP_iter_of_grid) == length(TP_iter_of_grid)) &&
                                     ##  of the fastest)
@@ -2269,32 +2670,17 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                      } else 10 * N_iter_of_burnin_calls
                           TP_iter_of_grid <-  c(TP_iter_of_grid, timing$TP_iter)
                           if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
-      ## (the chunk search: one direction from the fastest of X/2, X and 2X, one count at a time, whilst the newest
-      ##  count is within 10% of the fastest so far; a layout left out for memory has no TP_iter, so the timed counts
-      ##  are the last length(TP_iter_of_grid) of the grid)
-      counts_timed <-  num_chunks_of_grid[(index_of_num_chunks - length(TP_iter_of_grid) + 1):index_of_num_chunks]
-      first_counts <-  num_chunks_of_grid[seq_len(min(3, length(num_chunks_of_grid)))]
-      in_first <-  counts_timed %in% first_counts
-      fastest_first_count <-  counts_timed[in_first][which.max(TP_iter_of_grid[in_first])]
-      next_count <-  NA
-      if ((length(first_counts) > 1) && isTRUE(fastest_first_count == max(first_counts))) {
-            newest <-  which.max(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  2 * counts_timed[newest]
-            if (isTRUE(next_count > min(N, most_num_chunks_of_the_chunk_search))) next_count <-  NA
-      } else if ((length(first_counts) > 1) && isTRUE(fastest_first_count == min(first_counts))) {
-            newest <-  which.min(counts_timed)
-            if (TP_iter_of_grid[newest] > max(TP_iter_of_grid) / 1.1) next_count <-  floor(counts_timed[newest] / 2)
-            if (isTRUE(next_count < max(1, threads_per_chain))) next_count <-  NA
-      }
-      ## (a chunk search lasts at most 20 seconds: the wall seconds of its layouts' own rows, no count after that)
-      seconds_of_this_chunk_search <-  sum(unlist(lapply(X    = utils::tail(all_rows, length(TP_iter_of_grid)),
-                                                         FUN  = function(row) row$wall_seconds_of_layout[1])),
-                                           na.rm = TRUE)
-      ## (a chunk search lasts at most 40 seconds, set by hand: the wall seconds of its layouts' own rows, no count after
-      ##  that; it was 20)
-      # if (seconds_of_this_chunk_search > 20) next_count <-  NA
-      if (seconds_of_this_chunk_search > 120) next_count <-  NA
-      if (!is.na(next_count)) num_chunks_of_grid <-  c(num_chunks_of_grid, next_count)
+                                num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
+                                      num_chunks_of_grid               = num_chunks_of_grid,
+                                      index_of_num_chunks              = index_of_num_chunks,
+                                      TP_iter_of_grid                  = TP_iter_of_grid,
+                                      first_counts_of_the_chunk_search = first_counts_of_the_chunk_search,
+                                      all_rows                         = all_rows,
+                                      N                                = N,
+                                      threads_per_chain                = threads_per_chain)
+## (no count limit, only time: a later pass that reuses the first pass's counts also doubles past its largest
+##  count whilst it is within 10% of the fastest, until a count is at least 10% slower or the 5 minutes; it was
+##  the first pass only)
 } else if ((index_of_num_chunks == length(num_chunks_of_grid)) &&
                               # (which.max(TP_iter_of_grid) == length(TP_iter_of_grid)) &&
                               fn_the_largest_is_doubled_again(TP_iter_of_grid)) {

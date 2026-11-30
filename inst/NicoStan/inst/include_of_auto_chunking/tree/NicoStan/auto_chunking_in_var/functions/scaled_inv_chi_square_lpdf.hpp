@@ -1,0 +1,278 @@
+#pragma once
+//// scaled_inv_chi_square_lpdf, chunk by chunk (the one density design, his BayesMVP pattern,
+//// MVOP_lp_grad_MD_AD_fns.hpp 527-562): Stan's own maths of stan/math/prim/prob/scaled_inv_chi_square_lpdf.hpp, line
+//// for line and in its order (half_nu, log_y, inv_y, log_s, log_half_nu, lgamma_half_nu, digamma_half_nu_over_two;
+//// the log density of each row and its partials), written into the store of the evaluation made once instead of the
+//// containers Stan makes. The forward runs the value and each row's partials chunk by chunk; the one node's reverse
+//// adds the adjoint times the partials chunk by chunk. A scalar nu's lgamma, digamma and log are taken once, as Stan
+//// takes them once for each element of nu. Nothing bigger than min(50, chunk_size) is made.
+#include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
+
+namespace nico {
+namespace chunked_functions {
+
+template <bool propto, typename T_y, typename T_dof, typename T_scale>
+stan::return_type_t<T_y, T_dof, T_scale> scaled_inv_chi_square_lpdf_by_chunks(const T_y& y,
+                                                                               const T_dof& nu,
+                                                                               const T_scale& s) {
+
+      using stan::math::include_summand;
+      static constexpr const char* function = "scaled_inv_chi_square_lpdf";
+      stan::math::check_consistent_sizes(function, "Random variable", y, "Degrees of freedom parameter", nu,
+                                         "Scale parameter", s);
+      const long R = static_cast<long>(stan::math::max_size(y, nu, s));
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_dof>() + bytes_of_a_row_of<T_scale>());
+      //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
+      ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
+      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_dof>() + bytes_of_a_row_of<T_scale>();
+      constexpr int columns_of_vars
+          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_y>>::value && !stan::is_constant_all<T_y>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_dof>>::value && !stan::is_constant_all<T_dof>::value)
+            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_scale>>::value && !stan::is_constant_all<T_scale>::value);
+      //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
+      constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_dof>()
+                                         + number_column_copied_under_kind_3<T_scale>();
+      const int kind_of_the_partials
+          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+                ? 3 : 0;
+      //// (operands 0, 1, 2: y, nu, s)
+      operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(nu, R, kind_of_the_partials), operand_of(s, R, kind_of_the_partials)};
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& nu_o = o[1];
+      operand_run_by_chunks& s_o = o[2];
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool nu_has_vars = !stan::is_constant_all<T_dof>::value;
+      constexpr bool s_has_vars = !stan::is_constant_all<T_scale>::value;
+      //// (a column of kind 3 takes no partial in the forward: the reverse works it out again, chunk by chunk; a scalar
+      ////  keeps its sum here)
+      const bool y_takes_it_here = y_has_vars && !(y_o.is_a_column && y_o.kind_of_the_partial == 3);
+      const bool nu_takes_it_here = nu_has_vars && !(nu_o.is_a_column && nu_o.kind_of_the_partial == 3);
+      const bool s_takes_it_here = s_has_vars && !(s_o.is_a_column && s_o.kind_of_the_partial == 3);
+      constexpr bool nu_summand = include_summand<propto, T_dof>::value;
+      constexpr bool nu_s_summand = include_summand<propto, T_dof, T_scale>::value;
+      constexpr bool nu_y_summand = include_summand<propto, T_dof, T_y>::value;
+      constexpr bool nu_y_s_summand = include_summand<propto, T_dof, T_y, T_scale>::value;
+      //// (a scalar nu's half_nu, log_half_nu, lgamma_half_nu and digamma_half_nu_over_two, taken once)
+      const double half_nu_of_a_scalar = 0.5 * nu_o.number;
+      const double log_half_nu_of_a_scalar = nu_o.is_a_column ? 0.0 : std::log(half_nu_of_a_scalar);
+      const double lgamma_half_nu_of_a_scalar
+          = (nu_o.is_a_column || !nu_summand) ? 0.0 : stan::math::lgamma(half_nu_of_a_scalar);
+      const double digamma_half_nu_over_two_of_a_scalar
+          = (nu_o.is_a_column || !nu_has_vars) ? 0.0 : stan::math::digamma(half_nu_of_a_scalar) * 0.5;
+      //// (Stan's log_y and inv_y are as long as y, its log_s as long as s: a scalar y's log and inverse, and a scalar
+      ////  s's log, are worked out once, here, before the chunks, as stock does; a column's stay one a row, in the row)
+      constexpr bool y_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value;
+      constexpr bool s_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_scale>>::value;
+      const double log_y_of_a_scalar = y_is_a_scalar ? std::log(y_o.number) : 0.0;
+      const double inv_y_of_a_scalar = y_is_a_scalar ? 1.0 / y_o.number : 0.0;
+      const double log_s_of_a_scalar = s_is_a_scalar ? std::log(s_o.number) : 0.0;
+      double logp = 0.0;
+      bool every_row_checks = true;
+      //// (cut FWP1-FW, normal_lccdf.hpp's element form: one column of vars that can take its partials in the forward
+      ////  (the operand's own test): each row's partial goes into the block's gradient in the forward, the chunk's rows
+      ////  assigned where first written, else added; its multiple 1, so at adjoint 1 the reverse adds nothing)
+      operand_run_by_chunks* column_added_in_the_forward = nullptr;
+      constexpr int operands_of_vars = static_cast<int>(y_has_vars) + static_cast<int>(nu_has_vars) + static_cast<int>(s_has_vars);
+      if constexpr (operands_of_vars == 1) {
+            operand_run_by_chunks& the_column = y_has_vars ? y_o : (nu_has_vars ? nu_o : s_o);
+            if (the_column.can_take_its_partials_in_the_forward(kind_of_the_partials)) {
+                  column_added_in_the_forward = &the_column;
+                  the_column.multiple_of_the_partials_in_the_gradient = 1.0;
+            }
+      }
+      double* const gradient_of_the_column = column_added_in_the_forward != nullptr ? column_added_in_the_forward->block_gradient : nullptr;
+      //// (Stan's early return: a y at or below 0 gives LOG_ZERO, no gradient; such a row's maths is not made)
+      bool a_y_at_or_below_0 = false;
+      for (long c = 0; c < R; c += rows_of_a_chunk) {
+            const long n = std::min(R - c, rows_of_a_chunk);
+            fill_the_rows_of(y_o, y, c, n);
+            fill_the_rows_of(nu_o, nu, c, n);
+            fill_the_rows_of(s_o, s, c, n);
+            //// (cut FWP1-FW: the rows assigned where first written in the gradient, else zeroed by the same call and added)
+            const bool the_rows_are_assigned = gradient_of_the_column != nullptr && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(stan::math::internal::nicostan_nuisance_block_of_this_chain(), gradient_of_the_column + c, n);
+            for (long i = c; i < c + n; i++) {
+                  const double y_i = y_o.value(i);
+                  const double nu_dbl = nu_o.value(i);
+                  const double s_dbl = s_o.value(i);
+                  //// (Stan's checks: y not NaN; nu, s positive finite)
+                  every_row_checks = every_row_checks && !std::isnan(y_i) && std::isfinite(nu_dbl) && nu_dbl > 0
+                      && std::isfinite(s_dbl) && s_dbl > 0;
+                  if (y_i <= 0) {
+                        a_y_at_or_below_0 = true;
+                        //// (cut FWP1-FW: a row skipped in an assigned chunk is written 0, as the zeroing would have left it)
+                        if (the_rows_are_assigned) gradient_of_the_column[i] = 0.0;
+                        continue;
+                  }
+                  const double half_nu = nu_o.is_a_column ? 0.5 * nu_dbl : half_nu_of_a_scalar;
+                  //// (the row's own, kept as a dead copy; a scalar's are the numbers made once above)
+                  // const double log_y = std::log(y_i);
+                  // const double inv_y = 1.0 / y_i;
+                  // const double log_s = std::log(s_dbl);
+                  double log_y = log_y_of_a_scalar;
+                  double inv_y = inv_y_of_a_scalar;
+                  double log_s = log_s_of_a_scalar;
+                  if constexpr (!y_is_a_scalar) {
+                        log_y = std::log(y_i);
+                        inv_y = 1.0 / y_i;
+                  }
+                  if constexpr (!s_is_a_scalar) {
+                        log_s = std::log(s_dbl);
+                  }
+                  const double log_half_nu = nu_o.is_a_column ? std::log(half_nu) : log_half_nu_of_a_scalar;
+                  //// (Stan's own log density, row n, its terms in its order)
+                  if constexpr (nu_summand) {
+                        const double lgamma_half_nu
+                            = nu_o.is_a_column ? stan::math::lgamma(half_nu) : lgamma_half_nu_of_a_scalar;
+                        logp += half_nu * log_half_nu - lgamma_half_nu;
+                  }
+                  if constexpr (nu_s_summand) {
+                        logp += nu_dbl * log_s;
+                  }
+                  if constexpr (nu_y_summand) {
+                        logp -= (half_nu + 1.0) * log_y;
+                  }
+                  if constexpr (nu_y_s_summand) {
+                        logp -= half_nu * s_dbl * s_dbl * inv_y;
+                  }
+                  //// (Stan's partials, row n, only for an operand that takes its partial here: a column of kind 3 takes
+                  ////  them in the reverse, from the lines below)
+                  if (y_takes_it_here) {
+                        y_o.take_the_partial(i, -(half_nu + 1.0) * inv_y + half_nu * s_dbl * s_dbl * inv_y * inv_y);
+                  }
+                  if (nu_takes_it_here) {
+                        const double digamma_half_nu_over_two = nu_o.is_a_column
+                                                                    ? stan::math::digamma(half_nu) * 0.5
+                                                                    : digamma_half_nu_over_two_of_a_scalar;
+                        nu_o.take_the_partial(i, 0.5 * log_half_nu + 0.5 - digamma_half_nu_over_two + log_s
+                                                     - 0.5 * log_y - 0.5 * s_dbl * s_dbl * inv_y);
+                  }
+                  if (s_takes_it_here) {
+                        s_o.take_the_partial(i, nu_dbl / s_dbl - nu_dbl * inv_y * s_dbl);
+                  }
+                  //// (cut FWP1-FW: the one column's own partial of the row into the block's gradient, Stan's lines above)
+                  if (gradient_of_the_column != nullptr) {
+                        double partial_of_the_row;
+                        if (column_added_in_the_forward == &y_o) {
+                              partial_of_the_row = -(half_nu + 1.0) * inv_y + half_nu * s_dbl * s_dbl * inv_y * inv_y;
+                        } else if (column_added_in_the_forward == &nu_o) {
+                              const double digamma_half_nu_over_two = nu_o.is_a_column
+                                                                          ? stan::math::digamma(half_nu) * 0.5
+                                                                          : digamma_half_nu_over_two_of_a_scalar;
+                              partial_of_the_row = 0.5 * log_half_nu + 0.5 - digamma_half_nu_over_two + log_s
+                                                   - 0.5 * log_y - 0.5 * s_dbl * s_dbl * inv_y;
+                        } else {
+                              partial_of_the_row = nu_dbl / s_dbl - nu_dbl * inv_y * s_dbl;
+                        }
+                        if (the_rows_are_assigned) gradient_of_the_column[i] = partial_of_the_row; else gradient_of_the_column[i] += partial_of_the_row;
+                  }
+            }
+      }
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
+            stan::math::check_not_nan(function, "Random variable", stan::math::value_of(y));
+            stan::math::check_positive_finite(function, "Degrees of freedom parameter", stan::math::value_of(nu));
+            stan::math::check_positive_finite(function, "Scale parameter", stan::math::value_of(s));
+      }
+      if (a_y_at_or_below_0) {
+            //// (cut FWP1-FW: the LOG_ZERO return makes no node, so the one column's partials the forward put into the
+            ////  block's gradient are taken back, chunk by chunk, as lognormal_lpdf.hpp's take-back: each row of y above 0
+            ////  worked out again as the forward did and subtracted; an assigned row goes back to 0, a row another writer
+            ////  had added into may differ from before in its last bit, harmless as a LOG_ZERO proposal is rejected)
+            if (gradient_of_the_column != nullptr) {
+                  for (long c = 0; c < R; c += rows_of_a_chunk) {
+                        const long n = std::min(R - c, rows_of_a_chunk);
+                        fill_the_rows_of(y_o, y, c, n);
+                        fill_the_rows_of(nu_o, nu, c, n);
+                        fill_the_rows_of(s_o, s, c, n);
+                        for (long i = c; i < c + n; i++) {
+                              const double y_i = y_o.value(i);
+                              if (y_i <= 0) continue;
+                              const double nu_dbl = nu_o.value(i);
+                              const double s_dbl = s_o.value(i);
+                              const double half_nu = nu_o.is_a_column ? 0.5 * nu_dbl : half_nu_of_a_scalar;
+                              double log_y = log_y_of_a_scalar;
+                              double inv_y = inv_y_of_a_scalar;
+                              double log_s = log_s_of_a_scalar;
+                              if constexpr (!y_is_a_scalar) {
+                                    log_y = std::log(y_i);
+                                    inv_y = 1.0 / y_i;
+                              }
+                              if constexpr (!s_is_a_scalar) {
+                                    log_s = std::log(s_dbl);
+                              }
+                              const double log_half_nu = nu_o.is_a_column ? std::log(half_nu) : log_half_nu_of_a_scalar;
+                              double partial_of_the_row;
+                              if (column_added_in_the_forward == &y_o) {
+                                    partial_of_the_row = -(half_nu + 1.0) * inv_y + half_nu * s_dbl * s_dbl * inv_y * inv_y;
+                              } else if (column_added_in_the_forward == &nu_o) {
+                                    const double digamma_half_nu_over_two = nu_o.is_a_column
+                                                                                ? stan::math::digamma(half_nu) * 0.5
+                                                                                : digamma_half_nu_over_two_of_a_scalar;
+                                    partial_of_the_row = 0.5 * log_half_nu + 0.5 - digamma_half_nu_over_two + log_s
+                                                         - 0.5 * log_y - 0.5 * s_dbl * s_dbl * inv_y;
+                              } else {
+                                    partial_of_the_row = nu_dbl / s_dbl - nu_dbl * inv_y * s_dbl;
+                              }
+                              gradient_of_the_column[i] -= partial_of_the_row;
+                        }
+                  }
+            }
+            return stan::math::var(stan::math::LOG_ZERO);
+      }
+      if (kind_of_the_partials == 3) {
+            //// (Stan's partials of scaled_inv_chi_square_lpdf, as the element loop above takes them
+            ////  (prim/prob/scaled_inv_chi_square_lpdf.hpp :155-168): half_nu = nu / 2, inv_y = 1 / y, log_y, log_s:
+            ////  -(half_nu + 1) inv_y + half_nu s^2 inv_y^2 for y, 0.5 log(half_nu) + 0.5 - digamma(half_nu) / 2 + log_s
+            ////  - 0.5 log_y - 0.5 s^2 inv_y for nu, nu / s - nu inv_y s for s; the operands' values from their own
+            ////  records, nothing captured)
+            const auto lines = [](const operand_run_by_chunks* operands,
+                                  const long s_of_the_chunk,
+                                  const long m,
+                                  double* const* rooms) {
+
+                  const operand_run_by_chunks& y_r = operands[0];
+                  const operand_run_by_chunks& nu_r = operands[1];
+                  const operand_run_by_chunks& s_r = operands[2];
+                  double* const y_room = rooms[0];
+                  double* const nu_room = rooms[1];
+                  double* const s_room = rooms[2];
+                  //// (cut EX4: a scalar nu's log(half_nu) and digamma(half_nu) * 0.5, a scalar s's log and a scalar y's
+                  ////  log once, as stock's log_half_nu, digamma_half_nu_over_two, log_s and log_y, sized to their operand,
+                  ////  prim/prob/scaled_inv_chi_square_lpdf.hpp :98-137)
+                  const bool nu_is_one_value = nu_room != nullptr && !nu_r.is_a_column;
+                  const double half_nu_of_a_scalar = nu_is_one_value ? 0.5 * nu_r.value(s_of_the_chunk) : 0.0;
+                  const double log_half_nu_of_a_scalar = nu_is_one_value ? std::log(half_nu_of_a_scalar) : 0.0;
+                  const double digamma_half_nu_over_two_of_a_scalar
+                      = nu_is_one_value ? stan::math::digamma(half_nu_of_a_scalar) * 0.5 : 0.0;
+                  const double log_s_of_a_scalar
+                      = (nu_room != nullptr && !s_r.is_a_column) ? std::log(s_r.value(s_of_the_chunk)) : 0.0;
+                  const double log_y_of_a_scalar
+                      = (nu_room != nullptr && !y_r.is_a_column) ? std::log(y_r.value(s_of_the_chunk)) : 0.0;
+                  for (long i = s_of_the_chunk; i < s_of_the_chunk + m; i++) {
+                        const double y_i = y_r.value(i);
+                        const double nu_dbl = nu_r.value(i);
+                        const double s_dbl = s_r.value(i);
+                        const double half_nu = 0.5 * nu_dbl;
+                        const double inv_y = 1.0 / y_i;
+                        if (y_room != nullptr) y_room[i - s_of_the_chunk] = -(half_nu + 1.0) * inv_y + half_nu * s_dbl * s_dbl * inv_y * inv_y;
+                        if (nu_room != nullptr) {
+                              // nu_room[i - s_of_the_chunk] = 0.5 * std::log(half_nu) + 0.5 - stan::math::digamma(half_nu) * 0.5 + std::log(s_dbl)
+                              //                               - 0.5 * std::log(y_i) - 0.5 * s_dbl * s_dbl * inv_y;
+                              nu_room[i - s_of_the_chunk]
+                                  = 0.5 * (nu_r.is_a_column ? std::log(half_nu) : log_half_nu_of_a_scalar) + 0.5
+                                    - (nu_r.is_a_column ? stan::math::digamma(half_nu) * 0.5 : digamma_half_nu_over_two_of_a_scalar)
+                                    + (s_r.is_a_column ? std::log(s_dbl) : log_s_of_a_scalar)
+                                    - 0.5 * (y_r.is_a_column ? std::log(y_i) : log_y_of_a_scalar) - 0.5 * s_dbl * s_dbl * inv_y;
+                        }
+                        if (s_room != nullptr) s_room[i - s_of_the_chunk] = nu_dbl / s_dbl - nu_dbl * inv_y * s_dbl;
+                  }
+
+            };
+            return stan::math::var(new node_of_a_function_run_by_chunks<3, partial_lines_of_every_column_at_once<decltype(lines)>>(logp, o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
+      }
+      return stan::math::var(new node_of_a_function_run_by_chunks<3>(logp, o, R, rows_of_a_chunk));
+
+}
+
+}  // namespace chunked_functions
+}  // namespace nico

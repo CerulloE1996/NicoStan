@@ -644,6 +644,7 @@ get_model_info <- function(  Model_type,
                                                         regexpr("(?s)\\nparameters\\s*\\{.*?\\n\\}",
                                                                 Stan_model_text, perl = TRUE))
                     is_nuisance_coordinate <- rep(FALSE, length(unconstrained_names))
+                    positions_of_each_nuisance_block <-  list()
                     for (name_of_block in names_of_the_nuisance_blocks_of_a_regular_library) {
                           ## (an element of an array, vector or matrix is named "block.", an element of a tuple
                           ##  "block:" (a tuple of nuisance blocks, e.g. tuple(matrix[N, K], vector[N]) block))
@@ -657,6 +658,7 @@ get_model_info <- function(  Model_type,
                                             " is not a parameter of ", Stan_model_file_path, "."))
                           }
                           is_nuisance_coordinate <- is_nuisance_coordinate | is_coordinate_of_block
+                          positions_of_each_nuisance_block[[name_of_block]] <-  which(is_coordinate_of_block) - 1L
                     }
                     n_nuisance <- sum(is_nuisance_coordinate)
                     if (!identical(which(is_nuisance_coordinate), seq_len(n_nuisance))) {
@@ -690,12 +692,70 @@ get_model_info <- function(  Model_type,
           
         } else {
           
-                outs_bs_model <- init_bs_model_internal(   stream = stream,
-                                                           compile = compile,
-                                                           force_recompile = force_recompile,
-                                                           Stan_data_list = Stan_data_list,
-                                                           Stan_model_name = Stan_model_name,
-                                                           auto_chunking = auto_chunking)
+                ## (a built-in model given its nuisance blocks by name, e.g. CLC_MVOP's c("u_raw", "C_unc_vec"): its skeleton
+                ##  declares the C++'s own nuisance block first and every other block in the order of the C++'s theta_main; the
+                ##  copy compiled has the other named blocks moved to just after it, and is named by its blocks, so that a fit
+                ##  with other nuisance blocks never writes over its library)
+                path_of_the_skeleton <-  file.path(system.file(package = "BayesMVP"), "stan_models", Stan_model_name)
+                ## (the blocks of the skeleton in its own order, the C++'s: only the names of the declarations of its parameters
+                ##  block are read, once its // and /* */ comments are taken out)
+                code_of_the_skeleton <-  gsub("/\\*.*?\\*/", "",
+                                              paste(sub("//.*$", "", readLines(path_of_the_skeleton, warn = FALSE)),
+                                                    collapse = "\n"),
+                                              perl = TRUE)
+                code_of_the_parameters_block <-  regmatches(code_of_the_skeleton,
+                                                            regexec("(^|\n)\\s*parameters\\s*\\{([^}]*)\\}",
+                                                                    code_of_the_skeleton))[[1]][3]
+                declarations <-  if (is.na(code_of_the_parameters_block)) character(0) else
+                                       gsub("^\\s+|\\s+$", "", strsplit(code_of_the_parameters_block, ";", fixed = TRUE)[[1]])
+                blocks_in_the_order_of_the_model <-  sub("^.*?([A-Za-z_][A-Za-z0-9_]*)\\s*$", "\\1",
+                                                         declarations[nchar(declarations) > 0],
+                                                         perl = TRUE)
+                ## (u_raw, the block the C++ holds chunk by chunk, is the nuisance block of a skeleton that declares it, wherever
+                ##  it is declared and wherever it is named in nuisance_params: it goes first in the copy compiled, the other
+                ##  named blocks after it in the order named)
+                if (("u_raw" %in% blocks_in_the_order_of_the_model) && isTRUE(sample_nuisance)) {
+                      if (!("u_raw" %in% names_of_the_nuisance_blocks_of_a_regular_library)) {
+                            if (!is.null(names_of_the_nuisance_blocks_of_a_regular_library)) {
+                                  stop(paste0("get_model_info (", Model_type, "): nuisance_params must name u_raw, the block the ",
+                                              "C++ holds chunk by chunk; got ",
+                                              paste(names_of_the_nuisance_blocks_of_a_regular_library, collapse = ", "), "."))
+                            }
+                            names_of_the_nuisance_blocks_of_a_regular_library <-  "u_raw"
+                      }
+                      names_of_the_nuisance_blocks_of_a_regular_library <-  c("u_raw",
+                                                                               setdiff(names_of_the_nuisance_blocks_of_a_regular_library, "u_raw"))
+                }
+                if (is.null(names_of_the_nuisance_blocks_of_a_regular_library)) {
+                      outs_bs_model <- init_bs_model_internal(   stream = stream,
+                                                                 compile = compile,
+                                                                 force_recompile = force_recompile,
+                                                                 Stan_data_list = Stan_data_list,
+                                                                 Stan_model_name = Stan_model_name,
+                                                                 auto_chunking = auto_chunking)
+                } else {
+                      path_of_the_copy_named_by_its_blocks <-  sub("\\.stan$",
+                                                                   paste0("_nuisance_",
+                                                                          paste(names_of_the_nuisance_blocks_of_a_regular_library,
+                                                                                collapse = "_"),
+                                                                          ".stan"),
+                                                                   path_of_the_skeleton)
+                      lines_of_the_skeleton <-  readLines(path_of_the_skeleton, warn = FALSE)
+                      if (!file.exists(path_of_the_copy_named_by_its_blocks) ||
+                          !identical(readLines(path_of_the_copy_named_by_its_blocks, warn = FALSE), lines_of_the_skeleton)) {
+                            writeLines(text = lines_of_the_skeleton, con = path_of_the_copy_named_by_its_blocks)
+                      }
+                      path_of_the_copy_with_the_nuisance_blocks_first <-  R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first(Stan_model_file_path = path_of_the_copy_named_by_its_blocks,
+                                                                                                                                         nuisance_params      = names_of_the_nuisance_blocks_of_a_regular_library)
+                      outs_bs_model <-  init_bs_model_external( stream = stream,
+                                                               compile = compile,
+                                                               force_recompile = force_recompile,
+                                                               Stan_data_list = Stan_data_list,
+                                                               Stan_model_file_path = path_of_the_copy_with_the_nuisance_blocks_first,
+                                                               stanc_args = NULL,
+                                                               make_args = NULL,
+                                                               auto_chunking = auto_chunking)
+                }
                 # ##
 #                 # # make_Stan_data_list_for_internal_models(Model_type = "LC_MVP", model_args_list = list(y = y))
 #                 # Stan_data_list <- make_Stan_data_list_for_internal_models( Model_type = "LC_MVOP",
@@ -795,6 +855,11 @@ get_model_info <- function(  Model_type,
                       if (Model_type %in% c("LC_MVOP", "CLC_MVOP", "CLC-MVOP")) {
                         if (Model_type == "LC_MVOP") {
                           n_params_main <- n_pops + n_covariates_total + n_class*n_corrs + n_class*sum(n_thr_per_ord_test)
+                          ## (with the CLC's prevalence regression its block of 2 + n_pops + n_prevalence_covariates takes the
+                          ##  place of the n_pops p_raw: the compiled skeleton's own count, as the CLC-MVOP's below)
+                          if (!is.null(model_args_list$use_prevalence_regression) && (model_args_list$use_prevalence_regression == 1)) {
+                            n_params_main <- as.integer(outs_bs_model$bs_model$param_unc_num())
+                          }
                           n_nuisance <- n_tests * N
                         } else {
                           n_params_main <- as.integer(outs_bs_model$bs_model$param_unc_num())
@@ -808,11 +873,73 @@ get_model_info <- function(  Model_type,
                 }
                 ##
                 n_params <- n_params_main + n_nuisance
-                
+                ##
+                ## ---- A built-in model given its nuisance blocks by name: which value is nuisance and which main, and the slot of
+                ##      each value after the first nuisance block in the C++'s own order, from BridgeStan's unconstrained names of the
+                ##      copy compiled above, never from counts
+                ##
+                if (!is.null(names_of_the_nuisance_blocks_of_a_regular_library)) {
+                      names_of_the_blocks <-  names_of_the_nuisance_blocks_of_a_regular_library
+                      unconstrained_names <-  outs_bs_model$bs_model$param_unc_names()
+                      ## (an element of an array, vector or matrix is named "block.", of a tuple "block:")
+                      block_of_each_value <-  sub("[.:].*$", "", unconstrained_names)
+                      names_not_declared <-  setdiff(names_of_the_blocks, blocks_in_the_order_of_the_model)
+                      if (length(names_not_declared) > 0) {
+                            stop(paste0("get_model_info (", Model_type, "): ", paste(names_not_declared, collapse = ", "),
+                                        " not declared in the parameters block of ", path_of_the_skeleton, "."))
+                      }
+                      is_nuisance_value <-  block_of_each_value %in% names_of_the_blocks
+                      n_nuisance <-  sum(is_nuisance_value)
+                      if (!identical(which(is_nuisance_value), seq_len(n_nuisance))) {
+                            stop(paste0("get_model_info (", Model_type, "): the nuisance blocks ",
+                                        paste(names_of_the_blocks, collapse = ", "), " are not the first unconstrained ",
+                                        "values of ", outs_bs_model$Stan_model_file_path, "."))
+                      }
+                      n_params <-  length(unconstrained_names)
+                      n_params_main <-  n_params - n_nuisance
+                      n_values_of_the_first_nuisance_block <-  sum(block_of_each_value == names_of_the_blocks[1])
+                      ## (every value but u_raw's: in the sampler's order, the later nuisance blocks then the main ones, and in the
+                      ##  C++'s order, the other blocks of the skeleton in its own order, wherever u_raw is declared, each block's
+                      ##  values in their own order)
+                      values_after_the_first_block <-  which(block_of_each_value != names_of_the_blocks[1])
+                      blocks_of_the_model_without_the_first <-  setdiff(blocks_in_the_order_of_the_model, names_of_the_blocks[1])
+                      values_in_the_order_of_the_model <-  values_after_the_first_block[order(match(block_of_each_value[values_after_the_first_block],
+                                                                                                     blocks_of_the_model_without_the_first),
+                                                                                               values_after_the_first_block)]
+                      slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block <-
+                            match(unconstrained_names[values_after_the_first_block],
+                                  unconstrained_names[values_in_the_order_of_the_model]) - 1L
+                      if (anyNA(slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block) ||
+                          (anyDuplicated(slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block) > 0)) {
+                            stop(paste0("get_model_info (", Model_type, "): the unconstrained names of ",
+                                        outs_bs_model$Stan_model_file_path, " do not match the blocks of ", path_of_the_skeleton,
+                                        " one to one."))
+                      }
+                      ## (u_raw alone named: the C++ reads the values as the sampler holds them, so no slot is passed)
+                      if (n_nuisance == n_values_of_the_first_nuisance_block) {
+                            slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block <-  integer(0)
+                      }
+                      positions_of_each_nuisance_block <-  lapply(names_of_the_blocks, function(name_of_block) {
+                            return(which(block_of_each_value == name_of_block) - 1L)
+                      })
+                      names(positions_of_each_nuisance_block) <-  names_of_the_blocks
+                }
+
         }
 
         return(list(
           outs_bs_model = outs_bs_model,
+          ##
+          ## (the nuisance blocks named, by block: their 0-based positions in the nuisance vector; the built-in models' first block
+          ##  and the slot of each later value in the C++'s own order; NULL when no block is named)
+          names_of_the_nuisance_blocks_of_a_regular_library = names_of_the_nuisance_blocks_of_a_regular_library,
+          positions_of_each_nuisance_block = if (exists("positions_of_each_nuisance_block", inherits = FALSE))
+                                                   positions_of_each_nuisance_block else NULL,
+          n_values_of_the_first_nuisance_block = if (exists("n_values_of_the_first_nuisance_block", inherits = FALSE))
+                                                       n_values_of_the_first_nuisance_block else NULL,
+          slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block =
+                if (exists("slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block", inherits = FALSE))
+                      slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block else NULL,
           ##
           n_params = n_params,
           n_params_main = n_params_main,

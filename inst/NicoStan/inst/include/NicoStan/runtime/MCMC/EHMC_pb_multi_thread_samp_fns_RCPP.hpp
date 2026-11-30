@@ -816,6 +816,23 @@ public:
                                                  chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
                                                  Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
                                            }
+                                           //// (the next nuisance values of the chain's runtime workspace, n_nuisance each, made
+                                           ////  and first written here, before sampling, instead of by the first leapfrog step
+                                           ////  of the first timed iteration: the workspace is made fresh for every call)
+                                           if (n_nuisance > 0) {
+                                                 next_nuisance_values_of_this_chain_thread_t& next_values_made_before_sampling =
+                                                       fn_next_nuisance_values_of_this_chain_thread(LC_MVP_ws_structs_double_vec[i],
+                                                                                                     n_nuisance);
+                                                 next_values_made_before_sampling.theta_next.setZero();
+                                                 next_values_made_before_sampling.velocity_next.setZero();
+                                           }
+                                           //// (the frozen-chain test's previous main values, sized and written before sampling)
+                                           Eigen::Matrix<double, -1, 1>& theta_prev_made_before_sampling =
+                                                 fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).theta_prev_of_the_frozen_chain_test;
+                                           theta_prev_made_before_sampling.setZero(n_params_main);
+                                           //// (the dense metric's product vector: only a dense metric reads it)
+                                           // fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
+                                           if (metric_of_every_chain.metric_shape_main == "dense") fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
                                            if ((n_untimed_iterations > 0) && (n_untimed_iterations < n_iter)) {
                                                  // fn_run_iterations(n_untimed_iterations);
                                                  fn_run_untimed_iterations_at_their_own_L( EHMC_args_as_cpp_struct_copies[i],
@@ -933,6 +950,22 @@ public:
                                                                      n_threads_WCP);
 
                                             };
+                                            //// (as the Stan branch: the next nuisance values and the frozen-chain test's
+                                            ////  previous main values of the chain runtime workspace, made and first written
+                                            ////  here, before sampling)
+                                            if (n_nuisance > 0) {
+                                                  next_nuisance_values_of_this_chain_thread_t& next_values_made_before_sampling =
+                                                        fn_next_nuisance_values_of_this_chain_thread(LC_MVP_ws_structs_double_vec[i],
+                                                                                                      n_nuisance);
+                                                  next_values_made_before_sampling.theta_next.setZero();
+                                                  next_values_made_before_sampling.velocity_next.setZero();
+                                            }
+                                            Eigen::Matrix<double, -1, 1>& theta_prev_made_before_sampling =
+                                                  fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).theta_prev_of_the_frozen_chain_test;
+                                            theta_prev_made_before_sampling.setZero(n_params_main);
+                                            //// (the dense metric's product vector: only a dense metric reads it)
+                                            // fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
+                                            if (metric_of_every_chain.metric_shape_main == "dense") fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
                                             //// (timing a layout in one call: the untimed iterations first,
                                             ////  then the start of the timed ones)
                                             const int n_untimed_iterations =

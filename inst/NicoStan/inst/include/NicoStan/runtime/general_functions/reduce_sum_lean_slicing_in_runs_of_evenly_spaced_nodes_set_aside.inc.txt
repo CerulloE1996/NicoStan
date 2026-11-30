@@ -1,0 +1,125 @@
+// NicoStan patch of stan/math/rev/functor/reduce_sum.hpp, "lean slicing" (applied by
+// R_fn_bridge_memory_patch_reduce_sum_lean_slicing to NicoStan's private BridgeStan runtime when
+// options(NicoStan.reduce_sum_lean_slicing = TRUE); never to a user's own Stan): the same gradient with less
+// memory traffic per sliced parameter. For every sliced term Stan's reduce_sum (1) writes a pointer to its node
+// into a list on the main tape, (2) zero-fills its partial in a separate pass before the chunks, and (3) reads
+// the pointer list back to add the adjoints after them. Here:
+//   (1) when every term holds one var (an array of scalars, e.g. array[N] real parameters) and the terms' nodes
+//       are strictly increasing in memory (so they are distinct) and evenly spaced within a few runs (Stan
+//       creates the nodes of a parameter array side by side within each block of its autodiff memory, so there
+//       is one run per block: 4 for 25,000 parameters), only each run's first index and first node and the
+//       common spacing are kept, not N pointers;
+//   (2) each chunk zeroes its own partials just before it accumulates them (each term belongs to exactly one
+//       chunk), so the separate zero-fill pass over all of them is gone;
+//   (3) the adjoints are added run by run through the first node and the spacing, in the same order as Stan's
+//       precomputed_gradients_vari (sliced terms first, then the shared arguments), so the gradient is
+//       identical.
+// Any other layout (terms of several vars, more than 64 runs, repeated nodes) keeps Stan's own pointer
+// list. The same runtime for every math backend (Stan math, AVX2, AVX-512).
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+
+namespace stan {
+namespace math {
+namespace internal {
+
+struct nicostan_layout_of_sliced_varis {
+  static constexpr std::size_t largest_number_of_runs = 64;
+  bool in_runs = false;
+  std::size_t number_of_runs = 0;
+  std::size_t* first_index_of_run = nullptr;   // on the arena: run r covers terms [first_index_of_run[r],
+  std::uintptr_t* first_node_of_run = nullptr; //  first_index_of_run[r + 1]); its first node's address
+  std::uintptr_t stride = 0;                   // the spacing of the nodes within a run, in bytes
+};
+
+// the sliced terms' nodes: the runs of evenly spaced nodes when every term holds one var and the nodes are
+// strictly increasing (at most largest_number_of_runs runs), and otherwise Stan's save_varis (a pointer per var)
+template <typename Vec>
+inline nicostan_layout_of_sliced_varis nicostan_lean_save_varis_of_sliced_terms(vari** varis, const Vec& vmapped,
+                                                                               std::size_t num_vars_per_term) {
+  nicostan_layout_of_sliced_varis layout;
+  using term_t = std::decay_t<decltype(vmapped[0])>;
+  if constexpr (std::is_same<term_t, var>::value) {
+    const std::size_t num_terms = vmapped.size();
+    if (num_vars_per_term == 1 && num_terms >= 2) {
+      std::size_t first_index[nicostan_layout_of_sliced_varis::largest_number_of_runs + 1];
+      std::uintptr_t first_node[nicostan_layout_of_sliced_varis::largest_number_of_runs];
+      const std::uintptr_t stride = reinterpret_cast<std::uintptr_t>(vmapped[1].vi_)
+                                    - reinterpret_cast<std::uintptr_t>(vmapped[0].vi_);
+      bool usable = reinterpret_cast<std::uintptr_t>(vmapped[1].vi_)
+                    > reinterpret_cast<std::uintptr_t>(vmapped[0].vi_);
+      std::size_t number_of_runs = 1;
+      first_index[0] = 0;
+      first_node[0] = reinterpret_cast<std::uintptr_t>(vmapped[0].vi_);
+      std::uintptr_t previous = first_node[0];
+      for (std::size_t i = 1; usable && i < num_terms; ++i) {
+        const std::uintptr_t node = reinterpret_cast<std::uintptr_t>(vmapped[i].vi_);
+        if (node <= previous) {
+          usable = false;                       // not strictly increasing: possibly repeated nodes
+        } else if (node != previous + stride) {
+          if (number_of_runs == nicostan_layout_of_sliced_varis::largest_number_of_runs) {
+            usable = false;                     // too many runs: Stan's pointer list
+          } else {
+            first_index[number_of_runs] = i;
+            first_node[number_of_runs] = node;
+            ++number_of_runs;
+          }
+        }
+        previous = node;
+      }
+      if (usable) {
+        auto& arena = ChainableStack::instance_->memalloc_;
+        layout.in_runs = true;
+        layout.number_of_runs = number_of_runs;
+        layout.stride = stride;
+        layout.first_index_of_run = arena.alloc_array<std::size_t>(number_of_runs + 1);
+        layout.first_node_of_run = arena.alloc_array<std::uintptr_t>(number_of_runs);
+        for (std::size_t r = 0; r < number_of_runs; ++r) {
+          layout.first_index_of_run[r] = first_index[r];
+          layout.first_node_of_run[r] = first_node[r];
+        }
+        layout.first_index_of_run[number_of_runs] = num_terms;
+        return layout;
+      }
+    }
+  }
+  save_varis(varis, vmapped);
+  return layout;
+}
+
+class nicostan_lean_precomputed_gradients_vari : public vari {
+ protected:
+  const std::size_t num_sliced_;
+  const std::size_t size_;
+  vari** varis_;
+  double* gradients_;
+  const nicostan_layout_of_sliced_varis layout_;
+
+ public:
+  nicostan_lean_precomputed_gradients_vari(double val, std::size_t num_sliced, std::size_t size, vari** varis,
+                                           double* gradients, const nicostan_layout_of_sliced_varis& layout)
+      : vari(val), num_sliced_(num_sliced), size_(size), varis_(varis), gradients_(gradients), layout_(layout) {}
+
+  void chain() {
+    const double adj = adj_;
+    if (layout_.in_runs) {
+      //// (the sliced terms in order, run by run: the same order of additions as Stan's pointer list)
+      for (std::size_t r = 0; r < layout_.number_of_runs; ++r) {
+        std::uintptr_t node = layout_.first_node_of_run[r];
+        const std::size_t end = layout_.first_index_of_run[r + 1];
+        for (std::size_t i = layout_.first_index_of_run[r]; i < end; ++i, node += layout_.stride) {
+          reinterpret_cast<vari*>(node)->adj_ += adj * gradients_[i];
+        }
+      }
+    } else {
+      for (std::size_t i = 0; i < num_sliced_; ++i) varis_[i]->adj_ += adj * gradients_[i];
+    }
+    for (std::size_t i = num_sliced_; i < size_; ++i) varis_[i]->adj_ += adj * gradients_[i];
+  }
+};
+
+}  // namespace internal
+}  // namespace math
+}  // namespace stan

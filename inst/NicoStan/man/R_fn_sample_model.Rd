@@ -141,7 +141,7 @@ multivariate probit-based models. For Model_type = "LC_MVP" (y, the coefficient 
 correlation bounds, priors and known values, the covariates and the beta initial values are permuted
 with the tests) the summaries and traces are returned in the ORIGINAL test order: beta, Omega and
 L_Omega are re-indexed from the fitted order by create_summary_and_traces(), and Omega_orig,
-L_Omega_orig, Xbeta_baseline_nd / _d and Se / Sp / Fp_baseline are computed in the original order by
+L_Omega_orig, Xbeta_baseline_nd / _d and the generated quantities are computed in the original order by
 the model; Omega_unconstrained_vec, the raw sampler draws, the burn-in draws and the metric stay in
 the sampler's coordinates of the fitted order (HMC_info$parameter_families_left_in_fitted_test_order).
 For Model_type = "LC_MVOP" the same holds (the ordinal metadata, the Dirichlet priors and the cutpoint

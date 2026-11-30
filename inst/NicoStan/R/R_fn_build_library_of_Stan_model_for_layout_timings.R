@@ -38,13 +38,16 @@ fn_compiler_flags_of_every_build_on_this_CPU <-  function() {
               return(list(instruction_set = "NEON",
                           compiler_flags  = "-O3 -march=native -mtune=native"))
         }
+        ## (the same math and debug flags as real stock's build, ~/.bridgestan/bridgestan-2.6.2/make/local lines 6-7, so
+        ##  both libraries of a timing are built the same way)
+        flags_of_real_stock <-  "-fno-math-errno -fno-signed-zeros -fno-trapping-math -DNDEBUG -DBOOST_DISABLE_ASSERTS"
         if (instruction_sets_supported[["BayesMVP_AVX512"]]) {
               return(list(instruction_set = "AVX512",
                           compiler_flags  = paste0("-O3 -march=native -mtune=native -mfma -mavx2 ",
-                                                   "-mavx512f -mavx512vl -mavx512dq")))
+                                                   "-mavx512f -mavx512vl -mavx512dq ", flags_of_real_stock)))
         }
         return(list(instruction_set = "AVX2",
-                    compiler_flags  = "-O3 -march=native -mtune=native -mfma -mavx2"))
+                    compiler_flags  = paste0("-O3 -march=native -mtune=native -mfma -mavx2 ", flags_of_real_stock)))
 
 }
 
@@ -264,6 +267,10 @@ fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_th
             ##      them otherwise:
             ##
             nuisance_params <-  NULL
+            ## (the record's make args, its CXXFLAGS_OPTIM replaced by the flags of this CPU now, stock's make/local flags
+            ##  in them (fn_compiler_flags_of_every_build_on_this_CPU): a record written before them holds the old string)
+            make_args_of_the_build <-  c(arguments_of_build$make_args[!grepl("^CXXFLAGS_OPTIM=", arguments_of_build$make_args)],
+                                         paste0("CXXFLAGS_OPTIM=", shQuote(fn_compiler_flags_of_every_build_on_this_CPU()$compiler_flags)))
             if (length(names_of_the_nuisance_blocks_of_a_regular_library) > 0 &&
                 !R_fn_Stan_model_calls_reduce_sum_or_map_rect(
                        Stan_model_file_path  = Stan_model_file_path,
@@ -281,7 +288,7 @@ fn_build_auto_chunked_library_of_a_layout_timing_library <-  function(file_of_th
                                                     Stan_model_file_path  = Stan_model_file_path,
                                                     Stan_cpp_user_header  = arguments_of_build$Stan_cpp_user_header,
                                                     stanc_args            = arguments_of_build$stanc_args,
-                                                    make_args             = arguments_of_build$make_args,
+                                                    make_args             = make_args_of_the_build,
                                                     n_nuisance_override   = n_nuisance_override,
                                                     nuisance_params       = nuisance_params,
                                                     names_of_the_nuisance_blocks_of_a_regular_library =

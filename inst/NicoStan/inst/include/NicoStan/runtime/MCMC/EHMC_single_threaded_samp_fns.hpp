@@ -46,7 +46,7 @@ static std::mutex result_mutex_2; //// global mutex
 
   
 template<typename T = RNG_TYPE_dqrng>
-ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(      HMC_output_single_chain &HMC_output_single_chain_i,
+inline  void                    fn_sample_HMC_multi_iter_single_thread(      HMC_output_single_chain &HMC_output_single_chain_i,
                                                                                     HMCResult &result_input,
                                                                                     const bool burnin_indicator,
                                                                                     const int chain_id,
@@ -84,7 +84,12 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
          const int n_params_main = Model_args_as_cpp_struct.n_params_main;
          const int n_params = n_params_main + n_nuisance;
  
-          Eigen::Matrix<double, -1, 1> theta_prev = result_input.main_theta_vec();
+          // Eigen::Matrix<double, -1, 1> theta_prev = result_input.main_theta_vec();
+          //// (the frozen-chain test's previous main values: the chain runtime workspace's vector, sized before the
+          ////  chain clock, assigned into here, nothing made)
+          Eigen::Matrix<double, -1, 1>& theta_prev =
+                fn_chain_runtime_workspace(LC_MVP_ws_structs).theta_prev_of_the_frozen_chain_test;
+          theta_prev = result_input.main_theta_vec();
           int n_frozen = 0;
           bool did_healthy_probe = false;
           //// Scoped to this call: new inputs / model / gradient settings must
@@ -99,6 +104,10 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
  //// debug = TRUE, sampling: the buffers of each iteration's own trajectory length and
          //// main-parameter proposal (empty otherwise):
          const bool debug_record = EHMC_args_as_cpp_struct.debug && !burnin_indicator;
+         //// (SW1: the dual samplers accept or reject by swapping the vectors' storage only when nothing reads the
+         ////  proposal or the kept start after the step: not in burn-in (its tau adaptation reads them) and not with
+         ////  debug (the proposal is recorded after the accept); else the copies as before)
+         const bool swap_the_state = (!burnin_indicator) && (!debug_record);
          if (debug_record) {
              HMC_output_single_chain_i.diagnostics_tau_main_ii().setZero(n_iter);
              HMC_output_single_chain_i.diagnostics_L_main_ii().setZero(n_iter);
@@ -220,7 +229,8 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                                                                                  Stan_model_as_cpp_struct,
                                                                                                  LC_MVP_ws_structs,
                                                                                                  n_threads_wcp,
-                                                                                                 &current_lp_grad_valid);
+                                                                                                 &current_lp_grad_valid,
+                                                                                                 swap_the_state);
                                              //stan::math::recover_memory_nested(); 
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_us()(ii) =  result_input.us_p_jump();
@@ -267,7 +277,8 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                                                                                                EHMC_Metric_as_cpp_struct,
                                                                                                Stan_model_as_cpp_struct,
                                                                                                LC_MVP_ws_structs,
-                                                                                               n_threads_wcp);
+                                                                                               n_threads_wcp,
+                                                                                               swap_the_state);
                                              //stan::math::recover_memory_nested(); 
                                              
                                              HMC_output_single_chain_i.diagnostics_p_jump_us()(ii) =  result_input.us_p_jump();
@@ -295,8 +306,26 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                      {
                        
                               //// end of each iteration:
-                              if ((result_input.main_theta_vec() - theta_prev).cwiseAbs().maxCoeff() == 0.0) ++n_frozen; else n_frozen = 0;
-                              theta_prev = result_input.main_theta_vec();
+                              //// (FZ1: the test and the copy in one pass, 3 streams of the main values for 4: the same
+                              ////  differences, the same == 0.0 test; a NaN difference makes the largest change NaN, so the
+                              ////  chain counts as not frozen)
+                              // if ((result_input.main_theta_vec() - theta_prev).cwiseAbs().maxCoeff() == 0.0) ++n_frozen; else n_frozen = 0;
+                              // theta_prev = result_input.main_theta_vec();
+                              {
+                                    const double* __restrict theta_now = result_input.main_theta_vec().data();
+                                    double* __restrict theta_before = theta_prev.data();
+                                    //// (ST1: the main draw of iteration ii into its trace column in the same pass)
+                                    double* __restrict trace_column = HMC_output_single_chain_i.trace_main().col(ii).data();
+                                    const int n_main_of_the_test = static_cast<int>(theta_prev.size());
+                                    double largest_change = 0.0;
+                                    for (int i = 0; i < n_main_of_the_test; i++) {
+                                          const double change = std::abs(theta_now[i] - theta_before[i]);
+                                          if (!(change <= largest_change)) largest_change = change;
+                                          theta_before[i] = theta_now[i];
+                                          trace_column[i] = theta_now[i];
+                                    }
+                                    if (largest_change == 0.0) ++n_frozen; else n_frozen = 0;
+                              }
                               
                               // if (n_frozen == 20) {
                               //   const auto &g = result_input.lp_and_grad_outs();
@@ -449,9 +478,10 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                              //              << std::endl;
                              // }
                              //// this handles both RAM and HDD storage modes:
-                             HMC_output_single_chain_i.store_iteration( ii, 
-                                                                        sample_nuisance, 
-                                                                        result_input); 
+                             HMC_output_single_chain_i.store_iteration( ii,
+                                                                        sample_nuisance,
+                                                                        result_input,
+                                                                        true);
                        
                              // ////std::lock_guard<std::mutex> lock(result_mutex_1);  
                              // 
@@ -509,10 +539,13 @@ ALWAYS_INLINE  void                    fn_sample_HMC_multi_iter_single_thread(  
                  
          } ////////////////////// end of iteration(s)
          
-    {
-           // std::lock_guard<std::mutex> lock(result_mutex_2);
-           HMC_output_single_chain_i.result_input() = result_input;
-    }
+    //// (no copy of the chain's final state into HMC_output_single_chain_i.result_input(): nothing reads it
+    ////  (classes.hpp:366-371), and the copy made and first-touched a whole HMCResult, about 567 MB a chain at
+    ////  N = 5.9M, inside every timed call)
+    // {
+    //        // std::lock_guard<std::mutex> lock(result_mutex_2);
+    //        HMC_output_single_chain_i.result_input() = result_input;
+    // }
      
 }
      
