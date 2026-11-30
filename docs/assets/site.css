@@ -15,3 +15,5 @@ main ul{padding-left:24px;margin:20px 0 28px}main li{padding-left:7px;margin:11p
 aside details+details{margin-top:26px}.pages-nav a{color:var(--ink);font-weight:500}.pages-nav a.active{color:var(--accent);font-weight:650}h1.page-title{font-size:clamp(34px,4vw,50px);letter-spacing:-1.2px;margin:0 0 34px}main>h1.page-title+section.doc-section{border-top:0;padding-top:0;margin-top:0}
 @media(max-width:720px){.doc-figure{padding:10px;margin:22px 0}aside details+details{margin-top:14px}h1.page-title{font-size:32px}}
 @media(max-width:430px){.masthead{padding:0 14px}.masthead nav{gap:11px;font-size:11.5px}.brand{font-size:18px;gap:7px}.brand-logo{width:28px;height:28px}}
+.hero h1{font-size:clamp(36px,3.6vw,56px);letter-spacing:-1.4px}.hero-intro{font-size:16.5px;line-height:1.6}.hero-intro a{color:#fff}.hero-list{margin:0;padding-left:20px}.hero-list li{margin:0 0 9px;padding-left:4px}.hero-list li::marker{color:#eab38f}.hero-list strong{color:#fff}@media(max-width:720px){.hero-intro{font-size:15px}}
+@media(max-width:430px){.masthead nav{gap:12px}.masthead nav a{white-space:nowrap}.brand{margin-right:14px}}

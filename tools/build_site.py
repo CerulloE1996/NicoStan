@@ -316,13 +316,26 @@ banner_description = next(line.split(":", 1)[1].strip() for line in banner_lines
 banner_lines = [line for line in banner_lines if not line.startswith("description:")]
 banner_split = banner_lines.index("---")
 banner_title_html = "<br>".join(escape(line) for line in banner_lines[:banner_split] if line.strip())
-banner_intro_html = "<br>".join(escape(line) for line in banner_lines[banner_split + 1:] if line.strip())
+## (the lines under the title: "- " starts a bullet point, a line starting with two spaces continues it)
+banner_paragraphs, banner_bullets = [], []
+for line in banner_lines[banner_split + 1:]:
+    if not line.strip():
+        continue
+    if line.startswith("- "):
+        banner_bullets.append(line[2:].strip())
+    elif line.startswith("  ") and banner_bullets:
+        banner_bullets[-1] += " " + line.strip()
+    else:
+        banner_paragraphs.append(line)
+banner_intro_html = ("<br>".join(inline(line) for line in banner_paragraphs)
+                     + ('<ul class="hero-list">' + "".join("<li>" + inline(item) + "</li>" for item in banner_bullets) + "</ul>"
+                        if banner_bullets else ""))
 HEAD = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
         '<title>{title}</title><meta name="description" content="' + escape(banner_description, quote=True) + '">\n'
         '<meta property="og:type" content="website"><meta property="og:site_name" content="NicoStan"><meta property="og:url" content="' + SITE_URL + '{file_name}"><meta property="og:title" content="{title}"><meta property="og:description" content="' + escape(banner_description, quote=True) + '"><meta property="og:image" content="' + SITE_URL + 'assets/NicoStan_social_card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="NicoStan logo"><meta name="twitter:card" content="summary_large_image">\n'
         '<meta name="theme-color" content="#282A36"><link rel="icon" href="assets/NicoStan_logo_64.png" type="image/png"><link rel="stylesheet" href="assets/site.css?v=' + ASSET_VERSION + '"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script><script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{{delimiters:[{{left:\'$$\',right:\'$$\',display:true}},{{left:\'$\',right:\'$\',display:false}}],ignoredTags:[\'script\',\'noscript\',\'style\',\'textarea\',\'pre\',\'code\'],throwOnError:false}})"></script><script src="assets/site.js?v=' + ASSET_VERSION + '" defer></script><script data-goatcounter="https://cerulloe1996.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script></head><body>\n'
         '<a class="skip-link" href="#content">Skip to content</a><header class="masthead"><a class="brand" href="index.html"><img class="brand-logo" src="assets/NicoStan_logo_128.png" alt="" width="34" height="34">NicoStan</a><nav aria-label="Primary"><a href="index.html#installation">Install</a><a href="examples.html">Examples</a><a href="references.html">References</a><a href="https://github.com/CerulloE1996/NicoStan">GitHub ↗</a></nav></header>\n')
-HERO = ('<div class="hero" id="top"><div class="hero-copy"><p class="eyebrow">R package · Development version 0.1.9000</p><h1>' + banner_title_html + '</h1><p class="hero-intro">' + banner_intro_html + '</p><div class="hero-actions"><a class="button" href="#installation">Get started <span aria-hidden="true">↗</span></a></div><p class="byline">Developed by Enzo Cerullo</p></div><div class="hero-diagram"><img class="hero-logo" src="assets/NicoStan_logo_720.png" alt="NicoStan logo"></div></div>\n')
+HERO = ('<div class="hero" id="top"><div class="hero-copy"><p class="eyebrow">R package · Development version 0.1.9000</p><h1>' + banner_title_html + '</h1><div class="hero-intro">' + banner_intro_html + '</div><div class="hero-actions"><a class="button" href="#installation">Get started <span aria-hidden="true">↗</span></a></div><p class="byline">Developed by Enzo Cerullo</p></div><div class="hero-diagram"><img class="hero-logo" src="assets/NicoStan_logo_720.png" alt="NicoStan logo"></div></div>\n')
 FOOT = '<footer><a class="brand" href="index.html">NicoStan</a><p>Enzo Cerullo · GPL-3 · Development documentation</p><a href="references.bib">Download references (.bib)</a></footer></body></html>'
 pages_navigation = "".join(f'<a class="page-link{" active" if file_name == "{this}" else ""}" href="{file_name}">{escape(title)}</a>' for file_name, title in PAGES)
 for file_name, page_title in PAGES:

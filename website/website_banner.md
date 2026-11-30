@@ -1,37 +1,53 @@
 ## ----
 ## Website banner text. The lines above the --- line are the big title; the lines below it are the
 ## paragraph under the title. Each line here is one line on the website. Lines starting with ## are ignored.
+## A line starting with "- " is a bullet point; a line starting with two spaces continues the bullet above it.
 ## ----
 ## The "description:" line is the one-line package description, used for the GitHub "About" box and the
 ## website's search-engine description.
 ## ----
-description: Efficient MCMC for Stan models, with advanced between-chain adaptation and diffusion-pathspace HMC
+description: Efficient MCMC for Stan models, with between-chain adaptation, diffusion-pathspace HMC and an aggressively optimised Stan maths library
 ## ----
 NicoStan:
 Efficient MCMC
 for Stan models,
-with advanced
-between-chain
-adaptation and
-diffusion-pathspace HMC
+with between-chain
+adaptation,
+diffusion-pathspace HMC,
+and an aggressively optimised
+Stan maths library
 ---
 ## ---------------------------------------------------------------------------------
-NicoStan is an R package that works for statistical models programmed in the
-probabilistic programming language Stan.
-For models with high-dimensional Gaussian latent variables/nuisance parameters,
-NicoStan's algorithm uses standard HMC for the main model parameters,
-and diffusion-pathspace HMC for the nuisance parameters.
+- NicoStan is an R package that works for statistical models programmed in the
+  probabilistic programming language Stan.
 ## ---------------------------------------------------------------------------------
-Many statistical models require nuisance parameters, such as:
-binary/ordinal multivariate probit models
-(e.g., for econometrics and diagnostic test accuracy with imperfect gold standards),
-and stochastic volatility (e.g., for quantitative finance, econometrics, medicine).
+- **Hybrid diffusion-pathspace HMC:** for models with high-dimensional Gaussian-like latent variables/nuisance
+  parameters, NicoStan's algorithm uses standard HMC for the main model parameters,
+  and diffusion-pathspace HMC for the nuisance parameters.
 ## ---------------------------------------------------------------------------------
-It also uses between-chain adaptation to achieve more efficient burnin/warmup,
-as well as state-of-the-art burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC).
+- Many statistical models require nuisance parameters, such as:
+  binary/ordinal multivariate probit models
+  (e.g., for econometrics and diagnostic test accuracy with imperfect gold standards),
+  and stochastic volatility (e.g., for quantitative finance, econometrics, medicine).
 ## ---------------------------------------------------------------------------------
-NicoStan also offers rapid parallel estimation of posterior summaries,
-and only monitors/stores the trace for the main model parameters (by default),
-which - especially for large N - can greatly improve efficiency (time to min(ESS))
-as well as lead to dramatic reductions in hard drive storage space.
+- It also uses between-chain adaptation to achieve more efficient burnin/warmup,
+  as well as recent burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC).
+## ---------------------------------------------------------------------------------
+- **NicoSIMD:** hand-written SIMD maths functions, for AVX-512 and AVX2 on Intel / AMD CPUs and for NEON (through
+  SIMDe) on 64-bit ARM CPUs (e.g., Apple Silicon Macs), including fused functions with partially manual gradients,
+  all of which are chunked.
+## ---------------------------------------------------------------------------------
+- **Auto-chunking, with an aggressively optimised Stan maths library:** NicoStan comes with its own version of the
+  Stan maths library, with both its core (autodiff) engine and its 500+ functions rewritten, so that the log density
+  and its gradient are evaluated chunk by chunk (with the number of chunks set by the CPU's L2 and L3 caches), on the
+  unchanged Stan model; the speed-ups over the standard (non-chunked) Stan model grow with N (e.g., at large N, with
+  NicoSIMD's functions: up to 10.3x without fused functions, and up to 29.6x with them), and, in a full fit, they
+  multiply with the sampler's own gains
+  (see [Auto-chunking](https://cerulloe1996.github.io/NicoStan/chunking.html#auto-chunking) and
+  [Benchmarks](https://cerulloe1996.github.io/NicoStan/benchmarks.html#benchmarks)).
+## ---------------------------------------------------------------------------------
+- NicoStan also offers rapid parallel estimation of posterior summaries,
+  and only monitors/stores the trace for the main model parameters (by default),
+  which - especially for large N - can greatly improve efficiency (time to min(ESS)),
+  as well as lead to dramatic reductions in hard drive storage space.
 ## ---------------------------------------------------------------------------------
