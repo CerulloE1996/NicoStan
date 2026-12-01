@@ -1729,7 +1729,17 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
             ////  write does. A handle of an operation before the window, or one written to a callee's local, is kept)
             const bool of_the_window = (new_bits & bit_of_a_node) != 0
                                        || operation_of_a_handle(new_bits) >= aux.c09_pool_at_open;
-            if (!of_the_window || is_callee_stack_local) {
+            //// (cut SV3: a row of an operation whose recurrence is still being written, in a frame slot of the model,
+            ////  is kept as with no chunk open: the vector of the recurrence holds the operation (nico_hold, counted by
+            ////  F1 d), so no flush gives it back while the model's frame, and the vector in it, lives)
+            bool of_an_open_recurrence = false;
+            if ((new_bits & bit_of_a_node) == 0 && self_addr > stack_anchor
+                && self_addr < reinterpret_cast<std::uintptr_t>(thread_of_the_write.evaluation_frame)) {
+                  const long k = operation_of_a_handle(new_bits);
+                  of_an_open_recurrence = k >= 0 && k < thread_of_the_write.taken
+                                          && is_open_recurrence(thread_of_the_write.pool[k]);
+            }
+            if (!of_the_window || is_callee_stack_local || of_an_open_recurrence) {
                   return new_ptr;
             }
             new_ptr = static_cast<const void*>(var_of_a_handle(new_bits));
