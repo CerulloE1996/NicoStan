@@ -321,6 +321,75 @@ public:
 
 };
 
+//// (cut SD31: TH2 streaming vari node for skew_normal_lpdf(y_const, mu_held, sigma_scalar, alpha_held) over two
+////  pure-numbers held DAGs, zero chain scratch, zero O(R) stores)
+class node_of_streamed_skew_normal_lpdf_mu_alpha final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double inv_sigma_;
+      stan::math::vari* const sigma_vi_;
+      const double d_sigma_;
+
+      node_of_streamed_skew_normal_lpdf_mu_alpha(const double value,
+                                                 const long mu_place,
+                                                 const long alpha_place,
+                                                 const long R,
+                                                 const long rows_of_a_chunk,
+                                                 const double* const y_ptr,
+                                                 const double y_scalar,
+                                                 const double inv_sigma,
+                                                 stan::math::vari* const sigma_vi,
+                                                 const double d_sigma)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            inv_sigma_(inv_sigma),
+            sigma_vi_(sigma_vi),
+            d_sigma_(d_sigma) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (sigma_vi_ != nullptr) {
+                  sigma_vi_->adj_ += seed * d_sigma_;
+            }
+            const double* const y_ptr = y_ptr_;
+            const double y_sc = y_scalar_;
+            const double inv_s = inv_sigma_;
+            const auto on_chunk = [seed, y_ptr, y_sc, inv_s](const long b,
+                                                             const long m,
+                                                             const double* const mu_vals,
+                                                             double* const mu_adjs,
+                                                             const double* const alpha_vals,
+                                                             double* const alpha_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                        const double z = (y_k - mu_vals[k]) * inv_s;
+                        const double a_k = alpha_vals[k];
+                        const double az = a_k * z * stan::math::INV_SQRT_TWO;
+                        const double log_erfc = std::log(stan::math::erfc(-az));
+                        const double deriv_logerf = stan::math::SQRT_TWO_OVER_SQRT_PI * std::exp(-(az * az) - log_erfc);
+                        mu_adjs[k] = seed * ((z - deriv_logerf * a_k) * inv_s);
+                        alpha_adjs[k] = seed * (deriv_logerf * z);
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(mu_place_, alpha_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(const T_y& y,
                                                                               const T_loc& mu,
@@ -1007,6 +1076,172 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
                                                                                                     alpha_val,
                                                                                                     alpha_vi,
                                                                                                     d_alpha));
+                        }
+                  }
+            }
+      } else if constexpr ((sd10_y_is_scalar || sd10_y_is_contig_double)
+                           && !stan::is_constant_all<T_loc>::value && !stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && !stan::is_constant_all<T_shape>::value && !stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            //// (cut SD31: TH2 O(chunk_size) zero-scratch streaming path for skew_normal_lpdf(y_const, mu_held, sigma_scalar, alpha_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd10_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long mu_place = -1;
+            long alpha_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(mu, R, mu_place)
+                && can_stream_pure_numbers_held_operand(alpha, R, alpha_place)
+                && mu_place != alpha_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd10_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd10_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd31_sigma_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double sigma_val = static_cast<double>(stan::math::value_of(sigma));
+                  stan::math::vari* const sigma_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd31_sigma_has_vars) {
+                              return sigma.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd31_sigma_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), sigma_vi);
+                        }
+                  }
+                  const bool sigma_pos = sigma_val > 0.0;
+                  const bool sigma_inf = sigma_pos && !std::isfinite(sigma_val);
+                  const double inv_sigma = (sigma_pos && !sigma_inf) ? (1.0 / sigma_val) : 0.0;
+                  const double log_sigma = (sigma_pos && !sigma_inf) ? std::log(sigma_val) : 0.0;
+                  constexpr bool sd31_const_summand = include_summand<propto>::value;
+                  constexpr bool sd31_sigma_summand = include_summand<propto, T_scale>::value;
+                  double sum_sq_z = 0.0;
+                  double sum_log_erfc = 0.0;
+                  double d_sigma = 0.0;
+                  bool every_row_checks = sigma_pos;
+                  bool has_inf_edge = sigma_inf;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const mu_vals,
+                                            const double* const alpha_vals) {
+                        bool chunk_ok = sigma_pos && !sigma_inf;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double mu_k = mu_vals[k];
+                              const double a_k = alpha_vals[k];
+                              if (std::isnan(y_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              } else if (!std::isfinite(y_k)) {
+                                    chunk_ok = false;
+                                    has_inf_edge = true;
+                              }
+                              if (!std::isfinite(mu_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_mu) {
+                                          has_bad_mu = true;
+                                          first_bad_mu = mu_k;
+                                    }
+                              }
+                              if (!std::isfinite(a_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_alpha) {
+                                          has_bad_alpha = true;
+                                          first_bad_alpha = a_k;
+                                    }
+                              }
+                        }
+                        if (!chunk_ok) {
+                              if (has_bad_y || has_bad_mu || has_bad_alpha || !sigma_pos) every_row_checks = false;
+                              return;
+                        }
+                        double chunk_sq_z = 0.0;
+                        double chunk_log_erfc = 0.0;
+                        double chunk_d_sigma = 0.0;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double z = (y_k - mu_vals[k]) * inv_sigma;
+                              const double a_k = alpha_vals[k];
+                              const double az = a_k * z * stan::math::INV_SQRT_TWO;
+                              const double log_erfc = std::log(erfc(-az));
+                              chunk_sq_z += z * z;
+                              chunk_log_erfc += log_erfc;
+                              if constexpr (sd31_sigma_has_vars) {
+                                    const double deriv_logerf = stan::math::SQRT_TWO_OVER_SQRT_PI * std::exp(-(az * az) - log_erfc);
+                                    chunk_d_sigma += ((z - deriv_logerf * a_k) * z - 1.0) * inv_sigma;
+                              }
+                        }
+                        sum_sq_z += chunk_sq_z;
+                        sum_log_erfc += chunk_log_erfc;
+                        if constexpr (sd31_sigma_has_vars) d_sigma += chunk_d_sigma;
+                  };
+                  if (stream_pure_numbers_two_held_forward(mu_place, alpha_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_mu) {
+                                    stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_finite(function, "Shape parameter", first_bad_alpha);
+                              }
+                              if (!sigma_pos) {
+                                    stan::math::check_positive(function, "Scale parameter", sigma_val);
+                              }
+                        }
+                        if (!has_inf_edge) {
+                              if constexpr (!include_summand<propto, T_y, T_loc, T_scale, T_shape>::value) {
+                                    return 0.0;
+                              }
+                              const double N_rows = static_cast<double>(R);
+                              double logp = 0.0;
+                              if constexpr (sd31_const_summand) {
+                                    logp -= 0.5 * stan::math::LOG_TWO_PI * N_rows;
+                              }
+                              if constexpr (sd31_sigma_summand) {
+                                    logp -= log_sigma * N_rows;
+                              }
+                              logp += -0.5 * sum_sq_z + sum_log_erfc;
+                              return stan::math::var(new node_of_streamed_skew_normal_lpdf_mu_alpha(logp,
+                                                                                                    mu_place,
+                                                                                                    alpha_place,
+                                                                                                    R,
+                                                                                                    stream_chunk,
+                                                                                                    y_ptr,
+                                                                                                    y_sc,
+                                                                                                    inv_sigma,
+                                                                                                    sigma_vi,
+                                                                                                    d_sigma));
                         }
                   }
             }
