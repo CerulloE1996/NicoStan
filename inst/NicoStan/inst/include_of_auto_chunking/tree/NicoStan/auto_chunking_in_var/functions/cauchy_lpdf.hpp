@@ -658,14 +658,6 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
       // const bool sigma0_checks = std::isfinite(sigma0) && sigma0 > 0;
       // const double inv_sigma_once = (sigma_is_a_number && sigma0_checks) ? inv(sigma0) : 0.0;
       // const double sigma_squared_once = (sigma_is_a_number && sigma0_checks) ? square(sigma0) : 0.0;
-      //// (Stan's square of a number or of a chunk's array, Eigen's own square for an array as Stan's prim square)
-      const auto square_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(e);
-            } else {
-                  return e.square();
-            }
-      };
       //// (Stan's summands, each kept apart and added in Stan's order at the end)
       double sum_log1p = 0.0;
       double sum_log_sigma = 0.0;
@@ -689,13 +681,32 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
             //// (cut SQ1: stock's sum(log1p(square(...))) has no packets, one sequential redux through every chunk; before,
             ////  sum_of_the_chunk, kept)
             // sum_log1p += sum_of_the_chunk(log1p_of(square_of(y_minus_mu * inv_sigma)), m);
-            add_the_sum_of_the_chunk(sum_log1p, log1p_of(square_of(y_minus_mu * inv_sigma)), m);
+            add_the_sum_of_the_chunk(sum_log1p, log1p_of([&]() {
+                  const auto z = y_minus_mu * inv_sigma;
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(z)>>::value) {
+                        return static_cast<double>(z) * static_cast<double>(z);
+                  } else {
+                        return z.square();
+                  }
+            }()), m);
             if constexpr (sigma_summand && sigma_is_a_column) {
                   sum_log_sigma += sum_of_the_chunk(log_of(sigma_val), m);
             }
             if constexpr (y_has_vars || mu_has_vars || sigma_has_vars) {
-                  const auto sigma_squared = w_sigma_squared.hold(square_of(sigma_val), m);
-                  const auto y_minus_mu_squared = w_y_minus_mu_squared.hold(square_of(y_minus_mu), m);
+                  const auto sigma_squared = w_sigma_squared.hold([&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {
+                              return static_cast<double>(sigma_val) * static_cast<double>(sigma_val);
+                        } else {
+                              return sigma_val.square();
+                        }
+                  }(), m);
+                  const auto y_minus_mu_squared = w_y_minus_mu_squared.hold([&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(y_minus_mu)>>::value) {
+                              return static_cast<double>(y_minus_mu) * static_cast<double>(y_minus_mu);
+                        } else {
+                              return y_minus_mu.square();
+                        }
+                  }(), m);
                   //// (cut SQ1g: stock holds mu_deriv only when y and mu both have vars (:93-95), a plain array; else it is
                   ////  the lazy 2 * y_minus_mu / (...), int 2 with doubles, which has no packets, so a one-number operand's
                   ////  sum of it (broadcast_array :31-33) is sequential: stock's own lazy expression then, its sum through
