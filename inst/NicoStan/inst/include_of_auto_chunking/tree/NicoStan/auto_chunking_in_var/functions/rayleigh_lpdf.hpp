@@ -356,22 +356,27 @@ stan::return_type_t<T_y, T_scale> rayleigh_lpdf_by_chunks(const T_y& y,
                         (void)r.value(s);
                         if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
                   };
-                  const auto inverse_of = [](const auto& e) {
-                        if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                              return 1.0 / static_cast<double>(e);
-                        } else {
-                              return e.inverse();
-                        }
-                  };
                   if (m > 0) {
                         view_of(y_r, [&](const auto& y_v) {
                               view_of(sigma_r, [&](const auto& sigma_v) {
                                     if constexpr (!(std::is_arithmetic<std::decay_t<decltype(y_v)>>::value
                                                     && std::is_arithmetic<std::decay_t<decltype(sigma_v)>>::value)) {
-                                          const auto inv_sigma = inverse_of(sigma_v);
+                                          const auto inv_sigma = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_v)>>::value) {
+                                                      return 1.0 / static_cast<double>(sigma_v);
+                                                } else {
+                                                      return sigma_v.inverse();
+                                                }
+                                          }();
                                           const auto y_over_sigma = y_v * inv_sigma;
                                           const auto scaled_diff = inv_sigma * y_over_sigma;
-                                          if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = inverse_of(y_v) - scaled_diff;
+                                          if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(y_v)>>::value) {
+                                                      return 1.0 / static_cast<double>(y_v);
+                                                } else {
+                                                      return y_v.inverse();
+                                                }
+                                          }() - scaled_diff;
                                           if (sigma_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(sigma_room, m) = y_over_sigma * scaled_diff - 2.0 * inv_sigma;
                                           the_chunk_is_done = true;
                                     }
