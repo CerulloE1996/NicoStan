@@ -96,29 +96,6 @@ public:
 
 };
 
-//// (Stan's lgamma and digamma of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each element; a
-////  number takes the scalar function)
-template <typename E>
-inline auto lgamma_of_dirichlet_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::lgamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-      }
-
-}
-template <typename E>
-inline auto digamma_of_dirichlet_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::digamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-      }
-
-}
-
 template <bool propto, typename T_prob, typename T_prior_size>
 stan::return_type_t<T_prob, T_prior_size> dirichlet_lpdf_by_chunks(const T_prob& theta,
                                                                    const T_prior_size& alpha) {
@@ -365,7 +342,11 @@ stan::return_type_t<T_prob, T_prior_size> dirichlet_lpdf_by_chunks(const T_prob&
                   //// (cut SQ1: stock's lgamma(alpha).colwise().sum() has no packets, one sequential redux through every
                   ////  chunk; before, sum_of_the_chunk, kept)
                   // sum_lgamma_alpha += sum_of_the_chunk(lgamma_of_dirichlet_lpdf(alpha_dbl), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_alpha, lgamma_of_dirichlet_lpdf(alpha_dbl), n);
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_prior_size>>::value) {
+                        add_the_sum_of_the_chunk(sum_lgamma_alpha, stan::math::lgamma(alpha_dbl), n);
+                  } else {
+                        add_the_sum_of_the_chunk(sum_lgamma_alpha, alpha_dbl.unaryExpr([](const double v) { return stan::math::lgamma(v); }), n);
+                  }
             }
             if constexpr (both_summand) {
                   sum_log_theta_alpha_m_1 += sum_of_the_chunk(theta_log * alpha_m_1, n);
@@ -374,16 +355,22 @@ stan::return_type_t<T_prob, T_prior_size> dirichlet_lpdf_by_chunks(const T_prob&
                   take_the_partials_of_the_chunk(theta_o, s, n, alpha_m_1 / theta_dbl);
             }
             if (alpha_takes_it_here) {
-                  take_the_partials_of_the_chunk(alpha_o, s, n,
-                                                 digamma_of_the_sum - digamma_of_dirichlet_lpdf(alpha_dbl) + theta_log);
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_prior_size>>::value) {
+                        take_the_partials_of_the_chunk(alpha_o, s, n, digamma_of_the_sum - stan::math::digamma(alpha_dbl) + theta_log);
+                  } else {
+                        take_the_partials_of_the_chunk(alpha_o, s, n, digamma_of_the_sum - alpha_dbl.unaryExpr([](const double v) { return stan::math::digamma(v); }) + theta_log);
+                  }
             }
             //// (cut DL1: the one column's own partials of the chunk into the block's gradient, Stan's (alpha - 1) / theta
             ////  for theta and digamma(sum alpha) - digamma(alpha) + log(theta) for alpha, as the two lines above)
             if (column_added_in_the_forward == &theta_o) {
                   theta_o.add_the_partials_of_the_rows(s, n, alpha_m_1 / theta_dbl);
             } else if (column_added_in_the_forward == &alpha_o) {
-                  alpha_o.add_the_partials_of_the_rows(s, n,
-                                                       digamma_of_the_sum - digamma_of_dirichlet_lpdf(alpha_dbl) + theta_log);
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_prior_size>>::value) {
+                        alpha_o.add_the_partials_of_the_rows(s, n, digamma_of_the_sum - stan::math::digamma(alpha_dbl) + theta_log);
+                  } else {
+                        alpha_o.add_the_partials_of_the_rows(s, n, digamma_of_the_sum - alpha_dbl.unaryExpr([](const double v) { return stan::math::digamma(v); }) + theta_log);
+                  }
             }
       }
       //// (the loop of one element at a time this body replaces, kept)
