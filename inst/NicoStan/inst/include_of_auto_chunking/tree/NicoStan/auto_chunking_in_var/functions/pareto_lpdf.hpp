@@ -75,6 +75,57 @@ public:
 
 };
 
+//// (cut SD19: streaming vari node for pareto_lpdf(y_const, y_min_held, alpha_scalar) over a pure-numbers held y_min
+////  DAG, Task 20b: 6 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_pareto_lpdf_y_min final : public stan::math::vari {
+
+public:
+      const long y_min_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double alpha_val_;
+      stan::math::vari* const alpha_vi_;
+      const double d_alpha_;
+
+      node_of_streamed_pareto_lpdf_y_min(const double value,
+                                         const long y_min_place,
+                                         const long R,
+                                         const long rows_of_a_chunk,
+                                         const double alpha_val,
+                                         stan::math::vari* const alpha_vi,
+                                         const double d_alpha)
+          : stan::math::vari(value),
+            y_min_place_(y_min_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            alpha_val_(alpha_val),
+            alpha_vi_(alpha_vi),
+            d_alpha_(d_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (alpha_vi_ != nullptr) {
+                  alpha_vi_->adj_ += seed * d_alpha_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double alpha_v = alpha_val_;
+            stream_pure_numbers_held_reverse(y_min_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * (alpha_v / vals[k]);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_scale, T_shape> pareto_lpdf_by_chunks(const T_y& y,
                                                                  const T_scale& y_min,

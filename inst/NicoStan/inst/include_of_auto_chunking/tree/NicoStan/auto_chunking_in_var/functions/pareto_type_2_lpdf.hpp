@@ -90,6 +90,80 @@ public:
 
 };
 
+//// (cut SD19: streaming vari node for pareto_type_2_lpdf(y_const, mu_scalar, lambda_held, alpha_scalar) over a
+////  pure-numbers held lambda DAG, Task 20b: 11 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_pareto_type_2_lpdf_lambda final : public stan::math::vari {
+
+public:
+      const long lambda_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double mu_val_;
+      const double alpha_val_;
+      stan::math::vari* const mu_vi_;
+      const double d_mu_;
+      stan::math::vari* const alpha_vi_;
+      const double d_alpha_;
+
+      node_of_streamed_pareto_type_2_lpdf_lambda(const double value,
+                                                 const long lambda_place,
+                                                 const long R,
+                                                 const long rows_of_a_chunk,
+                                                 const double* const y_ptr,
+                                                 const double y_scalar,
+                                                 const double mu_val,
+                                                 const double alpha_val,
+                                                 stan::math::vari* const mu_vi,
+                                                 const double d_mu,
+                                                 stan::math::vari* const alpha_vi,
+                                                 const double d_alpha)
+          : stan::math::vari(value),
+            lambda_place_(lambda_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            mu_val_(mu_val),
+            alpha_val_(alpha_val),
+            mu_vi_(mu_vi),
+            d_mu_(d_mu),
+            alpha_vi_(alpha_vi),
+            d_alpha_(d_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (mu_vi_ != nullptr) {
+                  mu_vi_->adj_ += seed * d_mu_;
+            }
+            if (alpha_vi_ != nullptr) {
+                  alpha_vi_->adj_ += seed * d_alpha_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double mu_v = mu_val_;
+            const double alpha_v = alpha_val_;
+            const double y_sc = y_scalar_;
+            stream_pure_numbers_held_reverse(lambda_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double lambda_k = vals[k];
+                                                         const double diff = (y_ptr_ != nullptr ? y_ptr_[b + k] : y_sc) - mu_v;
+                                                         const double inv_sum = 1.0 / (lambda_k + diff);
+                                                         adjs[k] = seed * ((alpha_v * inv_sum) * diff / lambda_k - inv_sum);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(const T_y& y,
                                                                                const T_loc& mu,
