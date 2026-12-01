@@ -17,6 +17,81 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX32: Task 20b streaming node of weibull_cdf over a pure-numbers held sigma, alpha a number, the EX1 form
+////  (weibull_lcdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Sigma's partial, stock's
+////  partials<2> = -exp(log_rep_deriv + log(alpha_val) - log_sigma), log_rep_deriv = log_pow_n + log_cdf - log_cdf_n -
+////  pow_n (prim/prob/weibull_cdf.hpp), log_cdf kept from the forward, the rest worked out again in the reverse chunk by
+////  chunk, log_sigma, log_pow_n and pow_n in the chain's scratch (tag 2811281665L, the same size as the forward's, so the
+////  same block), log_cdf_n in the helper's adjs room)
+class node_of_streamed_weibull_cdf final : public stan::math::vari {
+
+public:
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double alpha_value_;
+      const double log_cdf_;
+
+      node_of_streamed_weibull_cdf(const double value,
+                                   const long sigma_place,
+                                   const long R,
+                                   const long rows_of_a_chunk,
+                                   const double* const y_ptr,
+                                   const double y_scalar,
+                                   const double alpha_value,
+                                   const double log_cdf)
+          : stan::math::vari(value),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            alpha_value_(alpha_value),
+            log_cdf_(log_cdf) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double alpha = alpha_value_;
+            const double log_alpha = std::log(alpha_value_);
+            const double log_cdf = log_cdf_;
+            const long chunk_cap = std::min(R_, rows_of_a_chunk_);
+            double* const ex32_buf
+                = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281665L>>(3 * chunk_cap).data();
+            stream_pure_numbers_held_reverse(sigma_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_sigma(ex32_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_pow_n(ex32_buf + chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> pow_n(ex32_buf + 2 * chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_cdf_n_then_adjs(adjs, m);
+                                                   log_sigma = sigma_val.log();
+                                                   //// (stock's log_pow_n = alpha_val * (log_y - log_sigma), pow_n = exp(log_pow_n))
+                                                   if (y_ptr_ != nullptr) {
+                                                         log_pow_n = alpha * (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr_ + b, m).log() - log_sigma);
+                                                   } else {
+                                                         log_pow_n = alpha * (std::log(y_scalar_) - log_sigma);
+                                                   }
+                                                   pow_n = log_pow_n.exp();
+                                                   //// (stock's log_cdf_n = log1m_exp(-pow_n), on each element)
+                                                   log_cdf_n_then_adjs = (-pow_n).unaryExpr([](const double x) { return stan::math::log1m_exp(x); });
+                                                   //// (stock's log_rep_deriv = log_pow_n + log_cdf - log_cdf_n - pow_n, + log(alpha_val), then
+                                                   ////  partials<2> = -exp(... - log_sigma))
+                                                   log_cdf_n_then_adjs = seed * (-(((((log_pow_n + log_cdf) - log_cdf_n_then_adjs) - pow_n) + log_alpha) - log_sigma).exp());
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_shape, typename T_scale>
 stan::return_type_t<T_y, T_shape, T_scale> weibull_cdf_by_chunks(const T_y& y,
                                                                  const T_shape& alpha,
@@ -27,6 +102,102 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_cdf_by_chunks(const T_y& y,
       using std::log;
       static constexpr const char* function = "weibull_cdf";
       const long R = static_cast<long>(stan::math::max_size(y, alpha, sigma));
+      //// (cut EX32: Task 20b streaming when sigma is a pure-numbers held DAG, alpha a number in bounds and y numbers that
+      ////  persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_shape>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex32_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const double alpha_dbl = static_cast<double>(alpha);
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex32_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && std::isfinite(alpha_dbl) && alpha_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(sigma, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  //// (three chunks of doubles, the reverse's size: log_y_div_sigma and pow_n here, each held apart as stock's
+                  ////  to_ref)
+                  double* const ex32_buf
+                      = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281665L>>(3 * chunk_cap).data();
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex32_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex32_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double log_cdf = 0.0;
+                  bool a_y_below_0 = false;
+                  bool a_y_of_0 = false;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_val(vals, c);
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             const bool sigma_ok = (sigma_val > 0.0).all() && sigma_val.isFinite().all();
+                                                             if (!sigma_ok && !has_bad_sigma) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] > 0.0 && std::isfinite(vals[k]))) {
+                                                                               has_bad_sigma = true;
+                                                                               first_bad_sigma = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> log_y_div_sigma(ex32_buf, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> pow_n(ex32_buf + chunk_cap, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr + b, c);
+                                                                   if (!(y_val >= 0.0).all()) a_y_below_0 = true;
+                                                                   //// (stock: any y of 0 gives 0, after the checks)
+                                                                   if ((y_val == 0.0).any()) a_y_of_0 = true;
+                                                                   if (a_y_below_0 || has_bad_sigma || a_y_of_0) return;
+                                                                   //// (stock's log_y_div_sigma = log_y - log_sigma)
+                                                                   log_y_div_sigma = y_val.log() - sigma_val.log();
+                                                             } else {
+                                                                   if (!(y_sc >= 0.0)) a_y_below_0 = true;
+                                                                   if (y_sc == 0.0) a_y_of_0 = true;
+                                                                   if (a_y_below_0 || has_bad_sigma || a_y_of_0) return;
+                                                                   log_y_div_sigma = std::log(y_sc) - sigma_val.log();
+                                                             }
+                                                             //// (stock's log_pow_n = alpha_val * log_y_div_sigma, pow_n = exp(log_pow_n), log_cdf =
+                                                             ////  sum(log1m_exp(-pow_n)), stan::math::log1m_exp on each element as stock's vectorised call)
+                                                             pow_n = (alpha_dbl * log_y_div_sigma).exp();
+                                                             add_the_sum_of_the_chunk(log_cdf, (-pow_n).unaryExpr([](const double x) { return stan::math::log1m_exp(x); }), c);
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y, then alpha (already in bounds here), then sigma)
+                        if (a_y_below_0) stan::math::check_nonnegative(function, "Random variable", y);
+                        if (has_bad_sigma) stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
+                        //// (stock: any y of 0 returns ops_partials.build(0.0), every partial 0)
+                        if (a_y_of_0) return stan::math::var(0.0);
+                        //// (stock's value exp(log_cdf))
+                        return stan::math::var(new node_of_streamed_weibull_cdf(std::exp(log_cdf), held_place, R, stream_chunk, y_ptr, y_sc,
+                                                                               alpha_dbl, log_cdf));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_shape>() + bytes_of_a_row_of<T_scale>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)

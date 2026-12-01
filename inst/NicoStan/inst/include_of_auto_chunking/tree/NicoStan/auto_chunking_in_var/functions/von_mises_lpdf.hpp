@@ -299,6 +299,137 @@ stan::return_type_t<T_y, T_loc, T_scale> von_mises_lpdf_by_chunks(const T_y& y,
                                                                                       d_kappa));
                   }
             }
+      } else if constexpr ((sd10_y_is_scalar || sd10_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd10_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(kappa, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd10_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd10_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd16_mu_has_vars = !stan::is_constant_all<T_loc>::value;
+                  const double mu_val = static_cast<double>(stan::math::value_of(mu));
+                  stan::math::vari* const mu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd16_mu_has_vars) {
+                              return mu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd16_mu_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), mu_vi);
+                        }
+                  }
+                  const bool mu_ok = std::isfinite(mu_val);
+                  constexpr bool sd16_const_summand = include_summand<propto>::value;
+                  constexpr bool sd16_kappa_summand = include_summand<propto, T_scale>::value;
+                  double sum_k_cos = 0.0;
+                  double sum_log_bessel0 = 0.0;
+                  double d_mu = 0.0;
+                  bool every_row_checks = mu_ok;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_kappa_nonneg = false;
+                  double first_bad_kappa_nonneg = 0.0;
+                  bool has_bad_kappa_finite = false;
+                  double first_bad_kappa_finite = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double kappa_k = vals[k];
+                                                                   if (!(kappa_k >= 0.0)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_kappa_nonneg) {
+                                                                               has_bad_kappa_nonneg = true;
+                                                                               first_bad_kappa_nonneg = kappa_k;
+                                                                         }
+                                                                   }
+                                                                   if (!std::isfinite(kappa_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_kappa_finite) {
+                                                                               has_bad_kappa_finite = true;
+                                                                               first_bad_kappa_finite = kappa_k;
+                                                                         }
+                                                                   }
+                                                                   const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   if (!std::isfinite(y_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok || !mu_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double kappa_k = vals[k];
+                                                                   const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   sum_k_cos += kappa_k * std::cos(mu_val - y_k);
+                                                                   if constexpr (sd16_kappa_summand) {
+                                                                         sum_log_bessel0 += log_modified_bessel_first_kind(0, kappa_k);
+                                                                   }
+                                                                   if constexpr (sd16_mu_has_vars) {
+                                                                         d_mu += kappa_k * std::sin(y_k - mu_val);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_finite(function, "Random variable", first_bad_y);
+                              }
+                              if (!mu_ok) {
+                                    stan::math::check_finite(function, "Location parameter", mu_val);
+                              }
+                              if (has_bad_kappa_nonneg) {
+                                    stan::math::check_nonnegative(function, "Scale parameter", first_bad_kappa_nonneg);
+                              }
+                              if (has_bad_kappa_finite) {
+                                    stan::math::check_finite(function, "Scale parameter", first_bad_kappa_finite);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_loc, T_scale>::value) {
+                              return 0.0;
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        double logp = sum_k_cos;
+                        if constexpr (sd16_const_summand) {
+                              logp -= stan::math::LOG_TWO_PI * N_rows;
+                        }
+                        if constexpr (sd16_kappa_summand) {
+                              logp -= sum_log_bessel0;
+                        }
+                        return stan::math::var(new node_of_streamed_von_mises_lpdf_kappa(logp, held_place, R, stream_chunk, y_ptr, y_sc, mu_val, mu_vi, d_mu));
+                  }
+            }
       }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_scale>());
       //// (cut KD3 b: kind 3 for y and mu, the densities' own rule (inv_gamma_lpdf.hpp :34-46) with KD1's count; a kappa

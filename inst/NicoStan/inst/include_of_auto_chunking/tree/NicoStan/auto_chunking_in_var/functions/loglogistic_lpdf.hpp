@@ -361,6 +361,128 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                                                                                            d_beta));
                   }
             }
+      } else if constexpr ((sd9_y_is_scalar || sd9_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && !stan::is_constant_all<T_shape>::value && !stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd9_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd9_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd9_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd16_alpha_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double alpha_val = static_cast<double>(stan::math::value_of(alpha));
+                  stan::math::vari* const alpha_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd16_alpha_has_vars) {
+                              return alpha.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd16_alpha_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), alpha_vi);
+                        }
+                  }
+                  const bool alpha_ok = alpha_val > 0.0 && std::isfinite(alpha_val);
+                  const double inv_alpha = alpha_ok ? (1.0 / alpha_val) : 0.0;
+                  const double log_alpha = alpha_ok ? std::log(alpha_val) : 0.0;
+                  const double log_y_scalar = (sd9_y_is_scalar && y_sc > 0.0 && std::isfinite(y_sc)) ? std::log(y_sc) : 0.0;
+                  constexpr bool sd16_alpha_beta_summand = include_summand<propto, T_scale, T_shape>::value;
+                  double sum_body = 0.0;
+                  double sum_alpha_beta = 0.0;
+                  double d_alpha = 0.0;
+                  bool every_row_checks = alpha_ok;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double beta_k = vals[k];
+                                                                   if (!(beta_k > 0.0 && std::isfinite(beta_k))) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_beta) {
+                                                                               has_bad_beta = true;
+                                                                               first_bad_beta = beta_k;
+                                                                         }
+                                                                   }
+                                                                   const double y_k = sd9_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   if (!(y_k > 0.0 && std::isfinite(y_k))) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok || !alpha_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double beta_k = vals[k];
+                                                                   const double y_k = sd9_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   const double log_y_k = sd9_y_is_scalar ? log_y_scalar : std::log(y_k);
+                                                                   const double y_div_alpha = y_k * inv_alpha;
+                                                                   const double pow_k = std::pow(y_div_alpha, beta_k);
+                                                                   const double log1_arg = 1.0 + pow_k;
+                                                                   const double beta_m1 = beta_k - 1.0;
+                                                                   sum_body += beta_m1 * log_y_k - 2.0 * std::log(log1_arg);
+                                                                   if constexpr (sd16_alpha_beta_summand) {
+                                                                         sum_alpha_beta += std::log(beta_k) - log_alpha - beta_m1 * log_alpha;
+                                                                   }
+                                                                   if constexpr (sd16_alpha_has_vars) {
+                                                                         d_alpha += -beta_k * inv_alpha - (2.0 / log1_arg) * std::pow(y_k, beta_k) * (-beta_k) * std::pow(inv_alpha, beta_k) * inv_alpha;
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_positive_finite(function, "Random variable", first_bad_y);
+                              }
+                              if (!alpha_ok) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", alpha_val);
+                              }
+                              if (has_bad_beta) {
+                                    stan::math::check_positive_finite(function, "Shape parameter", first_bad_beta);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_scale, T_shape>::value) {
+                              return 0.0;
+                        }
+                        double logp = sum_body;
+                        if constexpr (sd16_alpha_beta_summand) {
+                              logp += sum_alpha_beta;
+                        }
+                        return stan::math::var(new node_of_streamed_loglogistic_lpdf_beta(logp, held_place, R, stream_chunk, y_ptr, y_sc, alpha_val, alpha_vi, d_alpha));
+                  }
+            }
       }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>()
           + bytes_of_a_row_of<T_shape>();

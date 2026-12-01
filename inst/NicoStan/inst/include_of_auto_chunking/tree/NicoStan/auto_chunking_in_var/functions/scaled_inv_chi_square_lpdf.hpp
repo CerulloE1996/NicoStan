@@ -333,6 +333,162 @@ stan::return_type_t<T_y, T_dof, T_scale> scaled_inv_chi_square_lpdf_by_chunks(co
                                                                                                  d_nu));
                   }
             }
+      } else if constexpr ((sd8_y_is_scalar || sd8_y_is_contig_double)
+                           && !stan::is_constant_all<T_dof>::value && !stan::is_stan_scalar<std::decay_t<T_dof>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd8_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(nu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd8_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd8_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd16_s_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double s_val = static_cast<double>(stan::math::value_of(s));
+                  stan::math::vari* const s_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd16_s_has_vars) {
+                              return s.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd16_s_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), s_vi);
+                        }
+                  }
+                  const bool s_ok = s_val > 0.0 && std::isfinite(s_val);
+                  const double s2 = s_val * s_val;
+                  const double log_s = s_ok ? std::log(s_val) : 0.0;
+                  const double log_y_scalar = (sd8_y_is_scalar && y_sc > 0.0) ? std::log(y_sc) : 0.0;
+                  const double inv_y_scalar = (sd8_y_is_scalar && y_sc > 0.0) ? (1.0 / y_sc) : 0.0;
+                  constexpr bool sd16_nu_summand = include_summand<propto, T_dof>::value;
+                  constexpr bool sd16_nu_s_summand = include_summand<propto, T_dof, T_scale>::value;
+                  constexpr bool sd16_nu_y_summand = include_summand<propto, T_dof, T_y>::value;
+                  constexpr bool sd16_nu_y_s_summand = include_summand<propto, T_dof, T_y, T_scale>::value;
+                  double sum_nu_term = 0.0;
+                  double sum_nu_log_s = 0.0;
+                  double sum_half_nu_p1_log_y = 0.0;
+                  double sum_half_nu_s2_inv_y = 0.0;
+                  double d_s = 0.0;
+                  bool every_row_checks = s_ok;
+                  bool a_y_at_or_below_0 = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_nu = false;
+                  double first_bad_nu = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             bool chunk_y_le_0 = false;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double nu_k = vals[k];
+                                                                   if (!(nu_k > 0.0 && std::isfinite(nu_k))) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_nu) {
+                                                                               has_bad_nu = true;
+                                                                               first_bad_nu = nu_k;
+                                                                         }
+                                                                   }
+                                                                   const double y_k = sd8_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   if (std::isnan(y_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   } else if (y_k <= 0.0) {
+                                                                         chunk_y_le_0 = true;
+                                                                   }
+                                                             }
+                                                             if (chunk_y_le_0) {
+                                                                   a_y_at_or_below_0 = true;
+                                                             }
+                                                             if (!chunk_ok || !s_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if (chunk_y_le_0) {
+                                                                   return;
+                                                             }
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double nu_k = vals[k];
+                                                                   const double half_nu = 0.5 * nu_k;
+                                                                   const double y_k = sd8_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   const double log_y_k = sd8_y_is_scalar ? log_y_scalar : std::log(y_k);
+                                                                   const double inv_y_k = sd8_y_is_scalar ? inv_y_scalar : (1.0 / y_k);
+                                                                   if constexpr (sd16_nu_summand) {
+                                                                         sum_nu_term += half_nu * std::log(half_nu) - stan::math::lgamma(half_nu);
+                                                                   }
+                                                                   if constexpr (sd16_nu_s_summand) {
+                                                                         sum_nu_log_s += nu_k * log_s;
+                                                                   }
+                                                                   if constexpr (sd16_nu_y_summand) {
+                                                                         sum_half_nu_p1_log_y += (half_nu + 1.0) * log_y_k;
+                                                                   }
+                                                                   if constexpr (sd16_nu_y_s_summand) {
+                                                                         sum_half_nu_s2_inv_y += half_nu * s2 * inv_y_k;
+                                                                   }
+                                                                   if constexpr (sd16_s_has_vars) {
+                                                                         d_s += nu_k / s_val - nu_k * inv_y_k * s_val;
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_nu) {
+                                    stan::math::check_positive_finite(function, "Degrees of freedom parameter", first_bad_nu);
+                              }
+                              if (!s_ok) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", s_val);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_dof, T_scale>::value) {
+                              return 0.0;
+                        }
+                        if (a_y_at_or_below_0) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        double logp = 0.0;
+                        if constexpr (sd16_nu_summand) {
+                              logp += sum_nu_term;
+                        }
+                        if constexpr (sd16_nu_s_summand) {
+                              logp += sum_nu_log_s;
+                        }
+                        if constexpr (sd16_nu_y_summand) {
+                              logp -= sum_half_nu_p1_log_y;
+                        }
+                        if constexpr (sd16_nu_y_s_summand) {
+                              logp -= sum_half_nu_s2_inv_y;
+                        }
+                        return stan::math::var(new node_of_streamed_scaled_inv_chi_square_lpdf_nu(logp, held_place, R, stream_chunk, y_ptr, y_sc, s_val, s_vi, d_s));
+                  }
+            }
       }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_dof>() + bytes_of_a_row_of<T_scale>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
