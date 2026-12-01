@@ -1531,27 +1531,6 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
       }
       //// (Stan's square, lgamma and digamma of a number or of a chunk's array: square Eigen's own, as Stan's prim
       ////  square of an array; lgamma and digamma Stan's scalar functions on each element)
-      const auto square_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(e);
-            } else {
-                  return e.square();
-            }
-      };
-      const auto lgamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::lgamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-            }
-      };
-      const auto digamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::digamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-            }
-      };
       double sum_half_nu_log1p = 0.0;
       double sum_nu_summand = 0.0;
       //// (Stan's three sums of the nu summand of a column nu: sum(lgamma(half_nu + 0.5)), sum(lgamma(half_nu)),
@@ -1593,13 +1572,17 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                                && every_one_of((mu_val > -infinity) && (mu_val < infinity))
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
             const auto half_nu = w_half_nu.hold(0.5 * nu_val, n);
-            const auto square_y_scaled_over_nu
-                = w_square_y_scaled_over_nu.hold(square_of((y_val - mu_val) / sigma_val) / nu_val, n);
+            const auto y_scaled = (y_val - mu_val) / sigma_val;
+            const auto square_y_scaled_over_nu = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_scaled)>>::value) {
+                        return w_square_y_scaled_over_nu.hold((y_scaled * y_scaled) / nu_val, n);
+                  } else {
+                        return w_square_y_scaled_over_nu.hold(y_scaled.square() / nu_val, n);
+                  }
+            }();
             //// (cut SQ1m, SQ1j b's form: stock holds log1p_val only when nu has vars (:103-104); else it is log1p's lazy
             ////  lambda, no packets, so -sum((half_nu + 0.5) log1p_val) (:107) is sequential through every chunk. Before,
             ////  the hold always and its packet sum, kept)
-            // const auto log1p_val = w_log1p_val.hold(log1p_of(square_y_scaled_over_nu), n);
-            // sum_half_nu_log1p += sum_of_the_chunk((half_nu + 0.5) * log1p_val, n);
             const auto log1p_val = [&]() {
                   if constexpr (nu_has_vars) {
                         return w_log1p_val.hold(log1p_of(square_y_scaled_over_nu), n);
@@ -1615,10 +1598,8 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
             if constexpr (nu_summand && nu_is_a_column) {
                   //// (cut SQ1: stock's sum(lgamma(half_nu + 0.5)) and sum(lgamma(half_nu)) have no packets, each one
                   ////  sequential redux through every chunk; before, sum_of_the_chunk, kept)
-                  // sum_lgamma_half_nu_plus_half += sum_of_the_chunk(lgamma_of(half_nu + 0.5), n);
-                  // sum_lgamma_half_nu += sum_of_the_chunk(lgamma_of(half_nu), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_half_nu_plus_half, lgamma_of(half_nu + 0.5), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_half_nu, lgamma_of(half_nu), n);
+                  add_the_sum_of_the_chunk(sum_lgamma_half_nu_plus_half, (half_nu + 0.5).unaryExpr([](const double x) { return stan::math::lgamma(x); }), n);
+                  add_the_sum_of_the_chunk(sum_lgamma_half_nu, half_nu.unaryExpr([](const double x) { return stan::math::lgamma(x); }), n);
                   sum_log_nu += sum_of_the_chunk(log_of(nu_val), n);
             }
             if constexpr (sigma_summand && sigma_is_a_column) {
@@ -1631,15 +1612,11 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
             ////  vars, rep_deriv only when nu and sigma have vars, else the lazy int expressions, which have no packets, so a
             ////  one-number operand's sum is sequential. Before, both held always with 1.0, kept)
             if (y_takes_it_here || mu_takes_it_here) {
-                  // const auto deriv_y_mu
-                  //     = w_deriv_y_mu.hold((nu_val + 1.0) * (y_val - mu_val)
-                  //                             / ((1.0 + square_y_scaled_over_nu) * square_of(sigma_val) * nu_val),
-                  //                         n);
                   const auto deriv_y_mu = [&]() {
                         if constexpr (y_has_vars && mu_has_vars) {
-                              return w_deriv_y_mu.hold((nu_val + 1) * (y_val - mu_val) / ((1 + square_y_scaled_over_nu) * square_of(sigma_val) * nu_val), n);
+                              return w_deriv_y_mu.hold((nu_val + 1) * (y_val - mu_val) / ((1 + square_y_scaled_over_nu) * (sigma_val * sigma_val) * nu_val), n);
                         } else {
-                              return (nu_val + 1) * (y_val - mu_val) / ((1 + square_y_scaled_over_nu) * square_of(sigma_val) * nu_val);
+                              return (nu_val + 1) * (y_val - mu_val) / ((1 + square_y_scaled_over_nu) * (sigma_val * sigma_val) * nu_val);
                         }
                   }();
                   if (y_takes_it_here) {
@@ -1650,8 +1627,6 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                   }
             }
             if (nu_takes_it_here || sigma_takes_it_here) {
-                  // const auto rep_deriv = w_rep_deriv.hold(
-                  //     (nu_val + 1.0) * square_y_scaled_over_nu / (1.0 + square_y_scaled_over_nu) - 1.0, n);
                   const auto rep_deriv = [&]() {
                         if constexpr (nu_has_vars && sigma_has_vars) {
                               return w_rep_deriv.hold((nu_val + 1) * square_y_scaled_over_nu / (1 + square_y_scaled_over_nu) - 1, n);
@@ -1661,13 +1636,11 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                   }();
                   if (nu_takes_it_here) {
                         if constexpr (nu_is_a_column) {
-                              take_the_partials_of_the_chunk(
-                                  nu_o, s, n,
-                                  0.5 * (digamma_of(half_nu + 0.5) - digamma_of(half_nu) - log1p_val + rep_deriv / nu_val));
+                              take_the_partials_of_the_chunk(nu_o, s, n,
+                                                             0.5 * ((half_nu + 0.5).unaryExpr([](const double x) { return stan::math::digamma(x); }) - half_nu.unaryExpr([](const double x) { return stan::math::digamma(x); }) - log1p_val + rep_deriv / nu_val));
                         } else {
-                              take_the_partials_of_the_chunk(
-                                  nu_o, s, n,
-                                  0.5 * (digamma_difference_of_a_scalar_nu - log1p_val + rep_deriv / nu_val));
+                              take_the_partials_of_the_chunk(nu_o, s, n,
+                                                             0.5 * (digamma_difference_of_a_scalar_nu - log1p_val + rep_deriv / nu_val));
                         }
                   }
                   if (sigma_takes_it_here) {
@@ -1681,8 +1654,7 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                   operand_run_by_chunks& c = *column_added_in_the_forward;
                   //// (cut FWP1-FW: the rows assigned where first written in the gradient, else added)
                   if (&c == &y_o || &c == &mu_o) {
-                        const auto deriv_y_mu = w_deriv_y_mu.hold((nu_val + 1.0) * (y_val - mu_val) / ((1.0 + square_y_scaled_over_nu) * square_of(sigma_val) * nu_val),
-                                                                  n);
+                        const auto deriv_y_mu = w_deriv_y_mu.hold((nu_val + 1.0) * (y_val - mu_val) / ((1.0 + square_y_scaled_over_nu) * (sigma_val * sigma_val) * nu_val), n);
                         if (&c == &y_o) {
                               c.add_the_partials_of_the_rows(s, n, -deriv_y_mu);
                         } else {
@@ -1692,8 +1664,8 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                         const auto rep_deriv = w_rep_deriv.hold((nu_val + 1.0) * square_y_scaled_over_nu / (1.0 + square_y_scaled_over_nu) - 1.0, n);
                         if (&c == &sigma_o) {
                               c.add_the_partials_of_the_rows(s, n, rep_deriv / sigma_val);
-                        } else {
-                              c.add_the_partials_of_the_rows(s, n, 0.5 * (digamma_of(half_nu + 0.5) - digamma_of(half_nu) - log1p_val + rep_deriv / nu_val));
+                        } else if constexpr (nu_is_a_column) {
+                              c.add_the_partials_of_the_rows(s, n, 0.5 * ((half_nu + 0.5).unaryExpr([](const double x) { return stan::math::digamma(x); }) - half_nu.unaryExpr([](const double x) { return stan::math::digamma(x); }) - log1p_val + rep_deriv / nu_val));
                         }
                   }
             }

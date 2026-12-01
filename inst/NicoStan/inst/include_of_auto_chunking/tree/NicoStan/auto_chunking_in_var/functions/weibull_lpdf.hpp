@@ -697,23 +697,6 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
       //// (the logs of a scalar operand, once: Stan's one value, for the summands of scalars only at the end)
       const double log_y_of_a_scalar = y_o.is_a_column ? 0.0 : std::log(y_o.number);
       const double log_sigma_of_a_scalar = sigma_o.is_a_column ? 0.0 : std::log(sigma_o.number);
-      //// (Stan's pow of numbers or of a chunk's arrays: Stan's prim pow of containers is apply_scalar_binary of the
-      ////  scalar pow, std::pow, on each element)
-      const auto pow_of = [](const auto& a, const auto& b) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_arithmetic<A>::value && std::is_arithmetic<B>::value) {
-                  return std::pow(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (std::is_arithmetic<A>::value) {
-                  const double a_number = static_cast<double>(a);
-                  return b.unaryExpr([a_number](const double x) { return std::pow(a_number, x); });
-            } else if constexpr (std::is_arithmetic<B>::value) {
-                  const double b_number = static_cast<double>(b);
-                  return a.unaryExpr([b_number](const double x) { return std::pow(x, b_number); });
-            } else {
-                  return a.binaryExpr(b, [](const double x, const double z) { return std::pow(x, z); });
-            }
-      };
       double sum_pow = 0.0;
       double sum_log_alpha = 0.0;
       double sum_alpha_minus_1_log_y = 0.0;
@@ -755,7 +738,22 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
             const auto log_y = w_log_y.hold(log_of(y_val), m);
             const auto log_sigma = w_log_sigma.hold(log_of(sigma_val), m);
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, m);
-            const auto y_div_sigma_pow_alpha = w_y_div_sigma_pow_alpha.hold(pow_of(y_val * inv_sigma, alpha_val), m);
+            const auto y_div_sigma = y_val * inv_sigma;
+            const auto y_div_sigma_pow_alpha = [&]() {
+                  constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(y_div_sigma)>>::value;
+                  constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                  if constexpr (a_sc && b_sc) {
+                        return w_y_div_sigma_pow_alpha.hold(std::pow(static_cast<double>(y_div_sigma), static_cast<double>(alpha_val)), m);
+                  } else if constexpr (a_sc) {
+                        const double a_number = static_cast<double>(y_div_sigma);
+                        return w_y_div_sigma_pow_alpha.hold(alpha_val.unaryExpr([a_number](const double x) { return std::pow(a_number, x); }), m);
+                  } else if constexpr (b_sc) {
+                        const double b_number = static_cast<double>(alpha_val);
+                        return w_y_div_sigma_pow_alpha.hold(y_div_sigma.unaryExpr([b_number](const double x) { return std::pow(x, b_number); }), m);
+                  } else {
+                        return w_y_div_sigma_pow_alpha.hold(y_div_sigma.binaryExpr(alpha_val, [](const double x, const double z) { return std::pow(x, z); }), m);
+                  }
+            }();
             sum_pow += sum_of_the_chunk(y_div_sigma_pow_alpha, m);
             if constexpr (alpha_summand && alpha_is_a_column) {
                   sum_log_alpha += sum_of_the_chunk(log_of(alpha_val), m);
@@ -794,50 +792,6 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                   rows_added_in_the_forward = s + m;
             }
       }
-      //// (the loop of one element at a time this body replaces, kept)
-      // for (long s = 0; s < R; s += rows_of_a_chunk) {
-      //       const long m = std::min(R - s, rows_of_a_chunk);
-      //       fill_the_rows_of(y_o, y, s, m);
-      //       fill_the_rows_of(alpha_o, alpha, s, m);
-      //       fill_the_rows_of(sigma_o, sigma, s, m);
-      //       for (long n = s; n < s + m; n++) {
-      //             const double y_val = y_o.value(n);
-      //             const double alpha_val = alpha_o.value(n);
-      //             const double sigma_val = sigma_o.value(n);
-      //             if (!std::isfinite(y_val) || !(alpha_val > 0) || !std::isfinite(alpha_val) || !(sigma_val > 0)
-      //                 || !std::isfinite(sigma_val)) {
-      //                   every_row_checks = false;
-      //                   continue;
-      //             }
-      //             if (y_val < 0) {
-      //                   a_y_is_negative = true;
-      //             }
-      //             const double log_y = y_o.is_a_column ? std::log(y_val) : log_y_of_a_scalar;
-      //             const double log_sigma = sigma_o.is_a_column ? std::log(sigma_val) : log_sigma_of_a_scalar;
-      //             const double inv_sigma = 1.0 / sigma_val;
-      //             const double y_div_sigma_pow_alpha = pow(y_val * inv_sigma, alpha_val);
-      //             sum_pow += y_div_sigma_pow_alpha;
-      //             if constexpr (alpha_summand) {
-      //                   if (alpha_o.is_a_column) sum_log_alpha += std::log(alpha_val);
-      //             }
-      //             if constexpr (y_alpha_summand) {
-      //                   if (y_o.is_a_column || alpha_o.is_a_column) sum_alpha_minus_1_log_y += (alpha_val - 1.0) * log_y;
-      //             }
-      //             if constexpr (alpha_sigma_summand) {
-      //                   if (alpha_o.is_a_column || sigma_o.is_a_column) sum_alpha_log_sigma += alpha_val * log_sigma;
-      //             }
-      //             if constexpr (y_has_vars) {
-      //                   y_o.take_the_partial(n, (alpha_val * (1 - y_div_sigma_pow_alpha) - 1.0) / y_val);
-      //             }
-      //             if constexpr (alpha_has_vars) {
-      //                   alpha_o.take_the_partial(n, 1.0 / alpha_val
-      //                                                   + (1.0 - y_div_sigma_pow_alpha) * (log_y - log_sigma));
-      //             }
-      //             if constexpr (sigma_has_vars) {
-      //                   sigma_o.take_the_partial(n, alpha_val * inv_sigma * (y_div_sigma_pow_alpha - 1.0));
-      //             }
-      //       }
-      // }
       if (!every_row_checks) {
             //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
             stan::math::check_finite(function, "Random variable", stan::math::value_of(y));
@@ -863,7 +817,22 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                         const auto log_y = w_log_y.hold(log_of(y_val), m);
                         const auto log_sigma = w_log_sigma.hold(log_of(sigma_val), m);
                         const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, m);
-                        const auto y_div_sigma_pow_alpha = w_y_div_sigma_pow_alpha.hold(pow_of(y_val * inv_sigma, alpha_val), m);
+                        const auto y_div_sigma = y_val * inv_sigma;
+                        const auto y_div_sigma_pow_alpha = [&]() {
+                              constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(y_div_sigma)>>::value;
+                              constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                              if constexpr (a_sc && b_sc) {
+                                    return w_y_div_sigma_pow_alpha.hold(std::pow(static_cast<double>(y_div_sigma), static_cast<double>(alpha_val)), m);
+                              } else if constexpr (a_sc) {
+                                    const double a_number = static_cast<double>(y_div_sigma);
+                                    return w_y_div_sigma_pow_alpha.hold(alpha_val.unaryExpr([a_number](const double x) { return std::pow(a_number, x); }), m);
+                              } else if constexpr (b_sc) {
+                                    const double b_number = static_cast<double>(alpha_val);
+                                    return w_y_div_sigma_pow_alpha.hold(y_div_sigma.unaryExpr([b_number](const double x) { return std::pow(x, b_number); }), m);
+                              } else {
+                                    return w_y_div_sigma_pow_alpha.hold(y_div_sigma.binaryExpr(alpha_val, [](const double x, const double z) { return std::pow(x, z); }), m);
+                              }
+                        }();
                         Eigen::Map<Eigen::Array<double, -1, 1>> gradient_of_the_chunk(c.block_gradient + s, m);
                         if (&c == &y_o) {
                               gradient_of_the_chunk -= (alpha_val * (1.0 - y_div_sigma_pow_alpha) - 1.0) / y_val;
@@ -915,7 +884,7 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
             //// (cut KL1lp, cdb946f3's KL1: the lines keep stock's pow (pow_of, captureless) and the places of the
             ////  forward's own pieces, chunk-long rooms of the evaluation's store the forward is done with)
             // const auto lines = [](const operand_run_by_chunks* operands,
-            const auto lines = [pow_of, room_of_log_y = w_log_y.place, room_of_log_sigma = w_log_sigma.place,
+            const auto lines = [room_of_log_y = w_log_y.place, room_of_log_sigma = w_log_sigma.place,
                                 room_of_inv_sigma = w_inv_sigma.place,
                                 room_of_pow = w_y_div_sigma_pow_alpha.place](const operand_run_by_chunks* operands,
                                                                              const long s,
@@ -943,15 +912,6 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                                     && (!sigma_r.is_a_column || (room_of_log_sigma != nullptr && room_of_inv_sigma != nullptr))
                                                     && room_of_pow != nullptr;
                   if (m > 0 && every_value_is_plain && every_piece_is_there) {
-                        const auto log_into = [m](const auto& x, double* const room) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(x)>>::value) {
-                                    (void)room;
-                                    return std::log(static_cast<double>(x));
-                              } else {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(room, m) = x.log();
-                                    return Eigen::Map<const Eigen::Array<double, -1, 1>>(room, m);
-                              }
-                        };
                         const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& alpha_val, const auto& sigma_val) {
                               const auto inv_sigma = [&]() {
                                     if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {
@@ -961,18 +921,43 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                           return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_inv_sigma, m);
                                     }
                               }();
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(pow_of(y_val * inv_sigma, alpha_val))>>::value) {
+                              const auto y_div_sigma = y_val * inv_sigma;
+                              constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(y_div_sigma)>>::value;
+                              constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                              if constexpr (a_sc && b_sc) {
                                     ::nico::auto_chunking::never_run_unchunked("weibull_lpdf's lines with every operand a number", m);
                               } else {
                                     Eigen::Map<Eigen::Array<double, -1, 1>> y_div_sigma_pow_alpha(room_of_pow, m);
-                                    y_div_sigma_pow_alpha = pow_of(y_val * inv_sigma, alpha_val);
+                                    if constexpr (a_sc) {
+                                          const double a_number = static_cast<double>(y_div_sigma);
+                                          y_div_sigma_pow_alpha = alpha_val.unaryExpr([a_number](const double x) { return std::pow(a_number, x); });
+                                    } else if constexpr (b_sc) {
+                                          const double b_number = static_cast<double>(alpha_val);
+                                          y_div_sigma_pow_alpha = y_div_sigma.unaryExpr([b_number](const double x) { return std::pow(x, b_number); });
+                                    } else {
+                                          y_div_sigma_pow_alpha = y_div_sigma.binaryExpr(alpha_val, [](const double x, const double z) { return std::pow(x, z); });
+                                    }
                                     if (y_room != nullptr) {
                                           Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m)
                                               = (alpha_val * (1.0 - y_div_sigma_pow_alpha) - 1.0) / y_val;
                                     }
                                     if (alpha_room != nullptr) {
-                                          const auto log_y = log_into(y_val, room_of_log_y);
-                                          const auto log_sigma = log_into(sigma_val, room_of_log_sigma);
+                                          const auto log_y = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
+                                                      return std::log(static_cast<double>(y_val));
+                                                } else {
+                                                      Eigen::Map<Eigen::Array<double, -1, 1>>(room_of_log_y, m) = y_val.log();
+                                                      return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_log_y, m);
+                                                }
+                                          }();
+                                          const auto log_sigma = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {
+                                                      return std::log(static_cast<double>(sigma_val));
+                                                } else {
+                                                      Eigen::Map<Eigen::Array<double, -1, 1>>(room_of_log_sigma, m) = sigma_val.log();
+                                                      return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_log_sigma, m);
+                                                }
+                                          }();
                                           if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
                                                 Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m)
                                                     = 1.0 / static_cast<double>(alpha_val) + (1.0 - y_div_sigma_pow_alpha) * (log_y - log_sigma);

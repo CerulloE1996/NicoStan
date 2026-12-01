@@ -203,28 +203,6 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
       double cdf = 1.0;
       bool every_row_checks = true;
       bool a_y_is_zero = false;
-      //// (Stan's pow and multiply_log of two operands of a chunk, each a number or an Eigen array: Stan's scalar
-      ////  function on each element, as apply_scalar_binary runs it (std::pow; multiply_log's own body, 0 when both are
-      ////  0, else x log y))
-      auto binary_of_the_chunk = [](const auto& a, const auto& b, const auto f) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_arithmetic<A>::value && std::is_arithmetic<B>::value) {
-                  return f(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (std::is_arithmetic<A>::value) {
-                  const double a_dbl = a;
-                  return b.unaryExpr([a_dbl, f](const double x) { return f(a_dbl, x); });
-            } else if constexpr (std::is_arithmetic<B>::value) {
-                  const double b_dbl = b;
-                  return a.unaryExpr([b_dbl, f](const double x) { return f(x, b_dbl); });
-            } else {
-                  return a.binaryExpr(b, f);
-            }
-      };
-      const auto pow_of_two = [](const double x, const double y) { return std::pow(x, y); };
-      const auto multiply_log_of_two = [](const double x, const double y) {
-            return (y == 0.0 && x == 0.0) ? 0.0 : x * std::log(y);
-      };
       //// (Stan's own Eigen body of loglogistic_cdf on each chunk, term for term: alpha_div_y, alpha_div_y_pow_beta,
       ////  prod_all = 1 / (1 + alpha_div_y_pow_beta) and prod_all_sq held in the one workspace of the chunks (Stan's
       ////  to_ref), cdf the product of prod_all; the partials y_deriv, alpha_deriv and beta_deriv times cdf / prod_all,
@@ -246,8 +224,21 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
                                && every_one_of((beta_val > 0.0) && (beta_val < infinity));
             a_y_is_zero = a_y_is_zero || any_one_of(y_val == 0.0);
             const auto alpha_div_y = w_alpha_div_y.hold(alpha_val / y_val, n);
-            const auto alpha_div_y_pow_beta
-                = w_alpha_div_y_pow_beta.hold(binary_of_the_chunk(alpha_div_y, beta_val, pow_of_two), n);
+            const auto alpha_div_y_pow_beta = [&]() {
+                  constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(alpha_div_y)>>::value;
+                  constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                  if constexpr (a_sc && b_sc) {
+                        return w_alpha_div_y_pow_beta.hold(std::pow(static_cast<double>(alpha_div_y), static_cast<double>(beta_val)), n);
+                  } else if constexpr (a_sc) {
+                        const double a_dbl = alpha_div_y;
+                        return w_alpha_div_y_pow_beta.hold(beta_val.unaryExpr([a_dbl](const double x) { return std::pow(a_dbl, x); }), n);
+                  } else if constexpr (b_sc) {
+                        const double b_dbl = beta_val;
+                        return w_alpha_div_y_pow_beta.hold(alpha_div_y.unaryExpr([b_dbl](const double x) { return std::pow(x, b_dbl); }), n);
+                  } else {
+                        return w_alpha_div_y_pow_beta.hold(alpha_div_y.binaryExpr(beta_val, [](const double x, const double y_v) { return std::pow(x, y_v); }), n);
+                  }
+            }();
             const auto prod_all = w_prod_all.hold(1.0 / (1.0 + alpha_div_y_pow_beta), n);
             if constexpr (std::is_arithmetic<std::decay_t<decltype(prod_all)>>::value) {
                   cdf *= std::pow(prod_all, static_cast<double>(n));
@@ -333,8 +324,21 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
                   const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, n);
                   const auto beta_val = values_of_the_chunk(beta_o, beta, s, n);
                   const auto alpha_div_y = w_alpha_div_y.hold(alpha_val / y_val, n);
-                  const auto alpha_div_y_pow_beta
-                      = w_alpha_div_y_pow_beta.hold(binary_of_the_chunk(alpha_div_y, beta_val, pow_of_two), n);
+                  const auto alpha_div_y_pow_beta = [&]() {
+                        constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(alpha_div_y)>>::value;
+                        constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                        if constexpr (a_sc && b_sc) {
+                              return w_alpha_div_y_pow_beta.hold(std::pow(static_cast<double>(alpha_div_y), static_cast<double>(beta_val)), n);
+                        } else if constexpr (a_sc) {
+                              const double a_dbl = alpha_div_y;
+                              return w_alpha_div_y_pow_beta.hold(beta_val.unaryExpr([a_dbl](const double x) { return std::pow(a_dbl, x); }), n);
+                        } else if constexpr (b_sc) {
+                              const double b_dbl = beta_val;
+                              return w_alpha_div_y_pow_beta.hold(alpha_div_y.unaryExpr([b_dbl](const double x) { return std::pow(x, b_dbl); }), n);
+                        } else {
+                              return w_alpha_div_y_pow_beta.hold(alpha_div_y.binaryExpr(beta_val, [](const double x, const double y_v) { return std::pow(x, y_v); }), n);
+                        }
+                  }();
                   const auto prod_all = w_prod_all.hold(1.0 / (1.0 + alpha_div_y_pow_beta), n);
                   const auto prod_all_sq = w_prod_all_sq.hold(prod_all * prod_all, n);
                   if (y_is_one_number || alpha_is_one_number) {
@@ -352,14 +356,28 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
                   if (beta_is_one_number) {
                         //// (cut SQ1: stock's broadcast sum of a multiply_log lambda expression has no packets, one
                         ////  sequential redux through every chunk; before, sum_of_the_chunk, kept)
-                        // beta_o.partial_of_the_scalar
-                        //     += sum_of_the_chunk(-binary_of_the_chunk(alpha_div_y_pow_beta, alpha_div_y, multiply_log_of_two)
-                        //                             * prod_all_sq * (cdf / prod_all),
-                        //                         n);
-                        add_the_sum_of_the_chunk(beta_o.partial_of_the_scalar,
-                                                 -binary_of_the_chunk(alpha_div_y_pow_beta, alpha_div_y, multiply_log_of_two)
-                                                     * prod_all_sq * (cdf / prod_all),
-                                                 n);
+                        constexpr bool p_sc = std::is_arithmetic<std::decay_t<decltype(alpha_div_y_pow_beta)>>::value;
+                        constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(alpha_div_y)>>::value;
+                        if constexpr (p_sc && a_sc) {
+                              const double p_dbl = alpha_div_y_pow_beta;
+                              const double a_dbl = alpha_div_y;
+                              const double ml = (a_dbl == 0.0 && p_dbl == 0.0) ? 0.0 : p_dbl * std::log(a_dbl);
+                              add_the_sum_of_the_chunk(beta_o.partial_of_the_scalar, -ml * prod_all_sq * (cdf / prod_all), n);
+                        } else if constexpr (p_sc) {
+                              const double p_dbl = alpha_div_y_pow_beta;
+                              add_the_sum_of_the_chunk(beta_o.partial_of_the_scalar,
+                                                       -alpha_div_y.unaryExpr([p_dbl](const double x) { return (x == 0.0 && p_dbl == 0.0) ? 0.0 : p_dbl * std::log(x); }) * prod_all_sq * (cdf / prod_all),
+                                                       n);
+                        } else if constexpr (a_sc) {
+                              const double a_dbl = alpha_div_y;
+                              add_the_sum_of_the_chunk(beta_o.partial_of_the_scalar,
+                                                       -alpha_div_y_pow_beta.unaryExpr([a_dbl](const double x) { return (a_dbl == 0.0 && x == 0.0) ? 0.0 : x * std::log(a_dbl); }) * prod_all_sq * (cdf / prod_all),
+                                                       n);
+                        } else {
+                              add_the_sum_of_the_chunk(beta_o.partial_of_the_scalar,
+                                                       -alpha_div_y_pow_beta.binaryExpr(alpha_div_y, [](const double x, const double y_v) { return (y_v == 0.0 && x == 0.0) ? 0.0 : x * std::log(y_v); }) * prod_all_sq * (cdf / prod_all),
+                                                       n);
+                        }
                   }
             }
       }
@@ -409,7 +427,7 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
             ////  prod_all_sq (cdf / prod_all), in that order, each into its own room. A held column is copied first into its
             ////  own room: y and alpha are read only by their own lines, beta last by alpha's line, before beta's line
             ////  writes. The row loop of std::pow before, gone)
-            const auto lines = [cdf, binary_of_the_chunk, pow_of_two, multiply_log_of_two, room_of_alpha_div_y = w_alpha_div_y.place, room_of_alpha_div_y_pow_beta = w_alpha_div_y_pow_beta.place, room_of_prod_all = w_prod_all.place](const operand_run_by_chunks* operands,
+            const auto lines = [cdf, room_of_alpha_div_y = w_alpha_div_y.place, room_of_alpha_div_y_pow_beta = w_alpha_div_y_pow_beta.place, room_of_prod_all = w_prod_all.place](const operand_run_by_chunks* operands,
                                                                                                              const long s,
                                                                                                              const long m,
                                                                                                              double* const* rooms) {
@@ -455,7 +473,12 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
                                           alpha_div_y = alpha_val / y_val;
                                     }
                                     Eigen::Map<Eigen::Array<double, -1, 1>> alpha_div_y_pow_beta(room_of_alpha_div_y_pow_beta, m);
-                                    alpha_div_y_pow_beta = binary_of_the_chunk(alpha_div_y, beta_val, pow_of_two);
+                                    if constexpr (std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value) {
+                                          const double b_dbl = beta_val;
+                                          alpha_div_y_pow_beta = alpha_div_y.unaryExpr([b_dbl](const double x) { return std::pow(x, b_dbl); });
+                                    } else {
+                                          alpha_div_y_pow_beta = alpha_div_y.binaryExpr(beta_val, [](const double x, const double y_v) { return std::pow(x, y_v); });
+                                    }
                                     Eigen::Map<Eigen::Array<double, -1, 1>> prod_all(room_of_prod_all, m);
                                     prod_all = 1.0 / (1.0 + alpha_div_y_pow_beta);
                                     if (y_room != nullptr) {
@@ -465,7 +488,7 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_cdf_by_chunks(const T_y& 
                                           Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m) = -(alpha_div_y_pow_beta * beta_val) / alpha_val * (prod_all * prod_all) * (cdf / prod_all);
                                     }
                                     if (beta_room != nullptr) {
-                                          Eigen::Map<Eigen::Array<double, -1, 1>>(beta_room, m) = -binary_of_the_chunk(alpha_div_y_pow_beta, alpha_div_y, multiply_log_of_two) * (prod_all * prod_all) * (cdf / prod_all);
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(beta_room, m) = -alpha_div_y_pow_beta.binaryExpr(alpha_div_y, [](const double x, const double y_v) { return (y_v == 0.0 && x == 0.0) ? 0.0 : x * std::log(y_v); }) * (prod_all * prod_all) * (cdf / prod_all);
                                     }
                               }
                         };

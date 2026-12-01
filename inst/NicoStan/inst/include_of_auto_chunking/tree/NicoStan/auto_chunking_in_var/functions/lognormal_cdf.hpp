@@ -232,20 +232,6 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_cdf_by_chunks(const T_y& y,
       ////  rep_deriv without its factor cdf (-INV_SQRT_TWO_PI exp_m_sq_diff / (sigma cdf_n)) and the partials; the
       ////  factor cdf of every partial put on in the reverse; its to_ref intermediates held in the one workspace of the
       ////  chunks, taken once and reused for every chunk)
-      const auto erfc_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::erfc(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::erfc(x); });
-            }
-      };
-      const auto product_of_the_chunk = [](const auto& e) -> double {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return e;
-            } else {
-                  return e.prod();
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_scaled_diff, w_cdf_n, w_rep_deriv;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -263,8 +249,18 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_cdf_by_chunks(const T_y& y,
             a_y_is_zero = a_y_is_zero || any_one_of(y_val == 0.0);
             if (!every_row_checks || a_y_is_zero) continue;
             const auto scaled_diff = w_scaled_diff.hold((log_of(y_val) - mu_val) / (sigma_val * SQRT_TWO), n);
-            const auto cdf_n = w_cdf_n.hold(0.5 * erfc_of(-scaled_diff), n);
-            cdf *= product_of_the_chunk(cdf_n);
+            const auto cdf_n = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                        return w_cdf_n.hold(0.5 * stan::math::erfc(-static_cast<double>(scaled_diff)), n);
+                  } else {
+                        return w_cdf_n.hold(0.5 * (-scaled_diff).unaryExpr([](const double x) { return stan::math::erfc(x); }), n);
+                  }
+            }();
+            if constexpr (std::is_arithmetic<std::decay_t<decltype(cdf_n)>>::value) {
+                  cdf *= cdf_n;
+            } else {
+                  cdf *= cdf_n.prod();
+            }
             //// (cut CF1l: no partial here, as cdf is not known yet; the one-number operands after the chunks, every column
             ////  in the reverse. The block before, kept, never compiled)
             (void)y_takes_it_here;
@@ -310,7 +306,13 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_cdf_by_chunks(const T_y& y,
                   const auto mu_val = values_of_the_chunk(mu_o, mu, s, m);
                   const auto sigma_val = values_of_the_chunk(sigma_o, sigma, s, m);
                   const auto scaled_diff = w_scaled_diff.hold((log_of(y_val) - mu_val) / (sigma_val * SQRT_TWO), m);
-                  const auto cdf_n = w_cdf_n.hold(0.5 * erfc_of(-scaled_diff), m);
+                  const auto cdf_n = [&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                              return w_cdf_n.hold(0.5 * stan::math::erfc(-static_cast<double>(scaled_diff)), m);
+                        } else {
+                              return w_cdf_n.hold(0.5 * (-scaled_diff).unaryExpr([](const double x) { return stan::math::erfc(x); }), m);
+                        }
+                  }();
                   const auto rep_deriv = w_rep_deriv.hold(-cdf * INV_SQRT_TWO_PI * exp_of(-scaled_diff * scaled_diff) / (sigma_val * cdf_n), m);
                   if (y_is_one_number) y_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv / y_val, m);
                   if (mu_is_one_number) mu_o.partial_of_the_scalar += sum_of_the_chunk(rep_deriv, m);
