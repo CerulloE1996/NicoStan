@@ -8298,6 +8298,12 @@ inline stan::math::var_value<double> element_of_a_connected_row(
             }
             //// (cut MR4 b: nuisance_value at any size, as vector[uni] (rvalue.hpp :194-197); before, only when the row
             ////  was not cut (rows_are_cut of its size false), else a bind and a held column on every read)
+            //// (cut NH3: a row cut by chunks is held once as the read operation of its block, as rvalue.hpp's row
+            ////  branch (NH1); the re-read takes the lean read above: no leaf for each element read)
+            if (rows_are_cut(static_cast<long>(x.size())) && !inside_a_chunk() && evaluation_runs()) {
+                  reinterpret_cast<row_storage&>(const_cast<Eigen::Matrix<stan::math::var_value<double>, 1, -1>&>(x)).nico_hold(hold_a_read_of_the_nuisance_block(npos, x.size()), x.size());
+                  return element_of_a_connected_row(x, i);
+            }
             return nuisance_value(npos + static_cast<std::size_t>(i));
       }
       if (!vector_write_is_connected(x)) return x.coeff(i);
