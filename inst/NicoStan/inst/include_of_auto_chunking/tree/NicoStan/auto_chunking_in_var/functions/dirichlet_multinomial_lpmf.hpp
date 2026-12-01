@@ -13,6 +13,51 @@
 namespace nico {
 namespace chunked_functions {
 
+class node_of_streamed_dirichlet_multinomial_lpmf final : public stan::math::vari {
+public:
+      const long held_place_;
+      const long rows_;
+      const long chunk_n_;
+      const int* const ns_ptr_;
+      const double dig_diff_;
+
+      node_of_streamed_dirichlet_multinomial_lpmf(const double lp,
+                                                   const long held_place,
+                                                   const long rows,
+                                                   const long chunk_n,
+                                                   const int* const ns_ptr,
+                                                   const double dig_diff)
+          : stan::math::vari(lp),
+            held_place_(held_place),
+            rows_(rows),
+            chunk_n_(chunk_n),
+            ns_ptr_(ns_ptr),
+            dig_diff_(dig_diff) {}
+
+      void chain() final {
+            const double adj = adj_;
+            if (adj == 0.0) return;
+            const int* const ns_ptr = ns_ptr_;
+            const double dig_diff = dig_diff_;
+            const auto on_chunk = [adj, ns_ptr, dig_diff](const long b,
+                                                          const long m,
+                                                          const double* const vals,
+                                                          double* const adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const int n_k = ns_ptr[b + k];
+                        double term = 0.0;
+                        if (n_k > 0) {
+                              const double a_k = vals[k];
+                              const double n_d = static_cast<double>(n_k);
+                              term = stan::math::digamma(a_k + n_d) - stan::math::digamma(a_k);
+                        }
+                        adjs[k] = adj * (term + dig_diff);
+                  }
+            };
+            stream_pure_numbers_held_reverse(held_place_, rows_, chunk_n_, on_chunk);
+      }
+};
+
 template <bool propto, typename T_prior_size>
 stan::return_type_t<T_prior_size> dirichlet_multinomial_lpmf_by_chunks(const std::vector<int>& ns,
                                                                        const T_prior_size& alpha) {

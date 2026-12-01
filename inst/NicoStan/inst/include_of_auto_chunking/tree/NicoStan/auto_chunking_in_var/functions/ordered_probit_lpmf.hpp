@@ -430,6 +430,52 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
       }
       //// (the second pass: Stan's rows; each partial of lambda and of the cutpoints by the sign of its argument)
       double logp_n = 0.0;
+      //// (cut OP2 / SD23: pure-double chunk loop using exact Stock std_normal_lcdf + log_diff_exp callbacks, zero
+      ////  nested tape and zero per-chunk variable-node room carves; old nested-tape loop kept below under #if 0)
+      constexpr bool op2_need_deriv = lambda_has_vars || cut_has_vars;
+      for (long s = 0; s < N; s += rows_of_a_chunk) {
+            const long e = std::min(N, s + rows_of_a_chunk);
+            for (long i = s; i < e; i++) {
+                  const long y_i = y_vec[i];
+                  const long j = C_l > 1 ? i : 0;
+                  const double lambda_i = lambda_o.value(i);
+                  if (y_i == 1) {
+                        double a = 0.0;
+                        double g = 0.0;
+                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, 0) - lambda_i, a, g);
+                        logp_n += a;
+                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, -g);
+                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1)] += g;
+                  } else if (y_i == K) {
+                        double a = 0.0;
+                        double g = 0.0;
+                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(lambda_i - cut_of(j, K - 2), a, g);
+                        logp_n += a;
+                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, g);
+                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1) + K - 2] -= g;
+                  } else {
+                        double a = 0.0;
+                        double g_a = 0.0;
+                        double b_val = 0.0;
+                        double g_b = 0.0;
+                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, y_i - 1) - lambda_i, a, g_a);
+                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, y_i - 2) - lambda_i, b_val, g_b);
+                        logp_n += stan::math::log_diff_exp(a, b_val);
+                        if constexpr (op2_need_deriv) {
+                              const double d_a = -1.0 / stan::math::expm1(b_val - a);
+                              const double d_b = -1.0 / stan::math::expm1(a - b_val);
+                              const double p_a = d_a * g_a;
+                              const double p_b = d_b * g_b;
+                              if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, -p_a - p_b);
+                              if constexpr (cut_has_vars) {
+                                    cut_o.partials[j * (K - 1) + y_i - 1] += p_a;
+                                    cut_o.partials[j * (K - 1) + y_i - 2] += p_b;
+                              }
+                        }
+                  }
+            }
+      }
+#if 0
       //// (the chunk's vars of each operand with vars: one piece of the store, taken once, reused for every chunk, as
       ////  categorical_logit_lpmf.hpp:134-135)
       stan::math::var* const lambda_vars_of_a_chunk
@@ -539,6 +585,7 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                   }
             }
       }
+#endif
       return one_value_of_two_lengths(logp_n, lambda_o, N, cut_o, C_l * (K - 1));
 
 }
