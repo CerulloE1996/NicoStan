@@ -16,48 +16,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's erf, erfc and owens_t of a chunk, as apply_scalar_unary and apply_scalar_binary run them: Stan's scalar
-////  function on each element (each pair, a number paired with every element); numbers take the scalar function)
-template <typename E>
-inline auto erf_of_skew_normal_lcdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::erf(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::erf(x); });
-      }
-
-}
-template <typename E>
-inline auto erfc_of_skew_normal_lcdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::erfc(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::erfc(x); });
-      }
-
-}
-template <typename A, typename B>
-inline auto owens_t_of_skew_normal_lcdf(const A& h,
-                                        const B& a) {
-
-      constexpr bool h_is_a_number = std::is_arithmetic<std::decay_t<A>>::value;
-      constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<B>>::value;
-      if constexpr (h_is_a_number && a_is_a_number) {
-            return stan::math::owens_t(static_cast<double>(h), static_cast<double>(a));
-      } else if constexpr (a_is_a_number) {
-            const double a_number = static_cast<double>(a);
-            return h.unaryExpr([a_number](const double x) { return stan::math::owens_t(x, a_number); });
-      } else if constexpr (h_is_a_number) {
-            const double h_number = static_cast<double>(h);
-            return a.unaryExpr([h_number](const double x) { return stan::math::owens_t(h_number, x); });
-      } else {
-            return h.binaryExpr(a, [](const double x, const double y) { return stan::math::owens_t(x, y); });
-      }
-
-}
-
 template <typename T_y, typename T_loc, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lcdf_by_chunks(const T_y& y,
                                                                               const T_loc& mu,
@@ -111,14 +69,43 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lcdf_by_chunks(con
             if (!every_row_checks) continue;
             const auto diff = w_diff.hold((y_val - mu_val) / sigma_val, n);
             const auto scaled_diff = w_scaled_diff.hold(diff / stan::math::SQRT_TWO, n);
+            const auto neg_scaled_diff = -scaled_diff;
             const auto cdf_log_ = w_cdf_log_.hold(
-                0.5 * erfc_of_skew_normal_lcdf(-scaled_diff) - 2.0 * owens_t_of_skew_normal_lcdf(diff, alpha_val), n);
+                0.5 * [&]() {
+                      if constexpr (std::is_arithmetic<std::decay_t<decltype(neg_scaled_diff)>>::value) {
+                            return stan::math::erfc(static_cast<double>(neg_scaled_diff));
+                      } else {
+                            return neg_scaled_diff.unaryExpr([](const double x) { return stan::math::erfc(x); });
+                      }
+                }() - 2.0 * [&]() {
+                      constexpr bool h_num = std::is_arithmetic<std::decay_t<decltype(diff)>>::value;
+                      constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                      if constexpr (h_num && a_num) {
+                            return stan::math::owens_t(static_cast<double>(diff), static_cast<double>(alpha_val));
+                      } else if constexpr (a_num) {
+                            const double a_number = static_cast<double>(alpha_val);
+                            return diff.unaryExpr([a_number](const double x) { return stan::math::owens_t(x, a_number); });
+                      } else if constexpr (h_num) {
+                            const double h_number = static_cast<double>(diff);
+                            return alpha_val.unaryExpr([h_number](const double x) { return stan::math::owens_t(h_number, x); });
+                      } else {
+                            return diff.binaryExpr(alpha_val, [](const double x, const double y) { return stan::math::owens_t(x, y); });
+                      }
+                }(),
+                n);
             cdf_log += sum_of_the_chunk(log_of(cdf_log_), n);
             if constexpr (y_has_vars || mu_has_vars || sigma_has_vars || alpha_has_vars) {
                   const auto diff_square = w_diff_square.hold(diff * diff, n);
                   if constexpr (y_has_vars || mu_has_vars || sigma_has_vars) {
+                        const auto alpha_scaled_diff = alpha_val * scaled_diff;
                         const auto rep_deriv
-                            = w_rep_deriv.hold((erf_of_skew_normal_lcdf(alpha_val * scaled_diff) + 1.0)
+                            = w_rep_deriv.hold(([&]() {
+                                                     if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_scaled_diff)>>::value) {
+                                                           return stan::math::erf(static_cast<double>(alpha_scaled_diff));
+                                                     } else {
+                                                           return alpha_scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                                     }
+                                               }() + 1.0)
                                                    * stan::math::INV_SQRT_TWO_PI * exp_of(-0.5 * diff_square)
                                                    / (sigma_val * cdf_log_),
                                                n);
