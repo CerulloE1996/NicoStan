@@ -38,12 +38,50 @@ stan::math::var prod_by_chunks(const T_v& v) {
       operand_run_by_chunks& v_o = o[0];
       //// (taken once before the chunk loop: the nodes of one chunk's rows on its nested tape, and each chunk's adjoint
       ////  of the carried value)
-      static_assert(sizeof(stan::math::vari*) == sizeof(double), "a node's pointer fits in one number");
-      stan::math::vari** const nodes_of_the_chunk
-          = reinterpret_cast<stan::math::vari**>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
+      //// (cut PR1: the chunk's running products before each row, pre, in place of the chunk's nodes; the same call and
+      ////  size. Before:)
+      // static_assert(sizeof(stan::math::vari*) == sizeof(double), "a node's pointer fits in one number");
+      // stan::math::vari** const nodes_of_the_chunk
+      //     = reinterpret_cast<stan::math::vari**>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
+      double* const pre = ac::numbers_of_the_evaluation(rows_of_a_chunk);
       double* const adjoint_of_the_carried_value = ac::numbers_of_the_evaluation(number_of_chunks);
       double carried = 0.0;
       long k = 0;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long c = std::min(R - s, rows_of_a_chunk);
+            fill_the_rows_of(v_o, v, s, c);
+            //// (cut PR1: the chunk's fold and its nested grad() on numbers. Each nested node of the fold below had one
+            ////  consumer, so its grad() was multiply_vv_vari::chain (rev/core/operator_multiplication.hpp:26-29,
+            ////  avi->adj_ += bvi->val_ * adj_; bvi->adj_ += avi->val_ * adj_) from the last node back with the seed 1:
+            ////  the same numbers in the same order, with no node made)
+            {
+                  double r = carried;
+                  for (long i = s; i < s + c; i++) {
+                        const double x_i = v_o.value(i);
+                        if (i == 0) {
+                              r = x_i;
+                        } else {
+                              pre[i - s] = r;
+                              r = r * x_i;
+                        }
+                  }
+                  carried = r;
+                  double A = 1.0;
+                  for (long i = s + c - 1; i >= s; i--) {
+                        if (i == 0) {
+                              v_o.take_the_partial(i, A);
+                        } else {
+                              v_o.take_the_partial(i, pre[i - s] * A);
+                              A = v_o.value(i) * A;
+                        }
+                  }
+                  //// (chunk 0 starts from row 0 itself, not from a carried value)
+                  adjoint_of_the_carried_value[k] = (s == 0) ? 0.0 : A;
+            }
+            k++;
+      }
+#if 0
+      //// (the fold on a nested tape of before PR1, kept, never compiled)
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(v_o, v, s, c);
@@ -74,6 +112,7 @@ stan::math::var prod_by_chunks(const T_v& v) {
             }
             k++;
       }
+#endif
       //// (the chain through the one carried value: chunk k's adjoints times the carried adjoints of every later chunk)
       double adjoint_of_the_end_of_the_chunk = 1.0;
       for (long kk = number_of_chunks - 1; kk >= 0; kk--) {
