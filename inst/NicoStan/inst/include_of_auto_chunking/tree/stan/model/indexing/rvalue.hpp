@@ -159,6 +159,13 @@ __attribute__((noinline)) inline stan::math::var_value<double> nico_rvalue_of_a_
     if (::nico::auto_chunking::is_col_array_row_pos(npos)) {
       return ::nico::auto_chunking::col_array_element_at(npos, idx.n_ - 1);
     }
+    //// (cut NH1: held once as the block's read, as in rvalue's lean branch, then read as a held column)
+    if (::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk()
+        && ::nico::auto_chunking::evaluation_runs()) {
+      ::nico::auto_chunking::read_of_the_nuisance_block(const_cast<Eigen::Matrix<stan::math::var_value<double>, -1, 1>&>(v),
+                                                        npos, v.size());
+      return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
+    }
     return ::nico::auto_chunking::nuisance_value(
         npos + static_cast<std::size_t>(idx.n_ - 1));
   }
@@ -202,6 +209,15 @@ __attribute__((always_inline)) inline auto rvalue(
     ////  element_is_the_engines is false for it, and the index is checked here)
     if ((nico_data[0] & 7) == 6 && idx.n_ >= 1 && idx.n_ <= v.size()
         && !::nico::auto_chunking::is_col_array_row_pos(nico_data[0] >> 3)) {
+      //// (cut NH1: a column cut by chunks in an evaluation, outside the engine, is held once as the block's read, the
+      ////  operation a read of the whole column makes; this read and every later one then take the held column's row
+      ////  handle above, so no node is made for each read. Otherwise nuisance_value, as before)
+      if (::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk()
+          && ::nico::auto_chunking::evaluation_runs()) {
+        ::nico::auto_chunking::read_of_the_nuisance_block(const_cast<std::decay_t<Vec>&>(v), nico_data[0] >> 3,
+                                                          v.size());
+        return rvalue(v, name, idx);
+      }
       return ::nico::auto_chunking::nuisance_value((nico_data[0] >> 3) + static_cast<std::size_t>(idx.n_ - 1));
     }
     return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
