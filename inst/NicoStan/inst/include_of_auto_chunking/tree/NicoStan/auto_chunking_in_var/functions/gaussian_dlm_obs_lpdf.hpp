@@ -511,181 +511,6 @@ inline bool ldlt_of_a_room_of_vars(stan::math::var* factor,
 
 }
 
-//// (the same column on vars for the reverse: Stan's own operations on stan::math::var one coefficient at a go; the LDLT
-////  Eigen's own on the room; LDLT::solve(I)'s steps (P, unit lower, D, unit upper, P') one coefficient at a go;
-////  log_determinant_spd as sum(log(D)) of that LDLT, whose gradient is stock's Q^-T)
-template <typename SF, typename SG, typename SV, typename SW, typename SY>
-inline void one_column_of_stans_filter_with_a_matrix_V_on_vars(const long n,
-                                                               const long r,
-                                                               stan::math::var* m,
-                                                               stan::math::var* C,
-                                                               rooms_of_a_column_with_a_matrix_V_on_vars& w,
-                                                               const SF* F,
-                                                               const SG* G,
-                                                               const SV* V,
-                                                               const SW* W,
-                                                               const SY* y_column,
-                                                               stan::math::var& lp) {
-
-      //// a = G m
-      for (long k = 0; k < n; k++) {
-            stan::math::var sum = G[k] * m[0];
-            for (long l = 1; l < n; l++) sum += G[k + l * n] * m[l];
-            w.a[k] = sum;
-      }
-      //// R = 0.5 (ret + ret') + W with ret = (G C) G'
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = G[k] * C[l * n];
-                  for (long q = 1; q < n; q++) sum += G[k + q * n] * C[q + l * n];
-                  w.GC[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = w.GC[k] * G[l];
-                  for (long q = 1; q < n; q++) sum += w.GC[k + q * n] * G[l + q * n];
-                  w.ret[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) w.R[k + l * n] = 0.5 * (w.ret[k + l * n] + w.ret[l + k * n]) + W[k + l * n];
-      }
-      //// f = F' a
-      for (long j = 0; j < r; j++) {
-            stan::math::var sum = F[j * n] * w.a[0];
-            for (long k = 1; k < n; k++) sum += F[k + j * n] * w.a[k];
-            w.f[j] = sum;
-      }
-      //// Q = 0.5 (Qd + Qd') + V with Qd = (F' R) F, Qd held in the Q_inv room until the solve writes it
-      for (long l = 0; l < n; l++) {
-            for (long j = 0; j < r; j++) {
-                  stan::math::var sum = F[j * n] * w.R[l * n];
-                  for (long q = 1; q < n; q++) sum += F[q + j * n] * w.R[q + l * n];
-                  w.FR[j + l * r] = sum;
-            }
-      }
-      stan::math::var* const Qd = w.Q_inv;
-      for (long l = 0; l < r; l++) {
-            for (long j = 0; j < r; j++) {
-                  stan::math::var sum = w.FR[j] * F[l * n];
-                  for (long q = 1; q < n; q++) sum += w.FR[j + q * r] * F[q + l * n];
-                  Qd[j + l * r] = sum;
-            }
-      }
-      for (long l = 0; l < r; l++) {
-            for (long j = 0; j < r; j++) w.Q[j + l * r] = 0.5 * (Qd[j + l * r] + Qd[l + j * r]) + V[j + l * r];
-      }
-      //// Q_inv = inverse_spd(Q): mmt; Eigen's LDLT on the room; solve(I)
-      for (long q = 0; q < r; q++) {
-            for (long p = 0; p < q; p++) {
-                  const stan::math::var v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
-                  w.factor[p + q * r] = v;
-                  w.factor[q + p * r] = v;
-            }
-            w.factor[q + q * r] = 0.5 * (w.Q[q + q * r] + w.Q[q + q * r]);
-      }
-      Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
-      ldlt_of_a_room_of_vars(w.factor, w.temp, w.transpositions, r, sign);
-      const double tolerance = (std::numeric_limits<double>::min)();
-      for (long l = 0; l < r; l++) {
-            for (long j = 0; j < r; j++) w.Q_inv[j + l * r] = (j == l) ? 1.0 : 0.0;
-      }
-      for (long i = 0; i < r; i++) {
-            const long t = w.transpositions[i];
-            if (t != i) {
-                  for (long l = 0; l < r; l++) std::swap(w.Q_inv[i + l * r], w.Q_inv[t + l * r]);
-            }
-      }
-      for (long l = 0; l < r; l++) {
-            for (long i = 1; i < r; i++) {
-                  for (long k = 0; k < i; k++) w.Q_inv[i + l * r] -= w.factor[i + k * r] * w.Q_inv[k + l * r];
-            }
-            for (long i = 0; i < r; i++) {
-                  if (std::abs(w.factor[i + i * r].val()) > tolerance) {
-                        w.Q_inv[i + l * r] = w.Q_inv[i + l * r] / w.factor[i + i * r];
-                  } else {
-                        w.Q_inv[i + l * r] = 0.0;
-                  }
-            }
-            for (long i = r - 2; i >= 0; i--) {
-                  for (long k = i + 1; k < r; k++) w.Q_inv[i + l * r] -= w.factor[k + i * r] * w.Q_inv[k + l * r];
-            }
-      }
-      for (long i = r - 1; i >= 0; i--) {
-            const long t = w.transpositions[i];
-            if (t != i) {
-                  for (long l = 0; l < r; l++) std::swap(w.Q_inv[i + l * r], w.Q_inv[t + l * r]);
-            }
-      }
-      //// e = y - f
-      for (long j = 0; j < r; j++) w.e[j] = y_column[j] - w.f[j];
-      //// A = (R F) Q_inv
-      for (long l = 0; l < r; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = w.R[k] * F[l * n];
-                  for (long q = 1; q < n; q++) sum += w.R[k + q * n] * F[q + l * n];
-                  w.RF[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < r; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = w.RF[k] * w.Q_inv[l * r];
-                  for (long q = 1; q < r; q++) sum += w.RF[k + q * n] * w.Q_inv[q + l * r];
-                  w.A[k + l * n] = sum;
-            }
-      }
-      //// m = a + A e
-      for (long k = 0; k < n; k++) {
-            stan::math::var sum = w.A[k] * w.e[0];
-            for (long j = 1; j < r; j++) sum += w.A[k + j * n] * w.e[j];
-            m[k] = w.a[k] + sum;
-      }
-      //// C = R - 0.5 (AQAt + AQAt') with AQAt = (A Q) A'
-      for (long l = 0; l < r; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = w.A[k] * w.Q[l * r];
-                  for (long q = 1; q < r; q++) sum += w.A[k + q * n] * w.Q[q + l * r];
-                  w.AQ[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = w.AQ[k] * w.A[l];
-                  for (long q = 1; q < r; q++) sum += w.AQ[k + q * n] * w.A[l + q * n];
-                  w.AQAt[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) C[k + l * n] = w.R[k + l * n] - 0.5 * (w.AQAt[k + l * n] + w.AQAt[l + k * n]);
-      }
-      //// lp -= 0.5 (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): sum(log(D)) of the LDLT of Q's symmetric part,
-      //// in the factor room (cut GD1 d, FUNCTIONS-QC's GD1b-sym: rev log_determinant_spd adds log_det.adj() Q^-T to every
-      //// element, and an LDLT reads the lower triangle alone, so the same stan::math::var 0.5 (Q(p, q) + Q(q, p)) goes in
-      //// both places; for a symmetric Q its value is the same and its gradient is stock's)
-      //// for (long q = 0; q < r * r; q++) w.factor[q] = w.Q[q];
-      for (long q = 0; q < r; q++) {
-            for (long p = 0; p < q; p++) {
-                  const stan::math::var v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
-                  w.factor[p + q * r] = v;
-                  w.factor[q + p * r] = v;
-            }
-            w.factor[q + q * r] = w.Q[q + q * r];
-      }
-      Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
-      ldlt_of_a_room_of_vars(w.factor, w.temp, w.transpositions, r, sign_of_the_log_determinant);
-      stan::math::var log_determinant = stan::math::log(w.factor[0]);
-      for (long k = 1; k < r; k++) log_determinant += stan::math::log(w.factor[k + k * r]);
-      stan::math::var trace = 0.0;
-      for (long j = 0; j < r; j++) {
-            stan::math::var sum = w.Q_inv[j] * w.e[0];
-            for (long q = 1; q < r; q++) sum += w.Q_inv[j + q * r] * w.e[q];
-            trace += w.e[j] * sum;
-      }
-      lp -= 0.5 * (log_determinant + trace);
-
-}
-
 }  // namespace pieces_of_gaussian_dlm_obs
 
 template <bool propto, typename T_y, typename T_F, typename T_G, typename T_V, typename T_W, typename T_m0,
@@ -1048,8 +873,167 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_w
                   stan::math::var seeded = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
                         stan::math::var lp_of_the_chunk = 0.0;
                         for (long q = 0; q < nc; q++) {
-                              pg::one_column_of_stans_filter_with_a_matrix_V_on_vars(n, r, m_v, C_v, wv, F_p, G_p, V_p, W_p,
-                                                                                     y_p + q * r, lp_of_the_chunk);
+                              //// (the same column on vars for the reverse: Stan's own operations on stan::math::var one
+                              ////  coefficient at a go; the LDLT Eigen's own on the room; LDLT::solve(I)'s steps (P, unit
+                              ////  lower, D, unit upper, P') one coefficient at a go; log_determinant_spd as sum(log(D)) of
+                              ////  that LDLT, whose gradient is stock's Q^-T)
+                              const auto* const y_column = y_p + q * r;
+                              //// a = G m
+                              for (long k = 0; k < n; k++) {
+                                    stan::math::var sum = G_p[k] * m_v[0];
+                                    for (long l = 1; l < n; l++) sum += G_p[k + l * n] * m_v[l];
+                                    wv.a[k] = sum;
+                              }
+                              //// R = 0.5 (ret + ret') + W with ret = (G C) G'
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = G_p[k] * C_v[l * n];
+                                          for (long u = 1; u < n; u++) sum += G_p[k + u * n] * C_v[u + l * n];
+                                          wv.GC[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = wv.GC[k] * G_p[l];
+                                          for (long u = 1; u < n; u++) sum += wv.GC[k + u * n] * G_p[l + u * n];
+                                          wv.ret[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) wv.R[k + l * n] = 0.5 * (wv.ret[k + l * n] + wv.ret[l + k * n]) + W_p[k + l * n];
+                              }
+                              //// f = F' a
+                              for (long j = 0; j < r; j++) {
+                                    stan::math::var sum = F_p[j * n] * wv.a[0];
+                                    for (long k = 1; k < n; k++) sum += F_p[k + j * n] * wv.a[k];
+                                    wv.f[j] = sum;
+                              }
+                              //// Q = 0.5 (Qd + Qd') + V with Qd = (F' R) F, Qd held in the Q_inv room until the solve writes it
+                              for (long l = 0; l < n; l++) {
+                                    for (long j = 0; j < r; j++) {
+                                          stan::math::var sum = F_p[j * n] * wv.R[l * n];
+                                          for (long u = 1; u < n; u++) sum += F_p[u + j * n] * wv.R[u + l * n];
+                                          wv.FR[j + l * r] = sum;
+                                    }
+                              }
+                              stan::math::var* const Qd = wv.Q_inv;
+                              for (long l = 0; l < r; l++) {
+                                    for (long j = 0; j < r; j++) {
+                                          stan::math::var sum = wv.FR[j] * F_p[l * n];
+                                          for (long u = 1; u < n; u++) sum += wv.FR[j + u * r] * F_p[u + l * n];
+                                          Qd[j + l * r] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < r; l++) {
+                                    for (long j = 0; j < r; j++) wv.Q[j + l * r] = 0.5 * (Qd[j + l * r] + Qd[l + j * r]) + V_p[j + l * r];
+                              }
+                              //// Q_inv = inverse_spd(Q): mmt; Eigen's LDLT on the room; solve(I)
+                              for (long u = 0; u < r; u++) {
+                                    for (long p = 0; p < u; p++) {
+                                          const stan::math::var v = 0.5 * (wv.Q[p + u * r] + wv.Q[u + p * r]);
+                                          wv.factor[p + u * r] = v;
+                                          wv.factor[u + p * r] = v;
+                                    }
+                                    wv.factor[u + u * r] = 0.5 * (wv.Q[u + u * r] + wv.Q[u + u * r]);
+                              }
+                              Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
+                              pg::ldlt_of_a_room_of_vars(wv.factor, wv.temp, wv.transpositions, r, sign);
+                              const double tolerance = (std::numeric_limits<double>::min)();
+                              for (long l = 0; l < r; l++) {
+                                    for (long j = 0; j < r; j++) wv.Q_inv[j + l * r] = (j == l) ? 1.0 : 0.0;
+                              }
+                              for (long i = 0; i < r; i++) {
+                                    const long t = wv.transpositions[i];
+                                    if (t != i) {
+                                          for (long l = 0; l < r; l++) std::swap(wv.Q_inv[i + l * r], wv.Q_inv[t + l * r]);
+                                    }
+                              }
+                              for (long l = 0; l < r; l++) {
+                                    for (long i = 1; i < r; i++) {
+                                          for (long k = 0; k < i; k++) wv.Q_inv[i + l * r] -= wv.factor[i + k * r] * wv.Q_inv[k + l * r];
+                                    }
+                                    for (long i = 0; i < r; i++) {
+                                          if (std::abs(wv.factor[i + i * r].val()) > tolerance) {
+                                                wv.Q_inv[i + l * r] = wv.Q_inv[i + l * r] / wv.factor[i + i * r];
+                                          } else {
+                                                wv.Q_inv[i + l * r] = 0.0;
+                                          }
+                                    }
+                                    for (long i = r - 2; i >= 0; i--) {
+                                          for (long k = i + 1; k < r; k++) wv.Q_inv[i + l * r] -= wv.factor[k + i * r] * wv.Q_inv[k + l * r];
+                                    }
+                              }
+                              for (long i = r - 1; i >= 0; i--) {
+                                    const long t = wv.transpositions[i];
+                                    if (t != i) {
+                                          for (long l = 0; l < r; l++) std::swap(wv.Q_inv[i + l * r], wv.Q_inv[t + l * r]);
+                                    }
+                              }
+                              //// e = y - f
+                              for (long j = 0; j < r; j++) wv.e[j] = y_column[j] - wv.f[j];
+                              //// A = (R F) Q_inv
+                              for (long l = 0; l < r; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = wv.R[k] * F_p[l * n];
+                                          for (long u = 1; u < n; u++) sum += wv.R[k + u * n] * F_p[u + l * n];
+                                          wv.RF[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < r; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = wv.RF[k] * wv.Q_inv[l * r];
+                                          for (long u = 1; u < r; u++) sum += wv.RF[k + u * n] * wv.Q_inv[u + l * r];
+                                          wv.A[k + l * n] = sum;
+                                    }
+                              }
+                              //// m = a + A e
+                              for (long k = 0; k < n; k++) {
+                                    stan::math::var sum = wv.A[k] * wv.e[0];
+                                    for (long j = 1; j < r; j++) sum += wv.A[k + j * n] * wv.e[j];
+                                    m_v[k] = wv.a[k] + sum;
+                              }
+                              //// C = R - 0.5 (AQAt + AQAt') with AQAt = (A Q) A'
+                              for (long l = 0; l < r; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = wv.A[k] * wv.Q[l * r];
+                                          for (long u = 1; u < r; u++) sum += wv.A[k + u * n] * wv.Q[u + l * r];
+                                          wv.AQ[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = wv.AQ[k] * wv.A[l];
+                                          for (long u = 1; u < r; u++) sum += wv.AQ[k + u * n] * wv.A[l + u * n];
+                                          wv.AQAt[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) C_v[k + l * n] = wv.R[k + l * n] - 0.5 * (wv.AQAt[k + l * n] + wv.AQAt[l + k * n]);
+                              }
+                              //// lp -= 0.5 (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): sum(log(D)) of the LDLT of Q's
+                              //// symmetric part, in the factor room (cut GD1 d, FUNCTIONS-QC's GD1b-sym: rev log_determinant_spd adds
+                              //// log_det.adj() Q^-T to every element, and an LDLT reads the lower triangle alone, so the same
+                              //// stan::math::var 0.5 (Q(p, q) + Q(q, p)) goes in both places; for a symmetric Q its value is the same
+                              //// and its gradient is stock's)
+                              for (long u = 0; u < r; u++) {
+                                    for (long p = 0; p < u; p++) {
+                                          const stan::math::var v = 0.5 * (wv.Q[p + u * r] + wv.Q[u + p * r]);
+                                          wv.factor[p + u * r] = v;
+                                          wv.factor[u + p * r] = v;
+                                    }
+                                    wv.factor[u + u * r] = wv.Q[u + u * r];
+                              }
+                              Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
+                              pg::ldlt_of_a_room_of_vars(wv.factor, wv.temp, wv.transpositions, r, sign_of_the_log_determinant);
+                              stan::math::var log_determinant = stan::math::log(wv.factor[0]);
+                              for (long k = 1; k < r; k++) log_determinant += stan::math::log(wv.factor[k + k * r]);
+                              stan::math::var trace = 0.0;
+                              for (long j = 0; j < r; j++) {
+                                    stan::math::var sum = wv.Q_inv[j] * wv.e[0];
+                                    for (long u = 1; u < r; u++) sum += wv.Q_inv[j + u * r] * wv.e[u];
+                                    trace += wv.e[j] * sum;
+                              }
+                              lp_of_the_chunk -= 0.5 * (log_determinant + trace);
                         }
                         stan::math::var dotted = lp_of_the_chunk;
                         for (long k = 0; k < n; k++) dotted += adjoint_of_m[k] * m_v[k];
