@@ -168,6 +168,65 @@ public:
 
 };
 
+//// (cut SD27: TH2 streaming vari node for beta_proportion_lpdf(y_const, mu_held, kappa_held) over two pure-numbers
+////  held DAGs, zero chain scratch, zero O(R) stores)
+class node_of_streamed_beta_proportion_lpdf_mu_kappa final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long kappa_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_beta_proportion_lpdf_mu_kappa(const double value,
+                                                     const long mu_place,
+                                                     const long kappa_place,
+                                                     const long R,
+                                                     const long rows_of_a_chunk,
+                                                     const double* const y_ptr,
+                                                     const double y_scalar)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            kappa_place_(kappa_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double* const y_ptr = y_ptr_;
+            const double y_sc = y_scalar_;
+            const double log_y_sc = y_ptr == nullptr ? std::log(y_sc) : 0.0;
+            const double log1m_y_sc = y_ptr == nullptr ? stan::math::log1m(y_sc) : 0.0;
+            const auto on_chunk = [seed, y_ptr, log_y_sc, log1m_y_sc](const long b,
+                                                                      const long m,
+                                                                      const double* const mu_vals,
+                                                                      double* const mu_adjs,
+                                                                      const double* const kappa_vals,
+                                                                      double* const kappa_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double mu_k = mu_vals[k];
+                        const double kappa_k = kappa_vals[k];
+                        const double mukappa = mu_k * kappa_k;
+                        const double dig_mk = stan::math::digamma(mukappa);
+                        const double dig_kmk = stan::math::digamma(kappa_k - mukappa);
+                        const double log_y_k = y_ptr != nullptr ? std::log(y_ptr[b + k]) : log_y_sc;
+                        const double log1m_y_k = y_ptr != nullptr ? stan::math::log1m(y_ptr[b + k]) : log1m_y_sc;
+                        mu_adjs[k] = seed * (kappa_k * (dig_kmk - dig_mk + log_y_k - log1m_y_k));
+                        kappa_adjs[k] = seed * (stan::math::digamma(kappa_k) + mu_k * (log_y_k - dig_mk) + (1.0 - mu_k) * (log1m_y_k - dig_kmk));
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(mu_place_, kappa_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_prec>
 stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y& y,
                                                                        const T_loc& mu,
@@ -475,6 +534,157 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                         }
                         logp += sum_of_the_y_terms;
                         return stan::math::var(new node_of_streamed_beta_proportion_lpdf_kappa(logp, held_place, R, stream_chunk, y_ptr, y_sc, mu_val, mu_vi, d_mu));
+                  }
+            }
+      } else if constexpr ((sd7_y_is_scalar || sd7_y_is_contig_double)
+                           && !stan::is_constant_all<T_loc>::value && !stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && !stan::is_constant_all<T_prec>::value && !stan::is_stan_scalar<std::decay_t<T_prec>>::value) {
+            //// (cut SD27: TH2 O(chunk_size) zero-scratch streaming path for beta_proportion_lpdf(y_const, mu_held, kappa_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd7_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long mu_place = -1;
+            long kappa_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(mu, R, mu_place)
+                && can_stream_pure_numbers_held_operand(kappa, R, kappa_place)
+                && mu_place != kappa_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd7_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd7_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  const double log_y_scalar = (sd7_y_is_scalar && y_sc > 0.0 && y_sc < 1.0) ? std::log(y_sc) : 0.0;
+                  const double log1m_y_scalar = (sd7_y_is_scalar && y_sc > 0.0 && y_sc < 1.0) ? log1m(y_sc) : 0.0;
+                  constexpr bool sd27_kappa_summand = include_summand<propto, T_prec>::value;
+                  constexpr bool sd27_mu_kappa_summand = include_summand<propto, T_loc, T_prec>::value;
+                  double sum_lgamma_kappa = 0.0;
+                  double sum_lgamma_mukappa = 0.0;
+                  double sum_lgamma_kmk = 0.0;
+                  double sum_y_terms = 0.0;
+                  bool every_row_checks = true;
+                  bool has_boundary_y = false;
+                  bool has_bad_mu_pos = false;
+                  double first_bad_mu_pos = 0.0;
+                  bool has_bad_mu_less = false;
+                  double first_bad_mu_less = 0.0;
+                  bool has_bad_kappa = false;
+                  double first_bad_kappa = 0.0;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const mu_vals,
+                                            const double* const kappa_vals) {
+                        bool chunk_ok = true;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd7_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double mu_k = mu_vals[k];
+                              const double kap_k = kappa_vals[k];
+                              if (!(mu_k > 0.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_mu_pos) {
+                                          has_bad_mu_pos = true;
+                                          first_bad_mu_pos = mu_k;
+                                    }
+                              }
+                              if (!(mu_k < 1.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_mu_less) {
+                                          has_bad_mu_less = true;
+                                          first_bad_mu_less = mu_k;
+                                    }
+                              }
+                              if (!(kap_k > 0.0 && std::isfinite(kap_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_kappa) {
+                                          has_bad_kappa = true;
+                                          first_bad_kappa = kap_k;
+                                    }
+                              }
+                              if (!(y_k >= 0.0 && y_k <= 1.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              } else if (y_k == 0.0 || y_k == 1.0) {
+                                    chunk_ok = false;
+                                    has_boundary_y = true;
+                              }
+                        }
+                        if (!chunk_ok) {
+                              if (has_bad_mu_pos || has_bad_mu_less || has_bad_kappa || has_bad_y) every_row_checks = false;
+                              return;
+                        }
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd7_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double mu_k = mu_vals[k];
+                              const double kap_k = kappa_vals[k];
+                              const double mukappa = mu_k * kap_k;
+                              const double kmk = kap_k - mukappa;
+                              if constexpr (sd27_kappa_summand) {
+                                    sum_lgamma_kappa += lgamma(kap_k);
+                              }
+                              if constexpr (sd27_mu_kappa_summand) {
+                                    sum_lgamma_mukappa += lgamma(mukappa);
+                                    sum_lgamma_kmk += lgamma(kmk);
+                              }
+                              const double log_y_k = sd7_y_is_scalar ? log_y_scalar : std::log(y_k);
+                              const double log1m_y_k = sd7_y_is_scalar ? log1m_y_scalar : log1m(y_k);
+                              sum_y_terms += (mukappa - 1.0) * log_y_k + (kmk - 1.0) * log1m_y_k;
+                        }
+                  };
+                  if (stream_pure_numbers_two_held_forward(mu_place, kappa_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_mu_pos) {
+                                    stan::math::check_positive(function, "Location parameter", first_bad_mu_pos);
+                              }
+                              if (has_bad_mu_less) {
+                                    stan::math::check_less(function, "Location parameter", first_bad_mu_less, 1.0);
+                              }
+                              if (has_bad_kappa) {
+                                    stan::math::check_positive_finite(function, "Precision parameter", first_bad_kappa);
+                              }
+                              if (has_bad_y) {
+                                    stan::math::check_bounded(function, "Random variable", first_bad_y, 0.0, 1.0);
+                              }
+                        }
+                        if (!has_boundary_y) {
+                              if constexpr (!include_summand<propto, T_y, T_loc, T_prec>::value) {
+                                    return 0.0;
+                              }
+                              double logp = 0.0;
+                              if constexpr (sd27_kappa_summand) logp += sum_lgamma_kappa;
+                              if constexpr (sd27_mu_kappa_summand) {
+                                    logp -= sum_lgamma_mukappa;
+                                    logp -= sum_lgamma_kmk;
+                              }
+                              logp += sum_y_terms;
+                              return stan::math::var(new node_of_streamed_beta_proportion_lpdf_mu_kappa(logp,
+                                                                                                        mu_place,
+                                                                                                        kappa_place,
+                                                                                                        R,
+                                                                                                        stream_chunk,
+                                                                                                        y_ptr,
+                                                                                                        y_sc));
+                        }
                   }
             }
       }
