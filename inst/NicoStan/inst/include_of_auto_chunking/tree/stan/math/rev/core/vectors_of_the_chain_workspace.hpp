@@ -312,8 +312,11 @@ struct matrix_of_the_workspace : public Eigen::Map<Eigen::Matrix<Scalar, Rows, C
             Scalar* const old_numbers = this->data();
             Scalar* numbers = old_numbers;
             if (size > numbers_taken) {
+                  //// (cut GK1: at least twice what it held, so a store grown one element at a time copies each element
+                  ////  O(1) times in all, never R times; the map below still shows exactly size)
+                  const Eigen::Index capacity = std::max<Eigen::Index>(size, 2 * numbers_taken);
                   numbers = static_cast<Scalar*>(take(64,
-                                                      static_cast<std::size_t>(size) * sizeof(Scalar),
+                                                      static_cast<std::size_t>(capacity) * sizeof(Scalar),
                                                       "a vector of the workspace grown with its numbers kept"));
                   for (Eigen::Index k = 0; k < kept; k++) {
                         numbers[k] = old_numbers[k];
@@ -321,7 +324,7 @@ struct matrix_of_the_workspace : public Eigen::Map<Eigen::Matrix<Scalar, Rows, C
                   if (numbers_taken > 0) {
                         release(old_numbers);
                   }
-                  numbers_taken = size;
+                  numbers_taken = capacity;
             }
             new (static_cast<Eigen::Map<Eigen::Matrix<Scalar, Rows, Cols>>*>(this))
                 Eigen::Map<Eigen::Matrix<Scalar, Rows, Cols>>(numbers,
