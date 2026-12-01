@@ -1721,6 +1721,25 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
       const bool is_callee_stack_local
           = (self_addr <= stack_anchor
              && (stack_anchor - self_addr) < (1ULL << 20));
+      //// (cut SV3 b: a slot kept by SV3 written again: its count as a holder ends, as a_vector_lets_go_of_the_operation
+      ////  ends a vector's, but without firing the deferred flush in the middle of this note; the cycle end's own test
+      ////  (accumulator.hpp :775, :845) flushes once the count is 0)
+      if (__builtin_expect(chain_of_the_write.c09_n_kept_row_slots > 0, 0)) {
+            for (int q = 0; q < chain_of_the_write.c09_n_kept_row_slots; q++) {
+                  if (chain_of_the_write.c09_kept_row_slots[q] != self_addr) continue;
+                  const long k_kept = chain_of_the_write.c09_kept_row_ops[q];
+                  if (k_kept >= 0 && k_kept < thread_of_the_write.taken && thread_of_the_write.pool[k_kept].holders > 0) {
+                        --thread_of_the_write.pool[k_kept].holders;
+                  }
+                  if (k_kept >= aux.c09_pool_at_open && aux.c09_window_op_holders > 0) {
+                        --aux.c09_window_op_holders;
+                  }
+                  const int last = --chain_of_the_write.c09_n_kept_row_slots;
+                  chain_of_the_write.c09_kept_row_slots[q] = chain_of_the_write.c09_kept_row_slots[last];
+                  chain_of_the_write.c09_kept_row_ops[q] = chain_of_the_write.c09_kept_row_ops[last];
+                  break;
+            }
+      }
       if ((new_bits & 1U) != 0) {
             //// (cut TH2: a handle of the open chunk's window (a row of an operation taken at or
             ////  past the pool's place at the open, or a node) written to a slot that outlives the statement: the flush
@@ -1730,14 +1749,24 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
             const bool of_the_window = (new_bits & bit_of_a_node) != 0
                                        || operation_of_a_handle(new_bits) >= aux.c09_pool_at_open;
             //// (cut SV3: a row of an operation whose recurrence is still being written, in a frame slot of the model,
-            ////  is kept as with no chunk open: the vector of the recurrence holds the operation (nico_hold, counted by
-            ////  F1 d), so no flush gives it back while the model's frame, and the vector in it, lives)
+            ////  is kept as with no chunk open. Cut SV3 b: the slot is then a holder of the operation, counted as a vector
+            ////  is (a_vector_holds_the_operation, F1 d) until it is next written (above), so no flush gives the
+            ////  operation back under it, whichever of the slot and the vector lives longer; with the 32 places full, it
+            ////  is resolved as before)
             bool of_an_open_recurrence = false;
-            if ((new_bits & bit_of_a_node) == 0 && self_addr > stack_anchor
-                && self_addr < reinterpret_cast<std::uintptr_t>(thread_of_the_write.evaluation_frame)) {
+            if (of_the_window && (new_bits & bit_of_a_node) == 0 && (chain_of_the_write.c09_chunk_active & 1) != 0
+                && !is_callee_stack_local
+                && self_addr > stack_anchor
+                && self_addr < reinterpret_cast<std::uintptr_t>(thread_of_the_write.evaluation_frame)
+                && chain_of_the_write.c09_n_kept_row_slots < 32) {
                   const long k = operation_of_a_handle(new_bits);
-                  of_an_open_recurrence = k >= 0 && k < thread_of_the_write.taken
-                                          && is_open_recurrence(thread_of_the_write.pool[k]);
+                  if (k >= 0 && k < thread_of_the_write.taken && is_open_recurrence(thread_of_the_write.pool[k])) {
+                        of_an_open_recurrence = true;
+                        const int place = chain_of_the_write.c09_n_kept_row_slots++;
+                        chain_of_the_write.c09_kept_row_slots[place] = self_addr;
+                        chain_of_the_write.c09_kept_row_ops[place] = k;
+                        a_vector_holds_the_operation(static_cast<std::uintptr_t>(k + 1));
+                  }
             }
             if (!of_the_window || is_callee_stack_local || of_an_open_recurrence) {
                   return new_ptr;
@@ -2437,7 +2466,8 @@ inline bool c09_open_chunk(
       out_pool_mark = st.taken;
       //// (cut G11s: the pool's place at the open, for the flush's seeded passes)
       aux.c09_pool_at_open = st.taken;
-      //// (cut F1 d: no vector holds an operation of the window just opened)
+      //// (cut F1 d: no vector holds an operation of the window just opened; cut SV3 c: a slot kept in an earlier
+      ////  window stays recorded, its operation below this window, until it is written again or the evaluation ends)
       aux.c09_window_op_holders = 0;
       //// (cut G12c: and the clones' place, apart from the pool's)
       aux.c09_clones_at_open = st.clones_taken;
@@ -2503,7 +2533,7 @@ inline void c09_abort_chunk() {
       c09_stack_anchor_of_this_chain() = 0;
       //// (cut SR1h: a chunk given up leaves no limit for a later loop's first cycle end)
       off_tls_aux().c09_ce1_limit_after_both_back = static_cast<std::size_t>(-1);
-      //// (cut F1 d: and no count of holders of its window)
+      //// (cut F1 d: and no count of holders of its window; cut SV3 c: its kept slots stay recorded, as at an open)
       off_tls_aux().c09_window_op_holders = 0;
       if (::nico::made_once_per_chain::this_thread_has_a_chain()
           && pointer_to_the_state_of_this_chain() != nullptr) {

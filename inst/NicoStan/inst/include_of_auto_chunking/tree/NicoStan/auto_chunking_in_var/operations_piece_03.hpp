@@ -1390,7 +1390,9 @@ inline double run_the_closing(const long k,
             //// (each scan with the checkpoints its passes save into, however it became a scan)
             if (x->scans) size_the_checkpoints_of_a_scan(*x, x->small_values.rows());
       }
-      if (reports() && order.size() > 1000) {
+      //// (cut RP2: the report's map of reasons is made only before the seal)
+      if (reports() && order.size() > 1000 && ::nico::made_once_per_chain::this_thread_has_a_chain()
+          && !::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
             long n_once = 0, rows_once = 0, rows_chunked = 0, cols_chunked = 0, n_reads_of_cut_ones = 0;
             for (const operation* x : order) {
                   const long cols = 2 + std::max(x->n_operands, 1) + x->scratch_columns;

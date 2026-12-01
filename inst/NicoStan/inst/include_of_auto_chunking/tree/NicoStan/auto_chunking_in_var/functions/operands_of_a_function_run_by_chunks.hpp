@@ -21,11 +21,49 @@ namespace chunked_functions {
 //// (doubles in a cache line of this machine, read once at the first gradient, before the seal: one hint of the next
 ////  chunk a line)
 inline const long doubles_of_a_cache_line = std::max(1L, static_cast<long>(sysconf(_SC_LEVEL1_DCACHE_LINESIZE)) / 8);
-inline bool runs_by_chunks(const long rows) {
+//// (cut NT2: a call of a few rows, 2 to min(49, chunk_size) - 1, runs by chunks when its elements take more than the
+////  bytes of one chunk: its rows times the nested bytes an element of its chunked route took (NT1), read from the slot
+////  of its call site (the return address, unique as runs_by_chunks is inlined into each function file), whose second
+////  word is the site of the calculator its chunked route called first. Before the seal a site with no slot yet runs
+////  by chunks once, so the calculator links it; after the seal the table is only read, and a site with no slot, or
+////  none linked, keeps the count's answer: Stan's own body)
+__attribute__((noinline)) inline bool a_few_rows_run_by_chunks(const long rows) {
+
+      namespace ac = ::nico::auto_chunking;
+      if (!ac::evaluation_runs() || ac::inside_a_chunk() || !::nico::made_once_per_chain::this_thread_has_a_chain()
+          || !ac::the_bytes_of_one_chunk_are_set() || ac::chunks.N_chunks <= 1) {
+            return false;
+      }
+      ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+      const std::uintptr_t site = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+      std::uintptr_t calculator = 0;
+      if (chain.nt1_table != nullptr) {
+            const long mask = chain.nt1_capacity - 1;
+            long place = static_cast<long>(((site >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(mask));
+            while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != site) place = (place + 1) & mask;
+            if (chain.nt1_table[3 * place] == site) calculator = chain.nt1_table[3 * place + 1];
+      }
+      if (calculator == 0) {
+            if (chain.is_sealed) return false;
+            chain.nt2_open_site = site;
+            chain.nt2_open_rows = rows;
+            return true;
+      }
+      const long mask = chain.nt1_capacity - 1;
+      long place = static_cast<long>(((calculator >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(mask));
+      while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != calculator) place = (place + 1) & mask;
+      if (chain.nt1_table[3 * place] != calculator) return false;
+      return static_cast<double>(rows) * static_cast<double>(chain.nt1_table[3 * place + 2])
+             > ac::chunks.bytes_of_one_chunk;
+
+}
+__attribute__((always_inline)) inline bool runs_by_chunks(const long rows) {
 
       namespace ac = ::nico::auto_chunking;
       //// (the size first: the same tests, all reads, in another order)
-      return ac::bigger_than_min_of_50_and_chunk_size(rows) && ac::evaluation_runs() && !ac::inside_a_chunk();
+      if (ac::bigger_than_min_of_50_and_chunk_size(rows)) return ac::evaluation_runs() && !ac::inside_a_chunk();
+      //// (cut NT2: a few rows by their bytes; one row never)
+      return rows >= 2 && ac::chunking_is_on() && a_few_rows_run_by_chunks(rows);
 
 }
 //// (the one calculator: the rows of a chunk of the bytes of one chunk NicoStan's calculator sets for the run
@@ -48,7 +86,8 @@ __attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const lo
           && ::nico::auto_chunking::evaluation_runs()) {
             ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
             const std::uintptr_t site = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
-            if (!chain.is_sealed && 2 * (chain.nt1_used + 1) > chain.nt1_capacity) {
+            //// (room for this site and, cut NT2, a waiting site of runs_by_chunks)
+            if (!chain.is_sealed && 2 * (chain.nt1_used + 2) > chain.nt1_capacity) {
                   const long capacity = std::max(64L, 2 * chain.nt1_capacity);
                   const std::size_t bytes_of_the_table = static_cast<std::size_t>(3 * capacity) * sizeof(std::uintptr_t);
                   std::uintptr_t* const table = static_cast<std::uintptr_t*>(::nico::made_once_per_chain::take(64, bytes_of_the_table,
@@ -95,6 +134,23 @@ __attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const lo
                   //// (cut NT1 c: before the seal too, the bytes taken by the gradients before this one, so the gradients
                   ////  that size the workspace cut their chunks by them; 0 at the site's first call)
                   if (slot >= 0) nested_bytes_of_an_element = static_cast<double>(chain.nt1_table[3 * slot + 2]);
+                  //// (cut NT2: a site of runs_by_chunks waiting for its first calculator call takes this site in its slot;
+                  ////  cut NT2 b: only a call of its own rows, else the wait ends unlinked, so another function's
+                  ////  calculator never links it)
+                  const bool links_the_waiting_site = chain.nt2_open_site != 0 && rows == chain.nt2_open_rows;
+                  const std::uintptr_t waiting = chain.nt2_open_site;
+                  chain.nt2_open_site = 0;
+                  if (links_the_waiting_site && chain.nt1_table != nullptr) {
+                        long place = static_cast<long>(((waiting >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(chain.nt1_capacity - 1));
+                        while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != waiting) {
+                              place = (place + 1) & (chain.nt1_capacity - 1);
+                        }
+                        if (chain.nt1_table[3 * place] == 0) {
+                              chain.nt1_table[3 * place] = waiting;
+                              chain.nt1_used += 1;
+                        }
+                        chain.nt1_table[3 * place + 1] = site;
+                  }
             }
       }
       long length = rows;
@@ -123,6 +179,76 @@ __attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const lo
       return length;
 
 }
+//// (cut NT3: the open calculator slot and the waiting site of runs_by_chunks of a caller, kept while the engine's own
+////  calculator call and chunks run inside it, and put back when they end, a throw included: the caller's later nested
+////  scopes then measure into the caller's slot, and the engine's calculator never links the caller's waiting site.
+////  Before the seal only; after it both are only read)
+struct the_callers_open_calculator_slot_kept {
+
+      bool kept = false;
+      std::uintptr_t site = 0;
+      long length = 0;
+      std::uintptr_t waiting_site = 0;
+      long waiting_rows = 0;
+
+      the_callers_open_calculator_slot_kept() {
+
+            if (!::nico::made_once_per_chain::this_thread_has_a_chain()) return;
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (chain.is_sealed) return;
+            kept = true;
+            site = (chain.nt1_table != nullptr && chain.nt1_open_call >= 0 && chain.nt1_open_call < chain.nt1_capacity)
+                       ? chain.nt1_table[3 * chain.nt1_open_call]
+                       : 0;
+            length = chain.nt1_open_length;
+            waiting_site = chain.nt2_open_site;
+            waiting_rows = chain.nt2_open_rows;
+            chain.nt2_open_site = 0;
+
+      }
+      //// (cut NT4: the same, and then the slot of a site the forward's calculator gave (the table word at nt1_open_call
+      ////  read right after that call, kept on the node) opened with the forward's chunk length, so a chain()'s nested
+      ////  scopes measure into the forward's own site; a site of 0, or one not found, opens none, so they charge nothing)
+      the_callers_open_calculator_slot_kept(const std::uintptr_t site_to_open,
+                                            const long length_to_open)
+          : the_callers_open_calculator_slot_kept() {
+
+            if (!kept) return;
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            long slot = -1;
+            if (site_to_open != 0 && chain.nt1_table != nullptr) {
+                  const long mask = chain.nt1_capacity - 1;
+                  long place = static_cast<long>(((site_to_open >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(mask));
+                  while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != site_to_open) place = (place + 1) & mask;
+                  if (chain.nt1_table[3 * place] == site_to_open) slot = place;
+            }
+            chain.nt1_open_call = slot;
+            chain.nt1_open_length = slot >= 0 ? length_to_open : 0;
+
+      }
+      ~the_callers_open_calculator_slot_kept() {
+
+            if (!kept || !::nico::made_once_per_chain::this_thread_has_a_chain()) return;
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (chain.is_sealed) return;
+            //// (the slot found again by its site: the engine's calculator call may have grown the table and moved it)
+            long slot = -1;
+            if (site != 0 && chain.nt1_table != nullptr) {
+                  const long mask = chain.nt1_capacity - 1;
+                  long place = static_cast<long>(((site >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(mask));
+                  while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != site) place = (place + 1) & mask;
+                  if (chain.nt1_table[3 * place] == site) slot = place;
+            }
+            chain.nt1_open_call = slot;
+            chain.nt1_open_length = length;
+            chain.nt2_open_site = waiting_site;
+            chain.nt2_open_rows = waiting_rows;
+
+      }
+      the_callers_open_calculator_slot_kept(const the_callers_open_calculator_slot_kept&) = delete;
+      the_callers_open_calculator_slot_kept& operator=(const the_callers_open_calculator_slot_kept&) = delete;
+
+};
 //// One operand, as the reverse reads it: a number or a var (one for every row), or a column of numbers or of vars
 //// whose numbers / nodes sit in the store of the evaluation
 struct operand_run_by_chunks {
@@ -715,7 +841,10 @@ inline bool run_pure_numbers_held_forward(const long place,
                   }
             }
       }
-      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      const the_callers_open_calculator_slot_kept the_callers_slot;
+      //// (cut CB1: a value of each of the dag_n operations at each element, the calculator's bytes)
+      // const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 8L * dag_n);
       ac::inside_the_engine inside;
       ac::connected_workspace_scope ws_scope;
       const int d = th.inside;
@@ -835,7 +964,10 @@ inline bool run_pure_numbers_held_reverse(const long place,
                   }
             }
       }
-      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      const the_callers_open_calculator_slot_kept the_callers_slot;
+      //// (cut CB1: a value and an adjoint of each of the dag_n operations at each element, the calculator's bytes)
+      // const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n);
       ac::inside_the_engine inside;
       ac::connected_workspace_scope ws_scope;
       const int d = th.inside;
@@ -1290,11 +1422,18 @@ public:
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == ac::state_of_this_thread().evaluations, 0)) return;
             if (rows_ <= 0) return;
             if (!run_pure_numbers_held_reverse(operation_, rows_, adjoints_)) {
-                  ac::for_each_chunk_of(rows_, rows_of_a_chunk_by_the_calculator(rows_, 0), [&](const long s, const long n) {
+                  const the_callers_open_calculator_slot_kept the_callers_slot;
+                  //// (cut CB1 b: an index and an adjoint at each element, and the replay's nested tape measured (NT1) by
+                  ////  the count inside_the_engine keeps, raised only while the nested scope opens)
+                  ac::for_each_chunk_of(rows_, rows_of_a_chunk_by_the_calculator(rows_, 16), [&](const long s, const long n) {
                         ac::operation& held = ac::state_of_this_thread().pool[operation_];
                         long* const elements = ac::rows_kept_for_a_read(n);
                         for (long i = 0; i < n; i++) elements[i] = s + i;
+                        ::nico::made_once_per_chain::state_of_a_chain* const chain_of_the_replay
+                            = ::nico::made_once_per_chain::this_thread_has_a_chain() ? &::nico::made_once_per_chain::state_of_this_chain() : nullptr;
+                        if (chain_of_the_replay != nullptr) ++chain_of_the_replay->nt1_inside;
                         const stan::math::nested_rev_autodiff nested;
+                        if (chain_of_the_replay != nullptr) --chain_of_the_replay->nt1_inside;
                         const stan::math::var* const part = held.replay_at_rows(held, elements, n);
                         if (part == nullptr) {
                               throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be replayed at its "
@@ -1443,13 +1582,20 @@ inline operand_run_by_chunks operand_of(const T& x,
                               double* const values = o.replay_values;
                               const long place = o.replayed_operation;
                               if (!run_pure_numbers_held_forward(place, rows, values)) {
-                                    ac::for_each_chunk_of(rows, rows_of_a_chunk_by_the_calculator(rows, 0),
+                                    const the_callers_open_calculator_slot_kept the_callers_slot;
+                                    //// (cut CB1 b: an index and a value at each element, and the replay's nested tape
+                                    ////  measured (NT1), as at the replay of the reverse)
+                                    ac::for_each_chunk_of(rows, rows_of_a_chunk_by_the_calculator(rows, 16),
                                                           [&](const long b, const long n) {
                                           //// (taken again for every chunk, never held across a replay; #2's note 03:2x)
                                           ac::operation& held = ac::state_of_this_thread().pool[place];
                                           long* const elements = ac::rows_kept_for_a_read(n);
                                           for (long i = 0; i < n; i++) elements[i] = b + i;
+                                          ::nico::made_once_per_chain::state_of_a_chain* const chain_of_the_replay
+                                              = ::nico::made_once_per_chain::this_thread_has_a_chain() ? &::nico::made_once_per_chain::state_of_this_chain() : nullptr;
+                                          if (chain_of_the_replay != nullptr) ++chain_of_the_replay->nt1_inside;
                                           const stan::math::nested_rev_autodiff nested;
+                                          if (chain_of_the_replay != nullptr) --chain_of_the_replay->nt1_inside;
                                           const stan::math::var* const part = held.replay_at_rows(held, elements, n);
                                           if (part == nullptr) {
                                                 throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be "
@@ -2705,12 +2851,18 @@ inline bool read_a_matrix_held_in_columns_or_rows(matrix_operand_run_by_chunks& 
                         double* const col_values = values + l * R;
                         double* const col_adjoints = adjoints + l * R;
                         std::fill(col_adjoints, col_adjoints + R, 0.0);
-                        ac::for_each_chunk_of(R, rows_of_a_chunk_by_the_calculator(R, 0),
+                        const the_callers_open_calculator_slot_kept the_callers_slot;
+                        //// (cut CB1 b: an index and a value at each element, and the replay's nested tape measured (NT1))
+                        ac::for_each_chunk_of(R, rows_of_a_chunk_by_the_calculator(R, 16),
                                               [&](const long b, const long n) {
                               ac::operation& held = ac::state_of_this_thread().pool[place];
                               long* const elements = ac::rows_kept_for_a_read(n);
                               for (long i = 0; i < n; i++) elements[i] = b + i;
+                              ::nico::made_once_per_chain::state_of_a_chain* const chain_of_the_replay
+                                  = ::nico::made_once_per_chain::this_thread_has_a_chain() ? &::nico::made_once_per_chain::state_of_this_chain() : nullptr;
+                              if (chain_of_the_replay != nullptr) ++chain_of_the_replay->nt1_inside;
                               const stan::math::nested_rev_autodiff nested;
+                              if (chain_of_the_replay != nullptr) --chain_of_the_replay->nt1_inside;
                               const stan::math::var* const part = held.replay_at_rows(held, elements, n);
                               if (part == nullptr) {
                                     throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be "

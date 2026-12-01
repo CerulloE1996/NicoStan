@@ -4,6 +4,7 @@
 //// declarations; each defined in functions/<name>.hpp, all of them included after the engine by
 //// functions/included_by_fixed_width_part_3.hpp.
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <stdexcept>
 
 namespace nico {
@@ -24,7 +25,10 @@ stan::math::var trace_by_chunks(const T_m& m);
 inline void stop_when_it_cannot_run_by_chunks_yet(const char* message,
                                                   const long elements) {
 
-      if (runs_by_chunks(elements)) {
+      //// (cut NT2 c: the size test itself, as stop_if_stans_whole_body_would_run's: runs_by_chunks also sends a few rows by
+      ////  chunks by their bytes, which is a route, never a reason to stop)
+      namespace ac = ::nico::auto_chunking;
+      if (ac::bigger_than_min_of_50_and_chunk_size(elements) && ac::evaluation_runs() && !ac::inside_a_chunk()) {
             throw std::domain_error(message);
       }
 

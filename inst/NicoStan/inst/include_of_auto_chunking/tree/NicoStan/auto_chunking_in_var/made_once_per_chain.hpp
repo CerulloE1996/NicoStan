@@ -124,6 +124,12 @@ struct state_of_a_chain {
       char* c09_lr_mark_loc = nullptr;
       char* c09_lr_mark_end = nullptr;
       std::uint8_t scalar_vec_loop_armed = 0;
+      //// (cut SV3 b: the frame slots that keep a row of an open recurrence while the loop chunk is open, each counted a
+      ////  holder of its operation, as a vector is, until the slot is next written; at most 32, a 33rd is resolved;
+      ////  emptied at each evaluation's start, where the pool starts again, and at reset())
+      std::uintptr_t c09_kept_row_slots[32] = {};
+      long c09_kept_row_ops[32] = {};
+      int c09_n_kept_row_slots = 0;
       bool closing_has_adjoints_now = false;
       ::nico::auto_chunking::state_of_the_thread* state_of_the_engine = nullptr;
       void (*free_the_state_of_the_engine)(void*) = nullptr;
@@ -168,6 +174,11 @@ struct state_of_a_chain {
       //// (cut NT1 b: the depth of inside_the_engine on this chain, as state_of_the_thread::inside, so a nested scope
       ////  records only inside a chunk; balanced by that guard, never reset)
       long nt1_inside = 0;
+      //// (cut NT2: the call site of runs_by_chunks whose first call of a few rows, before the seal, runs by chunks to be
+      ////  measured, until the first calculator call after it puts the calculator's site in that site's slot; 0 = none)
+      std::uintptr_t nt2_open_site = 0;
+      //// (cut NT2 b: the rows of that waiting call: only a calculator call of the same rows links it)
+      long nt2_open_rows = 0;
 
       state_of_a_chain() = default;
       state_of_a_chain(const state_of_a_chain&) = delete;
@@ -217,6 +228,10 @@ struct state_of_a_chain {
             nt1_used = 0;
             nt1_open_call = -1;
             nt1_open_length = 0;
+            //// (cut SV3 c: no kept slot carried past a reset)
+            c09_n_kept_row_slots = 0;
+            //// (cut NT2: nor a site of runs_by_chunks waiting, its slot gone with the table)
+            nt2_open_site = 0;
       }
 
 };

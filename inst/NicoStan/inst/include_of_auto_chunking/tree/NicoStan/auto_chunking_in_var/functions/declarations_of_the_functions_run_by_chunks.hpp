@@ -44,8 +44,9 @@ struct takes_plain_operands {
       static constexpr bool value = (is_a_plain_operand<T>::value && ...) && !stan::is_constant_all<T...>::value;
 
 };
-//// (an evaluation runs, no chunk runs, and the rows are more than min(50, chunk_size): Rule 0's one size test)
-inline bool runs_by_chunks(const long rows);
+//// (an evaluation runs, no chunk runs, and the rows are more than min(50, chunk_size), the one size test; or, cut NT2,
+////  2 or more rows whose measured nested bytes pass the bytes of one chunk)
+__attribute__((always_inline)) inline bool runs_by_chunks(const long rows);
 //// (a column of vars that is a read of the nuisance block or a buffer of vars: read by the chunks; a vector the
 ////  engine holds for another operation: left to the engine's route)
 template <typename T>

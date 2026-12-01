@@ -65,8 +65,8 @@ struct kernel_nico_glm_packed_rm;
 //// (cut SS3: the one calculator of a chunk's rows, functions/operands_of_a_function_run_by_chunks.hpp, declared here
 ////  for the GLM closings' tiles, which were a number of our own)
 namespace chunked_functions {
-inline long rows_of_a_chunk_by_the_calculator(const long rows,
-                                              const long bytes_of_a_row);
+__attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const long rows,
+                                                                        const long bytes_of_a_row);
 }  // namespace chunked_functions
 }  // namespace nico
 

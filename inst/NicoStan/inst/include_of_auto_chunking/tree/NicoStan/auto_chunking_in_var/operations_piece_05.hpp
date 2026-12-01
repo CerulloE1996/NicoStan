@@ -6363,6 +6363,11 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
             source.cols = 1;
             const long F = folded_into_a_recurrence(source, R, y.vi_.raw(), i, false);
             if (F < 0) {
+                  //// (cut FB1: the R numbers carved for the fold given back, so a fold that fails at row after row does
+                  ////  not carve R numbers at each: R x R before the seal)
+                  if (!reuse_pool_buf) {
+                        give_back_the_last_numbers_of_the_evaluation(reinterpret_cast<const double*>(kept), R);
+                  }
                   disarm_scalar_vec_loop();
                   if (rows_are_cut(R)) {
                         vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), R);

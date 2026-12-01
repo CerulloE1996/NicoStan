@@ -2935,6 +2935,8 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
             ::nico::made_once_per_chain::state_of_this_chain().nt1_open_call = -1;
             ::nico::made_once_per_chain::state_of_this_chain().nt1_open_length = 0;
+            //// (cut NT2: no site of runs_by_chunks waits from an earlier evaluation)
+            ::nico::made_once_per_chain::state_of_this_chain().nt2_open_site = 0;
       }
       disarm_scalar_vec_loop();
       stan::math::ChainableStack::AutodiffStackStorage* tape = stan::math::ChainableStack::instance_;
@@ -3046,34 +3048,36 @@ inline void start_of_an_evaluation_at(const void* const frame) {
                          "them marked to keep their values; %ld differ in name or rows from the operation "
                          "made at the same place by the evaluation before (the first at place %ld)\n",
                          s.evaluations, made, before, marked, differ, first_that_differs);
+            //// (cut RP3: the list of the evaluation before is kept only before the seal, so a report after it makes nothing)
+            if (!(::nico::made_once_per_chain::this_thread_has_a_chain()
+                  && ::nico::made_once_per_chain::state_of_this_chain().is_sealed)) {
             operations_before.resize(made);
             for (long k = 0; k < made; k++) operations_before[k] = {s.pool[k].name, s.pool[k].R};
+            }
             {
-                  //// (by name: operations, those of one row, the rows of the largest)
-                  std::vector<std::array<long, 4>> by_name;
-                  for (long k = 0; k < made; k++) {
-                        const operation& x = s.pool[k];
-                        std::size_t j = 0;
-                        while (j < by_name.size() && by_name[j][0] != x.name) ++j;
-                        if (j == by_name.size()) by_name.push_back({static_cast<long>(x.name), 0, 0, 0});
-                        ++by_name[j][1];
-                        by_name[j][2] += x.R == 1;
-                        if (x.R > by_name[j][3]) by_name[j][3] = x.R;
-                  }
-                  std::sort(by_name.begin(), by_name.end(),
-                            [](const std::array<long, 4>& u, const std::array<long, 4>& v) {
-
-                                  return u[1] > v[1];
-
-                            });
+                  //// (by name: operations, those of one row, the rows of the largest; cut RP3: counted straight from the
+                  ////  pool, the first 12 names in the pool's order, no store made)
                   std::fprintf(stderr, "OPERATIONS MADE BY NAME in evaluation %ld (operations, of one row, "
                                "rows of the largest):", s.evaluations);
-                  for (std::size_t j = 0; j < by_name.size() && j < 12; j++) {
+                  int names_printed = 0;
+                  for (long k = 0; k < made && names_printed < 12; k++) {
+                        const int name = s.pool[k].name;
+                        bool seen_before = false;
+                        for (long q = 0; q < k && !seen_before; q++) seen_before = s.pool[q].name == name;
+                        if (seen_before) continue;
+                        long count = 0;
+                        long of_one_row = 0;
+                        long largest = 0;
+                        for (long q = k; q < made; q++) {
+                              if (s.pool[q].name != name) continue;
+                              ++count;
+                              of_one_row += s.pool[q].R == 1;
+                              if (s.pool[q].R > largest) largest = s.pool[q].R;
+                        }
                         std::fprintf(stderr, " %s %ld %ld %ld;",
-                                     by_name[j][0] >= 0
-                                         ? ::nico::chunked_var::names_of_the_calls[by_name[j][0]]
-                                         : "nuisance",
-                                     by_name[j][1], by_name[j][2], by_name[j][3]);
+                                     name >= 0 ? ::nico::chunked_var::names_of_the_calls[name] : "nuisance",
+                                     count, of_one_row, largest);
+                        ++names_printed;
                   }
                   std::fprintf(stderr, "\n");
                   std::fprintf(stderr,
@@ -3208,6 +3212,10 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       //// (cut LP1, F1 d, PU1: no place of an earlier evaluation's add, no holder counted from it, no undo running)
       off_tls_aux().c09_place_of_the_last_cold_add = 0;
       off_tls_aux().c09_window_op_holders = 0;
+      //// (cut SV3 b: nor a kept slot)
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            ::nico::made_once_per_chain::state_of_this_chain().c09_n_kept_row_slots = 0;
+      }
       off_tls_aux().c09_undo_of_the_probe_of_the_evaluation = -1;
       off_tls_aux().c09_seeded_pass_reached_an_array = false;
       off_tls_aux().c09_probe_pass_of_the_evaluation = -1;
