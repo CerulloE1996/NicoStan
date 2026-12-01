@@ -145,6 +145,64 @@ public:
 
 };
 
+//// (cut SD25: TH2 streaming vari node for neg_binomial_2_log_lpmf(n_const, eta_held, phi_held) over two pure-numbers
+////  held DAGs, zero chain scratch, zero O(R) stores)
+class node_of_streamed_neg_binomial_2_log_lpmf_eta_phi final : public stan::math::vari {
+
+public:
+      const long eta_place_;
+      const long phi_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+
+      node_of_streamed_neg_binomial_2_log_lpmf_eta_phi(const double value,
+                                                       const long eta_place,
+                                                       const long phi_place,
+                                                       const long R,
+                                                       const long rows_of_a_chunk,
+                                                       const int* const n_ptr,
+                                                       const int n_scalar)
+          : stan::math::vari(value),
+            eta_place_(eta_place),
+            phi_place_(phi_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const int* const n_ptr = n_ptr_;
+            const int n_sc = n_scalar_;
+            const auto on_chunk = [seed, n_ptr, n_sc](const long b,
+                                                      const long m,
+                                                      const double* const eta_vals,
+                                                      double* const eta_adjs,
+                                                      const double* const phi_vals,
+                                                      double* const phi_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const int n_i = n_ptr != nullptr ? n_ptr[b + k] : n_sc;
+                        const double eta_k = eta_vals[k];
+                        const double phi_k = phi_vals[k];
+                        const double log_phi = std::log(phi_k);
+                        const double exp_eta = std::exp(eta_k);
+                        const double n_plus_phi = n_i + phi_k;
+                        const double exp_eta_over = stan::math::inv(phi_k / exp_eta + 1.0);
+                        const double log1p_exp_v = stan::math::log1p_exp(eta_k - log_phi);
+                        eta_adjs[k] = seed * (n_i - n_plus_phi * exp_eta_over);
+                        phi_adjs[k] = seed * (exp_eta_over - n_i / (exp_eta + phi_k) - log1p_exp_v - (stan::math::digamma(phi_k) - stan::math::digamma(n_plus_phi)));
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(eta_place_, phi_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_n, typename T_log_location, typename T_precision>
 stan::return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf_by_chunks(const T_n& n,
                                                                                    const T_log_location& eta,
@@ -362,6 +420,114 @@ stan::return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf_by_chun
                               return 0.0;
                         }
                         return stan::math::var(new node_of_streamed_neg_binomial_2_log_lpmf_phi(logp, held_place, R, stream_chunk, n_ptr, n_sc, eta_val, eta_vi, d_eta));
+                  }
+            }
+      } else if constexpr (!stan::is_constant_all<T_log_location>::value && !stan::is_stan_scalar<std::decay_t<T_log_location>>::value
+                           && !stan::is_constant_all<T_precision>::value && !stan::is_stan_scalar<std::decay_t<T_precision>>::value
+                           && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            //// (cut SD25: TH2 O(chunk_size) zero-scratch streaming path for neg_binomial_2_log_lpmf(n_const, eta_held, phi_held))
+            constexpr bool sd25_n_is_int = std::is_integral<std::decay_t<T_n>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (sd25_n_is_int) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            long eta_place = -1;
+            long phi_place = -1;
+            if (R > 0 && n_persists
+                && can_stream_pure_numbers_held_operand(eta, R, eta_place)
+                && can_stream_pure_numbers_held_operand(phi, R, phi_place)
+                && eta_place != phi_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (sd25_n_is_int) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (sd25_n_is_int) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  double logp = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_eta = false;
+                  double first_bad_eta = 0.0;
+                  bool has_bad_phi = false;
+                  double first_bad_phi = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const eta_vals,
+                                            const double* const phi_vals) {
+                        bool chunk_ok = true;
+                        for (long k = 0; k < m; k++) {
+                              const int n_i = sd25_n_is_int ? n_sc : n_ptr[b + k];
+                              const double eta_k = eta_vals[k];
+                              const double phi_k = phi_vals[k];
+                              if (n_i < 0) chunk_ok = false;
+                              if (!std::isfinite(eta_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_eta) {
+                                          has_bad_eta = true;
+                                          first_bad_eta = eta_k;
+                                    }
+                              }
+                              if (!(std::isfinite(phi_k) && phi_k > 0.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_phi) {
+                                          has_bad_phi = true;
+                                          first_bad_phi = phi_k;
+                                    }
+                              }
+                        }
+                        if (!chunk_ok) {
+                              every_row_checks = false;
+                              return;
+                        }
+                        for (long k = 0; k < m; k++) {
+                              const int n_i = sd25_n_is_int ? n_sc : n_ptr[b + k];
+                              const double eta_k = eta_vals[k];
+                              const double phi_k = phi_vals[k];
+                              const double log_phi = std::log(phi_k);
+                              const double n_plus_phi = n_i + phi_k;
+                              const double log1p_exp_v = stan::math::log1p_exp(eta_k - log_phi);
+                              if constexpr (include_summand<propto, T_precision>::value) {
+                                    logp += stan::math::binomial_coefficient_log(n_plus_phi - 1.0, n_i);
+                              }
+                              if constexpr (include_summand<propto, T_log_location>::value) {
+                                    logp += n_i * eta_k;
+                              }
+                              logp += -phi_k * log1p_exp_v - n_i * (log_phi + log1p_exp_v);
+                        }
+                  };
+                  if (stream_pure_numbers_two_held_forward(eta_place, phi_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              stan::math::check_nonnegative(function, "Failures variable", n);
+                              if (has_bad_eta) {
+                                    stan::math::check_finite(function, "Log location parameter", first_bad_eta);
+                              }
+                              if (has_bad_phi) {
+                                    stan::math::check_positive_finite(function, "Precision parameter", first_bad_phi);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_log_location, T_precision>::value) {
+                              return 0.0;
+                        }
+                        return stan::math::var(new node_of_streamed_neg_binomial_2_log_lpmf_eta_phi(logp,
+                                                                                                   eta_place,
+                                                                                                   phi_place,
+                                                                                                   R,
+                                                                                                   stream_chunk,
+                                                                                                   n_ptr,
+                                                                                                   n_sc));
                   }
             }
       }

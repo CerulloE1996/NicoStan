@@ -137,6 +137,61 @@ public:
 
 };
 
+//// (cut SD25: TH2 streaming vari node for lognormal_lpdf(y_const, mu_held, sigma_held) over two pure-numbers held DAGs,
+////  zero chain scratch, zero O(R) stores)
+class node_of_streamed_lognormal_lpdf_mu_sigma final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_lognormal_lpdf_mu_sigma(const double value,
+                                               const long mu_place,
+                                               const long sigma_place,
+                                               const long R,
+                                               const long rows_of_a_chunk,
+                                               const double* const y_ptr,
+                                               const double y_scalar)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double* const y_ptr = y_ptr_;
+            const double y_sc = y_scalar_;
+            const double log_y_sc = y_ptr == nullptr ? std::log(y_sc) : 0.0;
+            const auto on_chunk = [seed, y_ptr, log_y_sc](const long b,
+                                                          const long m,
+                                                          const double* const mu_vals,
+                                                          double* const mu_adjs,
+                                                          const double* const sigma_vals,
+                                                          double* const sigma_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double log_y_k = y_ptr != nullptr ? std::log(y_ptr[b + k]) : log_y_sc;
+                        const double inv_s = 1.0 / sigma_vals[k];
+                        const double diff = log_y_k - mu_vals[k];
+                        const double scaled = diff * inv_s;
+                        mu_adjs[k] = seed * (scaled * inv_s);
+                        sigma_adjs[k] = seed * ((scaled * scaled - 1.0) * inv_s);
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(mu_place_, sigma_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_loc, T_scale> lognormal_lpdf_by_chunks(const T_y& y,
                                                                   const T_loc& mu,
@@ -470,6 +525,141 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_lpdf_by_chunks(const T_y& y,
                                                                                          mu_val,
                                                                                          mu_vi,
                                                                                          d_mu));
+                  }
+            }
+      } else if constexpr ((sd4_y_is_scalar || sd4_y_is_contig_double)
+                           && !stan::is_constant_all<T_loc>::value && !stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+            //// (cut SD25: TH2 O(chunk_size) zero-scratch streaming path for lognormal_lpdf(y_const, mu_held, sigma_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd4_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long mu_place = -1;
+            long sigma_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(mu, R, mu_place)
+                && can_stream_pure_numbers_held_operand(sigma, R, sigma_place)
+                && mu_place != sigma_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd4_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd4_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  const double log_y_scalar = (sd4_y_is_scalar && y_sc > 0.0 && std::isfinite(y_sc)) ? std::log(y_sc) : 0.0;
+                  constexpr bool sd25_sigma_summand = include_summand<propto, T_scale>::value;
+                  constexpr bool sd25_y_summand = include_summand<propto, T_y>::value;
+                  double sum_sq = 0.0;
+                  double sum_log_sigma = 0.0;
+                  double sum_log_y = 0.0;
+                  bool every_row_checks = true;
+                  bool has_edge_y = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const mu_vals,
+                                            const double* const sigma_vals) {
+                        bool chunk_ok = true;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd4_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double mu_k = mu_vals[k];
+                              const double sigma_k = sigma_vals[k];
+                              if (!(y_k >= 0.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              } else if (y_k == 0.0 || !std::isfinite(y_k)) {
+                                    chunk_ok = false;
+                                    has_edge_y = true;
+                              }
+                              if (!std::isfinite(mu_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_mu) {
+                                          has_bad_mu = true;
+                                          first_bad_mu = mu_k;
+                                    }
+                              }
+                              if (!(sigma_k > 0.0 && std::isfinite(sigma_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_sigma) {
+                                          has_bad_sigma = true;
+                                          first_bad_sigma = sigma_k;
+                                    }
+                              }
+                        }
+                        if (!chunk_ok) {
+                              if (has_bad_y || has_bad_mu || has_bad_sigma) every_row_checks = false;
+                              return;
+                        }
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd4_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double log_y_k = sd4_y_is_scalar ? log_y_scalar : std::log(y_k);
+                              const double mu_k = mu_vals[k];
+                              const double sigma_k = sigma_vals[k];
+                              const double scaled = (log_y_k - mu_k) / sigma_k;
+                              sum_sq += scaled * scaled;
+                              if constexpr (sd25_sigma_summand) {
+                                    sum_log_sigma += std::log(sigma_k);
+                              }
+                              if constexpr (sd25_y_summand) {
+                                    sum_log_y += log_y_k;
+                              }
+                        }
+                  };
+                  if (stream_pure_numbers_two_held_forward(mu_place, sigma_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_nonnegative(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_mu) {
+                                    stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                              }
+                              if (has_bad_sigma) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
+                              }
+                        }
+                        if (!has_edge_y) {
+                              if constexpr (!include_summand<propto, T_y, T_loc, T_scale>::value) {
+                                    return 0.0;
+                              }
+                              const double N_rows = static_cast<double>(R);
+                              double logp = N_rows * stan::math::NEG_LOG_SQRT_TWO_PI - 0.5 * sum_sq;
+                              if constexpr (sd25_sigma_summand) {
+                                    logp -= sum_log_sigma;
+                              }
+                              if constexpr (sd25_y_summand) {
+                                    logp -= sum_log_y;
+                              }
+                              return stan::math::var(new node_of_streamed_lognormal_lpdf_mu_sigma(logp,
+                                                                                                  mu_place,
+                                                                                                  sigma_place,
+                                                                                                  R,
+                                                                                                  stream_chunk,
+                                                                                                  y_ptr,
+                                                                                                  y_sc));
+                        }
                   }
             }
       }
