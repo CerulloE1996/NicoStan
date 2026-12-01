@@ -567,7 +567,10 @@ R gp_exp_quad_cov_of_a_length_scale_for_each_dimension_by_chunks(const std::vect
                                    length_scale.size());
       const long D = static_cast<long>(length_scale.size());
       //// (cut CC3: the calculator's elements of one chunk over K elements a column of the K x K result, as CC1)
-      const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(K * K, 0) / std::max(1L, K));
+      //// (cut GP2: the columns from the calculator's bytes, 24 for an element of a column chunk (its value and the
+      ////  mirror's written, its adjoint zeroed), as the route of one length scale above; 0 bytes split the rows by N_chunks)
+      // const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(K * K, 0) / std::max(1L, K));
+      const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(K * K, 24) / std::max(1L, K));
       //// (a nested block of pairs: at most min(48, chunk_size - 1), the size of anything made outside the workspace)
       const long pairs_of_a_block = std::max(1L, std::min(48L, ac::chunk_size_of_the_model() - 1));
       //// (the points, row i at i * D, in the store: read in the reverse, when x itself may be gone)
