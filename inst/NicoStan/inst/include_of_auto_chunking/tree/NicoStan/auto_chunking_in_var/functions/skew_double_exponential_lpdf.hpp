@@ -378,6 +378,78 @@ public:
 
 };
 
+//// (cut SD32: TH2 streaming vari node for skew_double_exponential_lpdf(y_const, mu_scalar, sigma_held, tau_held) over
+////  two pure-numbers held DAGs, zero chain scratch, zero O(R) stores)
+class node_of_streamed_skew_double_exponential_lpdf_sigma_tau final : public stan::math::vari {
+
+public:
+      const long sigma_place_;
+      const long tau_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double mu_val_;
+      stan::math::vari* const mu_vi_;
+      const double d_mu_;
+
+      node_of_streamed_skew_double_exponential_lpdf_sigma_tau(const double value,
+                                                              const long sigma_place,
+                                                              const long tau_place,
+                                                              const long R,
+                                                              const long rows_of_a_chunk,
+                                                              const double* const y_ptr,
+                                                              const double y_scalar,
+                                                              const double mu_val,
+                                                              stan::math::vari* const mu_vi,
+                                                              const double d_mu)
+          : stan::math::vari(value),
+            sigma_place_(sigma_place),
+            tau_place_(tau_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            mu_val_(mu_val),
+            mu_vi_(mu_vi),
+            d_mu_(d_mu) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (mu_vi_ != nullptr) {
+                  mu_vi_->adj_ += seed * d_mu_;
+            }
+            const double* const y_ptr = y_ptr_;
+            const double y_sc = y_scalar_;
+            const double mu_v = mu_val_;
+            const auto on_chunk = [seed, y_ptr, y_sc, mu_v](const long b,
+                                                            const long m,
+                                                            const double* const sigma_vals,
+                                                            double* const sigma_adjs,
+                                                            const double* const tau_vals,
+                                                            double* const tau_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                        const double inv_s = 1.0 / sigma_vals[k];
+                        const double y_m_mu = y_k - mu_v;
+                        const double tau_k = tau_vals[k];
+                        const double diff_sign = static_cast<double>((0.0 < y_m_mu) - (y_m_mu < 0.0));
+                        const double diff_sign_smaller_0 = (-diff_sign < 0.0) ? 0.0 : 1.0;
+                        const double coeff = diff_sign_smaller_0 + diff_sign * tau_k;
+                        const double abs_diff = std::fabs(y_m_mu);
+                        const double expo = coeff * abs_diff * inv_s;
+                        sigma_adjs[k] = seed * (-inv_s + 2.0 * expo * inv_s);
+                        tau_adjs[k] = seed * ((1.0 / tau_k - 1.0 / (1.0 - tau_k)) - 2.0 * diff_sign * abs_diff * inv_s);
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(sigma_place_, tau_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_skewness>
 stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpdf_by_chunks(const T_y& y,
                                                                                             const T_loc& mu,
@@ -1007,7 +1079,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
                                     stan::math::check_finite(function, "Location parameter", first_bad_mu);
                               }
                               if (has_bad_sigma) {
-                                    stan::math::check_positive_finite(function, "Shape parameter", first_bad_sigma);
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
                               }
                               if (!tau_ok) {
                                     stan::math::check_bounded(function, "Skewness parameter", tau_val, 0.0, 1.0);
@@ -1178,7 +1250,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
                                     stan::math::check_finite(function, "Location parameter", first_bad_mu);
                               }
                               if (!sigma_ok) {
-                                    stan::math::check_positive_finite(function, "Shape parameter", sigma_val);
+                                    stan::math::check_positive_finite(function, "Scale parameter", sigma_val);
                               }
                               if (has_bad_tau) {
                                     stan::math::check_bounded(function, "Skewness parameter", first_bad_tau, 0.0, 1.0);
@@ -1210,6 +1282,185 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
                                                                                                               inv_sigma,
                                                                                                               sigma_vi,
                                                                                                               d_sigma));
+                        }
+                  }
+            }
+      } else if constexpr ((sd10_y_is_scalar || sd10_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && !stan::is_constant_all<T_skewness>::value && !stan::is_stan_scalar<std::decay_t<T_skewness>>::value) {
+            //// (cut SD32: TH2 O(chunk_size) zero-scratch streaming path for skew_double_exponential_lpdf(y_const, mu_scalar, sigma_held, tau_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd10_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long sigma_place = -1;
+            long tau_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(sigma, R, sigma_place)
+                && can_stream_pure_numbers_held_operand(tau, R, tau_place)
+                && sigma_place != tau_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd10_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd10_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd32_mu_has_vars = !stan::is_constant_all<T_loc>::value;
+                  const double mu_val = static_cast<double>(stan::math::value_of(mu));
+                  stan::math::vari* const mu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd32_mu_has_vars) {
+                              return mu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd32_mu_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), mu_vi);
+                        }
+                  }
+                  const bool mu_ok = std::isfinite(mu_val);
+                  constexpr bool sd32_const_summand = include_summand<propto>::value;
+                  constexpr bool sd32_sigma_summand = include_summand<propto, T_scale>::value;
+                  constexpr bool sd32_tau_summand = include_summand<propto, T_skewness>::value;
+                  double sum_expo = 0.0;
+                  double sum_log_sigma = 0.0;
+                  double sum_log_tau = 0.0;
+                  double d_mu = 0.0;
+                  bool every_row_checks = mu_ok;
+                  bool has_edge = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  bool has_bad_tau = false;
+                  double first_bad_tau = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const sigma_vals,
+                                            const double* const tau_vals) {
+                        bool chunk_ok = mu_ok;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double s_k = sigma_vals[k];
+                              const double tau_k = tau_vals[k];
+                              if (std::isnan(y_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              } else if (!std::isfinite(y_k)) {
+                                    chunk_ok = false;
+                                    has_edge = true;
+                              }
+                              if (!(s_k > 0.0 && std::isfinite(s_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_sigma) {
+                                          has_bad_sigma = true;
+                                          first_bad_sigma = s_k;
+                                    }
+                              }
+                              if (!(tau_k >= 0.0 && tau_k <= 1.0)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_tau) {
+                                          has_bad_tau = true;
+                                          first_bad_tau = tau_k;
+                                    }
+                              } else if (tau_k == 0.0 || tau_k == 1.0) {
+                                    chunk_ok = false;
+                                    has_edge = true;
+                              }
+                        }
+                        if (!chunk_ok) {
+                              if (has_bad_y || !mu_ok || has_bad_sigma || has_bad_tau) every_row_checks = false;
+                              return;
+                        }
+                        double chunk_expo = 0.0;
+                        double chunk_log_s = 0.0;
+                        double chunk_log_tau = 0.0;
+                        double chunk_d_mu = 0.0;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd10_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double s_k = sigma_vals[k];
+                              const double inv_s = 1.0 / s_k;
+                              const double y_m_mu = y_k - mu_val;
+                              const double tau_k = tau_vals[k];
+                              const double diff_sign = static_cast<double>((0.0 < y_m_mu) - (y_m_mu < 0.0));
+                              const double diff_sign_smaller_0 = (-diff_sign < 0.0) ? 0.0 : 1.0;
+                              const double coeff = diff_sign_smaller_0 + diff_sign * tau_k;
+                              chunk_expo += coeff * std::fabs(y_m_mu) * inv_s;
+                              if constexpr (sd32_sigma_summand) {
+                                    chunk_log_s += std::log(s_k);
+                              }
+                              if constexpr (sd32_tau_summand) {
+                                    chunk_log_tau += std::log(tau_k) + stan::math::log1m(tau_k);
+                              }
+                              if constexpr (sd32_mu_has_vars) {
+                                    chunk_d_mu += 2.0 * coeff * diff_sign * inv_s;
+                              }
+                        }
+                        sum_expo += chunk_expo;
+                        if constexpr (sd32_sigma_summand) sum_log_sigma += chunk_log_s;
+                        if constexpr (sd32_tau_summand) sum_log_tau += chunk_log_tau;
+                        if constexpr (sd32_mu_has_vars) d_mu += chunk_d_mu;
+                  };
+                  if (stream_pure_numbers_two_held_forward(sigma_place, tau_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (!mu_ok) {
+                                    stan::math::check_finite(function, "Location parameter", mu_val);
+                              }
+                              if (has_bad_sigma) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
+                              }
+                              if (has_bad_tau) {
+                                    stan::math::check_bounded(function, "Skewness parameter", first_bad_tau, 0.0, 1.0);
+                              }
+                        }
+                        if (!has_edge) {
+                              if constexpr (!include_summand<propto, T_y, T_loc, T_scale, T_skewness>::value) {
+                                    return 0.0;
+                              }
+                              const double N_rows = static_cast<double>(R);
+                              double logp = -2.0 * sum_expo;
+                              if constexpr (sd32_const_summand) {
+                                    logp += stan::math::LOG_TWO * N_rows;
+                              }
+                              if constexpr (sd32_sigma_summand) {
+                                    logp -= sum_log_sigma;
+                              }
+                              if constexpr (sd32_tau_summand) {
+                                    logp += sum_log_tau;
+                              }
+                              return stan::math::var(new node_of_streamed_skew_double_exponential_lpdf_sigma_tau(logp,
+                                                                                                                 sigma_place,
+                                                                                                                 tau_place,
+                                                                                                                 R,
+                                                                                                                 stream_chunk,
+                                                                                                                 y_ptr,
+                                                                                                                 y_sc,
+                                                                                                                 mu_val,
+                                                                                                                 mu_vi,
+                                                                                                                 d_mu));
                         }
                   }
             }
