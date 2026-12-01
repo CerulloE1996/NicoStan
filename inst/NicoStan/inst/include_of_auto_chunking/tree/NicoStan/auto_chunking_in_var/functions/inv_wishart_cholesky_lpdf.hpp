@@ -252,5 +252,182 @@ stan::return_type_t<T_y, T_dof, T_scale> inv_wishart_cholesky_lpdf_by_chunks(con
 
 }
 
+/* (the version of 21:5x, the chain rule written by hand; kept as a comment, agent 097, 22:0x)
+template <bool propto, typename T_y, typename T_dof, typename T_scale>
+stan::return_type_t<T_y, T_dof, T_scale> inv_wishart_cholesky_lpdf_by_chunks_with_its_derived_partials(const T_y& L_Y,
+                                                                             const T_dof& nu,
+                                                                             const T_scale& L_S) {
+
+      using stan::math::include_summand;
+      using T_return = stan::return_type_t<T_y, T_dof, T_scale>;
+      using block_t = Eigen::Map<Eigen::Matrix<double, -1, -1>>;
+      using const_block_t = Eigen::Map<const Eigen::Matrix<double, -1, -1>>;
+      static constexpr const char* function = "inv_wishart_cholesky_lpdf";
+      const long k = static_cast<long>(L_Y.rows());
+      //// (Stan's checks, in Stan's order)
+      stan::math::check_greater(function, "Degrees of freedom parameter", nu, k - 1);
+      stan::math::check_square(function, "Cholesky random variable", L_Y);
+      stan::math::check_square(function, "Cholesky Scale parameter", L_S);
+      stan::math::check_size_match(function, "side length of random variable", L_Y.rows(),
+                                   "side length of scale parameter", L_S.rows());
+      //// (Stan's check_cholesky_factor on the values in place: columns <= rows, columns > 0, zero above the diagonal,
+      ////  a positive diagonal)
+      const auto passes_stans_check_of_a_cholesky_factor = [](const auto& L) {
+            if (!(L.cols() <= L.rows() && L.cols() > 0)) return false;
+            const long K = static_cast<long>(L.rows());
+            for (long j = 0; j < static_cast<long>(L.cols()); j++) {
+                  for (long i = 0; i < j && i < K; i++) {
+                        if (stan::math::value_of(L.coeff(i, j)) != 0.0) return false;
+                  }
+                  if (j < K && !(stan::math::value_of(L.coeff(j, j)) > 0.0)) return false;
+            }
+            return true;
+      };
+      if (!passes_stans_check_of_a_cholesky_factor(L_Y)) {
+            stan::math::check_cholesky_factor(function, "Cholesky random variable", L_Y);
+      }
+      if (!passes_stans_check_of_a_cholesky_factor(L_S)) {
+            stan::math::check_cholesky_factor(function, "Cholesky Scale matrix", L_S);
+      }
+      T_return lp(0.0);
+      if constexpr (include_summand<propto, T_dof>::value) {
+            lp += k * stan::math::LOG_TWO * (1 - 0.5 * nu);
+            lp -= stan::math::lmgamma(static_cast<int>(k), 0.5 * nu);
+      }
+      if constexpr (!include_summand<propto, T_dof, T_scale, T_y>::value) {
+            return lp;
+      }
+      constexpr bool L_Y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool L_S_has_vars = !stan::is_constant_all<T_scale>::value;
+      constexpr bool nu_has_vars = !stan::is_constant_all<T_dof>::value;
+      const long elements = k * k;
+      //// (the chunks cut the k columns of the solve and the k rows of the diagonal; a column is k elements of each
+      ////  matrix)
+      const long bytes_of_a_row = k * (bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>());
+      const long columns_of_a_chunk = rows_of_a_chunk_by_the_calculator(k, bytes_of_a_row);
+      //// (operand 0: L_Y's k x k vars, column-major; operand 1: L_S's; operand 2: nu; their nodes and partials in the
+      ////  store of the evaluation, the one operand of a multivariate density, multi_normal_cholesky_lpdf.hpp)
+      operand_run_by_chunks o[3] = {L_Y_has_vars ? one_operand_of_the_vars(elements) : operand_run_by_chunks{},
+                                    L_S_has_vars ? one_operand_of_the_vars(elements) : operand_run_by_chunks{},
+                                    operand_of(nu, elements)};
+      operand_run_by_chunks& L_Y_o = o[0];
+      operand_run_by_chunks& L_S_o = o[1];
+      operand_run_by_chunks& nu_o = o[2];
+      //// (A's values held once, the factor of every solve; the three working blocks, k x columns_of_a_chunk each)
+      double* const A_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(elements);
+      double* const C_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
+      double* const adj_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
+      double* const piece_numbers
+          = L_Y_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk) : nullptr;
+      const const_block_t A(A_numbers, k, k);
+      //// (set up, chunk by chunk of columns: the nodes of the vars, their partials zeroed, A's values into its block)
+      for (long s = 0; s < k; s += columns_of_a_chunk) {
+            const long m = std::min(k - s, columns_of_a_chunk);
+            for (long e = s * k; e < (s + m) * k; e++) {
+                  A_numbers[e] = stan::math::value_of(L_Y.coeff(e % k, e / k));
+                  if constexpr (L_Y_has_vars) {
+                        L_Y_o.nodes[e] = L_Y.coeff(e % k, e / k).vi_;
+                        L_Y_o.partials[e] = 0.0;
+                  }
+                  if constexpr (L_S_has_vars) {
+                        L_S_o.nodes[e] = L_S.coeff(e % k, e / k).vi_;
+                        L_S_o.partials[e] = 0.0;
+                  }
+            }
+      }
+      const double nu_val = stan::math::value_of(nu);
+      //// (pass A, chunk by chunk of the k diagonal rows: Stan's linspaced, log(diag(L_Y)), dot_product, log(diag(L_S)),
+      ////  sum, forward; then their reverse in Stan's order)
+      double dp = 0.0;
+      double s_log_diag_L_S = 0.0;
+      double nu_partial = 0.0;
+      for (long s = 0; s < k; s += columns_of_a_chunk) {
+            const long m = std::min(k - s, columns_of_a_chunk);
+            for (long i = s; i < s + m; i++) {
+                  const double linspaced_i = nu_val + 1 + i;
+                  const double y_ii = A(i, i);
+                  const double log_y_ii = std::log(y_ii);
+                  dp += linspaced_i * log_y_ii;
+                  s_log_diag_L_S += std::log(stan::math::value_of(L_S.coeff(i, i)));
+            }
+      }
+      for (long s = 0; s < k; s += columns_of_a_chunk) {
+            const long m = std::min(k - s, columns_of_a_chunk);
+            for (long i = s; i < s + m; i++) {
+                  const double linspaced_i = nu_val + 1 + i;
+                  const double y_ii = A(i, i);
+                  const double s_ii = stan::math::value_of(L_S.coeff(i, i));
+                  //// (nu s: nu.adj += s (once, below), s.adj = nu; sum's partial (sum.hpp:33): log(L_S(i, i)).adj = s.adj;
+                  ////  log's partial (log.hpp:53-54): L_S(i, i).adj += log.adj / L_S(i, i))
+                  if constexpr (L_S_has_vars) {
+                        L_S_o.partials[i + i * k] += nu_val / s_ii;
+                  }
+                  //// (- dp: dp.adj = -1; dot_product's partials (dot_product.hpp:51-52): linspaced(i).adj += -1 log(L_Y(i, i)),
+                  ////  log(L_Y(i, i)).adj += -1 linspaced(i); log's partial: L_Y(i, i).adj += log.adj / L_Y(i, i))
+                  if constexpr (L_Y_has_vars) {
+                        L_Y_o.partials[i + i * k] += (-1.0 * linspaced_i) / y_ii;
+                  }
+                  //// (linspaced(i) = nu_plus_1 + i, nu_plus_1 = nu + 1: nu.adj += linspaced(i).adj)
+                  nu_partial += -1.0 * std::log(y_ii);
+            }
+      }
+      nu_partial += s_log_diag_L_S;
+      //// (pass B, chunk by chunk of the k columns of L_S: Stan's C = A^-1 B on the chunk's columns, the dot_selfs' share
+      ////  of them, then the reverse of the dot_selfs and of mdivide_left_tri on the same columns)
+      double dot_LYinvLS = 0.0;
+      for (long s = 0; s < k; s += columns_of_a_chunk) {
+            const long m = std::min(k - s, columns_of_a_chunk);
+            block_t C(C_numbers, k, m);
+            block_t adj(adj_numbers, k, m);
+            for (long jj = 0; jj < m; jj++) {
+                  for (long i = 0; i < k; i++) C(i, jj) = stan::math::value_of(L_S.coeff(i, s + jj));
+            }
+            //// (mdivide_left_tri.hpp:71: c_map = a_map.triangularView<Lower>().solve(c_map), Eigen's own solve)
+            A.template triangularView<Eigen::Lower>().solveInPlace(C);
+            //// (dot_self(C.row(i).head(i + 1)): the chunk's elements on and below the diagonal; its partial
+            ////  (dot_self.hpp:34) with res.adj = -0.5 (operator* of -0.5 dot): adjC = 2 (-0.5) C there, 0 above)
+            for (long jj = 0; jj < m; jj++) {
+                  const long j = s + jj;
+                  for (long i = 0; i < k; i++) {
+                        if (i >= j) {
+                              dot_LYinvLS += C(i, jj) * C(i, jj);
+                              adj(i, jj) = 2.0 * (-0.5) * C(i, jj);
+                        } else {
+                              adj(i, jj) = 0.0;
+                        }
+                  }
+            }
+            //// (mdivide_left_tri.hpp:82-85: adjB = A.triangularView<Lower>().transpose().solve(adjC), in place)
+            A.template triangularView<Eigen::Lower>().transpose().solveInPlace(adj);
+            //// (mdivide_left_tri.hpp:102: B.adj += adjB)
+            if constexpr (L_S_has_vars) {
+                  for (long jj = 0; jj < m; jj++) {
+                        for (long i = 0; i < k; i++) L_S_o.partials[i + (s + jj) * k] += adj(i, jj);
+                  }
+            }
+            //// (mdivide_left_tri.hpp:86-93: adjA = -adjB C^T, its lower triangle into A; the chunk's share, a piece of
+            ////  columns_of_a_chunk columns of adjA at a time, Eigen's own product into the piece's block)
+            if constexpr (L_Y_has_vars) {
+                  for (long t = 0; t < k; t += columns_of_a_chunk) {
+                        const long mt = std::min(k - t, columns_of_a_chunk);
+                        block_t piece(piece_numbers, k, mt);
+                        piece.noalias() = -adj * C.middleRows(t, mt).transpose();
+                        for (long jj = 0; jj < mt; jj++) {
+                              const long j = t + jj;
+                              for (long i = j; i < k; i++) L_Y_o.partials[i + j * k] += piece(i, jj);
+                        }
+                  }
+            }
+      }
+      if constexpr (nu_has_vars) {
+            take_the_partials_of_the_chunk(nu_o, 0, 1, nu_partial);
+      }
+      //// (lp += -0.5 dot - dp + nu s, Stan's expression in its order)
+      const double value = -0.5 * dot_LYinvLS - dp + nu_val * s_log_diag_L_S;
+      return lp + stan::math::var(new node_of_a_function_run_by_chunks<3>(value, o, elements, columns_of_a_chunk * k));
+
+}
+*/
+
 }  // namespace chunked_functions
 }  // namespace nico
