@@ -14,6 +14,67 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX67: the streaming node of uniform_cdf over two pure-numbers held columns, alpha and beta, through TH2, EX58's
+////  form as a product (EX45, beta_cdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Stock's
+////  edge<1> = (y - beta) * deriv_y / b_minus_a and partials<2> = -rep_deriv, rep_deriv = cdf / b_minus_a,
+////  deriv_y = rep_deriv / cdf_n (prim/prob/uniform_cdf.hpp); cdf kept from the forward, the rest worked out again in
+////  the reverse row by row)
+class node_of_streamed_uniform_cdf final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double cdf_;
+
+      node_of_streamed_uniform_cdf(const double value,
+                                   const long alpha_place,
+                                   const long beta_place,
+                                   const long R,
+                                   const long rows_of_a_chunk,
+                                   const double* const y_ptr,
+                                   const double y_scalar)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            cdf_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double cdf = cdf_;
+            stream_pure_numbers_two_held_reverse(alpha_place_,
+                                                 beta_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const alpha_vals, double* const alpha_adjs,
+                                                     const double* const beta_vals, double* const beta_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             const double b_minus_a = beta_vals[k] - alpha_vals[k];
+                                                             const double cdf_n = (y_dbl - alpha_vals[k]) / b_minus_a;
+                                                             const double rep_deriv = cdf / b_minus_a;
+                                                             const double deriv_y = rep_deriv / cdf_n;
+                                                             alpha_adjs[k] = seed * ((y_dbl - beta_vals[k]) * deriv_y / b_minus_a);
+                                                             beta_adjs[k] = seed * (-rep_deriv);
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_low, typename T_high>
 stan::return_type_t<T_y, T_low, T_high> uniform_cdf_by_chunks(const T_y& y,
                                                               const T_low& alpha,
@@ -23,6 +84,96 @@ stan::return_type_t<T_y, T_low, T_high> uniform_cdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Lower bound parameter", alpha,
                                          "Upper bound parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(y, alpha, beta));
+      //// (cut EX67: TH2 streaming when alpha and beta are both pure-numbers held DAGs (two places) and y numbers that
+      ////  persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_low>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_high>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex67_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex67_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long alpha_place = -1;
+            long beta_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, alpha_place)
+                && can_stream_pure_numbers_held_operand(beta, R, beta_place) && alpha_place != beta_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex67_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex67_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double cdf = 1.0;
+                  bool a_y_is_nan = false;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  bool has_beta_not_above_alpha = false;
+                  double first_beta_not_above = 0.0;
+                  double its_alpha = 0.0;
+                  bool a_y_outside = false;
+                  if (stream_pure_numbers_two_held_forward(alpha_place,
+                                                           beta_place,
+                                                           R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const alpha_vals, const double* const beta_vals) {
+                                                                 //// (guard 3: Stan's checks and stock's early return on the chunk; a chunk that meets one is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (std::isnan(y_dbl)) a_y_is_nan = true;
+                                                                       if (!std::isfinite(alpha_vals[k]) && !has_bad_alpha) {
+                                                                             has_bad_alpha = true;
+                                                                             first_bad_alpha = alpha_vals[k];
+                                                                       }
+                                                                       if (!std::isfinite(beta_vals[k]) && !has_bad_beta) {
+                                                                             has_bad_beta = true;
+                                                                             first_bad_beta = beta_vals[k];
+                                                                       }
+                                                                       if (!(beta_vals[k] > alpha_vals[k]) && !has_beta_not_above_alpha) {
+                                                                             has_beta_not_above_alpha = true;
+                                                                             first_beta_not_above = beta_vals[k];
+                                                                             its_alpha = alpha_vals[k];
+                                                                       }
+                                                                       if (y_dbl < alpha_vals[k] || beta_vals[k] < y_dbl) a_y_outside = true;
+                                                                 }
+                                                                 if (a_y_is_nan || has_bad_alpha || has_bad_beta || has_beta_not_above_alpha || a_y_outside) return;
+                                                                 //// (stock's cdf = prod(cdf_n), row by row)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       cdf *= (y_dbl - alpha_vals[k]) / (beta_vals[k] - alpha_vals[k]);
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: y not NaN, alpha, beta finite, then beta > alpha)
+                        if (a_y_is_nan) stan::math::check_not_nan(function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_alpha) stan::math::check_finite(function, "Lower bound parameter", first_bad_alpha);
+                        if (has_bad_beta) stan::math::check_finite(function, "Upper bound parameter", first_bad_beta);
+                        if (has_beta_not_above_alpha) stan::math::check_greater(function, "Upper bound parameter", first_beta_not_above, its_alpha);
+                        //// (stock's early return of the number 0: any y below alpha or above beta)
+                        if (a_y_outside) return stan::math::var(0.0);
+                        return stan::math::var(new node_of_streamed_uniform_cdf(cdf, alpha_place, beta_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_low>() + bytes_of_a_row_of<T_high>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
