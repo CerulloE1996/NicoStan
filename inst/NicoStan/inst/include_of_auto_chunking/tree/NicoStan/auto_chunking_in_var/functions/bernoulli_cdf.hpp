@@ -13,49 +13,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (the counts n of a chunk, as Stan's as_value_column_array_or_scalar(n) reads them: a scalar count its number, a
-////  column of counts an Eigen array of the chunk's counts, mapped where they are)
-template <typename T_n>
-inline auto counts_of_the_chunk_of_bernoulli_cdf(const T_n& n,
-                                                 const long s,
-                                                 const long m) {
-
-      if constexpr (std::is_integral<std::decay_t<T_n>>::value) {
-            (void)s;
-            (void)m;
-            return static_cast<int>(n);
-      } else {
-            return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, m);
-      }
-
-}
-//// (Stan's log1m_theta = select(theta == 1, 0, log1m(theta)); log1m(x) is log1p(-x) (stan/math/prim/fun/log1m.hpp), on
-////  each element as apply_scalar_unary runs it; its own check that x is at most 1 is left to Stan's check of theta after
-////  the chunks, so a theta out of bounds throws Stan's message of bernoulli_cdf)
-template <typename E>
-inline auto log1m_theta_of_bernoulli_cdf(const E& theta) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return (theta == 1.0) ? 0.0 : std::log1p(-static_cast<double>(theta));
-      } else {
-            return (theta == 1.0).select(0.0, theta.unaryExpr([](const double x) { return std::log1p(-x); }));
-      }
-
-}
-//// (the number of rows of a chunk with n == 0: a scalar n all the m rows or none)
-template <typename C>
-inline long zeros_of_bernoulli_cdf(const C& n_c,
-                                   const long m) {
-
-      if constexpr (std::is_integral<std::decay_t<C>>::value) {
-            return (n_c == 0) ? m : 0;
-      } else {
-            (void)m;
-            return static_cast<long>((n_c == 0).count());
-      }
-
-}
-
 //// (cut EX15: Task 20b streaming node of bernoulli_cdf over a pure-numbers held theta, the WB1 form
 ////  (weibull_lccdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Theta's partial, stock's
 ////  partials<0> = select(n_arr == 0, -exp(P - P1), 0.0) (prim/prob/bernoulli_cdf.hpp), the sum P kept from the forward,
@@ -99,7 +56,7 @@ public:
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(vals, m);
                                                    Eigen::Map<Eigen::Array<double, -1, 1>> log1m_then_adjs(adjs, m);
-                                                   log1m_then_adjs = log1m_theta_of_bernoulli_cdf(theta_val);
+                                                   log1m_then_adjs = (theta_val == 1.0).select(0.0, theta_val.unaryExpr([](const double x) { return std::log1p(-x); }));
                                                    if (n_ptr_ != nullptr) {
                                                          const Eigen::Map<const Eigen::Array<int, -1, 1>> n_val(n_ptr_ + b, m);
                                                          log1m_then_adjs = seed * (n_val == 0).select(-(P - log1m_then_adjs).exp(), 0.0);
@@ -182,9 +139,9 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                                                              //// (stock's P = sum(select(n_arr == 0, log1m_theta, 0.0)))
                                                              if (n_ptr != nullptr) {
                                                                    const Eigen::Map<const Eigen::Array<int, -1, 1>> n_val(n_ptr + b, c);
-                                                                   add_the_sum_of_the_chunk(P, (n_val == 0).select(log1m_theta_of_bernoulli_cdf(theta_val), 0.0), c);
+                                                                   add_the_sum_of_the_chunk(P, (n_val == 0).select((theta_val == 1.0).select(0.0, theta_val.unaryExpr([](const double x) { return std::log1p(-x); })), 0.0), c);
                                                              } else if (n_sc == 0) {
-                                                                   add_the_sum_of_the_chunk(P, log1m_theta_of_bernoulli_cdf(theta_val), c);
+                                                                   add_the_sum_of_the_chunk(P, (theta_val == 1.0).select(0.0, theta_val.unaryExpr([](const double x) { return std::log1p(-x); })), c);
                                                              }
                                                        })) {
                         //// (guard 3: Stan's check: theta in [0, 1])
@@ -235,11 +192,23 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long m = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(theta_o, theta, s, m);
-            const auto n_c = counts_of_the_chunk_of_bernoulli_cdf(n, s, m);
+            const auto n_c = [&]() {
+                  if constexpr (n_is_a_scalar) {
+                        return static_cast<int>(n);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, m);
+                  }
+            }();
             const auto theta_val = values_of_the_chunk(theta_o, theta, s, m);
             every_row_checks = every_row_checks && every_one_of((theta_val >= 0.0) && (theta_val <= 1.0));
             an_n_below_0 = an_n_below_0 || any_one_of(n_c < 0);
-            const auto log1m_theta = w_log1m_theta.hold(log1m_theta_of_bernoulli_cdf(theta_val), m);
+            const auto log1m_theta = w_log1m_theta.hold([&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(theta_val)>>::value) {
+                        return (theta_val == 1.0) ? 0.0 : std::log1p(-static_cast<double>(theta_val));
+                  } else {
+                        return (theta_val == 1.0).select(0.0, theta_val.unaryExpr([](const double x) { return std::log1p(-x); }));
+                  }
+            }(), m);
             if constexpr (theta_is_a_column) {
                   if (theta_takes_it_here) {
                         partials_of_a_chunk P1_in_the_store(theta_o.partials + s, m);
@@ -264,7 +233,13 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                         }
                   }
             } else {
-                  const long zeros = zeros_of_bernoulli_cdf(n_c, m);
+                  const long zeros = [&]() -> long {
+                        if constexpr (std::is_integral<std::decay_t<decltype(n_c)>>::value) {
+                              return (n_c == 0) ? m : 0;
+                        } else {
+                              return static_cast<long>((n_c == 0).count());
+                        }
+                  }();
                   P += static_cast<double>(zeros) * log1m_theta;
                   rows_with_n_0 += zeros;
             }
@@ -299,7 +274,13 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                   if (theta_takes_it_here) {
                         for (long s = 0; s < R; s += rows_of_a_chunk) {
                               const long m = std::min(R - s, rows_of_a_chunk);
-                              const auto n_c = counts_of_the_chunk_of_bernoulli_cdf(n, s, m);
+                              const auto n_c = [&]() {
+                                    if constexpr (n_is_a_scalar) {
+                                          return static_cast<int>(n);
+                                    } else {
+                                          return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, m);
+                                    }
+                              }();
                               partials_of_a_chunk p(theta_o.partials + s, m);
                               if constexpr (n_is_a_scalar) {
                                     if (n_c == 0) {
@@ -313,7 +294,7 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                         }
                   }
             } else {
-                  const double log1m_theta_of_the_scalar = log1m_theta_of_bernoulli_cdf(theta_o.number);
+                  const double log1m_theta_of_the_scalar = (theta_o.number == 1.0) ? 0.0 : std::log1p(-theta_o.number);
                   take_the_partials_of_the_chunk(theta_o, 0, rows_with_n_0, -std::exp(P - log1m_theta_of_the_scalar));
             }
       }
@@ -375,7 +356,7 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                   for (long i = s; i < s + m; i++) {
                         const int n_i = n_data != nullptr ? n_data[i] : n_one;
                         theta_room[i - s]
-                            = (n_i == 0) ? -std::exp(P - log1m_theta_of_bernoulli_cdf(theta_r.value(i))) : 0.0;
+                            = (n_i == 0) ? -std::exp(P - ((theta_r.value(i) == 1.0) ? 0.0 : std::log1p(-theta_r.value(i)))) : 0.0;
                   }
 
             };
