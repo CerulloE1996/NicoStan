@@ -260,9 +260,9 @@ stan::return_type_t<T_y, T_Mu, T_Sigma, T_D> matrix_normal_prec_lpdf_by_chunks(c
                                           const auto B_IQ = stan::math::subtract(y_IQ, Mu_IQ);
                                           const auto B_JP = stan::math::subtract(y_JP, Mu_JP);
                                           return -0.5
-                                                 * stan::math::trace(stan::math::multiply(
-                                                     D_PQ, stan::math::multiply(stan::math::transpose(B_IQ),
-                                                                                stan::math::multiply(S_IJ, B_JP))));
+                                                 * stan::math::trace(stan::math::multiply(D_PQ,
+                                                                                          stan::math::multiply(stan::math::transpose(B_IQ),
+                                                                                                               stan::math::multiply(S_IJ, B_JP))));
                                     });
                                     lp_of_the_trace += lp_v.val();
                                     lp_v.grad();
