@@ -165,6 +165,9 @@ struct state_of_a_chain {
       long nt1_used = 0;
       long nt1_open_call = -1;
       long nt1_open_length = 0;
+      //// (cut NT1 b: the depth of inside_the_engine on this chain, as state_of_the_thread::inside, so a nested scope
+      ////  records only inside a chunk; balanced by that guard, never reset)
+      long nt1_inside = 0;
 
       state_of_a_chain() = default;
       state_of_a_chain(const state_of_a_chain&) = delete;

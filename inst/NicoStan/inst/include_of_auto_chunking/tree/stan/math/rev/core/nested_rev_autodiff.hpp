@@ -34,7 +34,9 @@ class nested_rev_autodiff {
     ChainableStack::AutodiffStackStorage* const tape = ChainableStack::instance_;
     if (tape != nullptr) {
       const ::nico::made_once_per_chain::state_of_a_chain& chain = tape->nico_state_of_the_chain_;
-      if (!chain.is_sealed) {
+      //// (cut NT1 b: only a scope opened inside a chunk (inside_the_engine, as every function file opens its own) is
+      ////  a chunk's tape; an ODE right-hand side, a solver or integrate_1d outside one charges no site)
+      if (!chain.is_sealed && chain.nt1_inside > 0) {
         nt1_captured_ = true;
         nt1_site_ = (chain.nt1_table != nullptr && chain.nt1_open_call >= 0 && chain.nt1_open_call < chain.nt1_capacity)
                         ? chain.nt1_table[3 * chain.nt1_open_call]

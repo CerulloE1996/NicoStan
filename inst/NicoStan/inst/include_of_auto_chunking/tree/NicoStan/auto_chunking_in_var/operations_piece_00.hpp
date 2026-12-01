@@ -2620,12 +2620,19 @@ struct inside_the_engine {
       inside_the_engine() {
 
             ++state_of_this_thread().inside;
+            //// (cut NT1 b: the same depth on the chain's state, which a nested scope reads)
+            if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+                  ::nico::made_once_per_chain::state_of_this_chain().nt1_inside += 1;
+            }
             fast_kept_reads_of_this_chain() = nullptr;
             scalar_vec_loop_armed_of_this_chain() =0;
 
       }
       ~inside_the_engine() {
 
+            if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+                  ::nico::made_once_per_chain::state_of_this_chain().nt1_inside -= 1;
+            }
             state_of_the_thread& s = state_of_this_thread();
             if (--s.inside == 0 && !s.reverse_ran && s.open) {
                   fast_kept_reads_of_this_chain() = s.fast_kept_slots;

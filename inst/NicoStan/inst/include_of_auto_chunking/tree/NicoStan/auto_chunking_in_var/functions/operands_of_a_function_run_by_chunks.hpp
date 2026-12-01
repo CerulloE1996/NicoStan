@@ -64,6 +64,8 @@ __attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const lo
                         table[3 * place + 2] = chain.nt1_table[3 * q + 2];
                         if (chain.nt1_open_call == q) chain.nt1_open_call = place;
                   }
+                  //// (cut NT1 b: the old table given back, as grow_keeping gives back its old block)
+                  if (chain.nt1_table != nullptr) ::nico::made_once_per_chain::release(static_cast<void*>(chain.nt1_table));
                   chain.nt1_table = table;
                   chain.nt1_capacity = capacity;
             }
