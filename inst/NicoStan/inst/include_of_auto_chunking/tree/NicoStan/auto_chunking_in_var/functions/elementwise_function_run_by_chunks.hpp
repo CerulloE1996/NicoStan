@@ -187,7 +187,7 @@ bool elementwise_runs_by_chunks(const T& x) {
             const long R = static_cast<long>(x.size());
             //// (cut EF_HELD1, of 4be88fe1's catch: a column that holds a computed engine operation (not a read of the
             ////  nuisance block, not a read of the parameters, not an elementwise of an operand made here) is left to
-            ////  every_call_taken, the engine's one-pass route, instead of this route's values and adjoints of R; the leaf
+            ////  every_call_taken, the engine's chunked route, instead of this route's values and adjoints of R; the leaf
             ////  reads keep this route)
             namespace ac = ::nico::auto_chunking;
             const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<T>&>(x));
