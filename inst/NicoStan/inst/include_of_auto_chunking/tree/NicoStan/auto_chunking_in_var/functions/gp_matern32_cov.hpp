@@ -497,79 +497,12 @@ R gp_covariance_by_nested_chunks(const std::vector<X1>& x1,
 ////  hoisted terms as vars of the chunk's nested tape, made from stock's hoisted numbers; each pair's element is made
 ////  ONCE on them by Stan's own body, so exp and sqrt run once a pair; its own nodes are swept back with its adjoint at
 ////  1, and each term's adjoint is read as that pair's partial, then zeroed for the next pair)
-template <typename Tuple, std::size_t... J>
-inline auto hoisted_terms_as_nested_vars(const Tuple& numbers,
-                                         std::index_sequence<J...>) {
-
-      return std::make_tuple(stan::math::var(std::get<J>(numbers))...);
-
-}
-template <std::size_t J, typename Tuple>
-inline double adjoint_of_a_hoisted_term_then_zero(const Tuple& terms) {
-
-      if constexpr (J < std::tuple_size<Tuple>::value) {
-            stan::math::vari* const node = std::get<J>(terms).vi_;
-            const double adjoint = node->adj_;
-            node->adj_ = 0.0;
-            return adjoint;
-      } else {
-            (void)terms;
-            return 0.0;
-      }
-
-}
-//// (Stan's own reverse sweep, stan/math/rev/core/grad.hpp, over the nodes one element made, newest first)
-inline void sweep_back_the_nodes_of_one_element(const stan::math::var& element,
-                                                const std::size_t first_node) {
-
-      element.vi_->adj_ += 1.0;
-      auto& stack = stan::math::ChainableStack::instance_->var_stack_;
-      for (std::size_t i = stack.size(); i > first_node; i--) {
-            stack[i - 1]->chain();
-      }
-
-}
-template <typename T>
-inline void seed_a_hoisted_term(const T& term,
-                                const double sum) {
-
-      if constexpr (stan::is_var<std::decay_t<T>>::value) {
-            term.vi_->adj_ += sum;
-      } else {
-            (void)term;
-            (void)sum;
-      }
-
-}
-template <std::size_t J>
-constexpr double sum_of_the_term(const double sum_0,
-                                 const double sum_1,
-                                 const double sum_2) {
-
-      return J == 0 ? sum_0 : (J == 1 ? sum_1 : sum_2);
-
-}
-template <typename Tuple, std::size_t... J>
-inline void seed_the_hoisted_terms(const Tuple& kernel,
-                                   const double sum_0,
-                                   const double sum_1,
-                                   const double sum_2,
-                                   std::index_sequence<J...>) {
-
-      (seed_a_hoisted_term(std::get<J>(kernel), sum_of_the_term<J>(sum_0, sum_1, sum_2)), ...);
-
-}
-template <typename Element>
-constexpr std::size_t hoisted_terms_of() {
-
-      return std::tuple_size<std::decay_t<decltype(Element::parameters_of_the_kernel(0.0, 0.0, 0.0))>>::value;
-
-}
 template <typename Element, typename T_s, typename T_l, typename T_p>
 class node_of_a_gp_covariance_by_forward_partials final : public stan::math::vari {
 
 public:
-      static constexpr std::size_t H = hoisted_terms_of<Element>();
+      static constexpr std::size_t H =
+          std::tuple_size<std::decay_t<decltype(Element::parameters_of_the_kernel(0.0, 0.0, 0.0))>>::value;
       stan::math::vari* const sigma_node_;
       stan::math::vari* const l_node_;
       stan::math::vari* const p_node_;
@@ -632,12 +565,6 @@ public:
             double sum_2 = 0.0;
             //// (the sum of each term, chunk by chunk of the result's columns: the pair (i, j) is one element of stock's
             ////  square form, its weight adj(i, j) + adj(j, i); adj(i, j) alone for the cross form)
-            const auto add_the_pair = [&](const double w,
-                                          const long q) {
-                  sum_0 += w * partials_0_[q];
-                  if constexpr (H > 1) sum_1 += w * partials_1_[q];
-                  if constexpr (H > 2) sum_2 += w * partials_2_[q];
-            };
             ac::for_each_chunk(n2_, [&](const long s, const long len) {
                   if (square) {
                         for (long j = s; j < s + len; j++) {
@@ -646,22 +573,21 @@ public:
                               if constexpr (H > 1) sum_1 += w * diagonal_partials_1_[j];
                               if constexpr (H > 2) sum_2 += w * diagonal_partials_2_[j];
                         }
-                        //// (cut GW1: the pairs in the forward's blocks of len rows, so the adj(j, i) reads of a block
-                        ////  stay within len columns of len numbers)
-                        for (long block = s + 1; block < n1; block += len) {
-                              const long block_end = std::min(n1, block + len);
-                              for (long j = s; j < s + len; j++) {
-                                    const long i0 = std::max(block, j + 1);
-                                    long q = j * n1 - j * (j + 1) / 2 + (i0 - j - 1);
-                                    for (long i = i0; i < block_end; i++, q++) {
-                                          add_the_pair(adj[i + j * n1] + adj[j + i * n1], q);
-                                    }
-                              }
-                        }
-                  } else {
+                  }
+                  //// (cut GW1: for the square form, pairs in blocks of len rows so adj(j, i) stays within len columns)
+                  const long block_start = square ? (s + 1) : 0;
+                  const long block_step = square ? len : (n1 > 0 ? n1 : 1);
+                  for (long block = block_start; block < n1; block += block_step) {
+                        const long block_end = square ? std::min(n1, block + len) : n1;
                         for (long j = s; j < s + len; j++) {
-                              long q = j * n1;
-                              for (long i = 0; i < n1; i++, q++) add_the_pair(adj[i + j * n1], q);
+                              const long i0 = square ? std::max(block, j + 1) : 0;
+                              long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1);
+                              for (long i = i0; i < block_end; i++, q++) {
+                                    const double w = square ? (adj[i + j * n1] + adj[j + i * n1]) : adj[i + j * n1];
+                                    sum_0 += w * partials_0_[q];
+                                    if constexpr (H > 1) sum_1 += w * partials_1_[q];
+                                    if constexpr (H > 2) sum_2 += w * partials_2_[q];
+                              }
                         }
                   }
             });
@@ -675,7 +601,19 @@ public:
             {
                   ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
                   const auto kernel = Element::parameters_of_the_kernel(sigma, l, p);
-                  seed_the_hoisted_terms(kernel, sum_0, sum_1, sum_2, std::make_index_sequence<H>{});
+                  if constexpr (stan::is_var<std::decay_t<decltype(std::get<0>(kernel))>>::value) {
+                        std::get<0>(kernel).vi_->adj_ += sum_0;
+                  }
+                  if constexpr (H > 1) {
+                        if constexpr (stan::is_var<std::decay_t<decltype(std::get<1>(kernel))>>::value) {
+                              std::get<1>(kernel).vi_->adj_ += sum_1;
+                        }
+                  }
+                  if constexpr (H > 2) {
+                        if constexpr (stan::is_var<std::decay_t<decltype(std::get<2>(kernel))>>::value) {
+                              std::get<2>(kernel).vi_->adj_ += sum_2;
+                        }
+                  }
             }
             stan::math::grad();
             add_the_adjoint_of_a_nested_parameter(sigma_node_, sigma);
@@ -695,7 +633,8 @@ R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
                                     const T_p& p) {
 
       namespace ac = ::nico::auto_chunking;
-      constexpr std::size_t H = hoisted_terms_of<Element>();
+      constexpr std::size_t H =
+          std::tuple_size<std::decay_t<decltype(Element::parameters_of_the_kernel(0.0, 0.0, 0.0))>>::value;
       static_assert(H >= 1 && H <= 3, "a gp kernel has 1 to 3 hoisted terms");
       const long n1 = static_cast<long>(x1.size());
       const long n2 = static_cast<long>(x2.size());
@@ -720,51 +659,62 @@ R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-            const auto terms = hoisted_terms_as_nested_vars(kernel_of_the_numbers, std::make_index_sequence<H>{});
+            const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
             auto& stack = stan::math::ChainableStack::instance_->var_stack_;
-            //// (stock's element of the pair (i, j) into the result, its partials to the hoisted terms into place q)
-            const auto the_pair = [&](const long i,
-                                      const long j,
-                                      const long q) {
-                  const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)],
-                                                                  x2[static_cast<std::size_t>(j)]);
-                  const std::size_t first_node = stack.size();
-                  const stan::math::var element = Element::of_a_pair(number, terms);
-                  const double v = element.val();
-                  values[i + j * n1] = v;
-                  //// (stock's cov(j, i) = cov(i, j))
-                  if (square) values[j + i * n1] = v;
-                  sweep_back_the_nodes_of_one_element(element, first_node);
-                  partials_0[q] = adjoint_of_a_hoisted_term_then_zero<0>(terms);
-                  if constexpr (H > 1) partials_1[q] = adjoint_of_a_hoisted_term_then_zero<1>(terms);
-                  if constexpr (H > 2) partials_2[q] = adjoint_of_a_hoisted_term_then_zero<2>(terms);
-            };
             if (square) {
                   for (long j = s; j < s + len; j++) {
                         const double d = Element::number_of_the_diagonal(x1[static_cast<std::size_t>(j)]);
                         const std::size_t first_node = stack.size();
                         const stan::math::var element = Element::of_the_diagonal(d, terms);
                         values[j + j * n1] = element.val();
-                        sweep_back_the_nodes_of_one_element(element, first_node);
-                        diagonal_partials_0[j] = adjoint_of_a_hoisted_term_then_zero<0>(terms);
-                        if constexpr (H > 1) diagonal_partials_1[j] = adjoint_of_a_hoisted_term_then_zero<1>(terms);
-                        if constexpr (H > 2) diagonal_partials_2[j] = adjoint_of_a_hoisted_term_then_zero<2>(terms);
-                  }
-                  //// (cut GW1: the pairs below the diagonal of these columns in blocks of len rows, so the (j, i)
-                  ////  writes of a block stay within len columns of len numbers; q of (i, j) is j n1 - j (j + 1) / 2 +
-                  ////  (i - j - 1), its place in stock's column-by-column order, once per j and block, then stepped)
-                  for (long block = s + 1; block < n1; block += len) {
-                        const long block_end = std::min(n1, block + len);
-                        for (long j = s; j < s + len; j++) {
-                              const long i0 = std::max(block, j + 1);
-                              long q = j * n1 - j * (j + 1) / 2 + (i0 - j - 1);
-                              for (long i = i0; i < block_end; i++, q++) the_pair(i, j, q);
+                        element.vi_->adj_ += 1.0;
+                        for (std::size_t idx = stack.size(); idx > first_node; idx--) {
+                              stack[idx - 1]->chain();
+                        }
+                        diagonal_partials_0[j] = std::get<0>(terms).vi_->adj_;
+                        std::get<0>(terms).vi_->adj_ = 0.0;
+                        if constexpr (H > 1) {
+                              diagonal_partials_1[j] = std::get<1>(terms).vi_->adj_;
+                              std::get<1>(terms).vi_->adj_ = 0.0;
+                        }
+                        if constexpr (H > 2) {
+                              diagonal_partials_2[j] = std::get<2>(terms).vi_->adj_;
+                              std::get<2>(terms).vi_->adj_ = 0.0;
                         }
                   }
-            } else {
+            }
+            //// (cut GW1: for the square form, pairs below the diagonal in blocks of len rows so (j, i) stays within
+            ////  len columns; for the cross form, one block [0, n1) with q = j * n1)
+            const long block_start = square ? (s + 1) : 0;
+            const long block_step = square ? len : (n1 > 0 ? n1 : 1);
+            for (long block = block_start; block < n1; block += block_step) {
+                  const long block_end = square ? std::min(n1, block + len) : n1;
                   for (long j = s; j < s + len; j++) {
-                        long q = j * n1;
-                        for (long i = 0; i < n1; i++, q++) the_pair(i, j, q);
+                        const long i0 = square ? std::max(block, j + 1) : 0;
+                        long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1);
+                        for (long i = i0; i < block_end; i++, q++) {
+                              const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)], x2[static_cast<std::size_t>(j)]);
+                              const std::size_t first_node = stack.size();
+                              const stan::math::var element = Element::of_a_pair(number, terms);
+                              const double v = element.val();
+                              values[i + j * n1] = v;
+                              //// (stock's cov(j, i) = cov(i, j))
+                              if (square) values[j + i * n1] = v;
+                              element.vi_->adj_ += 1.0;
+                              for (std::size_t idx = stack.size(); idx > first_node; idx--) {
+                                    stack[idx - 1]->chain();
+                              }
+                              partials_0[q] = std::get<0>(terms).vi_->adj_;
+                              std::get<0>(terms).vi_->adj_ = 0.0;
+                              if constexpr (H > 1) {
+                                    partials_1[q] = std::get<1>(terms).vi_->adj_;
+                                    std::get<1>(terms).vi_->adj_ = 0.0;
+                              }
+                              if constexpr (H > 2) {
+                                    partials_2[q] = std::get<2>(terms).vi_->adj_;
+                                    std::get<2>(terms).vi_->adj_ = 0.0;
+                              }
+                        }
                   }
             }
       });

@@ -24,51 +24,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's check_pos_semidefinite of an LDLT, prim/err/check_pos_semidefinite.hpp:61-67, on a factor in its block:
-////  info() != Success or a negative entry of vectorD())
-inline void check_pos_semidefinite_of_a_block(const char* function,
-                                              const char* name,
-                                              const bool factored,
-                                              const Eigen::Map<Eigen::Matrix<double, -1, -1>>& factor) {
-
-      //// (cut MR4, cdb946f3's note: stock's test, every number of vectorD at least 0, so a NaN in the diagonal throws as
-      ////  in stock)
-      if (!factored || !(factor.diagonal().array() >= 0.0).all()) {
-            stan::math::throw_domain_error(function, name, "is not positive semi-definite.", "");
-      }
-
-}
-
-//// (Stan's internal::multi_normal_semidefinite_rng, its draws in its order, into out by reference: z the block of M
-////  numbers taken once; S_ldlt.vectorD() the factor's diagonal, matrixL() its unit lower triangle, transpositionsP()'
-////  its swaps applied last to first (Eigen's transposition_matrix_product, Transposed); mu is read before out is
-////  written, so out may not be mu)
-template <typename T_mu, class RNG>
-inline void multi_normal_semidefinite_rng_into_its_block(const T_mu& mu,
-                                                         const Eigen::Map<Eigen::Matrix<double, -1, -1>>& factor,
-                                                         const int* transpositions_of_the_factor,
-                                                         RNG& rng,
-                                                         Eigen::Ref<Eigen::Matrix<double, -1, 1>> z,
-                                                         Eigen::Ref<Eigen::Matrix<double, -1, 1>> out) {
-
-      using boost::normal_distribution;
-      using boost::variate_generator;
-      variate_generator<RNG&, normal_distribution<> > std_normal_rng{rng, normal_distribution<>(0, 1)};
-      const Eigen::Index M = factor.rows();
-      for (Eigen::Index i = 0; i < M; i++) {
-            z(i) = std::sqrt(factor(i, i)) * std_normal_rng();
-      }
-      out.noalias() = factor.template triangularView<Eigen::UnitLower>() * z;
-      for (Eigen::Index k = M - 1; k >= 0; --k) {
-            const Eigen::Index j = transpositions_of_the_factor[k];
-            if (j != k) {
-                  std::swap(out(k), out(j));
-            }
-      }
-      out += mu;
-
-}
-
 template <typename T_V, class RNG>
 inline Eigen::Map<const Eigen::Matrix<double, -1, -1>> gaussian_dlm_obs_rng_into_storage_made_once(
     const Eigen::Matrix<double, -1, -1>& F,
@@ -80,8 +35,9 @@ inline Eigen::Map<const Eigen::Matrix<double, -1, -1>> gaussian_dlm_obs_rng_into
     const int T,
     RNG& rng) {
 
-      using matrix_in_a_block = Eigen::Map<Eigen::Matrix<double, -1, -1>>;
       static constexpr const char* function = "gaussian_dlm_obs_rng";
+      using boost::normal_distribution;
+      using boost::variate_generator;
       using stan::math::check_finite;
       using stan::math::check_positive;
       using stan::math::check_size_match;
@@ -92,7 +48,8 @@ inline Eigen::Map<const Eigen::Matrix<double, -1, -1>> gaussian_dlm_obs_rng_into
       const int n = G.rows();  // number of states
 
       //// (V into its block first: as given, or the matrix of its diagonal as stock's second overload makes it)
-      matrix_in_a_block V_factor = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(V.rows(), V.cols());
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> V_factor =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(V.rows(), V.cols());
       V_factor = V;
 
       check_size_match(function, "rows of F", F.rows(), "rows of G", n);
@@ -116,40 +73,80 @@ inline Eigen::Map<const Eigen::Matrix<double, -1, -1>> gaussian_dlm_obs_rng_into
       check_symmetric(function, "C0", C0);
       check_positive(function, "T", T);
 
-      //// (each factor in place in its own block: V_ldlt, W_ldlt, C0_ldlt, each checked as Stan checks it)
+      //// (each factor in place in its own block: V_ldlt, W_ldlt, C0_ldlt, each checked as Stan checks it:
+      ////  prim/err/check_pos_semidefinite.hpp:61-67, every entry of vectorD at least 0 so NaN throws as in stock)
       int* transpositions_of_V = nullptr;
       bool V_is_positive = false;
       const bool V_factored = ldlt_in_place_of_a_block(V_factor, transpositions_of_V, V_is_positive);
-      check_pos_semidefinite_of_a_block(function, "V", V_factored, V_factor);
-      matrix_in_a_block W_factor = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, n);
+      if (!V_factored || !(V_factor.diagonal().array() >= 0.0).all()) {
+            stan::math::throw_domain_error(function, "V", "is not positive semi-definite.", "");
+      }
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> W_factor =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, n);
       W_factor = W;
       int* transpositions_of_W = nullptr;
       bool W_is_positive = false;
       const bool W_factored = ldlt_in_place_of_a_block(W_factor, transpositions_of_W, W_is_positive);
-      check_pos_semidefinite_of_a_block(function, "W", W_factored, W_factor);
-      matrix_in_a_block C0_factor = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, n);
+      if (!W_factored || !(W_factor.diagonal().array() >= 0.0).all()) {
+            stan::math::throw_domain_error(function, "W", "is not positive semi-definite.", "");
+      }
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> C0_factor =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, n);
       C0_factor = C0;
       int* transpositions_of_C0 = nullptr;
       bool C0_is_positive = false;
       const bool C0_factored = ldlt_in_place_of_a_block(C0_factor, transpositions_of_C0, C0_is_positive);
-      check_pos_semidefinite_of_a_block(function, "C0", C0_factored, C0_factor);
+      if (!C0_factored || !(C0_factor.diagonal().array() >= 0.0).all()) {
+            stan::math::throw_domain_error(function, "C0", "is not positive semi-definite.", "");
+      }
 
       //// (the draws and the working columns, each taken once before the loop over T)
-      matrix_in_a_block y = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(r, T);
-      matrix_in_a_block theta_t = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, 1);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> y =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(r, T);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> theta_t =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(n, 1);
       const int m = std::max(n, r);
-      matrix_in_a_block mean = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(m, 1);
-      matrix_in_a_block z = eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(m, 1);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> mean =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(m, 1);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> z =
+          eigen_of_draws_in_storage_made_once<Eigen::Matrix<double, -1, -1>>(m, 1);
 
-      multi_normal_semidefinite_rng_into_its_block(m0, C0_factor, transpositions_of_C0, rng, z.col(0).head(n),
-                                                   theta_t.col(0));
-      for (int t = 0; t < T; ++t) {
-            mean.col(0).head(n).noalias() = G * theta_t.col(0);
-            multi_normal_semidefinite_rng_into_its_block(mean.col(0).head(n), W_factor, transpositions_of_W, rng,
-                                                         z.col(0).head(n), theta_t.col(0));
-            mean.col(0).head(r).noalias() = F.transpose() * theta_t.col(0);
-            multi_normal_semidefinite_rng_into_its_block(mean.col(0).head(r), V_factor, transpositions_of_V, rng,
-                                                         z.col(0).head(r), y.col(t));
+      //// (Stan's internal::multi_normal_semidefinite_rng, its draws in its order: step 0 draws theta_0 from (m0, C0);
+      ////  for t = 0..T-1, step 2*t+1 draws theta_{t+1} from (G*theta_t, W) and step 2*t+2 draws y_t from (F'*theta, V))
+      for (int step = 0; step < 1 + 2 * T; step++) {
+            const Eigen::Map<Eigen::Matrix<double, -1, -1>>& factor =
+                (step == 0) ? C0_factor : ((step & 1) == 1 ? W_factor : V_factor);
+            const int* const transpositions =
+                (step == 0) ? transpositions_of_C0 : ((step & 1) == 1 ? transpositions_of_W : transpositions_of_V);
+            const Eigen::Index M = factor.rows();
+            if (step > 0) {
+                  if ((step & 1) == 1) {
+                        mean.col(0).head(n).noalias() = G * theta_t.col(0);
+                  } else {
+                        mean.col(0).head(r).noalias() = F.transpose() * theta_t.col(0);
+                  }
+            }
+            Eigen::Map<Eigen::Matrix<double, -1, 1>> z_col(z.data(), M);
+            double* const out_data = (step == 0 || (step & 1) == 1)
+                                         ? theta_t.data()
+                                         : (y.data() + static_cast<Eigen::Index>((step / 2) - 1) * r);
+            Eigen::Map<Eigen::Matrix<double, -1, 1>> out(out_data, M);
+            variate_generator<RNG&, normal_distribution<> > std_normal_rng{rng, normal_distribution<>(0, 1)};
+            for (Eigen::Index i = 0; i < M; i++) {
+                  z_col(i) = std::sqrt(factor(i, i)) * std_normal_rng();
+            }
+            out.noalias() = factor.template triangularView<Eigen::UnitLower>() * z_col;
+            for (Eigen::Index k = M - 1; k >= 0; k--) {
+                  const Eigen::Index j = transpositions[k];
+                  if (j != k) {
+                        std::swap(out(k), out(j));
+                  }
+            }
+            if (step == 0) {
+                  out += m0;
+            } else {
+                  out += mean.col(0).head(M);
+            }
       }
       return Eigen::Map<const Eigen::Matrix<double, -1, -1>>(y.data(), r, T);
 
