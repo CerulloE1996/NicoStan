@@ -33,21 +33,89 @@ inline bool runs_by_chunks(const long rows) {
 ////  caller passes (cut MW1, form (ii)), so a chunk is his calculator's bytes whatever a row holds; X/2, X, 2X are timed
 ////  by setting N_chunks and the bytes. 0 bytes means the caller counts its own elements, and one chunk or a list of
 ////  first rows given for these rows keep the engine's chunk_size_of(R), as before; the floor is 1 and the cap the rows)
-inline long rows_of_a_chunk_by_the_calculator(const long rows,
-                                              const long bytes_of_a_row) {
+__attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const long rows,
+                                                                        const long bytes_of_a_row) {
 
       if (rows <= 0) return rows;
-      if (bytes_of_a_row <= 0 || !::nico::auto_chunking::the_bytes_of_one_chunk_are_set()
+      //// (cut NT1: the slot of this call site (the return address; the calculator is noinline so each site has its
+      ////  own). Before the seal the site's slot is found or made, the length handed out put in it, and it is left open,
+      ////  so a nested scope of its chunks records the bytes its nested tape takes for an element
+      ////  (stan/math/rev/core/nested_rev_autodiff.hpp); after the seal those bytes join the bytes of one row, and a site
+      ////  not met before the seal stops by name. The bytes of an element are the site's own, whatever its elements)
+      long call = -1;
+      double nested_bytes_of_an_element = 0.0;
+      if (::nico::made_once_per_chain::this_thread_has_a_chain() && ::nico::auto_chunking::chunking_is_on()
+          && ::nico::auto_chunking::evaluation_runs()) {
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            const std::uintptr_t site = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+            if (!chain.is_sealed && 2 * (chain.nt1_used + 1) > chain.nt1_capacity) {
+                  const long capacity = std::max(64L, 2 * chain.nt1_capacity);
+                  const std::size_t bytes_of_the_table = static_cast<std::size_t>(3 * capacity) * sizeof(std::uintptr_t);
+                  std::uintptr_t* const table = static_cast<std::uintptr_t*>(::nico::made_once_per_chain::take(64, bytes_of_the_table,
+                                                                                                               "the table of the nested bytes of each call site of the calculator of a chunk (cut NT1)"));
+                  for (long q = 0; q < 3 * capacity; q++) table[q] = 0;
+                  for (long q = 0; q < chain.nt1_capacity; q++) {
+                        const std::uintptr_t old_site = chain.nt1_table[3 * q];
+                        if (old_site == 0) continue;
+                        long place = static_cast<long>(((old_site >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(capacity - 1));
+                        while (table[3 * place] != 0) place = (place + 1) & (capacity - 1);
+                        table[3 * place] = old_site;
+                        table[3 * place + 1] = chain.nt1_table[3 * q + 1];
+                        table[3 * place + 2] = chain.nt1_table[3 * q + 2];
+                        if (chain.nt1_open_call == q) chain.nt1_open_call = place;
+                  }
+                  chain.nt1_table = table;
+                  chain.nt1_capacity = capacity;
+            }
+            long slot = -1;
+            if (chain.nt1_table != nullptr) {
+                  long place = static_cast<long>(((site >> 2) * 0x9E3779B97F4A7C15ULL) & static_cast<std::uintptr_t>(chain.nt1_capacity - 1));
+                  while (chain.nt1_table[3 * place] != 0 && chain.nt1_table[3 * place] != site) {
+                        place = (place + 1) & (chain.nt1_capacity - 1);
+                  }
+                  if (chain.nt1_table[3 * place] == site) {
+                        slot = place;
+                  } else if (!chain.is_sealed) {
+                        chain.nt1_table[3 * place] = site;
+                        chain.nt1_used += 1;
+                        slot = place;
+                  }
+            }
+            if (chain.is_sealed) {
+                  if (slot < 0) {
+                        throw std::logic_error("auto-chunking: a call site of the calculator of a chunk (" + std::to_string(rows)
+                                               + " elements) was not met in this chain's gradients before the seal, so the "
+                                               + "nested tape of its chunks was never taken (cut NT1); it is never run unchunked");
+                  }
+                  nested_bytes_of_an_element = static_cast<double>(chain.nt1_table[3 * slot + 2]);
+            } else {
+                  call = slot;
+            }
+      }
+      long length = rows;
+      //// (cut NT1: a caller that counts its own elements (0 bytes) still takes its measured nested bytes)
+      if ((bytes_of_a_row <= 0 && nested_bytes_of_an_element <= 0.0) || !::nico::auto_chunking::the_bytes_of_one_chunk_are_set()
           || ::nico::auto_chunking::chunks.N_chunks <= 1 || ::nico::auto_chunking::first_rows_given_for(rows) != nullptr) {
             const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(rows);
-            return rows_of_a_chunk > 0 ? rows_of_a_chunk : rows;
+            length = rows_of_a_chunk > 0 ? rows_of_a_chunk : rows;
+      } else {
+            //// (compared in doubles before the cast, so a budget past a long never reaches it)
+            const double fit = ::nico::auto_chunking::chunks.bytes_of_one_chunk
+                               / (static_cast<double>(std::max(0L, bytes_of_a_row)) + nested_bytes_of_an_element);
+            if (fit < static_cast<double>(rows)) {
+                  //// (cut EQ1: the count taken down to a multiple of 4 at this source, as at chunk_size_of; it is below rows
+                  ////  here)
+                  const long n = std::max(1L, static_cast<long>(fit));
+                  length = n > 4 ? n & ~3L : n;
+            }
       }
-      //// (compared in doubles before the cast, so a budget past a long never reaches it)
-      const double fit = ::nico::auto_chunking::chunks.bytes_of_one_chunk / static_cast<double>(bytes_of_a_row);
-      if (fit >= static_cast<double>(rows)) return rows;
-      //// (cut EQ1: the count taken down to a multiple of 4 at this source, as at chunk_size_of; it is below rows here)
-      const long n = std::max(1L, static_cast<long>(fit));
-      return n > 4 ? n & ~3L : n;
+      if (call >= 0) {
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            chain.nt1_table[3 * call + 1] = static_cast<std::uintptr_t>(length);
+            chain.nt1_open_call = call;
+            chain.nt1_open_length = length;
+      }
+      return length;
 
 }
 //// One operand, as the reverse reads it: a number or a var (one for every row), or a column of numbers or of vars

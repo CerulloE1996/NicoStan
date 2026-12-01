@@ -156,6 +156,15 @@ struct state_of_a_chain {
       //// (the chain's workspaces given up that way, the last first: each freed when its last block is given back, or
       ////  with the chain)
       a_workspace_given_up_with_blocks_still_held* given_up_workspaces = nullptr;
+      //// (cut NT1: the nested tape each chunked call puts on, taken in this chain's own gradients before its seal: for
+      ////  each call site of the calculator of a chunk, three words in the table, the site, the length of the chunk it
+      ////  handed out last, and the largest nested-tape bytes an element of one of its chunks took; slots found by the
+      ////  site, the table carved from this chain's workspace before the seal and cleared with it)
+      std::uintptr_t* nt1_table = nullptr;
+      long nt1_capacity = 0;
+      long nt1_used = 0;
+      long nt1_open_call = -1;
+      long nt1_open_length = 0;
 
       state_of_a_chain() = default;
       state_of_a_chain(const state_of_a_chain&) = delete;
@@ -192,6 +201,12 @@ struct state_of_a_chain {
             }
             block_of_the_state_of_the_engine = nullptr;
             state_of_the_engine = nullptr;
+            //// (cut NT1: the table lies in the workspace given back with this reset, so it is measured again)
+            nt1_table = nullptr;
+            nt1_capacity = 0;
+            nt1_used = 0;
+            nt1_open_call = -1;
+            nt1_open_length = 0;
       }
 
 };

@@ -2921,6 +2921,11 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       off_tls_aux().own_vec_clean_buf = nullptr;
       //// (cut NS1: no refused open of an earlier evaluation is ever measured against)
       off_tls_aux().c09_refused_set = false;
+      //// (cut NT1: no calculator slot is open at the start of an evaluation)
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            ::nico::made_once_per_chain::state_of_this_chain().nt1_open_call = -1;
+            ::nico::made_once_per_chain::state_of_this_chain().nt1_open_length = 0;
+      }
       disarm_scalar_vec_loop();
       stan::math::ChainableStack::AutodiffStackStorage* tape = stan::math::ChainableStack::instance_;
       state_of_the_thread& s = state_of_this_thread();
