@@ -63,6 +63,8 @@ public:
       const long K_;
       const long y_;
       const long rows_of_a_chunk_;
+      //// (cut NT4: the forward calculator call's site, reopened in chain() so the reverse nested scopes charge it)
+      const std::uintptr_t forward_nt1_site_;
 
       node_of_poisson_binomial_log_probs_by_checkpoints(const operand_run_by_chunks& theta,
                                                         const double* boundary_rows,
@@ -76,7 +78,8 @@ public:
                                                         stan::math::var* log1m_theta_vars,
                                                         const long K,
                                                         const long y,
-                                                        const long rows_of_a_chunk)
+                                                        const long rows_of_a_chunk,
+                                                        const std::uintptr_t forward_nt1_site)
           : stan::math::vari(0.0),
             theta_(theta),
             boundary_rows_(boundary_rows),
@@ -90,12 +93,15 @@ public:
             log1m_theta_vars_(log1m_theta_vars),
             K_(K),
             y_(y),
-            rows_of_a_chunk_(rows_of_a_chunk) {}
+            rows_of_a_chunk_(rows_of_a_chunk),
+            forward_nt1_site_(forward_nt1_site) {}
 
       void chain() final {
 
             for (long j = 0; j <= y_; j++) seeds_[j] = result_adjoints_[j];
             const long chunks = (K_ + rows_of_a_chunk_ - 1) / rows_of_a_chunk_;
+            //// (cut NT4: reopen the forward calculator slot for the reverse nested chunks, putting the caller's back on exit)
+            const the_callers_open_calculator_slot_kept nt4_slot(forward_nt1_site_, rows_of_a_chunk_);
             for (long c = chunks - 1; c >= 0; c--) {
                   const long s = c * rows_of_a_chunk_;
                   const long m = std::min(K_ - s, rows_of_a_chunk_);
@@ -156,6 +162,15 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
       //// (cut MW2-10: size the checkpoint loop via the calculator so bytes_of_one_chunk governs it uniformly)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(K);
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(K, 24L + std::max(1L, y_max) * 8L);
+      //// (cut NT4: keep this forward calculator site so chain()'s nested scopes charge it before the seal)
+      std::uintptr_t forward_nt1_site = 0;
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            const ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (!chain.is_sealed && chain.nt1_table != nullptr && chain.nt1_open_call >= 0
+                && chain.nt1_open_call < chain.nt1_capacity) {
+                  forward_nt1_site = chain.nt1_table[3 * chain.nt1_open_call];
+            }
+      }
       const long chunks = (K + rows_of_a_chunk - 1) / rows_of_a_chunk;
       //// (cut PB2: the reverse reads theta's values and adds to its nodes, never its partials: kind 1 for vars, kind 3
       ////  for numbers, so no K-long partials store)
@@ -194,9 +209,12 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
       auto* const theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
       auto* const log_theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
       auto* const log1m_theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
+      // (void)(new node_of_poisson_binomial_log_probs_by_checkpoints(theta_o, boundary_rows, adjoints, seeds, row_in, row_a,
+      //                                                              row_b, theta_vars, log_theta_vars, log1m_theta_vars, K,
+      //                                                              y_max, rows_of_a_chunk));
       (void)(new node_of_poisson_binomial_log_probs_by_checkpoints(theta_o, boundary_rows, adjoints, seeds, row_in, row_a,
                                                                    row_b, theta_vars, log_theta_vars, log1m_theta_vars, K,
-                                                                   y_max, rows_of_a_chunk));
+                                                                   y_max, rows_of_a_chunk, forward_nt1_site));
       hold_the_result_over_two_stores(result, values, adjoints, y_max + 1, 1);
 
 }

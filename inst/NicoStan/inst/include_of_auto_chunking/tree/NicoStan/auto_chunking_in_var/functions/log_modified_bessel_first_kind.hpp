@@ -68,6 +68,8 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                         const double value) {
 
             (void)value;
+            //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
+            const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             const stan::math::var a_v = a;
@@ -85,6 +87,8 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                         const double value) {
 
             (void)value;
+            //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
+            const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             const stan::math::var b_v = b;
@@ -104,6 +108,8 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                              double& adjoint_b) {
 
             (void)value;
+            //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
+            const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             const stan::math::var a_v = a;

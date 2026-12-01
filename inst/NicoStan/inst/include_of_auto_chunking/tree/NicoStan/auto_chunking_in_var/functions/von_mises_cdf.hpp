@@ -49,17 +49,21 @@ public:
       stan::math::var* vars_of_a_chunk_[3];
       const long R_;
       const long rows_of_a_chunk_;
+      //// (cut NT4: the forward calculator call's site, reopened in chain() so the reverse nested scopes charge it)
+      const std::uintptr_t forward_nt1_site_;
 
       node_of_von_mises_cdf_run_by_chunks(const double value,
                                           const operand_run_by_chunks (&o)[3],
                                           const double* res_at_the_start_of_each_chunk,
                                           stan::math::var* const (&vars_of_a_chunk)[3],
                                           const long R,
-                                          const long rows_of_a_chunk)
+                                          const long rows_of_a_chunk,
+                                          const std::uintptr_t forward_nt1_site)
           : stan::math::vari(value),
             res_at_the_start_of_each_chunk_(res_at_the_start_of_each_chunk),
             R_(R),
-            rows_of_a_chunk_(rows_of_a_chunk) {
+            rows_of_a_chunk_(rows_of_a_chunk),
+            forward_nt1_site_(forward_nt1_site) {
 
             for (int k = 0; k < 3; k++) {
                   o_[k] = &a_record_in_the_store_of_the_evaluation(o[k]);
@@ -75,6 +79,8 @@ public:
             constexpr bool k_has_vars = !stan::is_constant_all<T_k>::value;
             double adjoint_of_the_chunks_last_res = adj_;
             const long chunks = (R_ + rows_of_a_chunk_ - 1) / rows_of_a_chunk_;
+            //// (cut NT4: reopen the forward calculator slot for the reverse nested chunks, putting the caller's back on exit)
+            const the_callers_open_calculator_slot_kept nt4_slot(forward_nt1_site_, rows_of_a_chunk_);
             for (long c = chunks - 1; c >= 0; c--) {
                   const long s = c * rows_of_a_chunk_;
                   const long m = std::min(R_ - s, rows_of_a_chunk_);
@@ -141,6 +147,15 @@ stan::return_type_t<T_x, T_mu, T_k> von_mises_cdf_by_chunks(const T_x& x,
       const long R = static_cast<long>(stan::math::max_size(x, mu, k));
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_x>() + bytes_of_a_row_of<T_mu>() + bytes_of_a_row_of<T_k>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      //// (cut NT4: keep this forward calculator site so chain()'s nested scopes charge it before the seal)
+      std::uintptr_t forward_nt1_site = 0;
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            const ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (!chain.is_sealed && chain.nt1_table != nullptr && chain.nt1_open_call >= 0
+                && chain.nt1_open_call < chain.nt1_capacity) {
+                  forward_nt1_site = chain.nt1_table[3 * chain.nt1_open_call];
+            }
+      }
       //// (operands 0, 1, 2: x, mu, k)
       operand_run_by_chunks o[3] = {operand_of(x, R), operand_of(mu, R), operand_of(k, R)};
       //// (pass 1, chunk by chunk: the rows filled and Stan's checks (x in [-pi, pi], mu finite, k positive) over every
@@ -185,8 +200,11 @@ stan::return_type_t<T_x, T_mu, T_k> von_mises_cdf_by_chunks(const T_x& x,
                       = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
             }
       }
-      return stan::math::var(new node_of_von_mises_cdf_run_by_chunks<T_x, T_mu, T_k>(
-          res, o, res_at_the_start_of_each_chunk, vars_of_a_chunk, R, rows_of_a_chunk));
+      // return stan::math::var(new node_of_von_mises_cdf_run_by_chunks<T_x, T_mu, T_k>(
+      //     res, o, res_at_the_start_of_each_chunk, vars_of_a_chunk, R, rows_of_a_chunk));
+      return stan::math::var(new node_of_von_mises_cdf_run_by_chunks<T_x, T_mu, T_k>(res, o, res_at_the_start_of_each_chunk,
+                                                                                     vars_of_a_chunk, R, rows_of_a_chunk,
+                                                                                     forward_nt1_site));
 
 }
 
@@ -275,6 +293,15 @@ stan::return_type_t<T_x, T_mu, T_k> von_mises_cdf_by_chunks(const T_x& x,
       const long R = static_cast<long>(stan::math::max_size(x, mu, k));
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_x>() + bytes_of_a_row_of<T_mu>() + bytes_of_a_row_of<T_k>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      //// (cut NT4: keep this forward calculator site so chain()'s nested scopes charge it before the seal)
+      std::uintptr_t forward_nt1_site = 0;
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            const ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (!chain.is_sealed && chain.nt1_table != nullptr && chain.nt1_open_call >= 0
+                && chain.nt1_open_call < chain.nt1_capacity) {
+                  forward_nt1_site = chain.nt1_table[3 * chain.nt1_open_call];
+            }
+      }
       //// (operands 0, 1, 2: x, mu, k)
       operand_run_by_chunks o[3] = {operand_of(x, R), operand_of(mu, R), operand_of(k, R)};
       operand_run_by_chunks& x_o = o[0];

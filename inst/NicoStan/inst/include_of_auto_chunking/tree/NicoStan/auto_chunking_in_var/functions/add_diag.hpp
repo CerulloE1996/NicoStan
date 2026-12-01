@@ -46,6 +46,8 @@ public:
       const long cols_;
       const long length_of_the_diagonal_;
       const long elements_of_a_chunk_;
+      //// (cut NT4: the forward calculator call's site, reopened in chain() so the diagonal nested scopes charge it)
+      const std::uintptr_t forward_nt1_site_;
 
       node_of_add_diag_by_stans_own_body(const matrix_operand_run_by_chunks& m,
                                          const operand_run_by_chunks& a,
@@ -54,7 +56,8 @@ public:
                                          const long rows,
                                          const long cols,
                                          const long length_of_the_diagonal,
-                                         const long elements_of_a_chunk)
+                                         const long elements_of_a_chunk,
+                                         const std::uintptr_t forward_nt1_site)
           : stan::math::vari(0.0),
             m_(m),
             a_(a),
@@ -63,7 +66,8 @@ public:
             rows_(rows),
             cols_(cols),
             length_of_the_diagonal_(length_of_the_diagonal),
-            elements_of_a_chunk_(elements_of_a_chunk) {}
+            elements_of_a_chunk_(elements_of_a_chunk),
+            forward_nt1_site_(forward_nt1_site) {}
 
       void chain() final {
 
@@ -120,6 +124,8 @@ public:
                   }
             }
             const long diagonal_chunks = (L + c - 1) / c;
+            //// (cut NT4: reopen the forward calculator slot for the diagonal nested chunks, putting the caller's back on exit)
+            const the_callers_open_calculator_slot_kept nt4_slot(forward_nt1_site_, elements_of_a_chunk_);
             for (long q = diagonal_chunks - 1; q >= 0; q--) {
                   const long s = q * c;
                   const long m = std::min(L - s, c);
@@ -237,6 +243,15 @@ Result add_diag_by_chunks(const T_m& mat,
       const long elements = rows * cols;
       //// (the calculator's chunk size; its second argument is not read, operands_of_a_function_run_by_chunks.hpp:22-31)
       const long elements_of_a_chunk = rows_of_a_chunk_by_the_calculator(elements, 32);
+      //// (cut NT4: keep this forward calculator site so chain()'s diagonal nested scopes charge it before the seal)
+      std::uintptr_t forward_nt1_site = 0;
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            const ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (!chain.is_sealed && chain.nt1_table != nullptr && chain.nt1_open_call >= 0
+                && chain.nt1_open_call < chain.nt1_capacity) {
+                  forward_nt1_site = chain.nt1_table[3 * chain.nt1_open_call];
+            }
+      }
       matrix_operand_run_by_chunks m_o = matrix_operand_of(mat);
       //// (cut KP2c: no store of partials; the node's replay reads to_add's values in the reverse, so a column of
       ////  numbers is kind 3, copied into the store chunk by chunk below, and never read from a gone temporary)
@@ -269,8 +284,13 @@ Result add_diag_by_chunks(const T_m& mat,
       constexpr bool m_has_vars = !stan::is_constant_all<T_m>::value;
       constexpr bool a_has_vars = !stan::is_constant_all<T_a>::value;
       constexpr bool a_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_a>>::value;
-      (void)(new node_of_add_diag_by_stans_own_body<m_has_vars, a_has_vars, a_is_a_scalar>(
-          m_o, a_o, result_adjoints, vars_of_a_chunk, rows, cols, length_of_the_diagonal, elements_of_a_chunk));
+      // (void)(new node_of_add_diag_by_stans_own_body<m_has_vars, a_has_vars, a_is_a_scalar>(
+      //     m_o, a_o, result_adjoints, vars_of_a_chunk, rows, cols, length_of_the_diagonal, elements_of_a_chunk));
+      (void)(new node_of_add_diag_by_stans_own_body<m_has_vars, a_has_vars, a_is_a_scalar>(m_o, a_o, result_adjoints,
+                                                                                           vars_of_a_chunk, rows, cols,
+                                                                                           length_of_the_diagonal,
+                                                                                           elements_of_a_chunk,
+                                                                                           forward_nt1_site));
       Result out;
       hold_a_matrix_over_two_stores_of_the_evaluation(out, result_values, result_adjoints, rows, cols);
       return out;
