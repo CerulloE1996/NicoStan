@@ -10,10 +10,66 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD17: streaming vari node for dot_self(v_held) over a pure-numbers held column DAG, Task 20b: 3 scalar fields
+////  on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_dot_self final : public stan::math::vari {
+
+public:
+      const long v_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_streamed_dot_self(const double value,
+                                const long v_place,
+                                const long R,
+                                const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            v_place_(v_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double two_seed = 2.0 * adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(v_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = two_seed * vals[k];
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_v>
 stan::math::var dot_self_by_chunks(const T_v& v) {
 
       const long R = static_cast<long>(stan::math::size(v));
+      //// (cut SD17: Task 20b O(chunk_size) streaming path for dot_self(v_held) over a pure-numbers held column DAG)
+      if constexpr (!stan::is_constant_all<T_v>::value && !stan::is_stan_scalar<std::decay_t<T_v>>::value) {
+            long held_place = -1;
+            if (R > 0 && can_stream_pure_numbers_held_operand(v, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double value = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long, const long m, const double* const vals) {
+                                                             for (long k = 0; k < m; k++) {
+                                                                   value += vals[k] * vals[k];
+                                                             }
+                                                       })) {
+                        return stan::math::var(new node_of_streamed_dot_self(value, held_place, R, stream_chunk));
+                  }
+            }
+      }
       //// (cut MW3: the calculator's bytes of a row; before, chunk_size_of(R), kept)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_v>());

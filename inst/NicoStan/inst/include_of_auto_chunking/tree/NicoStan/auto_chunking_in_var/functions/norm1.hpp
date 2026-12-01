@@ -13,10 +13,64 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD17: streaming vari node for norm1(v_held) over a pure-numbers held column DAG, Task 20b: 3 scalar fields on
+////  Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_norm1 final : public stan::math::vari {
+
+public:
+      const long v_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_streamed_norm1(const double value,
+                             const long v_place,
+                             const long R,
+                             const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            v_place_(v_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(v_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * static_cast<double>(stan::math::sign(vals[k]));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_v>
 stan::return_type_t<T_v> norm1_by_chunks(const T_v& v) {
 
       const long R = static_cast<long>(v.size());
+      //// (cut SD17: Task 20b O(chunk_size) streaming path for norm1(v_held) over a pure-numbers held column DAG)
+      if constexpr (stan::is_var<stan::scalar_type_t<T_v>>::value && !stan::is_stan_scalar<std::decay_t<T_v>>::value) {
+            long held_place = -1;
+            if (R > 0 && can_stream_pure_numbers_held_operand(v, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double value = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long, const long m, const double* const vals) {
+                                                             value += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(vals, m).template lpNorm<1>();
+                                                       })) {
+                        return stan::math::var(new node_of_streamed_norm1(value, held_place, R, stream_chunk));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_v>());
       //// (cut NM1, DP2's rule: kind 3 for a column of vars whose partials of R would take more bytes than a chunk of the
       ////  calculator; the reverse works sign(v_i) out again, as stock's reverse does)
