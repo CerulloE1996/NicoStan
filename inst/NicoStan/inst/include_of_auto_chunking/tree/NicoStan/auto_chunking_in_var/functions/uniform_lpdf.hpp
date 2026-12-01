@@ -73,6 +73,49 @@ public:
 
 };
 
+//// (cut SD28: TH2 streaming vari node for uniform_lpdf(y_const, alpha_held, beta_held) over two pure-numbers held DAGs,
+////  zero chain scratch, zero O(R) stores)
+class node_of_streamed_uniform_lpdf_alpha_beta final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_streamed_uniform_lpdf_alpha_beta(const double value,
+                                               const long alpha_place,
+                                               const long beta_place,
+                                               const long R,
+                                               const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const auto on_chunk = [seed](const long,
+                                         const long m,
+                                         const double* const alpha_vals,
+                                         double* const alpha_adjs,
+                                         const double* const beta_vals,
+                                         double* const beta_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double inv_diff = 1.0 / (beta_vals[k] - alpha_vals[k]);
+                        alpha_adjs[k] = seed * inv_diff;
+                        beta_adjs[k] = seed * (-inv_diff);
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(alpha_place_, beta_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_low, typename T_high>
 stan::return_type_t<T_y, T_low, T_high> uniform_lpdf_by_chunks(const T_y& y,
                                                                const T_low& alpha,
@@ -298,6 +341,137 @@ stan::return_type_t<T_y, T_low, T_high> uniform_lpdf_by_chunks(const T_y& y,
                                                                                        other_vi,
                                                                                        d_other,
                                                                                        sd12_beta_held));
+                  }
+            }
+      } else if constexpr ((sd12_y_is_scalar || sd12_y_is_contig_double)
+                           && !stan::is_constant_all<T_low>::value && !stan::is_stan_scalar<std::decay_t<T_low>>::value
+                           && !stan::is_constant_all<T_high>::value && !stan::is_stan_scalar<std::decay_t<T_high>>::value) {
+            //// (cut SD28: TH2 O(chunk_size) zero-scratch streaming path for uniform_lpdf(y_const, alpha_held, beta_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd12_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long alpha_place = -1;
+            long beta_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(alpha, R, alpha_place)
+                && can_stream_pure_numbers_held_operand(beta, R, beta_place)
+                && alpha_place != beta_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd12_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd12_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd28_ab_summand = include_summand<propto, T_low, T_high>::value;
+                  double sum_log_diff = 0.0;
+                  bool every_row_checks = true;
+                  bool has_edge_y = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  bool has_bad_order = false;
+                  double first_bad_order_alpha = 0.0;
+                  double first_bad_order_beta = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const alpha_vals,
+                                            const double* const beta_vals) {
+                        bool chunk_ok = true;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd12_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double a_k = alpha_vals[k];
+                              const double b_k = beta_vals[k];
+                              if (std::isnan(y_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              }
+                              if (!std::isfinite(a_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_alpha) {
+                                          has_bad_alpha = true;
+                                          first_bad_alpha = a_k;
+                                    }
+                              }
+                              if (!std::isfinite(b_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_beta) {
+                                          has_bad_beta = true;
+                                          first_bad_beta = b_k;
+                                    }
+                              }
+                              if (std::isfinite(a_k) && std::isfinite(b_k) && !(b_k > a_k)) {
+                                    chunk_ok = false;
+                                    if (!has_bad_order) {
+                                          has_bad_order = true;
+                                          first_bad_order_alpha = a_k;
+                                          first_bad_order_beta = b_k;
+                                    }
+                              }
+                              if (!std::isnan(y_k) && (y_k < a_k || y_k > b_k || !std::isfinite(y_k))) {
+                                    chunk_ok = false;
+                                    has_edge_y = true;
+                              }
+                        }
+                        if (!chunk_ok) {
+                              if (has_bad_y || has_bad_alpha || has_bad_beta || has_bad_order) every_row_checks = false;
+                              return;
+                        }
+                        if constexpr (sd28_ab_summand) {
+                              for (long k = 0; k < m; k++) {
+                                    sum_log_diff += std::log(beta_vals[k] - alpha_vals[k]);
+                              }
+                        }
+                  };
+                  if (stream_pure_numbers_two_held_forward(alpha_place, beta_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_finite(function, "Lower bound parameter", first_bad_alpha);
+                              }
+                              if (has_bad_beta) {
+                                    stan::math::check_finite(function, "Upper bound parameter", first_bad_beta);
+                              }
+                              if (has_bad_order) {
+                                    stan::math::check_greater(function, "Upper bound parameter", first_bad_order_beta, first_bad_order_alpha);
+                              }
+                        }
+                        if (!has_edge_y) {
+                              if constexpr (!include_summand<propto, T_low, T_high>::value) {
+                                    return 0.0;
+                              }
+                              double logp = 0.0;
+                              if constexpr (sd28_ab_summand) {
+                                    logp = -sum_log_diff;
+                              }
+                              return stan::math::var(new node_of_streamed_uniform_lpdf_alpha_beta(logp,
+                                                                                                  alpha_place,
+                                                                                                  beta_place,
+                                                                                                  R,
+                                                                                                  stream_chunk));
+                        }
                   }
             }
       }
