@@ -16,42 +16,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (a function of two numbers on a chunk, as Stan's apply_scalar_binary runs it: f on each pair of elements, a number
-////  paired with every element; two numbers give f's number)
-template <typename F, typename A, typename B>
-inline auto pair_by_pair_of_poisson_cdf(const F& f,
-                                        const A& a,
-                                        const B& b) {
-
-      constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<A>>::value;
-      constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<B>>::value;
-      if constexpr (a_is_a_number && b_is_a_number) {
-            return f(static_cast<double>(a), static_cast<double>(b));
-      } else if constexpr (b_is_a_number) {
-            const double b_number = static_cast<double>(b);
-            return a.unaryExpr([f, b_number](const double x) { return f(x, b_number); });
-      } else if constexpr (a_is_a_number) {
-            const double a_number = static_cast<double>(a);
-            return b.unaryExpr([f, a_number](const double x) { return f(a_number, x); });
-      } else {
-            return a.binaryExpr(b, f);
-      }
-
-}
-//// (a function of one number on a chunk, as Stan's apply_scalar_unary runs it: f on each element; a number gives f's
-////  number)
-template <typename F, typename E>
-inline auto each_of_poisson_cdf(const F& f,
-                                const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return f(static_cast<double>(e));
-      } else {
-            return e.unaryExpr(f);
-      }
-
-}
-
 //// (cut EX14: Task 20b streaming node of poisson_cdf over a pure-numbers held lambda, the WB1 form
 ////  (weibull_lccdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Lambda's partial, stock's
 ////  partials<0> = -exp(-lambda_val) * pow(lambda_val, n_val) / (tgamma(n_val + 1.0) * Pi) * P, Pi = gamma_q(n_val + 1.0,
@@ -195,15 +159,6 @@ stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
       ////  nothing stored), a single count is its number. Once a row fails Stan's check or a count is below 0, the
       ////  result is Stan's throw or Stan's 0, so the maths of that chunk and of the chunks after it is not made (gamma_q
       ////  would throw its own message there); the checks still read every chunk)
-      const auto n_val_of_the_chunk = [&n](const long s, const long c) {
-            if constexpr (std::is_integral<std::decay_t<T_n>>::value) {
-                  (void)s;
-                  (void)c;
-                  return static_cast<double>(n);
-            } else {
-                  return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, c).template cast<double>();
-            }
-      };
       workspace_of_a_chunk w_Pi;
       //// (cut CF1pc, cdb946f3's 11:4x: a one-number lambda takes stock's broadcast sum of -exp(-lambda) pow(lambda, n) /
       ////  (tgamma(n + 1) Pi) * P, with P inside each element, in a second pass once P is known; the rows' Pi kept in R
@@ -214,15 +169,32 @@ stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(lambda_o, lambda, s, c);
             const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, c);
-            const auto n_val = n_val_of_the_chunk(s, c);
+            const auto n_val = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<T_n>>::value) {
+                        return static_cast<double>(n);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, c).template cast<double>();
+                  }
+            }();
             //// (Stan's check: lambda nonnegative (not NaN); Stan's any(n < 0))
             every_row_checks = every_row_checks && every_one_of(lambda_val >= 0.0);
             a_count_below_0 = a_count_below_0 || any_one_of(n_val < 0.0);
             if (!every_row_checks || a_count_below_0) continue;
-            const auto Pi = w_Pi.hold(
-                pair_by_pair_of_poisson_cdf([](const double a, const double x) { return stan::math::gamma_q(a, x); },
-                                            n_val + 1.0, lambda_val),
-                c);
+            const auto Pi = w_Pi.hold([&]() {
+                  constexpr bool n_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val)>>::value;
+                  constexpr bool lambda_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+                  if constexpr (n_is_a_number && lambda_is_a_number) {
+                        return stan::math::gamma_q(static_cast<double>(n_val) + 1.0, static_cast<double>(lambda_val));
+                  } else if constexpr (lambda_is_a_number) {
+                        const double lambda_number = static_cast<double>(lambda_val);
+                        return (n_val + 1.0).unaryExpr([lambda_number](const double a) { return stan::math::gamma_q(a, lambda_number); });
+                  } else if constexpr (n_is_a_number) {
+                        const double a_number = static_cast<double>(n_val) + 1.0;
+                        return lambda_val.unaryExpr([a_number](const double x) { return stan::math::gamma_q(a_number, x); });
+                  } else {
+                        return (n_val + 1.0).binaryExpr(lambda_val, [](const double a, const double x) { return stan::math::gamma_q(a, x); });
+                  }
+            }(), c);
             if constexpr (std::is_arithmetic<std::decay_t<decltype(Pi)>>::value) {
                   P *= Pi;
             } else {
@@ -238,11 +210,28 @@ stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
                               Eigen::Map<Eigen::Array<double, -1, 1>>(Pi_of_the_rows + s, c) = Pi;
                         }
                   } else {
-                        const auto pow_lambda_n
-                            = pair_by_pair_of_poisson_cdf([](const double x, const double p) { return std::pow(x, p); },
-                                                          lambda_val, n_val);
-                        const auto tgamma_n_plus_1
-                            = each_of_poisson_cdf([](const double x) { return stan::math::tgamma(x); }, n_val + 1.0);
+                        const auto pow_lambda_n = [&]() {
+                              constexpr bool lambda_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+                              constexpr bool n_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val)>>::value;
+                              if constexpr (lambda_is_a_number && n_is_a_number) {
+                                    return std::pow(static_cast<double>(lambda_val), static_cast<double>(n_val));
+                              } else if constexpr (n_is_a_number) {
+                                    const double p = static_cast<double>(n_val);
+                                    return lambda_val.unaryExpr([p](const double x) { return std::pow(x, p); });
+                              } else if constexpr (lambda_is_a_number) {
+                                    const double base = static_cast<double>(lambda_val);
+                                    return n_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                              } else {
+                                    return lambda_val.binaryExpr(n_val, [](const double x, const double p) { return std::pow(x, p); });
+                              }
+                        }();
+                        const auto tgamma_n_plus_1 = [&]() {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(n_val)>>::value) {
+                                    return stan::math::tgamma(static_cast<double>(n_val) + 1.0);
+                              } else {
+                                    return (n_val + 1.0).unaryExpr([](const double x) { return stan::math::tgamma(x); });
+                              }
+                        }();
                         take_the_partials_of_the_chunk(lambda_o, s, c,
                                                        -exp_of(-lambda_val) * pow_lambda_n / (tgamma_n_plus_1 * Pi));
                   }
@@ -300,13 +289,36 @@ stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
                               const long c = std::min(R - s, rows_of_a_chunk);
                               fill_the_rows_of(lambda_o, lambda, s, c);
                               const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, c);
-                              const auto n_val = n_val_of_the_chunk(s, c);
+                              const auto n_val = [&]() {
+                                    if constexpr (std::is_integral<std::decay_t<T_n>>::value) {
+                                          return static_cast<double>(n);
+                                    } else {
+                                          return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, c).template cast<double>();
+                                    }
+                              }();
                               const Eigen::Map<const Eigen::Array<double, -1, 1>> Pi(Pi_of_the_rows + s, c);
-                              const auto pow_lambda_n
-                                  = pair_by_pair_of_poisson_cdf([](const double x, const double p) { return std::pow(x, p); },
-                                                                lambda_val, n_val);
-                              const auto tgamma_n_plus_1
-                                  = each_of_poisson_cdf([](const double x) { return stan::math::tgamma(x); }, n_val + 1.0);
+                              const auto pow_lambda_n = [&]() {
+                                    constexpr bool lambda_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+                                    constexpr bool n_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val)>>::value;
+                                    if constexpr (lambda_is_a_number && n_is_a_number) {
+                                          return std::pow(static_cast<double>(lambda_val), static_cast<double>(n_val));
+                                    } else if constexpr (n_is_a_number) {
+                                          const double p = static_cast<double>(n_val);
+                                          return lambda_val.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                    } else if constexpr (lambda_is_a_number) {
+                                          const double base = static_cast<double>(lambda_val);
+                                          return n_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                    } else {
+                                          return lambda_val.binaryExpr(n_val, [](const double x, const double p) { return std::pow(x, p); });
+                                    }
+                              }();
+                              const auto tgamma_n_plus_1 = [&]() {
+                                    if constexpr (std::is_arithmetic<std::decay_t<decltype(n_val)>>::value) {
+                                          return stan::math::tgamma(static_cast<double>(n_val) + 1.0);
+                                    } else {
+                                          return (n_val + 1.0).unaryExpr([](const double x) { return stan::math::tgamma(x); });
+                                    }
+                              }();
                               lambda_o.partial_of_the_scalar
                                   += sum_of_the_chunk(-exp_of(-lambda_val) * pow_lambda_n / (tgamma_n_plus_1 * Pi) * P, c);
                         }
