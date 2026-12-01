@@ -164,6 +164,78 @@ public:
 
 };
 
+//// (cut SD21: streaming vari node for pareto_type_2_lpdf(y_const, mu_held, lambda_scalar, alpha_scalar) over a
+////  pure-numbers held mu DAG, Task 20b: 11 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_pareto_type_2_lpdf_mu final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double lambda_val_;
+      const double alpha_val_;
+      stan::math::vari* const lambda_vi_;
+      const double d_lambda_;
+      stan::math::vari* const alpha_vi_;
+      const double d_alpha_;
+
+      node_of_streamed_pareto_type_2_lpdf_mu(const double value,
+                                             const long mu_place,
+                                             const long R,
+                                             const long rows_of_a_chunk,
+                                             const double* const y_ptr,
+                                             const double y_scalar,
+                                             const double lambda_val,
+                                             const double alpha_val,
+                                             stan::math::vari* const lambda_vi,
+                                             const double d_lambda,
+                                             stan::math::vari* const alpha_vi,
+                                             const double d_alpha)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            lambda_val_(lambda_val),
+            alpha_val_(alpha_val),
+            lambda_vi_(lambda_vi),
+            d_lambda_(d_lambda),
+            alpha_vi_(alpha_vi),
+            d_alpha_(d_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (lambda_vi_ != nullptr) {
+                  lambda_vi_->adj_ += seed * d_lambda_;
+            }
+            if (alpha_vi_ != nullptr) {
+                  alpha_vi_->adj_ += seed * d_alpha_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double lambda_v = lambda_val_;
+            const double alpha_v = alpha_val_;
+            const double y_sc = y_scalar_;
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double inv_sum = 1.0 / (lambda_v + (y_ptr_ != nullptr ? y_ptr_[b + k] : y_sc) - vals[k]);
+                                                         adjs[k] = seed * (inv_sum + alpha_v * inv_sum);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(const T_y& y,
                                                                                const T_loc& mu,
@@ -508,6 +580,155 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(c
                               logp -= (alpha_val + 1.0) * sum_log1p;
                         }
                         return stan::math::var(new node_of_streamed_pareto_type_2_lpdf_lambda(logp, held_place, R, stream_chunk, y_ptr, y_sc, mu_val, alpha_val, mu_vi, d_mu, alpha_vi, d_alpha));
+                  }
+            }
+      } else if constexpr ((sd9_y_is_scalar || sd9_y_is_contig_double)
+                           && !stan::is_constant_all<T_loc>::value && !stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd9_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd9_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd9_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd21_lambda_has_vars = !stan::is_constant_all<T_scale>::value;
+                  constexpr bool sd21_alpha_has_vars = !stan::is_constant_all<T_shape>::value;
+                  const double lambda_val = static_cast<double>(stan::math::value_of(lambda));
+                  const double alpha_val = static_cast<double>(stan::math::value_of(alpha));
+                  stan::math::vari* const lambda_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd21_lambda_has_vars) {
+                              return lambda.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  stan::math::vari* const alpha_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd21_alpha_has_vars) {
+                              return alpha.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd21_lambda_has_vars || sd21_alpha_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              const ::nico::made_once_per_chain::state_of_a_chain& st = ::nico::made_once_per_chain::state_of_this_chain();
+                              if constexpr (sd21_lambda_has_vars) note_outer_ptr_if_chunk_open(st, lambda_vi);
+                              if constexpr (sd21_alpha_has_vars) note_outer_ptr_if_chunk_open(st, alpha_vi);
+                        }
+                  }
+                  const bool lambda_ok = lambda_val > 0.0 && std::isfinite(lambda_val);
+                  const bool alpha_ok = alpha_val > 0.0 && std::isfinite(alpha_val);
+                  const double inv_lambda = lambda_ok ? (1.0 / lambda_val) : 0.0;
+                  const double log_lambda = lambda_ok ? std::log(lambda_val) : 0.0;
+                  const double log_alpha = alpha_ok ? std::log(alpha_val) : 0.0;
+                  const double inv_alpha = alpha_ok ? (1.0 / alpha_val) : 0.0;
+                  constexpr bool sd21_alpha_summand = include_summand<propto, T_shape>::value;
+                  constexpr bool sd21_lambda_summand = include_summand<propto, T_scale>::value;
+                  constexpr bool sd21_every_summand = include_summand<propto, T_y, T_loc, T_scale, T_shape>::value;
+                  double sum_log1p = 0.0;
+                  double d_lambda = 0.0;
+                  double d_alpha = 0.0;
+                  bool every_row_checks = lambda_ok && alpha_ok;
+                  bool has_bad_y_mu = false;
+                  double first_bad_y = 0.0;
+                  double first_bad_mu = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = lambda_ok && alpha_ok;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   const double mu_k = vals[k];
+                                                                   if (!(y_k >= mu_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y_mu) {
+                                                                               has_bad_y_mu = true;
+                                                                               first_bad_y = y_k;
+                                                                               first_bad_mu = mu_k;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             double chunk_log1p = 0.0;
+                                                             double chunk_d_lambda = 0.0;
+                                                             double chunk_d_alpha = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double diff = (y_ptr != nullptr ? y_ptr[b + k] : y_sc) - vals[k];
+                                                                   const double log1p_sd = std::log1p(diff * inv_lambda);
+                                                                   chunk_log1p += log1p_sd;
+                                                                   if constexpr (sd21_lambda_has_vars) {
+                                                                         const double inv_sum = 1.0 / (lambda_val + diff);
+                                                                         chunk_d_lambda += (alpha_val * inv_sum) * diff * inv_lambda - inv_sum;
+                                                                   }
+                                                                   if constexpr (sd21_alpha_has_vars) {
+                                                                         chunk_d_alpha += inv_alpha - log1p_sd;
+                                                                   }
+                                                             }
+                                                             sum_log1p += chunk_log1p;
+                                                             if constexpr (sd21_lambda_has_vars) d_lambda += chunk_d_lambda;
+                                                             if constexpr (sd21_alpha_has_vars) d_alpha += chunk_d_alpha;
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y_mu) {
+                                    stan::math::check_greater_or_equal(function, "Random variable", first_bad_y, first_bad_mu);
+                              }
+                              if (!lambda_ok) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", lambda_val);
+                              }
+                              if (!alpha_ok) {
+                                    stan::math::check_positive_finite(function, "Shape parameter", alpha_val);
+                              }
+                        }
+                        if constexpr (!sd21_every_summand) {
+                              return 0.0;
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        double logp = 0.0;
+                        if constexpr (sd21_alpha_summand) {
+                              logp += log_alpha * N_rows;
+                        }
+                        if constexpr (sd21_lambda_summand) {
+                              logp -= log_lambda * N_rows;
+                        }
+                        logp -= (alpha_val + 1.0) * sum_log1p;
+                        return stan::math::var(new node_of_streamed_pareto_type_2_lpdf_mu(logp,
+                                                                                          held_place,
+                                                                                          R,
+                                                                                          stream_chunk,
+                                                                                          y_ptr,
+                                                                                          y_sc,
+                                                                                          lambda_val,
+                                                                                          alpha_val,
+                                                                                          lambda_vi,
+                                                                                          d_lambda,
+                                                                                          alpha_vi,
+                                                                                          d_alpha));
                   }
             }
       }

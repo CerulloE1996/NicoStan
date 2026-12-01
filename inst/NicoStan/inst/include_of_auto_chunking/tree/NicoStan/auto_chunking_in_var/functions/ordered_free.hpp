@@ -153,6 +153,28 @@ public:
       void chain() final {
 
             const long last_start = ((N_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
+            //// (cut OF1: the nested tape of each chunk below on numbers. Each of its nodes has one consumer, so its grad()
+            ////  is Stan's own callbacks from the last row back: rev/fun/log.hpp:93-96, a.adj += vi.adj / a.val, and
+            ////  rev/core/operator_subtraction.hpp:72-76, avi->adj += vi.adj; bvi->adj -= vi.adj. The same numbers in the
+            ////  same order of the adds; acc reads the node's own piece y_of_a_chunk_ as numbers, no node made)
+            double* const acc = reinterpret_cast<double*>(y_of_a_chunk_);
+            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
+                  const long e = std::min(N_, s + rows_of_a_chunk_);
+                  const long first = (s == 0) ? 0 : s - 1;
+                  for (long r = first; r < e; r++) acc[r - first] = 0.0;
+                  //// (stock: x[0] = y_ref[0], row 0 itself, its adjoint added before the grad())
+                  if (s == 0) acc[0] += x_adjoints_[0];
+                  for (long i = e - 1; i >= std::max(s, 1L); i--) {
+                        //// (stock: x.coeffRef(i) = log(y_ref.coeff(i) - y_ref.coeff(i - 1)): the log's callback, then the
+                        ////  subtraction's)
+                        const double g = x_adjoints_[i] / (y_.value(i) - y_.value(i - 1));
+                        acc[i - first] += g;
+                        acc[i - 1 - first] -= g;
+                  }
+                  for (long r = first; r < e; r++) y_.add_to_the_adjoint(r, acc[r - first]);
+            }
+#if 0
+            //// (the nested tape of each chunk of before OF1, kept, never compiled)
             for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
                   const long e = std::min(N_, s + rows_of_a_chunk_);
                   const long first = (s == 0) ? 0 : s - 1;
@@ -175,6 +197,7 @@ public:
                   stan::math::grad();
                   for (long r = first; r < e; r++) y_.add_to_the_adjoint(r, y_of_a_chunk_[r - first].adj());
             }
+#endif
 
       }
 
