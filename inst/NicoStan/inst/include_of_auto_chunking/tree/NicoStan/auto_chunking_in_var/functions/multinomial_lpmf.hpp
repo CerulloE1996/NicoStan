@@ -123,7 +123,9 @@ stan::return_type_t<T_prob> multinomial_lpmf_by_chunks(const std::vector<int>& n
                                    "rows of probabilities parameter", theta.rows());
       stan::math::check_nonnegative(function, "Number of trials variable", ns);
       const long R = static_cast<long>(ns.size());
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
+      //// (cut MW2-9: the chunk by the calculator's bytes, theta's row and the int count ns[i]. Before, kept:)
+      // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_prob>() + 4L);
       //// (theta's vars read chunk by chunk: their nodes in the store of the evaluation, taken once)
       operand_run_by_chunks theta_o = operand_of(theta, R);
 #ifdef NICOSTAN_THE_MAIN_TAPE_BODY_OF_AGENT_095_BEFORE_NESTED_AUTODIFF_22_0X
