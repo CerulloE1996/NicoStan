@@ -201,6 +201,36 @@ stan::return_type_t<T_beta> multinomial_logit_lpmf_by_chunks(const std::vector<i
       } else {
             const stan::math::var alpha = stan::math::log_sum_exp(beta);
             operand_run_by_chunks o[2] = {beta_o, operand_of(alpha, R)};
+            //// (cut ML4: each chunk's nested tape below on numbers. Every node of it but alpha has one consumer: the adds
+            ////  give each term the adjoint 1 (rev/core/operator_addition.hpp:61-72); n * diff is multiply_vd_vari
+            ////  (avi->adj += adj * bd), or diff itself when n == 1 (operator_multiplication.hpp:133-147), so diff's
+            ////  adjoint is 1.0 * n; the subtraction (operator_subtraction.hpp:65-76) sends it to beta and its negative to
+            ////  alpha, from the chunk's last row back. The same numbers in the same order, no node made)
+            {
+                  double value = value_of_the_counts;
+                  for (long s = 0; s < R; s += rows_of_a_chunk) {
+                        const long m = std::min(R - s, rows_of_a_chunk);
+                        fill_the_rows_of(o[0], beta, s, m);
+                        //// (cut ML3, kept: stock adds each term in turn into lp, which holds the counts)
+                        for (long k = 0; k < m; k++) {
+                              if (ns[s + k] != 0) value += ns[s + k] * (o[0].value(s + k) - alpha.val());
+                        }
+                        double adjoint_of_alpha = 0.0;
+                        for (long k = m - 1; k >= 0; k--) {
+                              if (ns[s + k] != 0) {
+                                    const double d = 1.0 * ns[s + k];
+                                    o[0].take_the_partial(s + k, d);
+                                    adjoint_of_alpha -= d;
+                              } else {
+                                    o[0].take_the_partial(s + k, 0.0);
+                              }
+                        }
+                        o[1].take_the_partial(0, adjoint_of_alpha);
+                  }
+                  return stan::math::var(new node_of_a_function_run_by_chunks<2>(value, o, R, rows_of_a_chunk));
+            }
+#if 0
+            //// (each chunk's nested tape of before ML4, kept, never compiled)
             //// (the chunk's inputs on the nested tape: one piece of the store, taken once, reused for every chunk)
             stan::math::var* const beta_of_a_chunk
                 = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
@@ -232,6 +262,7 @@ stan::return_type_t<T_beta> multinomial_logit_lpmf_by_chunks(const std::vector<i
                   o[1].take_the_partial(0, alpha_of_the_chunk.adj());
             }
             return stan::math::var(new node_of_a_function_run_by_chunks<2>(value, o, R, rows_of_a_chunk));
+#endif
       }
 #ifdef NICOSTAN_THE_MAIN_TAPE_BODY_OF_AGENT_095_BEFORE_NESTED_AUTODIFF_22_0X
       //// (agent 095's 21:5x body, every chunk's calls on the main tape, kept, never compiled)
