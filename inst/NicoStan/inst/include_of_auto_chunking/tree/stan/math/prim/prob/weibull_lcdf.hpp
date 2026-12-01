@@ -2,6 +2,7 @@
 #define STAN_MATH_PRIM_PROB_WEIBULL_LCDF_HPP
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #endif
 
 #include <stan/math/prim/meta.hpp>
@@ -63,6 +64,9 @@ return_type_t<T_y, T_shape, T_scale> weibull_lcdf(const T_y& y,
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_shape, T_scale> {
+  if constexpr (!stan::is_constant_all<T_y, T_shape, T_scale>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("weibull_lcdf", static_cast<long>(max_size(y, alpha, sigma)));
+  }
 #endif
 
   using T_y_ref = ref_type_if_not_constant_t<T_y>;

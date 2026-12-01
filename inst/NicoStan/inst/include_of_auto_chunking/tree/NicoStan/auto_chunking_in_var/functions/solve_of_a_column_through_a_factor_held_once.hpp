@@ -280,9 +280,18 @@ inline Result solve_and_hold(const held_factor_of_a_left_solve& f,
       }
       solve_with_the_held_factor(f, x_values);
       (void)(new node_of_a_left_solve_run_by_chunks(a_o, b_o, f, x_values, x_adjoints, adj_b));
-      Result result;
-      ac::storage_of(result).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, K, 1), K);
-      return result;
+      //// (cut MSV1: a var_value result, made over x's two stores as var_matrix_over_two_stores_of_the_evaluation makes
+      ////  one, a view, nothing copied; made after the node, so the node reads x_adjoints after the result's reverse)
+      if constexpr (stan::is_var_matrix<Result>::value) {
+            const Eigen::Map<typename Result::value_type> values_of_the_result(x_values, K, 1);
+            const Eigen::Map<typename Result::value_type> adjoints_of_the_result(x_adjoints, K, 1);
+            return Result(new stan::math::vari_value<typename Result::value_type>(values_of_the_result,
+                                                                                 adjoints_of_the_result));
+      } else {
+            Result result;
+            ac::storage_of(result).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, K, 1), K);
+            return result;
+      }
 
 }
 

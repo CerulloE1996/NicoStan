@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <malloc.h>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -103,10 +104,17 @@ inline void allocate() {
       if (chain.is_allocated) {
             return;
       }
-      const std::size_t asked = chain.bytes_asked_before_it_was_allocated;
+      const std::size_t asked_by_take = chain.bytes_asked_before_it_was_allocated;
+      chain.counting_blocks_freed_by_reset = true;
+      chain.bytes_freed_by_reset = 0;
       chain.reset();
+      chain.counting_blocks_freed_by_reset = false;
+      const std::size_t asked = asked_by_take + chain.bytes_freed_by_reset;
       const std::size_t page = 4096;
-      const std::size_t bytes = ((2 * asked > page ? 2 * asked : page) + page - 1) / page * page;
+      const std::size_t max_headroom = std::size_t{32} << 20;
+      const std::size_t headroom = asked < max_headroom ? asked : max_headroom;
+      const std::size_t target = asked + headroom;
+      const std::size_t bytes = ((target > page ? target : page) + page - 1) / page * page;
       //// (one page more than take() carves: the record of the workspace if it is ever given up, recover_memory below)
       chain.workspace = static_cast<char*>(std::aligned_alloc(
           page,
@@ -117,6 +125,7 @@ inline void allocate() {
       chain.allocated_bytes = bytes;
       chain.used_bytes = 0;
       chain.bytes_asked_before_it_was_allocated = 0;
+      chain.bytes_freed_by_reset = 0;
       chain.is_allocated = true;
       chain.is_sealed = false;
 
@@ -463,6 +472,35 @@ struct storage_from_the_workspace : public ::stan::math::arena_allocator<T> {
             release(static_cast<void*>(p));
       }
 
+      template <typename U, typename V>
+      __attribute__((always_inline)) void construct(U* const p,
+                                                    const V& src) {
+            if constexpr (std::is_same<U, ::stan::math::var_value<double>>::value
+                          && std::is_same<std::decay_t<V>, ::stan::math::var_value<double>>::value) {
+                  const std::uintptr_t raw = src.vi_.raw();
+                  ::stan::math::ChainableStack::AutodiffStackStorage* const tape
+                      = ::stan::math::ChainableStack::instance_;
+                  if (__builtin_expect((raw & 3) == 0
+                                           && (tape == nullptr
+                                               || tape->nico_state_of_the_chain_.c09_slot_nodes_live == 0),
+                                       1)) {
+                        ::new (static_cast<void*>(p)) U(reinterpret_cast<::stan::math::vari_value<double>*>(raw));
+                        return;
+                  }
+                  [](U* const dst, const V* const s) __attribute__((noinline, cold)) {
+                        ::new (static_cast<void*>(dst)) U(*s);
+                  }(p, &src);
+                  return;
+            }
+            ::new (static_cast<void*>(p)) U(src);
+      }
+
+      template <typename U, typename... Args>
+      __attribute__((always_inline)) void construct(U* const p,
+                                                    Args&&... args) {
+            ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...);
+      }
+
       constexpr bool operator==(const storage_from_the_workspace&) const noexcept {
             return true;
       }
@@ -571,6 +609,8 @@ inline void recover_memory() {
       chain.allocated_bytes = 0;
       chain.used_bytes = 0;
       chain.bytes_asked_before_it_was_allocated = 0;
+      chain.counting_blocks_freed_by_reset = false;
+      chain.bytes_freed_by_reset = 0;
       chain.is_allocated = false;
       chain.is_sealed = false;
 
@@ -616,7 +656,6 @@ inline void* block_of_a_class_from_the_workspace(const int c,
       }
       ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
       if (!chain.is_allocated) {
-            chain.bytes_asked_before_it_was_allocated += bytes + 128;
             return nullptr;
       }
       if (chain.is_sealed) {
@@ -679,6 +718,12 @@ inline void drop_or_free_a_block(void* const p) noexcept {
       }
       if (a_block_of_the_given_up_workspace_given_back(p)) {
             return;
+      }
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+            ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+            if (__builtin_expect(chain.counting_blocks_freed_by_reset, 0)) {
+                  chain.bytes_freed_by_reset += malloc_usable_size(p) + 128;
+            }
       }
       std::free(p);
 

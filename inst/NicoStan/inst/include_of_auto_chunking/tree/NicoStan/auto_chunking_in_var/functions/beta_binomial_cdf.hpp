@@ -31,19 +31,9 @@ stan::return_type_t<T_size1, T_size2> beta_binomial_cdf_by_chunks(const T_n& n,
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_N>() + bytes_of_a_row_of<T_size1>()
           + bytes_of_a_row_of<T_size2>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (the partials of a column kept in the store of the evaluation (kind 0) while one operand's R of them fit in one
-      ////  chunk's bytes, the calculator's measure of a thread's cache share; past it, worked out again by the reverse
-      ////  chunk by chunk from Stan's own partial lines below (kind 3), as inv_gamma_lpdf.hpp:29-44; kind 3 only when
-      ////  its columns of vars outnumber its columns of numbers, which operand_of copies into the store for the reverse)
-      constexpr int columns_of_vars
-          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_size1>>::value && !stan::is_constant_all<T_size1>::value)
-            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_size2>>::value && !stan::is_constant_all<T_size2>::value);
-      constexpr int columns_of_numbers
-          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_size1>>::value && stan::is_constant_all<T_size1>::value)
-            + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_size2>>::value && stan::is_constant_all<T_size2>::value);
-      const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
-                ? 3 : 0;
+      //// (partials kept in the store of the evaluation, kind 0: forward already computes hypergeometric_3F2, lbeta,
+      ////  digamma, and grad_F32 for each row, so storing them avoids repeating those special functions in reverse)
+      const int kind_of_the_partials = 0;
       //// (operands 0, 1: alpha, beta; n and N are integer data, read in place)
       operand_run_by_chunks o[2] = {operand_of(alpha, R, kind_of_the_partials), operand_of(beta, R, kind_of_the_partials)};
       operand_run_by_chunks& alpha_o = o[0];

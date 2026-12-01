@@ -116,6 +116,9 @@ public:
       operand_run_by_chunks& v_;
       const double* result_adjoints_;
       stan::math::var* vars_of_a_chunk_;
+      //// (cut QFD3: the K leaves of v, one an index a chunk reads, and the chunk that made each; rooms of the setup)
+      stan::math::var* leaves_of_v_;
+      long* chunk_of_the_leaf_;
       const long K_;
       const long rows_of_a_chunk_;
 
@@ -123,6 +126,8 @@ public:
                                                const operand_run_by_chunks& v,
                                                const double* result_adjoints,
                                                stan::math::var* vars_of_a_chunk,
+                                               stan::math::var* leaves_of_v,
+                                               long* chunk_of_the_leaf,
                                                const long K,
                                                const long rows_of_a_chunk)
           : stan::math::vari(0.0),
@@ -131,6 +136,8 @@ public:
             v_(*::new (static_cast<void*>(operands_ + 1)) operand_run_by_chunks(v)),
             result_adjoints_(result_adjoints),
             vars_of_a_chunk_(vars_of_a_chunk),
+            leaves_of_v_(leaves_of_v),
+            chunk_of_the_leaf_(chunk_of_the_leaf),
             K_(K),
             rows_of_a_chunk_(rows_of_a_chunk) {}
 
@@ -140,10 +147,16 @@ public:
             const long n = K_ * K_;
             const long c = rows_of_a_chunk_;
             const long chunks = (n + c - 1) / c;
-            V* const v_i = vars_of_a_chunk_;
+            //// (cut QFD3: v's leaves in their own K room, one an index a chunk reads; before, two new leaves an element, kept:)
+            // V* const v_i = vars_of_a_chunk_;
             V* const x_ij = vars_of_a_chunk_ + c;
-            V* const v_j = vars_of_a_chunk_ + 2 * c;
+            // V* const v_j = vars_of_a_chunk_ + 2 * c;
             V* const out = vars_of_a_chunk_ + 3 * c;
+            V* const leaf = leaves_of_v_;
+            long* const made_by = chunk_of_the_leaf_;
+            if constexpr (v_has_vars) {
+                  for (long i = 0; i < K_; i++) made_by[i] = -1;
+            }
             //// (cut QDF1, QF1's pattern: each operand's place of its adds taken once, in add_to_the_adjoint's own order (a
             ////  function of an operand: none; a replay: replay_adjoints; a block read at stride 1: block_gradient, zeroed
             ////  where first written once, with its flag); nullptr keeps add_to_the_adjoint, its tests, an element)
@@ -196,17 +209,27 @@ public:
                                     j_next++;
                               }
                               if constexpr (v_has_vars) {
-                                    new (&v_i[t]) V(v_.value(i));
-                                    new (&v_j[t]) V(v_.value(j));
+                                    // new (&v_i[t]) V(v_.value(i));
+                                    // new (&v_j[t]) V(v_.value(j));
+                                    if (made_by[i] != q) {
+                                          new (&leaf[i]) V(v_.value(i));
+                                          made_by[i] = q;
+                                    }
+                                    if (made_by[j] != q) {
+                                          new (&leaf[j]) V(v_.value(j));
+                                          made_by[j] = q;
+                                    }
                               }
                               if constexpr (m_has_vars) {
                                     new (&x_ij[t]) V(m_.value(k));
                               }
                               //// (stock, element (i, j): (v(i) * x(i, j)) * v(j))
                               if constexpr (v_has_vars && m_has_vars) {
-                                    new (&out[t]) V((v_i[t] * x_ij[t]) * v_j[t]);
+                                    // new (&out[t]) V((v_i[t] * x_ij[t]) * v_j[t]);
+                                    new (&out[t]) V((leaf[i] * x_ij[t]) * leaf[j]);
                               } else if constexpr (v_has_vars) {
-                                    new (&out[t]) V((v_i[t] * m_.value(k)) * v_j[t]);
+                                    // new (&out[t]) V((v_i[t] * m_.value(k)) * v_j[t]);
+                                    new (&out[t]) V((leaf[i] * m_.value(k)) * leaf[j]);
                               } else {
                                     new (&out[t]) V((v_.value(i) * x_ij[t]) * v_.value(j));
                               }
@@ -228,12 +251,30 @@ public:
                               }
                         }
                         if constexpr (v_has_vars) {
-                              if (v_adds != nullptr) {
-                                    v_adds[i_of_the_adjoint] += v_i[t].adj();
-                                    v_adds[j_of_the_adjoint] += v_j[t].adj();
-                              } else {
-                                    v_.add_to_the_adjoint(i_of_the_adjoint, v_i[t].adj());
-                                    v_.add_to_the_adjoint(j_of_the_adjoint, v_j[t].adj());
+                              // if (v_adds != nullptr) {
+                              //       v_adds[i_of_the_adjoint] += v_i[t].adj();
+                              //       v_adds[j_of_the_adjoint] += v_j[t].adj();
+                              // } else {
+                              //       v_.add_to_the_adjoint(i_of_the_adjoint, v_i[t].adj());
+                              //       v_.add_to_the_adjoint(j_of_the_adjoint, v_j[t].adj());
+                              // }
+                              //// (cut QFD3: each leaf's adjoint added once a chunk, at its first element; marked done
+                              ////  with -2 - q, which no chunk number equals)
+                              if (made_by[i_of_the_adjoint] == q) {
+                                    made_by[i_of_the_adjoint] = -2 - q;
+                                    if (v_adds != nullptr) {
+                                          v_adds[i_of_the_adjoint] += leaf[i_of_the_adjoint].adj();
+                                    } else {
+                                          v_.add_to_the_adjoint(i_of_the_adjoint, leaf[i_of_the_adjoint].adj());
+                                    }
+                              }
+                              if (made_by[j_of_the_adjoint] == q) {
+                                    made_by[j_of_the_adjoint] = -2 - q;
+                                    if (v_adds != nullptr) {
+                                          v_adds[j_of_the_adjoint] += leaf[j_of_the_adjoint].adj();
+                                    } else {
+                                          v_.add_to_the_adjoint(j_of_the_adjoint, leaf[j_of_the_adjoint].adj());
+                                    }
                               }
                         }
                         if (++i_of_the_adjoint == K_) {
@@ -286,8 +327,15 @@ inline void quad_form_diag_by_chunks(R& result,
           = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(4 * rows_of_a_chunk));
       constexpr bool m_has_vars = !stan::is_constant_all<M>::value;
       constexpr bool v_has_vars = !stan::is_constant_all<V>::value;
+      //// (cut QFD3: v's K leaves and the chunk that made each, one room of the store each, taken once)
+      stan::math::var* const leaves_of_v = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(K));
+      static_assert(sizeof(long) == sizeof(double), "a long fits in one number");
+      long* const chunk_of_the_leaf = reinterpret_cast<long*>(ac::numbers_of_the_evaluation(K));
+      // (void)(new node_of_quad_form_diag_by_stans_own_body<m_has_vars, v_has_vars>(m_o, v_o, adjoints, vars_of_a_chunk,
+      //                                                                             K, rows_of_a_chunk));
       (void)(new node_of_quad_form_diag_by_stans_own_body<m_has_vars, v_has_vars>(m_o, v_o, adjoints, vars_of_a_chunk,
-                                                                                  K, rows_of_a_chunk));
+                                                                                  leaves_of_v, chunk_of_the_leaf, K,
+                                                                                  rows_of_a_chunk));
       hold_the_result_over_two_stores(result, values, adjoints, K, K);
 
 }

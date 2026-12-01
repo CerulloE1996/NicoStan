@@ -164,9 +164,14 @@ inline var sum(T&& x) {
   ////  and summed chunk by chunk, functions/sum.hpp, never made whole by every_call below)
   if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
     stan::math::var nico_sum_of_a_held_matrix;
-    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
-        && ::nico::chunked_functions::sum_of_a_held_matrix_by_chunks(x, nico_sum_of_a_held_matrix)) {
-      return nico_sum_of_a_held_matrix;
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+      if (::nico::chunked_functions::sum_of_a_held_matrix_by_chunks(x, nico_sum_of_a_held_matrix)) {
+        return nico_sum_of_a_held_matrix;
+      }
+      const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+      if (!storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+        return ::nico::chunked_functions::sum_by_chunks(Eigen::Map<const Eigen::Matrix<stan::math::var, -1, 1>>(x.data(), x.size()));
+      }
     }
   }
   auto nico_body_of_the_call = [&]() -> stan::math::var {

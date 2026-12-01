@@ -38,6 +38,40 @@ namespace chunked_functions {
 //// (Km1 - k - 1) times it, plus (2 eta - 2) times it unless eta is the constant 1, summed; do_lkj_constant(eta, K) in
 //// the first chunk); grad() gives Stan's own adjoints, copied into the operand store. The version of 21:5x, which wrote
 //// the chain rule by hand, is kept below as a comment.
+struct node_of_lkj_corr_cholesky_held_diagonal final : public stan::math::vari {
+      double* const L_adjoints_;
+      const double* const diag_partials_;
+      const long K_;
+      const long Km1_;
+      stan::math::vari* const eta_node_;
+      const double d_eta_;
+      inline node_of_lkj_corr_cholesky_held_diagonal(const double lp,
+                                                     double* const L_adjoints,
+                                                     const double* const diag_partials,
+                                                     const long K,
+                                                     const long Km1,
+                                                     stan::math::vari* const eta_node,
+                                                     const double d_eta)
+          : stan::math::vari(lp),
+            L_adjoints_(L_adjoints),
+            diag_partials_(diag_partials),
+            K_(K),
+            Km1_(Km1),
+            eta_node_(eta_node),
+            d_eta_(d_eta) {}
+      void chain() final {
+            const double a = adj_;
+            if (L_adjoints_ != nullptr) {
+                  for (long k = 0; k < Km1_; k++) {
+                        L_adjoints_[(k + 1) * (K_ + 1)] += a * diag_partials_[k];
+                  }
+            }
+            if (eta_node_ != nullptr) {
+                  eta_node_->adj_ += a * d_eta_;
+            }
+      }
+};
+
 template <bool propto, typename T_covar, typename T_shape>
 stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_covar& L,
                                                                        const T_shape& eta) {
@@ -49,20 +83,38 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
       //// (Stan's check_cholesky_factor on the values in place: columns <= rows, columns > 0, zero above the diagonal,
       ////  a positive diagonal; Stan's own check on the whole operand only when one fails, to throw Stan's message)
       const long K = static_cast<long>(L.rows());
+      matrix_operand_run_by_chunks L_held;
+      bool L_is_held = false;
+      if constexpr (std::is_same<std::decay_t<T_covar>, ::nico::auto_chunking::var_matrix>::value) {
+            if (::nico::chunked_var::aov_is_held_var_eigen(L)) {
+                  L_held = matrix_operand_of(L);
+                  L_is_held = L_held.held_in_columns_or_rows;
+            }
+      }
+      auto L_val_at = [&](const long r, const long c) -> double {
+            if (L_is_held) return L_held.values[r + c * K];
+            return stan::math::value_of(L.coeff(r, c));
+      };
       bool every_row_checks = L.cols() <= L.rows() && L.cols() > 0;
       for (long j = 1; every_row_checks && j < static_cast<long>(L.cols()); j++) {
             for (long i = 0; i < j && i < K; i++) {
-                  if (stan::math::value_of(L.coeff(i, j)) != 0.0) {
+                  if (L_val_at(i, j) != 0.0) {
                         every_row_checks = false;
                         break;
                   }
             }
       }
       for (long k = 0; every_row_checks && k < K; k++) {
-            if (!(stan::math::value_of(L.coeff(k, k)) > 0.0)) every_row_checks = false;
+            if (!(L_val_at(k, k) > 0.0)) every_row_checks = false;
       }
       if (!every_row_checks) {
-            stan::math::check_cholesky_factor(function, "Random variable", L);
+            if (L_is_held) {
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_view(L_held.values, K,
+                                                                               static_cast<long>(L.cols()));
+                  stan::math::check_cholesky_factor(function, "Random variable", L_view);
+            } else {
+                  stan::math::check_cholesky_factor(function, "Random variable", L);
+            }
       }
       if (K == 0) {
             return 0.0;
@@ -104,8 +156,10 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
                   //// new_vars d(rows_of_the_diagonal > 0 ? rows_of_the_diagonal : 1);
                   for (long i = 0; i < rows_of_the_diagonal; i++) {
                         //// new (&d.coeffRef(i)) stan::math::var(stan::math::value_of(L.coeff(s + 1 + i, s + 1 + i)));
-                        new (d + i) stan::math::var(stan::math::value_of(L.coeff(s + 1 + i, s + 1 + i)));
-                        if constexpr (L_has_vars) L_o.nodes[s + i] = L.coeff(s + 1 + i, s + 1 + i).vi_;
+                        new (d + i) stan::math::var(L_val_at(s + 1 + i, s + 1 + i));
+                        if constexpr (L_has_vars) {
+                              if (!L_is_held) L_o.nodes[s + i] = L.coeff(s + 1 + i, s + 1 + i).vi_;
+                        }
                   }
                   stan::math::var lp_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
                         stan::math::var lp_v = 0.0;
@@ -132,6 +186,12 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
                         for (long i = 0; i < rows_of_the_diagonal; i++) L_o.partials[s + i] = d[i].adj();
                         for (long i = rows_of_the_diagonal; i < m; i++) L_o.partials[s + i] = 0.0;
                   }
+            }
+            if (L_is_held) {
+                  stan::math::vari* eta_vi = nullptr;
+                  if constexpr (eta_has_vars) eta_vi = eta.vi_;
+                  return stan::math::var(new node_of_lkj_corr_cholesky_held_diagonal(lp, L_held.adjoints, L_o.partials, K,
+                                                                                     Km1, eta_vi, d_eta));
             }
             if constexpr (L_has_vars) {
                   //// (K = 1: no diagonal row; the one place of the operand holds L(0, 0) with no adjoint)

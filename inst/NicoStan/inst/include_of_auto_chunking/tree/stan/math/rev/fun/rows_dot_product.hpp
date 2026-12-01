@@ -4,6 +4,9 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_agent_1_of_autochunking_2.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rows_dot_product_declared.hpp>
 #endif
 
 #include <stan/math/prim/fun/Eigen.hpp>
@@ -224,6 +227,24 @@ inline Eigen::Matrix<var, Mat1::RowsAtCompileTime, 1> rows_dot_product(
           return res;
         }
       }
+      //// (cut RDP2: plain matrices no branch above took (a parameter, a local matrix of vars): RDP1's route,
+      ////  functions/rows_dot_product.hpp, nodes into the store chunk by chunk, the result a column held over the two
+      ////  stores; stock's own check first)
+      //// (cut RDP2 b: the const Map too, 849593e4's catch on MSV1)
+      if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                    && (std::is_same<std::decay_t<Mat1>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Matrix<double, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value)
+                    && (std::is_same<std::decay_t<Mat2>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Matrix<double, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value)) {
+        if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v1.size()))) {
+          check_matching_sizes("dot_product", "v1", v1, "v2", v2);
+          return ::nico::chunked_functions::rows_dot_product_by_chunks<nico_plain_of_the_call>(v1, v2);
+        }
+      }
       //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements of vars)
       if constexpr (!stan::is_constant_all<std::decay_t<decltype(v1)>, std::decay_t<decltype(v2)>>::value) {
         namespace ncf = ::nico::chunked_functions;
@@ -336,6 +357,18 @@ inline auto rows_dot_product(const Mat1& v1, const Mat2& v2) {
 
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
+  //// (cut RDP1: chunk by chunk in its own file, functions/rows_dot_product.hpp, as columns_dot_product's wiring: more
+  ////  than min(48, chunk_size - 1) elements during an evaluation; the result's type Stan's own body's; Stan's own
+  ////  check first)
+  if constexpr (::nico::chunked_functions::is_a_matrix_operand_read_by_chunks<Mat1>::value
+                && ::nico::chunked_functions::is_a_matrix_operand_read_by_chunks<Mat2>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v1.size()))) {
+      check_matching_sizes("rows_dot_product", "v1", v1, "v2", v2);
+      using nico_result_of_stans_body = std::decay_t<decltype(nico_body_of_the_call())>;
+      //// (cut RDP2: the route takes the result's type itself)
+      return ::nico::chunked_functions::rows_dot_product_by_chunks<nico_result_of_stans_body>(v1, v2);
+    }
+  }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<
                     decltype(nico_body_of_the_call()), decltype(v1), decltype(v2)>::value) {
     using nico_plain_of_the_call

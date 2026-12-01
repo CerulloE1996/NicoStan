@@ -13,6 +13,7 @@
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_open_rows_batch_0.hpp>
 #endif
 
 namespace stan {
@@ -139,6 +140,10 @@ auto read_corr_L(const T& CPCs, size_t K) {  // on (-1, 1)
     });
     return L_res;
   }
+  if (::nico::chunked_functions::read_of_a_correlation_runs_by_chunks(CPCs, static_cast<const T*>(nullptr), static_cast<long>(K))) {
+    return ::nico::chunked_functions::read_of_a_correlation_as_var_matrix_by_chunks<ret_type>(CPCs, static_cast<const T*>(nullptr), static_cast<long>(K), false,
+                                                                                              static_cast<stan::math::var_value<double>*>(nullptr));
+  }
   //// (cut RC5, read_cov_L's form (rev/fun/read_cov_L.hpp :92-97), his rules B03 / G04: the K x K result and Stan's
   ////  arena L below are whole containers, so above min(50, chunk_size) elements it stops with the error naming it)
   ::nico::chunked_functions::stop_when_it_cannot_run_by_chunks_yet("auto-chunking: read_corr_L into a var_value matrix bigger than min(50, chunk_size) cannot run by chunks yet",
@@ -243,6 +248,13 @@ auto read_corr_L(const T1& CPCs, size_t K, T2& log_prob) {
     return ret_type(Eigen::Matrix<double, -1, -1>::Identity(1, 1));
   }
 
+#ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<T2>, stan::math::var_value<double>>::value) {
+    if (::nico::chunked_functions::read_of_a_correlation_runs_by_chunks(CPCs, static_cast<const T1*>(nullptr), static_cast<long>(K))) {
+      return ::nico::chunked_functions::read_of_a_correlation_as_var_matrix_by_chunks<ret_type>(CPCs, static_cast<const T1*>(nullptr), static_cast<long>(K), false, &log_prob);
+    }
+  }
+#endif
   size_t pos = 0;
   double acc_val = 0;
   // no need to abs() because this Jacobian determinant

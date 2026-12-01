@@ -74,6 +74,9 @@ inline stan::math::var_value<double>* vars_on_the_arena(const Eigen::Index n);
 //// its storage when it lets go of it
 inline stan::math::var_value<double>* vars_of_a_storage(const Eigen::Index n);
 inline void a_storage_lets_go_of_its_vars(stan::math::var_value<double>* p, const Eigen::Index n) noexcept;
+//// (cut LB2: a storage that lent its own buffer of the pool to an operation (a view now) lets go of it: noted free
+////  once, never put on a free list, as the operation may still read it; defined in piece_07)
+inline void a_storage_lets_go_of_its_lent_vars(stan::math::var_value<double>* p, const Eigen::Index n) noexcept;
 inline void c09_maybe_fire_deferred_flush();
 inline void c09_note_heap_alloc(
     const void* base,
@@ -231,6 +234,10 @@ inline bool columns_can_wait(const Eigen::Index rows);
 inline const stan::math::var_value<double>* whole_vars_of_the_operation(const std::uintptr_t number);
 //// an operation held by a copy of its vector too: a recurrence it is takes no more rows
 inline void operation_is_shared(const std::uintptr_t number);
+inline bool gp_element_raw_is_read(const Eigen::Matrix<stan::math::var_value<double>, -1, -1>& x,
+                                   Eigen::Index row,
+                                   Eigen::Index col,
+                                   std::uintptr_t& out_raw);
 inline bool gp_element_is_read(const Eigen::Matrix<stan::math::var_value<double>, -1, -1>& x,
                                Eigen::Index row,
                                Eigen::Index col,
@@ -499,6 +506,9 @@ inline stan::math::var_value<double> element_of_a_held_vector(const V& v,
                                                              const Eigen::Index i);
 //// (cut RD2 (2) d: Stan's v[i] while v is the target of an armed fill, defined with the loop engine in piece_07,
 ////  read by rvalue.hpp's hook: true with out set when the fill serves the read)
+inline bool vec_collapse_read_a_row_raw_of_its_target(const void* const vec_obj,
+                                                     const long k,
+                                                     std::uintptr_t& out_raw);
 inline bool vec_collapse_read_a_row_of_its_target(const void* const vec_obj,
                                                  const long k,
                                                  stan::math::var_value<double>& out);
@@ -632,6 +642,11 @@ template <typename M>
 inline Eigen::Matrix<stan::math::var_value<double>, -1, 1> column_of_a_matrix(const M& x,
                                                                              const Eigen::Index j);
 //// Stan's M[i, j] of a matrix held in rows: row j of the operation of row i (false when it has none)
+template <typename M>
+inline bool element_of_a_matrix_held_in_rows_raw(const M& x,
+                                                 const Eigen::Index i,
+                                                 const Eigen::Index j,
+                                                 std::uintptr_t& out_raw);
 template <typename M>
 inline bool element_of_a_matrix_held_in_rows(const M& x,
                                              const Eigen::Index i,
@@ -926,14 +941,14 @@ inline void give_back_the_heap_block(
                     ? -1
                     : class_held_by(malloc_usable_size(p));
       if (c < 0) {
-            std::free(p);
+            drop_or_free_a_block(p);
             return;
       }
       kept_heap_blocks_of_the_thread& k = *kept_blocks;
       const long kept = static_cast<long>(bytes_of_the_class(c));
       k.bytes_taken = k.bytes_taken > kept ? k.bytes_taken - kept : 0;
       if (k.bytes_kept + kept > (2 * k.most_bytes_taken > (64L << 20) ? 2 * k.most_bytes_taken : (64L << 20))) {
-            std::free(p);
+            drop_or_free_a_block(p);
             return;
       }
       *static_cast<void**>(p) = k.first[aligned][c];
@@ -1318,6 +1333,10 @@ class DenseStorage<stan::math::var_value<double>, -1, -1, 1, _Options> {
                   nico::auto_chunking::delete_var_heap_buffer<T, Align>(elements_of(m_data), m_rows);
             } else if (m_data != nullptr && (bits_of(m_data) & 7) == 0) {
                   nico::auto_chunking::a_storage_lets_go_of_its_vars(elements_of(m_data), m_rows);
+            } else if (m_data != nullptr && is_a_view(m_data)) {
+                  //// (cut LB2: its own buffer lent to an operation (nico_lends_its_buffer) is let go of too, once; any
+                  ////  other view is not the pool's own and is left as it is)
+                  nico::auto_chunking::a_storage_lets_go_of_its_lent_vars(elements_of(m_data), m_rows);
             }
             if (nico_holds_an_operation()) {
                   nico::auto_chunking::a_vector_lets_go_of_the_operation(nico_operation());
@@ -1448,6 +1467,10 @@ class DenseStorage<stan::math::var_value<double>, -1, -1, 1, _Options> {
             if ((bits_of(old_buffer) & 7) == heap_bit) {
                   nico::auto_chunking::delete_var_heap_buffer<T, Align>(
                       elements_of(old_buffer), m_rows);
+            } else if (old_buffer != nullptr && (bits_of(old_buffer) & 7) == 0) {
+                  //// (cut LB2: its old own buffer of the pool given back after the copy, as free_the_buffer gives it back;
+                  ////  a view became an own buffer in data() above, which let go of a lent one)
+                  nico::auto_chunking::a_storage_lets_go_of_its_vars(elements_of(old_buffer), m_rows);
             }
             m_rows = rows;
 
@@ -1508,6 +1531,9 @@ class DenseStorage<stan::math::var_value<double>, -1, -1, 1, _Options> {
                   const T* viewed = elements_of(m_data);
                   make_the_buffer(m_rows);
                   internal::smart_copy(viewed, viewed + m_rows, elements_of(m_data));
+                  //// (cut LB2: the viewed buffer, when it was its own lent to an operation, is let go of once, after the
+                  ////  copy; it stays where it is for the operation)
+                  nico::auto_chunking::a_storage_lets_go_of_its_lent_vars(const_cast<T*>(viewed), m_rows);
             }
             return is_held(m_data) ? elements_for_a_writer() : elements_of(m_data);
 

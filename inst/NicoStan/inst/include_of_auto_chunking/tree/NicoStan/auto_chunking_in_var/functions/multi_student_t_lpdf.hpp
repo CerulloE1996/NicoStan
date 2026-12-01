@@ -120,7 +120,9 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
       //// (Sigma's LDLT factor, held once (stock's LDLT_factor); the working blocks: the factor's two, and AsolveB of
       ////  the chunk's observations, K x the chunk length)
       held_factor_of_a_left_solve h;
-      h.kind = static_cast<int>(factor_of_a_left_solve::ldlt);
+      //// (cut MST1: Eigen's own blocked Cholesky in place, as functions/multi_normal_lpdf.hpp:41 where stock makes an
+      ////  LDLT; the same solves and log determinant for a symmetric positive-definite Sigma)
+      h.kind = static_cast<int>(factor_of_a_left_solve::llt);
       h.K = K;
       h.rows_of_a_chunk = columns_of_a_chunk;
       h.factor = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
@@ -172,9 +174,11 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
                   symmetric = symmetric && (std::fabs(factor(m, n) - factor(n, m)) <= stan::math::CONSTRAINT_TOLERANCE);
             }
       }
-      bool is_positive = false;
-      const bool factored = symmetric && ldlt_in_place_of_a_block(factor, h.transpositions, is_positive);
-      if (!symmetric || !factored || !is_positive || !(factor.diagonal().array() > 0).all()) {
+      //// (cut MST1: Eigen's own blocked Cholesky of the block in place, llt_inplace Lower blocked, as
+      ////  functions/multi_normal_lpdf.hpp:41; it succeeds only for a positive-definite Sigma; before, Eigen's unblocked
+      ////  LDLT, ldlt_in_place_of_a_block(factor, h.transpositions, is_positive) with its positivity tests)
+      const bool factored = symmetric && Eigen::internal::llt_inplace<double, Eigen::Lower>::blocked(factor) == -1;
+      if (!symmetric || !factored) {
             for (long i = 0; i < R; i++) check_an_observation(i);
             if (Sigma_is_held) {
                   //// (a held Sigma checked on its values in its operand's store, never made whole, design (B))
@@ -239,6 +243,16 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
             ////  y, mu or y - mu: Stan's subtraction y - mu is its value, and its reverse y.adj += g, mu.adj -= g below)
             double* const diff_values = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_a_chunk);
             double* const diff_adjoints = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_a_chunk);
+            //// (cut MST2: exact MG3 form — hold the chunk's m quad-form vars Q and scaled_a_solve_b in the store of
+            ////  the evaluation made once before the chunk loop, and accumulate Sigma_adjoints once per chunk via Eigen
+            ////  GEMM instead of R separate rank-1 K x K updates)
+            static_assert(sizeof(stan::math::var) == sizeof(double), "one node's pointer");
+            stan::math::var* const Q
+                = Sigma_has_vars
+                      ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                      : nullptr;
+            double* const scaled_a_solve_b
+                = Sigma_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_a_chunk) : nullptr;
             constexpr bool diff_has_vars = y_has_vars || mu_has_vars;
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long m = std::min(R - s, rows_of_a_chunk);
@@ -263,19 +277,31 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
                         stan::math::var sum_lp_vec = 0.0;
                         for (long jj = 0; jj < m; jj++) {
                               //// (observation s + jj's y - mu in place, at a stride of 1; its adjoints into diff_adjoints, nullptr
-                              ////  when neither y nor mu has vars)
-                              sum_lp_vec += stan::math::log1p(trace_inv_quad_form_ldlt_of_the_held_factor_of_numbers(h,
-                                                                                                                     Sigma_adjoints,
-                                                                                                                     diff_values + jj * K,
-                                                                                                                     diff_has_vars ? diff_adjoints + jj * K : nullptr,
-                                                                                                                     1,
-                                                                                                                     a_solve_b + jj * K)
-                                                              / nu_v);
+                              ////  when neither y nor mu has vars; Sigma's adjoints left to the chunk's one product after grad())
+                              const stan::math::var q(trace_inv_quad_form_ldlt_of_the_held_factor_of_numbers(h,
+                                                                                                             nullptr,
+                                                                                                             diff_values + jj * K,
+                                                                                                             diff_has_vars ? diff_adjoints + jj * K : nullptr,
+                                                                                                             1,
+                                                                                                             a_solve_b + jj * K));
+                              if constexpr (Sigma_has_vars) new (Q + jj) stan::math::var(q);
+                              sum_lp_vec += stan::math::log1p(q / nu_v);
                         }
                         return -(0.5 * (nu_v + K) * sum_lp_vec);
                   });
                   lp += lp_chunk.val();
                   lp_chunk.grad();
+                  if constexpr (Sigma_has_vars) {
+                        for (long jj = 0; jj < m; jj++) {
+                              const double q_adj = Q[jj].adj();
+                              for (long k = 0; k < K; k++) {
+                                    scaled_a_solve_b[jj * K + k] = q_adj * a_solve_b[jj * K + k];
+                              }
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_adjoints, K, K).noalias()
+                            -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(scaled_a_solve_b, K, m)
+                               * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(a_solve_b, K, m).transpose();
+                  }
                   if constexpr (nu_has_vars) d_nu += nu_v.adj();
                   //// (Stan's subtraction y - mu in reverse: y.adj += g, mu.adj -= g, g the adjoint of y - mu)
                   for (long jj = 0; jj < m; jj++) {

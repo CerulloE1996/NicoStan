@@ -114,6 +114,14 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
       stan::math::var* const W
           = w_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_y_in_a_chunk))
                        : nullptr;
+      //// (cut MG3: the chunk's m q vars kept in one room, and the K x m block of AsolveB columns times each q's adjoint
+      ////  in a second, both made once here; after the chunk's grad() Sigma's adjoints take stock's one product
+      ////  (trace_gen_inv_quad_form_ldlt: AsolveB D AsolveB^T) over the chunk, not a K x K update a row)
+      stan::math::var* const Q
+          = Sigma_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_y_in_a_chunk))
+                           : nullptr;
+      double* const scaled_a_solve_b
+          = Sigma_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk) : nullptr;
       for (long s = 0; s < n; s += rows_of_y_in_a_chunk) {
             const long m = std::min(n - s, rows_of_y_in_a_chunk);
             fill_the_rows_of(w_o, w, s, m);
@@ -148,12 +156,14 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
                               //// (row s + j of y: element (s + j, c) at y_values[(s + j) + c n], a stride of n; its
                               ////  adjoints go to y's partials at the same places)
                               double* const y_adjoints = y_has_vars ? y_o.partials + (s + j) : nullptr;
+                              //// (cut MG3: Sigma's adjoints left to the chunk's one product after grad(); q kept)
                               const stan::math::var q = trace_inv_quad_form_ldlt_of_the_held_factor_of_numbers(h,
-                                                                                                              Sigma_adjoints,
+                                                                                                              nullptr,
                                                                                                               y_values + (s + j),
                                                                                                               y_adjoints,
                                                                                                               n,
                                                                                                               a_solve_b + j * K);
+                              if constexpr (Sigma_has_vars) new (Q + j) stan::math::var(q);
                               if constexpr (w_has_vars) {
                                     //// trace_of_the_rows += W.coeff(j) * q;
                                     trace_of_the_rows += W[j] * q;
@@ -171,6 +181,17 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
             lp_of_the_rows += value_of_the_rows;
             //// (y's partials of these rows are written by the trace's nodes during this grad())
             lp_v.grad();
+            //// (cut MG3: Sigma.adj -= AsolveB diag(q adjoints) AsolveB^T over the chunk's m columns, stock's product of
+            ////  trace_gen_inv_quad_form_ldlt by chunks; each row's term the (-adj h) h^T its node made before)
+            if constexpr (Sigma_has_vars && include_summand<propto, T_y, T_w, T_covar>::value) {
+                  for (long j = 0; j < m; j++) {
+                        const double q_adjoint = Q[j].adj();
+                        for (long k = 0; k < K; k++) scaled_a_solve_b[j * K + k] = q_adjoint * a_solve_b[j * K + k];
+                  }
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_adjoints, K, K).noalias()
+                      -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(scaled_a_solve_b, K, m)
+                         * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(a_solve_b, K, m).transpose();
+            }
             if constexpr (w_has_vars) {
                   //// for (long j = 0; j < m; j++) w_o.take_the_partial(s + j, W.coeff(j).adj());
                   for (long j = 0; j < m; j++) w_o.take_the_partial(s + j, W[j].adj());

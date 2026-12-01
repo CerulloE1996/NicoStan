@@ -102,11 +102,14 @@ public:
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_A(L_, M_, M_);
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> adjoints_of_L(adjoints_of_L_, M_, M_);
             map_of_a_matrix_of_numbers L_adj(adjL_, M_, M_);
+            const bool in_place_adj = (adjL_ == adjoints_of_L_);
             for (long c0 = 0; c0 < M_; c0 += columns_of_a_chunk_) {
                   const long c1 = std::min(M_, c0 + columns_of_a_chunk_);
                   for (long j = c0; j < c1; j++) {
                         for (long i = 0; i < j; i++) L_adj.coeffRef(i, j) = 0.0;
-                        for (long i = j; i < M_; i++) L_adj.coeffRef(i, j) = adjoints_of_L.coeff(i, j);
+                        if (!in_place_adj) {
+                              for (long i = j; i < M_; i++) L_adj.coeffRef(i, j) = adjoints_of_L.coeff(i, j);
+                        }
                   }
             }
             const long block_size_ = std::min(std::max(M_ / 8, 8L), 128L);

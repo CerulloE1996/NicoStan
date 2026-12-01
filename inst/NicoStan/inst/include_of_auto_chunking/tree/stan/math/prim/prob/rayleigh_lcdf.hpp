@@ -2,6 +2,7 @@
 #define STAN_MATH_PRIM_PROB_RAYLEIGH_LCDF_HPP
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #endif
 
 #include <stan/math/prim/meta.hpp>
@@ -43,6 +44,9 @@ return_type_t<T_y, T_scale> rayleigh_lcdf(const T_y& y, const T_scale& sigma) {
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_scale> {
+  if constexpr (!stan::is_constant_all<T_y, T_scale>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("rayleigh_lcdf", static_cast<long>(max_size(y, sigma)));
+  }
 #endif
 
   using T_partials_return = partials_return_t<T_y, T_scale>;

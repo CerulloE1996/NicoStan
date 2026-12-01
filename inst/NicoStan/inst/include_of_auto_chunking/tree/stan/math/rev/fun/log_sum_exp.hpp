@@ -251,26 +251,14 @@ inline var log_sum_exp(const T& v) {
 template <typename T, require_var_matrix_t<T>* = nullptr>
 inline var log_sum_exp(const T& x) {
 #ifdef NICOSTAN_AUTO_CHUNKING
-  auto nico_body_of_the_call = [&]() -> stan::math::var {
-#endif
-
-#ifdef NICOSTAN_AUTO_CHUNKING
-  //// (a var_value bigger than min(50, chunk_size): Stan's own log_sum_exp (the max, then the sum of exp(x - max)), its
-  ////  values read and its adjoints added chunk by chunk at the calculator's chunk size (for_each_chunk,
-  ////  chunk_size_of), in place in the var_value's own values and adjoints, nothing made; the old fixed width of 32
-  ////  elements is gone (25 Nov), copy in
-  ////  /tmp/chat_d_task1/stan_functions/fixed_width_part_2_copies_of_the_33_files_before_the_edits_25_Nov)
-  if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(x.size()))) {
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
     const long n = static_cast<long>(x.size());
     const double* xv = x.val().data();
     double max_val = -std::numeric_limits<double>::infinity();
     ::nico::auto_chunking::for_each_chunk(n, [&](const long b, const long len) {
-      //// (cut LS1: a NaN, once seen, is kept, as stock's maxCoeff of the whole then "not finite: that is the value"
-      ////  gives it; std::max(a, NaN) would give a and drop it)
       const double max_of_the_chunk = Eigen::Map<const Eigen::Array<double, -1, 1>>(xv + b, len).maxCoeff();
       if (!std::isnan(max_val) && !(max_of_the_chunk <= max_val)) max_val = max_of_the_chunk;
     });
-    //// (Stan's own prim log_sum_exp: a max that is not finite is the value)
     double lse_val = max_val;
     if (std::isfinite(max_val)) {
       double sum_exp = 0.0;
@@ -279,19 +267,18 @@ inline var log_sum_exp(const T& x) {
       });
       lse_val = max_val + std::log(sum_exp);
     }
-    {
-      return make_callback_vari(lse_val, [x, n](const auto& res) mutable {
-        const double g = res.adj();
-        const double value = res.val();
-        const double* xv_b = x.val().data();
-        double* xa_b = x.adj().data();
-        ::nico::auto_chunking::for_each_chunk(n, [&](const long b, const long len) {
-          Eigen::Map<Eigen::Array<double, -1, 1>>(xa_b + b, len)
-              += g * (Eigen::Map<const Eigen::Array<double, -1, 1>>(xv_b + b, len) - value).exp();
-        });
+    return make_callback_vari(lse_val, [x, n](const auto& res) mutable {
+      const double g = res.adj();
+      const double value = res.val();
+      const double* xv_b = x.val().data();
+      double* xa_b = x.adj().data();
+      ::nico::auto_chunking::for_each_chunk(n, [&](const long b, const long len) {
+        Eigen::Map<Eigen::Array<double, -1, 1>>(xa_b + b, len)
+            += g * (Eigen::Map<const Eigen::Array<double, -1, 1>>(xv_b + b, len) - value).exp();
       });
-    }
+    });
   }
+  auto nico_body_of_the_call = [&]() -> stan::math::var {
 #endif
   return make_callback_vari(log_sum_exp(x.val()), [x](const auto& res) mutable {
     x.adj() += res.adj() * (x.val().array().val() - res.val()).exp().matrix();

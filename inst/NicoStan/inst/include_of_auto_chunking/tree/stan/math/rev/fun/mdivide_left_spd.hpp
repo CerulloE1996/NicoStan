@@ -504,6 +504,33 @@ template <typename T1, typename T2, require_all_matrix_t<T1, T2> * = nullptr,
           require_any_var_matrix_t<T1, T2> * = nullptr>
 inline auto mdivide_left_spd(const T1 &A, const T2 &B) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut MSV1: at the overload's top, before Stan's body and its named stop, as rev/fun/cbrt.hpp: B one column, A and
+  ////  B each a var_value or a plain type; stock's checks in stock's order (check_multiplicable, check_symmetric and
+  ////  check_not_nan on A.val() for a var_value, on A itself otherwise, nothing copied), then the LLT of A in the storage
+  ////  made once and the column solved through it, functions/solve_of_a_column_through_a_factor_held_once.hpp, the
+  ////  result a var_value over the solve's two stores; B of more than one column stops by name below)
+  //// (cut MSV1 c, d766ab3d's tip: also stanc's data, a Map of a matrix or of a column of numbers, read in place)
+  //// (cut MSV1 d, 849593e4's catch: the const Map too)
+  constexpr bool nico_A_is_read_in_place = std::is_same<std::decay_t<T1>, plain_type_t<std::decay_t<T1>>>::value
+                                           || std::is_same<std::decay_t<T1>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                                           || std::is_same<std::decay_t<T1>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value;
+  constexpr bool nico_B_is_read_in_place = std::is_same<std::decay_t<T2>, plain_type_t<std::decay_t<T2>>>::value
+                                           || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                                           || std::is_same<std::decay_t<T2>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value;
+  if constexpr (nico_A_is_read_in_place && nico_B_is_read_in_place) {
+    if (A.size() > 0 && B.cols() == 1
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > B.size() ? A.size() : B.size()))) {
+      check_multiplicable("mdivide_left_spd", "A", A, "B", B);
+      if constexpr (is_var_matrix<T1>::value) {
+        check_symmetric("mdivide_left_spd", "A", A.val());
+        check_not_nan("mdivide_left_spd", "A", A.val());
+      } else {
+        check_symmetric("mdivide_left_spd", "A", A);
+        check_not_nan("mdivide_left_spd", "A", A);
+      }
+      return ::nico::chunked_functions::mdivide_left_spd_by_chunks<var_value<plain_type_t<decltype(value_of(A) * value_of(B))>>>(A, B);
+    }
+  }
   //// (agent 089, 25 Nov: a var_value operand has no chunked route yet: Stan's own whole body never runs above
   ////  min(50, chunk_size) elements)
   auto nico_body_of_the_call = [&]() {

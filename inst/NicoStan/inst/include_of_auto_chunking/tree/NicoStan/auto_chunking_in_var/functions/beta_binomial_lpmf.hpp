@@ -10,6 +10,75 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD11: streaming vari node for beta_binomial_lpmf(n_const, N_const, alpha_held, beta_scalar) over a
+////  pure-numbers held alpha DAG, Task 20b: 10 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_beta_binomial_lpmf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const int* const N_ptr_;
+      const int N_scalar_;
+      const double beta_val_;
+      stan::math::vari* const beta_vi_;
+      const double d_beta_;
+
+      node_of_streamed_beta_binomial_lpmf_alpha(const double value,
+                                                const long alpha_place,
+                                                const long R,
+                                                const long rows_of_a_chunk,
+                                                const int* const n_ptr,
+                                                const int n_scalar,
+                                                const int* const N_ptr,
+                                                const int N_scalar,
+                                                const double beta_val,
+                                                stan::math::vari* const beta_vi,
+                                                const double d_beta)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            N_ptr_(N_ptr),
+            N_scalar_(N_scalar),
+            beta_val_(beta_val),
+            beta_vi_(beta_vi),
+            d_beta_(d_beta) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (beta_vi_ != nullptr) {
+                  beta_vi_->adj_ += seed * d_beta_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double beta_v = beta_val_;
+            const int n_sc = n_scalar_;
+            const int N_sc = N_scalar_;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const int n_k = n_ptr_ != nullptr ? n_ptr_[b + k] : n_sc;
+                                                         const int N_k = N_ptr_ != nullptr ? N_ptr_[b + k] : N_sc;
+                                                         const double a_k = vals[k];
+                                                         const double dg_diff = stan::math::digamma(a_k + beta_v) - stan::math::digamma(N_k + a_k + beta_v);
+                                                         adjs[k] = seed * (stan::math::digamma(n_k + a_k) + dg_diff - stan::math::digamma(a_k));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_n, typename T_N, typename T_size1, typename T_size2>
 stan::return_type_t<T_size1, T_size2> beta_binomial_lpmf_by_chunks(const T_n& n,
                                                                    const T_N& N,
@@ -25,6 +94,175 @@ stan::return_type_t<T_size1, T_size2> beta_binomial_lpmf_by_chunks(const T_n& n,
                                          "First prior sample size parameter", alpha,
                                          "Second prior sample size parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(n, N, alpha, beta));
+      //// (cut SD11: Task 20b O(chunk_size) streaming path for beta_binomial_lpmf(n_const, N_const, alpha_held, beta_scalar))
+      constexpr bool sd11_n_is_scalar = std::is_integral<std::decay_t<T_n>>::value;
+      constexpr bool sd11_n_is_vec_int = std::is_same<std::decay_t<T_n>, std::vector<int>>::value;
+      constexpr bool sd11_N_is_scalar = std::is_integral<std::decay_t<T_N>>::value;
+      constexpr bool sd11_N_is_vec_int = std::is_same<std::decay_t<T_N>, std::vector<int>>::value;
+      if constexpr ((sd11_n_is_scalar || sd11_n_is_vec_int)
+                    && (sd11_N_is_scalar || sd11_N_is_vec_int)
+                    && !stan::is_constant_all<T_size1>::value && !stan::is_stan_scalar<std::decay_t<T_size1>>::value
+                    && stan::is_stan_scalar<std::decay_t<T_size2>>::value) {
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (sd11_n_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            const bool N_persists = [&]() -> bool {
+                  if constexpr (sd11_N_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(N.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&N)
+                               && !::nico::auto_chunking::is_on_the_stack(N.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && N_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (sd11_n_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (sd11_n_is_scalar) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  const int* const N_ptr = [&]() -> const int* {
+                        if constexpr (sd11_N_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return N.data();
+                        }
+                  }();
+                  const int N_sc = [&]() -> int {
+                        if constexpr (sd11_N_is_scalar) {
+                              return static_cast<int>(N);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  constexpr bool sd11_beta_has_vars = !stan::is_constant_all<T_size2>::value;
+                  const double beta_val = static_cast<double>(stan::math::value_of(beta));
+                  stan::math::vari* const beta_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd11_beta_has_vars) {
+                              return beta.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd11_beta_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), beta_vi);
+                        }
+                  }
+                  const bool beta_ok = beta_val > 0.0 && std::isfinite(beta_val);
+                  const double digamma_beta = (sd11_beta_has_vars && beta_ok) ? digamma(beta_val) : 0.0;
+                  constexpr bool sd11_const_summand = include_summand<propto>::value;
+                  double logp = 0.0;
+                  double d_beta = 0.0;
+                  bool every_row_checks = beta_ok;
+                  bool an_n_is_out_of_range = false;
+                  bool has_bad_N = false;
+                  int first_bad_N = 0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = beta_ok;
+                                                             bool chunk_out_of_range = false;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const int n_k = n_ptr != nullptr ? n_ptr[b + k] : n_sc;
+                                                                   const int N_k = N_ptr != nullptr ? N_ptr[b + k] : N_sc;
+                                                                   if (N_k < 0) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_N) {
+                                                                               has_bad_N = true;
+                                                                               first_bad_N = N_k;
+                                                                         }
+                                                                   }
+                                                                   if (!(std::isfinite(vals[k]) && vals[k] > 0.0)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_alpha) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = vals[k];
+                                                                         }
+                                                                   }
+                                                                   if (n_k < 0 || n_k > N_k) {
+                                                                         chunk_out_of_range = true;
+                                                                   }
+                                                             }
+                                                             if (chunk_out_of_range) {
+                                                                   an_n_is_out_of_range = true;
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if (chunk_out_of_range || an_n_is_out_of_range) {
+                                                                   return;
+                                                             }
+                                                             double chunk_lp = 0.0;
+                                                             double chunk_d_beta = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const int n_k = n_ptr != nullptr ? n_ptr[b + k] : n_sc;
+                                                                   const int N_k = N_ptr != nullptr ? N_ptr[b + k] : N_sc;
+                                                                   const double a_k = vals[k];
+                                                                   if constexpr (sd11_const_summand) {
+                                                                         chunk_lp += binomial_coefficient_log(N_k, n_k);
+                                                                   }
+                                                                   chunk_lp += lbeta(n_k + a_k, N_k - n_k + beta_val) - lbeta(a_k, beta_val);
+                                                                   if constexpr (sd11_beta_has_vars) {
+                                                                         const double dg_diff = digamma(a_k + beta_val) - digamma(N_k + a_k + beta_val);
+                                                                         chunk_d_beta += digamma(N_k - n_k + beta_val) + dg_diff - digamma_beta;
+                                                                   }
+                                                             }
+                                                             logp += chunk_lp;
+                                                             if constexpr (sd11_beta_has_vars) {
+                                                                   d_beta += chunk_d_beta;
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_N) {
+                                    stan::math::check_nonnegative(function, "Population size parameter", first_bad_N);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_positive_finite(function, "First prior sample size parameter", first_bad_alpha);
+                              }
+                              if (!beta_ok) {
+                                    stan::math::check_positive_finite(function, "Second prior sample size parameter", beta_val);
+                              }
+                        }
+                        if (an_n_is_out_of_range) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        return stan::math::var(new node_of_streamed_beta_binomial_lpmf_alpha(logp,
+                                                                                             held_place,
+                                                                                             R,
+                                                                                             stream_chunk,
+                                                                                             n_ptr,
+                                                                                             n_sc,
+                                                                                             N_ptr,
+                                                                                             N_sc,
+                                                                                             beta_val,
+                                                                                             beta_vi,
+                                                                                             d_beta));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_N>()
           + bytes_of_a_row_of<T_size1>() + bytes_of_a_row_of<T_size2>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);

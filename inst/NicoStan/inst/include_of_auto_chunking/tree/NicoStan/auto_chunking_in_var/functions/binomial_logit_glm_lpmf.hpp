@@ -127,51 +127,59 @@ stan::return_type_t<T_x, T_alpha, T_beta> binomial_logit_glm_lpmf_by_chunks(cons
       Eigen::Map<Eigen::Matrix<double, -1, 1>> sums_of_beta(sums_of_the_partials_of_beta, K);
       double logp = 0.0;
       double sum_of_the_coefficients = 0.0;
-      workspace_of_a_chunk w_theta, w_log_inv_logit_theta, w_theta_derivative;
+      //// (Pure-A1 single-pass register-resident chunk fusion: x*beta into w_theta, then one fused loop over 0..rows-1
+      ////  computing theta, log_inv_logit, log1m_inv_logit, binomial_coefficient_log, and theta_derivative written in
+      ////  place into w_theta; drops w_log_inv_logit_theta and w_theta_derivative, exact Stock sequential order)
+      workspace_of_a_chunk w_theta;
+      constexpr bool alpha_is_scalar = stan::is_stan_scalar<std::decay_t<T_alpha>>::value;
+      constexpr bool n_is_scalar = stan::is_stan_scalar<std::decay_t<T_n>>::value;
+      constexpr bool N_is_scalar = stan::is_stan_scalar<std::decay_t<T_N>>::value;
+      const int n_scalar = n_is_scalar ? n_seq[0] : 0;
+      const int N_scalar = N_is_scalar ? N_seq[0] : 0;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long rows = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(alpha_o, alpha, s, rows);
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, rows);
-            const auto n_c = counts_of_the_chunk(n, s, rows);
-            const auto N_c = counts_of_the_chunk(N, s, rows);
             //// (the chunk's rows of x, read in place: rows s to s + rows of each of the K columns, R apart)
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>> x_of_the_chunk(
                 x_values + s, rows, K, Eigen::OuterStride<>(R));
-            //// (Stan's theta = (x * beta).array() + alpha: the product into the chunk's piece of the workspace, taken
-            ////  once for the evaluation at the first chunk as workspace_of_a_chunk::hold takes it, then alpha added)
             if (w_theta.room < rows) {
                   w_theta.place = ::nico::auto_chunking::numbers_of_the_evaluation(rows);
                   w_theta.room = rows;
             }
             Eigen::Map<Eigen::Matrix<double, -1, 1>> theta_in_the_workspace(w_theta.place, rows);
             theta_in_the_workspace.noalias() = x_of_the_chunk * beta_vector;
-            theta_in_the_workspace.array() += alpha_val;
-            const array_of_a_chunk theta(w_theta.place, rows);
-            //// (Stan's value: n * log_inv_logit(theta) + (N - n) * log1m_inv_logit(theta))
-            const auto log_inv_logit_theta = w_log_inv_logit_theta.hold(log_inv_logit_of(theta), rows);
-            //// (cut SQ1e: stock's sum (:115-116) is int n, N with doubles, no packets, one sequential redux through every
-            ////  chunk: each term in turn into logp, that sum's own total here)
-            // logp += (doubles_of(n_c) * log_inv_logit_theta + doubles_of(N_c - n_c) * log1m_inv_logit_of(theta)).sum();
-            const auto the_logp_terms = doubles_of(n_c) * log_inv_logit_theta + doubles_of(N_c - n_c) * log1m_inv_logit_of(theta);
-            for (long i = 0; i < rows; i++) logp += the_logp_terms.coeff(i);
-            if constexpr (coefficient_summand && !n_and_N_are_scalars) {
-                  sum_of_the_coefficients += sum_of_numbers_or_of_the_chunk(binomial_coefficient_log_of(N_c, n_c), rows);
+            double* const theta_buf = w_theta.place;
+            for (long i = 0; i < rows; i++) {
+                  double alpha_i = alpha_o.number;
+                  if constexpr (!alpha_is_scalar) {
+                        alpha_i = alpha_val[i];
+                  }
+                  int n_i = n_scalar;
+                  if constexpr (!n_is_scalar) {
+                        n_i = n.data()[s + i];
+                  }
+                  int N_i = N_scalar;
+                  if constexpr (!N_is_scalar) {
+                        N_i = N.data()[s + i];
+                  }
+                  const double theta_i = theta_buf[i] + alpha_i;
+                  const double lil_i = stan::math::log_inv_logit(theta_i);
+                  logp += static_cast<double>(n_i) * lil_i
+                          + static_cast<double>(N_i - n_i) * stan::math::log1m_inv_logit(theta_i);
+                  if constexpr (coefficient_summand && !n_and_N_are_scalars) {
+                        sum_of_the_coefficients += stan::math::binomial_coefficient_log(N_i, n_i);
+                  }
+                  if constexpr (alpha_has_vars || beta_has_vars) {
+                        theta_buf[i] = static_cast<double>(n_i) - static_cast<double>(N_i) * std::exp(lil_i);
+                  }
             }
-            //// (Stan's theta_derivative = n - N * exp(log_inv_logit(theta)); d/dalpha = it, d/dbeta = x' * it. cut SQ1e:
-            ////  int n, N with doubles run coefficient by coefficient in stock (:132-133), so std::exp on each element)
-            if constexpr (alpha_has_vars || beta_has_vars) {
-                  // const auto theta_derivative
-                  //     = w_theta_derivative.hold(doubles_of(n_c) - doubles_of(N_c) * exp_of(log_inv_logit_theta), rows);
-                  const auto theta_derivative = w_theta_derivative.hold(
-                      doubles_of(n_c) - doubles_of(N_c) * log_inv_logit_theta.unaryExpr([](const double v) { return std::exp(v); }), rows);
-                  if constexpr (alpha_has_vars) {
-                        take_the_partials_of_the_chunk(alpha_o, s, rows, theta_derivative);
-                  }
-                  if constexpr (beta_has_vars) {
-                        const Eigen::Map<const Eigen::Matrix<double, -1, 1>> theta_derivative_vector(
-                            theta_derivative.data(), rows);
-                        sums_of_beta.noalias() += x_of_the_chunk.transpose() * theta_derivative_vector;
-                  }
+            if constexpr (alpha_has_vars) {
+                  take_the_partials_of_the_chunk(alpha_o, s, rows, array_of_a_chunk(w_theta.place, rows));
+            }
+            if constexpr (beta_has_vars) {
+                  sums_of_beta.noalias()
+                      += x_of_the_chunk.transpose() * Eigen::Map<const Eigen::Matrix<double, -1, 1>>(w_theta.place, rows);
             }
       }
       //// (the loop of one row at a time this body replaces, kept)

@@ -58,6 +58,9 @@ stan::return_type_t<T_y, T_s, T_loc, T_scale> normal_sufficient_lpdf_by_chunks(c
           = static_cast<double>(static_cast<std::size_t>(R) / max_size_of_the_mean_operands);
       const bool the_mean_partials_are_one_number = max_size_of_the_mean_operands == 1;
       const bool the_s_partial_is_one_number = s_o.is_a_column == false && sigma_o.is_a_column == false;
+      //// (cut SN2: a one-number sigma's log taken once, as stock's log(sigma_val) of a scalar (:113); its number is
+      ////  set by operand_of)
+      const double log_of_the_one_sigma = sigma_o.is_a_column ? 0.0 : std::log(sigma_o.value(0));
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(y_o, y_bar, s, c);
@@ -81,7 +84,7 @@ stan::return_type_t<T_y, T_s, T_loc, T_scale> normal_sufficient_lpdf_by_chunks(c
                   sum_of_the_scaled_cons_expr += cons_expr / (2 * sigma_squared);
                   sum_of_n += n_i;
                   if constexpr (include_summand<propto, T_scale>::value) {
-                        sum_of_n_log_sigma += n_i * std::log(sigma_i);
+                        sum_of_n_log_sigma += n_i * (sigma_o.is_a_column ? std::log(sigma_i) : log_of_the_one_sigma);
                   }
                   //// (cut SN1ns: stock's common_derivative = N / max_size(y_bar, mu, n_obs, sigma) * n / sigma_squared *
                   ////  diff (:121-123), the integer quotient first; when that max_size is 1 the partials are one number,

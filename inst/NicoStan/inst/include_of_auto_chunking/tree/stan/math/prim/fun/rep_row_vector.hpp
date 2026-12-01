@@ -27,7 +27,9 @@ inline auto rep_row_vector(const T& x, int n) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   auto nico_body_of_the_call = [&]() {
     //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements; agent 064)
-    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("rep_row_vector", static_cast<long>(n));
+    if constexpr (!stan::is_constant_all<std::decay_t<T>>::value) {
+      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("rep_row_vector", static_cast<long>(n));
+    }
 #endif
   return rep_row_vector<Eigen::Matrix<return_type_t<T>, 1, -1>>(x,
                                                                             n);
@@ -37,10 +39,11 @@ inline auto rep_row_vector(const T& x, int n) {
                     decltype(nico_body_of_the_call()), decltype(x), decltype(n)>::value) {
     using nico_plain_of_the_call
         = ::nico::chunked_var::plain_result_of_every_call_t<decltype(nico_body_of_the_call())>;
-    //// (chunk by chunk, the gather route of functions/gather_of_a_container_run_by_chunks.hpp: n elements, each x,
-    ////  more than min(50, chunk_size) during an evaluation; the result held over two stores of the evaluation)
+    //// (chunk by chunk, the gather route of functions/gather_of_a_container_run_by_chunks.hpp: only when the engine's
+    ////  deferred scalar-repeat kernel (kernel_of_rep_scalar, zero N-sized buffers) does not take the call below)
     if constexpr (::nico::chunked_functions::gather_has_a_chunked_route<nico_plain_of_the_call, T>::value) {
-      if (::nico::chunked_functions::gather_runs_by_chunks(x, static_cast<long>(n))) {
+      if (!::nico::chunked_var::every_call_is_taken<nico_plain_of_the_call, ::nico::chunked_var::call::of_rep_row_vector>(x, n)
+          && ::nico::chunked_functions::gather_runs_by_chunks(x, static_cast<long>(n))) {
         check_nonnegative("rep_vector", "n", n);
         nico_plain_of_the_call nico_result;
         ::nico::chunked_functions::gather_by_chunks(nico_result, x, 1L, static_cast<long>(n),

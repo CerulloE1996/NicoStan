@@ -40,8 +40,15 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf(const T_y& y,
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (chunk by chunk in its own file, functions/multi_normal_lpdf.hpp: observations more than min(50, chunk_size);
   ////  y, mu and Sigma plain buffers)
-  if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands<T_y, T_loc, T_covar>::value) {
-    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
+  if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands<T_y, T_loc, T_covar>::value
+                || (::nico::chunked_functions::is_plain_cutpoints<T_y>::value
+                    && ::nico::chunked_functions::is_plain_cutpoints<T_loc>::value
+                    && ::nico::chunked_functions::is_a_plain_matrix_of_numbers_or_vars<T_covar>::value
+                    && !stan::is_constant_all<T_y, T_loc, T_covar>::value)) {
+    const long total_elements = static_cast<long>((size_mvt(y) + size_mvt(mu)) * Sigma.rows() + Sigma.rows() * Sigma.cols());
+    if (size_mvt(y) > 0 && size_mvt(mu) > 0
+        && (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
+            || ::nico::chunked_functions::runs_by_chunks(total_elements))
         && ::nico::chunked_functions::columns_are_read_by_the_body(y)
         && ::nico::chunked_functions::columns_are_read_by_the_body(mu)
         && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(Sigma)) {
@@ -220,6 +227,23 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf(const T_y& y,
                                                      const T_loc& mu,
                                                      const T_covar& Sigma) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (chunk by chunk in its own file, functions/multi_normal_lpdf.hpp: observations more than min(50, chunk_size);
+  ////  y, mu and Sigma plain buffers)
+  if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands<T_y, T_loc, T_covar>::value
+                || (::nico::chunked_functions::is_plain_cutpoints<T_y>::value
+                    && ::nico::chunked_functions::is_plain_cutpoints<T_loc>::value
+                    && ::nico::chunked_functions::is_a_plain_matrix_of_numbers_or_vars<T_covar>::value
+                    && !stan::is_constant_all<T_y, T_loc, T_covar>::value)) {
+    const long total_elements = static_cast<long>((size_mvt(y) + size_mvt(mu)) * Sigma.rows() + Sigma.rows() * Sigma.cols());
+    if (size_mvt(y) > 0 && size_mvt(mu) > 0
+        && (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
+            || ::nico::chunked_functions::runs_by_chunks(total_elements))
+        && ::nico::chunked_functions::columns_are_read_by_the_body(y)
+        && ::nico::chunked_functions::columns_are_read_by_the_body(mu)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(Sigma)) {
+      return ::nico::chunked_functions::multi_normal_lpdf_by_chunks<propto>(y, mu, Sigma);
+    }
+  }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_loc, T_covar> {
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("multi_normal_lpdf",
@@ -397,8 +421,15 @@ inline return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf(
     const T_y& y, const T_loc& mu, const T_covar& Sigma) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (the call without propto, Stan's propto false: chunk by chunk as above, before the engine's route)
-  if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands<T_y, T_loc, T_covar>::value) {
-    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
+  if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands<T_y, T_loc, T_covar>::value
+                || (::nico::chunked_functions::is_plain_cutpoints<T_y>::value
+                    && ::nico::chunked_functions::is_plain_cutpoints<T_loc>::value
+                    && ::nico::chunked_functions::is_a_plain_matrix_of_numbers_or_vars<T_covar>::value
+                    && !stan::is_constant_all<T_y, T_loc, T_covar>::value)) {
+    const long total_elements = static_cast<long>((size_mvt(y) + size_mvt(mu)) * Sigma.rows() + Sigma.rows() * Sigma.cols());
+    if (size_mvt(y) > 0 && size_mvt(mu) > 0
+        && (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
+            || ::nico::chunked_functions::runs_by_chunks(total_elements))
         && ::nico::chunked_functions::columns_are_read_by_the_body(y)
         && ::nico::chunked_functions::columns_are_read_by_the_body(mu)
         && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(Sigma)) {

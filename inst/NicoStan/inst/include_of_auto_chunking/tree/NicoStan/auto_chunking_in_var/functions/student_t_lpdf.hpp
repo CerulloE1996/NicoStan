@@ -18,6 +18,162 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD3: streaming vari node for student_t_lpdf(y_const, nu_scalar, mu_held, sigma_scalar) over a pure-numbers
+////  held mu DAG, Task 20b: 11 scalar/pointer fields on Stan's arena, O(chunk_size) scratch 2811281632L, zero O(R) stores)
+class node_of_streamed_student_t_lpdf_mu final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double nu_val_;
+      const double sigma_val_;
+      stan::math::vari* const nu_vi_;
+      const double d_nu_;
+      stan::math::vari* const sigma_vi_;
+      const double d_sigma_;
+
+      node_of_streamed_student_t_lpdf_mu(const double value,
+                                         const long mu_place,
+                                         const long R,
+                                         const long rows_of_a_chunk,
+                                         const double* const y_ptr,
+                                         const double y_scalar,
+                                         const double nu_val,
+                                         const double sigma_val,
+                                         stan::math::vari* const nu_vi,
+                                         const double d_nu,
+                                         stan::math::vari* const sigma_vi,
+                                         const double d_sigma)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            nu_val_(nu_val),
+            sigma_val_(sigma_val),
+            nu_vi_(nu_vi),
+            d_nu_(d_nu),
+            sigma_vi_(sigma_vi),
+            d_sigma_(d_sigma) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (nu_vi_ != nullptr) {
+                  nu_vi_->adj_ += seed * d_nu_;
+            }
+            if (sigma_vi_ != nullptr) {
+                  sigma_vi_->adj_ += seed * d_sigma_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double nu_v = nu_val_;
+            const double sigma_v = sigma_val_;
+            const double sq_sigma_nu = (sigma_v * sigma_v) * nu_v;
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         const auto diff = y_v - mu_v;
+                                                         const auto sq_over_nu = (diff / sigma_v).square() / nu_v;
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * ((nu_v + 1.0) * diff / ((1.0 + sq_over_nu) * sq_sigma_nu));
+                                                   } else {
+                                                         const auto diff = y_scalar_ - mu_v;
+                                                         const auto sq_over_nu = (diff / sigma_v).square() / nu_v;
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * ((nu_v + 1.0) * diff / ((1.0 + sq_over_nu) * sq_sigma_nu));
+                                                   }
+                                             });
+
+      }
+
+};
+
+//// (cut SD14: streaming vari node for student_t_lpdf(y_const, nu_scalar, mu_scalar, sigma_held) over a pure-numbers
+////  held sigma DAG, Task 20b: 11 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_student_t_lpdf_sigma final : public stan::math::vari {
+
+public:
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double nu_val_;
+      const double mu_val_;
+      stan::math::vari* const nu_vi_;
+      const double d_nu_;
+      stan::math::vari* const mu_vi_;
+      const double d_mu_;
+
+      node_of_streamed_student_t_lpdf_sigma(const double value,
+                                            const long sigma_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const double* const y_ptr,
+                                            const double y_scalar,
+                                            const double nu_val,
+                                            const double mu_val,
+                                            stan::math::vari* const nu_vi,
+                                            const double d_nu,
+                                            stan::math::vari* const mu_vi,
+                                            const double d_mu)
+          : stan::math::vari(value),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            nu_val_(nu_val),
+            mu_val_(mu_val),
+            nu_vi_(nu_vi),
+            d_nu_(d_nu),
+            mu_vi_(mu_vi),
+            d_mu_(d_mu) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (nu_vi_ != nullptr) {
+                  nu_vi_->adj_ += seed * d_nu_;
+            }
+            if (mu_vi_ != nullptr) {
+                  mu_vi_->adj_ += seed * d_mu_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double nu_v = nu_val_;
+            const double mu_v = mu_val_;
+            stream_pure_numbers_held_reverse(sigma_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double sigma_k = vals[k];
+                                                         const double diff = (y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_) - mu_v;
+                                                         const double scaled = diff / sigma_k;
+                                                         const double sq_over_nu = (scaled * scaled) / nu_v;
+                                                         const double rep_deriv = (nu_v + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                         adjs[k] = seed * (rep_deriv / sigma_k);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_dof, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T_y& y,
                                                                           const T_dof& nu,
@@ -32,6 +188,320 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
       stan::math::check_consistent_sizes(function, "Random variable", y, "Degrees of freedom parameter", nu,
                                          "Location parameter", mu, "Scale parameter", sigma);
       const long R = static_cast<long>(stan::math::max_size(y, nu, mu, sigma));
+      //// (cut SD3: Task 20b O(chunk_size) streaming path for student_t_lpdf(y_const, nu_scalar, mu_held, sigma_scalar))
+      constexpr bool sd3_y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value && stan::is_constant_all<T_y>::value;
+      constexpr bool sd3_y_is_contig_double
+          = std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr ((sd3_y_is_scalar || sd3_y_is_contig_double)
+                    && stan::is_stan_scalar<std::decay_t<T_dof>>::value
+                    && !stan::is_constant_all<T_loc>::value && !stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                    && stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd3_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281632L>>(2 * chunk_cap).data();
+                  double* const sq_over_nu_buf = work;
+                  double* const log1p_buf = work + chunk_cap;
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd3_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd3_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd3_nu_has_vars = !stan::is_constant_all<T_dof>::value;
+                  constexpr bool sd3_sigma_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double nu_val = static_cast<double>(stan::math::value_of(nu));
+                  const double sigma_val = static_cast<double>(stan::math::value_of(sigma));
+                  stan::math::vari* const nu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd3_nu_has_vars) {
+                              return nu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  stan::math::vari* const sigma_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd3_sigma_has_vars) {
+                              return sigma.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd3_nu_has_vars || sd3_sigma_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              const ::nico::made_once_per_chain::state_of_a_chain& st = ::nico::made_once_per_chain::state_of_this_chain();
+                              if constexpr (sd3_nu_has_vars) note_outer_ptr_if_chunk_open(st, nu_vi);
+                              if constexpr (sd3_sigma_has_vars) note_outer_ptr_if_chunk_open(st, sigma_vi);
+                        }
+                  }
+                  const bool nu_ok = nu_val > 0.0 && std::isfinite(nu_val);
+                  const bool sigma_ok = sigma_val > 0.0 && std::isfinite(sigma_val);
+                  const double half_nu = 0.5 * nu_val;
+                  const double digamma_diff = (sd3_nu_has_vars && nu_ok) ? (digamma(half_nu + 0.5) - digamma(half_nu)) : 0.0;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_half_nu_log1p = 0.0;
+                  double d_nu = 0.0;
+                  double d_sigma = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
+                                                             const bool mu_ok = ((mu_v > -inf) && (mu_v < inf)).all();
+                                                             if (!mu_ok && !has_bad_mu) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
+                                                                               has_bad_mu = true;
+                                                                               first_bad_mu = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             if constexpr (sd3_y_is_scalar) {
+                                                                   y_ok = (y_sc == y_sc);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = (y_v == y_v).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (std::isnan(y_ptr[b + k])) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                             }
+                                                             every_row_checks = every_row_checks && y_ok && mu_ok;
+                                                             if (!nu_ok || !sigma_ok || !y_ok || !mu_ok) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> sq_over_nu(sq_over_nu_buf, m);
+                                                             if constexpr (sd3_y_is_scalar) {
+                                                                   sq_over_nu = ((y_sc - mu_v) / sigma_val).square() / nu_val;
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   sq_over_nu = ((y_v - mu_v) / sigma_val).square() / nu_val;
+                                                             }
+                                                             if constexpr (sd3_nu_has_vars) {
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log1p_v(log1p_buf, m);
+                                                                   log1p_v = log1p_of(sq_over_nu);
+                                                                   sum_half_nu_log1p += sum_of_the_chunk((half_nu + 0.5) * log1p_v, m);
+                                                                   const auto rep_deriv = (nu_val + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                                   d_nu += sum_of_the_chunk(0.5 * (digamma_diff - log1p_v + rep_deriv / nu_val), m);
+                                                                   if constexpr (sd3_sigma_has_vars) {
+                                                                         d_sigma += sum_of_the_chunk(rep_deriv / sigma_val, m);
+                                                                   }
+                                                             } else {
+                                                                   add_the_sum_of_the_chunk(sum_half_nu_log1p, (half_nu + 0.5) * log1p_of(sq_over_nu), m);
+                                                                   if constexpr (sd3_sigma_has_vars) {
+                                                                         const auto rep_deriv = (nu_val + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                                         d_sigma += sum_of_the_chunk(rep_deriv / sigma_val, m);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks || !nu_ok || !sigma_ok) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              stan::math::check_positive_finite(function, "Degrees of freedom parameter", nu_val);
+                              if (has_bad_mu) {
+                                    stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                              }
+                              stan::math::check_positive_finite(function, "Scale parameter", sigma_val);
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_dof, T_loc, T_scale>::value) {
+                              return 0.0;
+                        }
+                        const double N = static_cast<double>(R);
+                        double logp = -sum_half_nu_log1p;
+                        if constexpr (include_summand<propto>::value) {
+                              logp -= stan::math::LOG_SQRT_PI * N;
+                        }
+                        if constexpr (include_summand<propto, T_dof>::value) {
+                              logp += (lgamma(half_nu + 0.5) - lgamma(half_nu) - 0.5 * std::log(nu_val)) * N;
+                        }
+                        if constexpr (include_summand<propto, T_scale>::value) {
+                              logp -= std::log(sigma_val) * N;
+                        }
+                        return stan::math::var(new node_of_streamed_student_t_lpdf_mu(logp, held_place, R, stream_chunk, y_ptr, y_sc, nu_val, sigma_val, nu_vi, d_nu, sigma_vi, d_sigma));
+                  }
+            }
+      } else if constexpr ((sd3_y_is_scalar || sd3_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_dof>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd3_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(sigma, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd3_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd3_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd14_nu_has_vars = !stan::is_constant_all<T_dof>::value;
+                  constexpr bool sd14_mu_has_vars = !stan::is_constant_all<T_loc>::value;
+                  const double nu_val = static_cast<double>(stan::math::value_of(nu));
+                  const double mu_val = static_cast<double>(stan::math::value_of(mu));
+                  stan::math::vari* const nu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd14_nu_has_vars) {
+                              return nu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  stan::math::vari* const mu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd14_mu_has_vars) {
+                              return mu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd14_nu_has_vars || sd14_mu_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              const ::nico::made_once_per_chain::state_of_a_chain& st = ::nico::made_once_per_chain::state_of_this_chain();
+                              if constexpr (sd14_nu_has_vars) note_outer_ptr_if_chunk_open(st, nu_vi);
+                              if constexpr (sd14_mu_has_vars) note_outer_ptr_if_chunk_open(st, mu_vi);
+                        }
+                  }
+                  const bool nu_ok = nu_val > 0.0 && std::isfinite(nu_val);
+                  const bool mu_ok = std::isfinite(mu_val);
+                  const double half_nu = 0.5 * nu_val;
+                  const double digamma_diff = (sd14_nu_has_vars && nu_ok) ? (digamma(half_nu + 0.5) - digamma(half_nu)) : 0.0;
+                  constexpr bool sd14_sigma_summand = include_summand<propto, T_scale>::value;
+                  double sum_half_nu_log1p = 0.0;
+                  double sum_log_sigma = 0.0;
+                  double d_nu = 0.0;
+                  double d_mu = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double sigma_k = vals[k];
+                                                                   if (!(sigma_k > 0.0 && std::isfinite(sigma_k))) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_sigma) {
+                                                                               has_bad_sigma = true;
+                                                                               first_bad_sigma = sigma_k;
+                                                                         }
+                                                                   }
+                                                                   const double y_k = sd3_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   if (std::isnan(y_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             every_row_checks = every_row_checks && chunk_ok;
+                                                             if (!nu_ok || !mu_ok || !chunk_ok) return;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double sigma_k = vals[k];
+                                                                   const double y_k = sd3_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   const double diff = y_k - mu_val;
+                                                                   const double scaled = diff / sigma_k;
+                                                                   const double sq_over_nu = (scaled * scaled) / nu_val;
+                                                                   const double l1p = log1p(sq_over_nu);
+                                                                   sum_half_nu_log1p += (half_nu + 0.5) * l1p;
+                                                                   if constexpr (sd14_sigma_summand) {
+                                                                         sum_log_sigma += std::log(sigma_k);
+                                                                   }
+                                                                   if constexpr (sd14_mu_has_vars) {
+                                                                         d_mu += (nu_val + 1.0) * diff / ((1.0 + sq_over_nu) * (sigma_k * sigma_k) * nu_val);
+                                                                   }
+                                                                   if constexpr (sd14_nu_has_vars) {
+                                                                         const double rep_deriv = (nu_val + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                                         d_nu += 0.5 * (digamma_diff - l1p + rep_deriv / nu_val);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks || !nu_ok || !mu_ok) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              stan::math::check_positive_finite(function, "Degrees of freedom parameter", nu_val);
+                              stan::math::check_finite(function, "Location parameter", mu_val);
+                              if (has_bad_sigma) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_dof, T_loc, T_scale>::value) {
+                              return 0.0;
+                        }
+                        const double N = static_cast<double>(R);
+                        double logp = -sum_half_nu_log1p;
+                        if constexpr (include_summand<propto>::value) {
+                              logp -= stan::math::LOG_SQRT_PI * N;
+                        }
+                        if constexpr (include_summand<propto, T_dof>::value) {
+                              logp += (lgamma(half_nu + 0.5) - lgamma(half_nu) - 0.5 * std::log(nu_val)) * N;
+                        }
+                        if constexpr (sd14_sigma_summand) {
+                              logp -= sum_log_sigma;
+                        }
+                        return stan::math::var(new node_of_streamed_student_t_lpdf_sigma(logp, held_place, R, stream_chunk, y_ptr, y_sc, nu_val, mu_val, nu_vi, d_nu, mu_vi, d_mu));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_dof>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_scale>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
@@ -46,7 +516,8 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_dof>()
                                          + number_column_copied_under_kind_3<T_loc>() + number_column_copied_under_kind_3<T_scale>();
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 2 && columns_of_vars > columns_of_numbers
+                    && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2, 3: y, nu, mu, sigma)
       operand_run_by_chunks o[4] = {operand_of(y, R, kind_of_the_partials), operand_of(nu, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(sigma, R, kind_of_the_partials)};

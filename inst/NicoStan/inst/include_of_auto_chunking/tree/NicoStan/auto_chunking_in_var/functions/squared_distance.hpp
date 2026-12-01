@@ -65,5 +65,68 @@ stan::math::var squared_distance_by_chunks(const T_v1& v1, const T_v2& v2) {
       return stan::math::var(node);
 }
 
+template <typename T1, typename T2>
+stan::math::var squared_distance_var_vec_by_chunks(const T1& A, const T2& B) {
+
+      namespace ac = ::nico::auto_chunking;
+      stan::math::check_matching_sizes("squared_distance", "A", A, "B", B);
+      const long R = static_cast<long>(A.size());
+      if (R == 0) {
+            return stan::math::var(0.0);
+      }
+      constexpr bool a_is_var = stan::is_var_matrix<std::decay_t<T1>>::value;
+      constexpr bool b_is_var = stan::is_var_matrix<std::decay_t<T2>>::value;
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, 16);
+      const double* a_val = nullptr;
+      double* a_adj = nullptr;
+      if constexpr (a_is_var) {
+            a_val = A.vi_->val_.data();
+            a_adj = A.vi_->adj_.data();
+      } else {
+            double* const a_copy = ac::numbers_of_the_evaluation(R);
+            const double* const a_src = A.data();
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long e = std::min(R, s + rows_of_a_chunk);
+                  for (long i = s; i < e; i++) a_copy[i] = a_src[i];
+            }
+            a_val = a_copy;
+      }
+      const double* b_val = nullptr;
+      double* b_adj = nullptr;
+      if constexpr (b_is_var) {
+            b_val = B.vi_->val_.data();
+            b_adj = B.vi_->adj_.data();
+      } else {
+            double* const b_copy = ac::numbers_of_the_evaluation(R);
+            const double* const b_src = B.data();
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long e = std::min(R, s + rows_of_a_chunk);
+                  for (long i = s; i < e; i++) b_copy[i] = b_src[i];
+            }
+            b_val = b_copy;
+      }
+      double res_val = 0.0;
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
+            const long e = std::min(R, s + rows_of_a_chunk);
+            for (long i = s; i < e; i++) {
+                  const double diff = a_val[i] - b_val[i];
+                  res_val += diff * diff;
+            }
+      }
+      return stan::math::var(stan::math::make_callback_vari(res_val,
+                                                            [a_val, a_adj, b_val, b_adj, R, rows_of_a_chunk](const auto& res) mutable {
+                                                                  const double res_adj = 2.0 * res.adj_;
+                                                                  for (long s = 0; s < R; s += rows_of_a_chunk) {
+                                                                        const long e = std::min(R, s + rows_of_a_chunk);
+                                                                        for (long i = s; i < e; i++) {
+                                                                              const double d = res_adj * (a_val[i] - b_val[i]);
+                                                                              if constexpr (a_is_var) a_adj[i] += d;
+                                                                              if constexpr (b_is_var) b_adj[i] -= d;
+                                                                        }
+                                                                  }
+                                                            }));
+
+}
+
 }  // namespace chunked_functions
 }  // namespace nico

@@ -81,6 +81,33 @@ inline auto offset_multiplier_constrain(const T& x, const M& mu,
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("offset_multiplier_constrain",
                                                                   static_cast<long>(x.size()));
     return plain_type_t<T>(fma(sigma_ref, x, mu_ref));
+  } else if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                        || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                        || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value)
+                       && stan::is_stan_scalar<std::decay_t<M>>::value
+                       && stan::is_stan_scalar<std::decay_t<S>>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+      if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
+        if (::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+          return ::nico::chunked_functions::offset_multiplier_constrain_with_var_scalars_by_chunks<false>(mu,
+                                                                                                           sigma,
+                                                                                                           x,
+                                                                                                           nullptr);
+        }
+      } else {
+        const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+        if (!storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+          return ::nico::chunked_functions::offset_multiplier_constrain_with_var_scalars_by_chunks<false>(mu,
+                                                                                                           sigma,
+                                                                                                           x,
+                                                                                                           nullptr);
+        }
+      }
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run(
+        "offset_multiplier_constrain", static_cast<long>(stan::math::max_size(x, mu, sigma)));
+    return fma(sigma_ref, x, mu_ref);
   } else {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run(
         "offset_multiplier_constrain", static_cast<long>(stan::math::max_size(x, mu, sigma)));
@@ -150,6 +177,34 @@ inline auto offset_multiplier_constrain(const T& x, const M& mu, const S& sigma,
                                                                   static_cast<long>(x.size()));
     lp += sum(multiply_log(math::size(x), sigma_ref));
     return plain_type_t<T>(fma(sigma_ref, x, mu_ref));
+  } else if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                        || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                        || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value)
+                       && stan::is_stan_scalar<std::decay_t<M>>::value
+                       && stan::is_stan_scalar<std::decay_t<S>>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+      if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
+        if (::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+          return ::nico::chunked_functions::offset_multiplier_constrain_with_var_scalars_by_chunks<true>(mu,
+                                                                                                          sigma,
+                                                                                                          x,
+                                                                                                          &lp);
+        }
+      } else {
+        const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+        if (!storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+          return ::nico::chunked_functions::offset_multiplier_constrain_with_var_scalars_by_chunks<true>(mu,
+                                                                                                          sigma,
+                                                                                                          x,
+                                                                                                          &lp);
+        }
+      }
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run(
+        "offset_multiplier_constrain", static_cast<long>(stan::math::max_size(x, mu, sigma)));
+    lp += sum(multiply_log(math::size(x), sigma_ref));
+    return fma(sigma_ref, x, mu_ref);
   } else {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run(
         "offset_multiplier_constrain", static_cast<long>(stan::math::max_size(x, mu, sigma)));

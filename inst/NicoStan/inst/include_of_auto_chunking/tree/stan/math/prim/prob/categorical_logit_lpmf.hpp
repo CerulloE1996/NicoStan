@@ -41,7 +41,9 @@ return_type_t<T_prob> categorical_logit_lpmf(int n, const T_prob& beta) {
     return 0.0;
   }
 
-#ifdef NICOSTAN_AUTO_CHUNKING
+#ifdef NICOSTAN_THE_WHOLE_LOOP_BLOCK_OF_BEFORE_THE_ONE_DENSITY_DESIGN
+  //// (BL1 c: the block of before the one density design, left here unused, as normal_lpdf.hpp:86-88; never defined, so
+  ////  never compiled, and stock's body runs)
   if (::nico::auto_chunking::buffers_go_on_the_arena()) {
     const Eigen::Index K = beta_ref.size();
     const auto& beta_val = value_of(beta_ref);
@@ -114,13 +116,15 @@ return_type_t<T_prob> categorical_logit_lpmf(const std::vector<int>& ns,
       return ::nico::chunked_functions::categorical_logit_lpmf_by_chunks<propto>(ns, beta);
     }
   }
-  //// (no chunked route took the call: Stan's own whole body never runs above min(49, chunk_size) elements)
+  auto nico_body_of_the_call = [&]() -> return_type_t<T_prob> {
+  //// (no chunked route took the call: Stan's own whole body never runs above min(49, chunk_size) elements; placed
+  ////  inside nico_body_of_the_call so every_call_is_taken below runs for large K while every path into Stan's whole
+  ////  body still hits this stop)
   //// (cut SB5: only when stock's body makes something, its own include_summand test; under propto an all-data call
   ////  returns 0 and is never stopped)
   if constexpr (include_summand<propto, T_prob>::value) {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("categorical_logit_lpmf", static_cast<long>(ns.size()));
   }
-  auto nico_body_of_the_call = [&]() -> return_type_t<T_prob> {
 #endif
 
   static constexpr const char* function = "categorical_logit_lpmf";

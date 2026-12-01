@@ -247,6 +247,24 @@ columns_dot_product(const Mat1& v1, const Mat2& v2) {
           return stan::math::transpose(stan::math::elt_multiply(as_col(v1), as_col(v2)));
         }
       }
+      //// (cut CDP2: plain matrices no branch above took (a parameter, a local matrix of vars) with more than
+      ////  min(48, chunk_size - 1) columns: the var_value route, functions/columns_dot_product.hpp, nodes into the store
+      ////  chunk by chunk, the result a row held over the two stores; stock's own check first)
+      //// (cut CDP2 b: the const Map too, 849593e4's catch on MSV1)
+      if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value
+                    && (std::is_same<std::decay_t<Mat1>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Matrix<double, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                        || std::is_same<std::decay_t<Mat1>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value)
+                    && (std::is_same<std::decay_t<Mat2>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Matrix<double, -1, -1>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                        || std::is_same<std::decay_t<Mat2>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value)) {
+        if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v1.size()))) {
+          check_matching_sizes("dot_product", "v1", v1, "v2", v2);
+          return ::nico::chunked_functions::columns_dot_product_by_chunks<nico_plain_of_the_call>(v1, v2);
+        }
+      }
       //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
       ::nico::chunked_functions::stop_if_stans_whole_body_would_run("columns_dot_product", static_cast<long>(v1.size()));
       return nico_plain_of_the_call(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
@@ -378,8 +396,8 @@ inline auto columns_dot_product(const Mat1& v1, const Mat2& v2) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v1.size()))) {
       check_matching_sizes("columns_dot_product", "v1", v1, "v2", v2);
       using nico_result_of_stans_body = std::decay_t<decltype(nico_body_of_the_call())>;
-      return ::nico::chunked_functions::columns_dot_product_by_chunks<
-          typename nico_result_of_stans_body::value_type>(v1, v2);
+      //// (cut CDP2: the route takes the result's type itself)
+      return ::nico::chunked_functions::columns_dot_product_by_chunks<nico_result_of_stans_body>(v1, v2);
     }
   }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<

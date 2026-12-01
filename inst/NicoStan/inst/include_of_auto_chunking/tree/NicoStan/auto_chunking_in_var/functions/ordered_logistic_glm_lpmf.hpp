@@ -74,6 +74,20 @@ stan::return_type_t<T_x, T_beta, T_cuts> ordered_logistic_glm_lpmf_by_chunks(con
             for (long k = 0; k < K; k++) beta_o.partials[k] = 0.0;
       }
       const Eigen::Map<const Eigen::Matrix<double, -1, 1>> beta_vector(beta_numbers, K);
+      //// (Batch 15, Pure A1 hoist: cuts_numbers and the C - 2 interior category terms depend only on cuts, never on
+      ////  location_i, so compute them once before the N-row loop in numbers_of_the_evaluation)
+      double* const cuts_numbers = C > 1 ? ::nico::auto_chunking::numbers_of_the_evaluation(C - 1) : nullptr;
+      double* const log1m_exp_cuts = C > 2 ? ::nico::auto_chunking::numbers_of_the_evaluation(C - 1) : nullptr;
+      double* const term_d1_cuts = C > 2 ? ::nico::auto_chunking::numbers_of_the_evaluation(C - 1) : nullptr;
+      double* const term_d2_cuts = C > 2 ? ::nico::auto_chunking::numbers_of_the_evaluation(C - 1) : nullptr;
+      for (long k = 0; k < C - 1; k++) cuts_numbers[k] = cut_o.value(k);
+      for (long k = 1; k < C - 1; k++) {
+            const double diff = cuts_numbers[k - 1] - cuts_numbers[k];
+            const double exp_d = std::exp(diff);
+            log1m_exp_cuts[k] = stan::math::log1m_exp(diff);
+            term_d1_cuts[k] = exp_d / (exp_d - 1.0);
+            term_d2_cuts[k] = 1.0 / (1.0 - exp_d);
+      }
       //// (the ONE chunk-sized store: the chunk's location, then its location_derivative)
       double* const store_of_a_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk);
       double logp = 0.0;
@@ -84,34 +98,43 @@ stan::return_type_t<T_x, T_beta, T_cuts> ordered_logistic_glm_lpmf_by_chunks(con
             //// (Stan's location = x beta)
             location_of_the_chunk.noalias() = x.middleRows(s, c) * beta_vector;
             for (long i = s; i < s + c; i++) {
-                  const long y_i = y_seq[i];
-                  const double cuts_y1 = y_i != C ? cut_o.value(y_i - 1) : INFINITY;
-                  const double cuts_y2 = y_i != 1 ? cut_o.value(y_i - 2) : -INFINITY;
                   const double location_i = location_of_the_chunk[i - s];
                   sum_of_location += location_i;
-                  const double cut2 = location_i - cuts_y2;
-                  const double cut1 = location_i - cuts_y1;
-                  const double m_log_1p_exp_cut1 = (cut1 > 0.0 ? -cut1 : 0.0) - std::log1p(std::exp(-std::fabs(cut1)));
-                  const double m_log_1p_exp_m_cut2
-                      = (cut2 <= 0.0 ? cut2 : 0.0) - std::log1p(std::exp(-std::fabs(cut2)));
-                  if (y_i == 1) {
-                        logp += m_log_1p_exp_cut1;
-                  } else if (y_i == C) {
-                        logp += m_log_1p_exp_m_cut2;
-                  } else {
-                        logp += m_log_1p_exp_m_cut2 + stan::math::log1m_exp(cut1 - cut2) + m_log_1p_exp_cut1;
+                  if (C == 1) {
+                        location_of_the_chunk[i - s] = 0.0;
+                        continue;
                   }
-                  const double exp_m_cut1 = std::exp(-cut1);
-                  const double exp_m_cut2 = std::exp(-cut2);
-                  const double exp_cuts_diff = std::exp(cuts_y2 - cuts_y1);
-                  const double d1 = (cut2 > 0 ? exp_m_cut2 / (1 + exp_m_cut2) : 1 / (1 + std::exp(cut2)))
-                                    - exp_cuts_diff / (exp_cuts_diff - 1);
-                  const double d2 = 1 / (1 - exp_cuts_diff)
-                                    - (cut1 > 0 ? exp_m_cut1 / (1 + exp_m_cut1) : 1 / (1 + std::exp(cut1)));
-                  location_of_the_chunk[i - s] = d1 - d2;
-                  if constexpr (cuts_have_vars) {
-                        if (y_i != C) cut_o.partials[y_i - 1] += d2;
-                        if (y_i != 1) cut_o.partials[y_i - 2] -= d1;
+                  const long y_i = y_seq[i];
+                  if (y_i == 1) {
+                        const double cut1 = location_i - cuts_numbers[0];
+                        const double e1 = std::exp(-std::fabs(cut1));
+                        logp += (cut1 > 0.0 ? -cut1 : 0.0) - std::log1p(e1);
+                        const double d2 = 1.0 - (cut1 > 0.0 ? e1 / (1.0 + e1) : 1.0 / (1.0 + e1));
+                        location_of_the_chunk[i - s] = -d2;
+                        if constexpr (cuts_have_vars) cut_o.partials[0] += d2;
+                  } else if (y_i == C) {
+                        const double cut2 = location_i - cuts_numbers[C - 2];
+                        const double e2 = std::exp(-std::fabs(cut2));
+                        logp += (cut2 <= 0.0 ? cut2 : 0.0) - std::log1p(e2);
+                        const double d1 = cut2 > 0.0 ? e2 / (1.0 + e2) : 1.0 / (1.0 + e2);
+                        location_of_the_chunk[i - s] = d1;
+                        if constexpr (cuts_have_vars) cut_o.partials[C - 2] -= d1;
+                  } else {
+                        const long k = y_i - 1;
+                        const double cut1 = location_i - cuts_numbers[k];
+                        const double cut2 = location_i - cuts_numbers[k - 1];
+                        const double e1 = std::exp(-std::fabs(cut1));
+                        const double e2 = std::exp(-std::fabs(cut2));
+                        const double m_log_1p_exp_cut1 = (cut1 > 0.0 ? -cut1 : 0.0) - std::log1p(e1);
+                        const double m_log_1p_exp_m_cut2 = (cut2 <= 0.0 ? cut2 : 0.0) - std::log1p(e2);
+                        logp += m_log_1p_exp_m_cut2 + log1m_exp_cuts[k] + m_log_1p_exp_cut1;
+                        const double d1 = (cut2 > 0.0 ? e2 / (1.0 + e2) : 1.0 / (1.0 + e2)) - term_d1_cuts[k];
+                        const double d2 = term_d2_cuts[k] - (cut1 > 0.0 ? e1 / (1.0 + e1) : 1.0 / (1.0 + e1));
+                        location_of_the_chunk[i - s] = d1 - d2;
+                        if constexpr (cuts_have_vars) {
+                              cut_o.partials[k] += d2;
+                              cut_o.partials[k - 1] -= d1;
+                        }
                   }
             }
             //// (Stan's partial of beta, (location_derivative x)', this chunk's rows)

@@ -407,6 +407,10 @@ inline const stan::math::var* replay_of_a_read_of_the_nuisance_block(operation& 
       return replay_of_a_read_of_the_nuisance_block_at_rows(op, nullptr, op.R);
 
 }
+//// (cut NB2 a: a loop chunk's seeded pass keeps an add into a fixed adjoint element as the slot's partial onto that
+////  element, in the slots' store of the workspace (piece_07), in place of the flag of NL1 b; defined in piece_07)
+inline void c09_capture_a_seeded_add(double* address,
+                                     double partial);
 //// (cut N1': the node of one row of an arena column with adjoints, here and no longer after the column's replays in
 ////  piece 07, so var_of_a_handle (piece 05) makes the one node of a row as the replay at rows makes it)
 class nuisance_row_vari final : public stan::math::vari {
@@ -423,7 +427,10 @@ class nuisance_row_vari final : public stan::math::vari {
             ////  takes back: it is not made, and a non-zero adjoint is noted for the slot the pass seeds)
             off_tls_aux_tables& aux = off_tls_aux();
             if (__builtin_expect(aux.c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations, 0)) {
-                  if (adj_ != 0.0) aux.c09_seeded_pass_reached_an_array = true;
+                  //// (cut NB2 a: the add is kept as the slot's partial onto adj_dst_ itself, added at the slot's chain;
+                  ////  before, the flag, which stopped the slot with NL1 b, kept)
+                  // if (adj_ != 0.0) aux.c09_seeded_pass_reached_an_array = true;
+                  if (adj_ != 0.0) c09_capture_a_seeded_add(adj_dst_, adj_);
                   return;
             }
             *adj_dst_ += adj_;
@@ -1876,8 +1883,25 @@ inline std::vector<stan::math::var> column_slice_of_nuisance_array(
                       = base_pos + static_cast<std::size_t>(first - 1) * stride
                         + static_cast<std::size_t>(col0);
                   ok = true;
+                  if (!rows_are_cut(static_cast<long>(idx_size)) && buffers_go_on_the_arena() && !inside_a_chunk()) {
+                        constexpr long header_numbers
+                            = static_cast<long>(buffer_of_vars<stan::math::var_value<double>>::header / sizeof(double));
+                        double* const block = numbers_kept_for_a_read(header_numbers + static_cast<long>(idx_size));
+                        std::uint64_t* const hdr = reinterpret_cast<std::uint64_t*>(block);
+                        hdr[0] = 3;
+                        hdr[1] = static_cast<std::uint64_t>(header_numbers + static_cast<long>(idx_size)) * sizeof(double);
+                        hdr[2] = 0;
+                        hdr[3] = 0;
+                        stan::math::var_value<double>* const elements
+                            = reinterpret_cast<stan::math::var_value<double>*>(block + header_numbers);
+                        for (Eigen::Index i = 0; i < idx_size; i++) {
+                              new (&elements[i]) stan::math::var_value<double>(nuisance_value(slice_pos + static_cast<std::size_t>(i) * stride));
+                        }
+                        range_of_an_array<stan::math::var_value<double>> chosen(elements, static_cast<std::size_t>(idx_size));
+                        return static_cast<std::vector<stan::math::var_value<double>>>(std::move(chosen));
+                  }
                   //// (every slice, cut or small, is the held strided read: no array is made for a small one)
-                  const auto op_num = hold_a_strided_nuisance_column(slice_pos, idx_size, static_cast<Eigen::Index>(stride));
+                  const std::uintptr_t op_num = hold_a_strided_nuisance_column(slice_pos, idx_size, static_cast<Eigen::Index>(stride));
                   return held_array(op_num, idx_size);
                   //// std::vector<stan::math::var> out(static_cast<std::size_t>(idx_size));
                   //// for (Eigen::Index i = 0; i < idx_size; i++) {
@@ -1970,8 +1994,25 @@ inline std::vector<stan::math::var> column_slice_of_nuisance_array(
             const stan::math::var* const slice_ptr
                 = base_ptr + static_cast<std::ptrdiff_t>(first - 1) * pstride + col0;
             ok = true;
+            if (!rows_are_cut(static_cast<long>(idx_size)) && buffers_go_on_the_arena() && !inside_a_chunk()) {
+                  constexpr long header_numbers
+                      = static_cast<long>(buffer_of_vars<stan::math::var_value<double>>::header / sizeof(double));
+                  double* const block = numbers_kept_for_a_read(header_numbers + static_cast<long>(idx_size));
+                  std::uint64_t* const hdr = reinterpret_cast<std::uint64_t*>(block);
+                  hdr[0] = 3;
+                  hdr[1] = static_cast<std::uint64_t>(header_numbers + static_cast<long>(idx_size)) * sizeof(double);
+                  hdr[2] = 0;
+                  hdr[3] = 0;
+                  stan::math::var_value<double>* const elements
+                      = reinterpret_cast<stan::math::var_value<double>*>(block + header_numbers);
+                  for (Eigen::Index i = 0; i < idx_size; i++) {
+                        new (&elements[i]) stan::math::var_value<double>(slice_ptr[i * pstride]);
+                  }
+                  range_of_an_array<stan::math::var_value<double>> chosen(elements, static_cast<std::size_t>(idx_size));
+                  return static_cast<std::vector<stan::math::var_value<double>>>(std::move(chosen));
+            }
             //// (every slice, cut or small, is the held read of the parameters: no array is made for a small one)
-            const auto op_num = hold_a_read_of_the_parameters(slice_ptr, idx_size, pstride);
+            const std::uintptr_t op_num = hold_a_read_of_the_parameters(slice_ptr, idx_size, pstride);
             return held_array(op_num, idx_size);
             //// std::vector<stan::math::var> out(static_cast<std::size_t>(idx_size));
             //// for (Eigen::Index i = 0; i < idx_size; i++) {

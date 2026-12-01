@@ -45,10 +45,10 @@ inline auto multiply_lower_tri_self_transpose(const T& L) {
   //// (agent 102, 25 Nov: a plain K x J matrix of vars, Stan's own tril(L) tril(L)^T and its reverse chunk by chunk
   ////  over the K K elements, the result held in the store, functions/multiply_lower_tri_self_transpose.hpp; a
   ////  var_value L reaches the stop below)
-  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                || std::is_same<std::decay_t<T>, stan::math::var_value<Eigen::Matrix<double, -1, -1>>>::value) {
     if (::nico::chunked_functions::multiply_lower_tri_self_transpose_runs_by_chunks(L)) {
-      return ::nico::chunked_functions::multiply_lower_tri_self_transpose_by_chunks<
-          Eigen::Matrix<stan::math::var_value<double>, -1, -1>>(L);
+      return ::nico::chunked_functions::multiply_lower_tri_self_transpose_by_chunks<return_var_matrix_t<T>>(L);
     }
   }
   auto nico_body_of_the_call = [&]() {

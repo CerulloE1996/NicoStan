@@ -52,9 +52,7 @@ stan::return_type_t<T_prob, T_prior_size> dirichlet_lpdf_by_chunks(const T_prob&
             + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_prior_size>>::value && !stan::is_constant_all<T_prior_size>::value);
       //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_prob>() + number_column_copied_under_kind_3<T_prior_size>();
-      const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
-                ? 3 : 0;
+      const int kind_of_the_partials = 0;
       //// (operands 0, 1: theta, alpha)
       operand_run_by_chunks o[2] = {operand_of(theta, R, kind_of_the_partials), operand_of(alpha, R, kind_of_the_partials)};
       operand_run_by_chunks& theta_o = o[0];

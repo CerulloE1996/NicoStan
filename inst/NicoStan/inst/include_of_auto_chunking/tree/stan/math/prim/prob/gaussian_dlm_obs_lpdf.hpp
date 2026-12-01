@@ -76,6 +76,28 @@ inline return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf(
     const T_y& y, const T_F& F, const T_G& G, const T_V& V, const T_W& W,
     const T_m0& m0, const T_C0& C0) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut GD1 b: V a matrix, chunk by chunk over the columns of y in its own file, functions/gaussian_dlm_obs_lpdf.hpp:
+  ////  y, F, G, V, W, C0 plain matrices, m0 a plain column, of vars or of numbers, not all numbers; y's elements more
+  ////  than min(50, chunk_size))
+  if constexpr (::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_y>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_F>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_G>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_V>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_W>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_column<T_m0>()
+                && ::nico::chunked_functions::the_dlm_reads_a_plain_matrix<T_C0>()
+                && !is_constant_all<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(y.size()))
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(y)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(F)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(G)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(V)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(W)
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(C0)
+        && ::nico::chunked_functions::rows_are_read_by_chunks(m0)) {
+      return ::nico::chunked_functions::gaussian_dlm_obs_lpdf_with_a_matrix_V_by_chunks<propto>(y, F, G, V, W, m0, C0);
+    }
+  }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> {
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run(
@@ -370,6 +392,10 @@ inline return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf(
     const T_y& y, const T_F& F, const T_G& G, const T_V& V, const T_W& W,
     const T_m0& m0, const T_C0& C0) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (above min(50, chunk_size) straight to the overload that holds the chunked route, as lkj_corr_lpdf.hpp:130-132)
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(y.size()))) {
+    return gaussian_dlm_obs_lpdf<false>(y, F, G, V, W, m0, C0);
+  }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> {
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run(

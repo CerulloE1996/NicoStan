@@ -159,6 +159,13 @@ inline operand_of_a_rearrangement operand_of_a_rearrangement_unzeroed_of(const X
             } else {
                   o.vars = x.data();
             }
+      } else if constexpr (std::is_same<D, Eigen::Map<Eigen::Matrix<V, -1, -1>>>::value
+                           || std::is_same<D, Eigen::Map<const Eigen::Matrix<V, -1, -1>>>::value) {
+            //// (cut CR2: a Map of a plain matrix of vars, as stanc gives a matrix parameter: its vars read where they
+            ////  are, column-major and contiguous, as stock's body reads the Map; it is not NicoStan's matrix storage, so
+            ////  the branch below, which reads that storage, never takes it)
+            o.has_vars = true;
+            o.vars = x.data();
       } else {
             //// (a matrix of vars: read in place when it holds its own vars. Held by the engine in columns or rows: read
             ////  where it is when it is ONE column-major block of parameter vars (a_held_matrix_as_one_block_of_vars) or

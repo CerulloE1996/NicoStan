@@ -107,9 +107,24 @@ public:
 
       void chain() final {
 
-            for (long s = 0; s < R_; s += rows_of_a_chunk_) {
-                  const long e = std::min(R_, s + rows_of_a_chunk_);
-                  for (long i = s; i < e; i++) column_.add_to_the_adjoint(static_cast<long>(outcomes_[i] - 1), adj_);
+            if (R_ <= 0) return;
+            const double a = adj_;
+            column_.add_to_the_adjoint(static_cast<long>(outcomes_[0] - 1), a);
+            if (column_.plain_adds != nullptr) {
+                  double* const pa = column_.plain_adds;
+                  for (long i = 1; i < R_; i++) pa[outcomes_[i] - 1] += a;
+            } else if (column_.of_operand == nullptr && column_.replayed_operation < 0 && !column_.reads_the_block) {
+                  if (column_.vars != nullptr && column_.stride == 1) {
+                        const stan::math::var* const vs = column_.vars;
+                        for (long i = 1; i < R_; i++) vs[outcomes_[i] - 1].vi_->adj_ += a;
+                  } else if (column_.vars == nullptr && column_.nodes != nullptr) {
+                        stan::math::vari* const* const nsp = column_.nodes;
+                        for (long i = 1; i < R_; i++) nsp[outcomes_[i] - 1]->adj_ += a;
+                  } else {
+                        for (long i = 1; i < R_; i++) column_.add_to_the_adjoint(static_cast<long>(outcomes_[i] - 1), a);
+                  }
+            } else {
+                  for (long i = 1; i < R_; i++) column_.add_to_the_adjoint(static_cast<long>(outcomes_[i] - 1), a);
             }
 
       }
@@ -194,11 +209,31 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
             }
             int* const outcomes = reinterpret_cast<int*>(::nico::auto_chunking::numbers_of_the_evaluation((R + 1) / 2));
             double value_of_ct1 = 0.0;
-            for (long s = 0; s < R; s += rows_of_a_chunk) {
-                  const long m = std::min(R - s, rows_of_a_chunk);
-                  for (long i = s; i < s + m; i++) {
-                        outcomes[i] = ns[i];
-                        value_of_ct1 += log_theta_of_ct1.value(static_cast<long>(ns[i] - 1));
+            if (R > 0) {
+                  outcomes[0] = ns[0];
+                  value_of_ct1 += log_theta_of_ct1.value(static_cast<long>(ns[0] - 1));
+                  if (log_theta_of_ct1.plain_values != nullptr) {
+                        const double* const pv = log_theta_of_ct1.plain_values;
+                        for (long i = 1; i < R; i++) {
+                              const int ni = ns[i];
+                              outcomes[i] = ni;
+                              value_of_ct1 += pv[ni - 1];
+                        }
+                  } else if (log_theta_of_ct1.of_operand == nullptr && log_theta_of_ct1.replayed_operation < 0
+                             && !log_theta_of_ct1.reads_the_block && log_theta_of_ct1.vars == nullptr
+                             && log_theta_of_ct1.nodes != nullptr) {
+                        stan::math::vari* const* const nsp = log_theta_of_ct1.nodes;
+                        for (long i = 1; i < R; i++) {
+                              const int ni = ns[i];
+                              outcomes[i] = ni;
+                              value_of_ct1 += nsp[ni - 1]->val_;
+                        }
+                  } else {
+                        for (long i = 1; i < R; i++) {
+                              const int ni = ns[i];
+                              outcomes[i] = ni;
+                              value_of_ct1 += log_theta_of_ct1.value(static_cast<long>(ni - 1));
+                        }
                   }
             }
             (void)log_theta_ns_of_a_chunk;

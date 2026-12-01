@@ -53,11 +53,15 @@ inline const stan::math::var* replay_the_call_whole(operation& op) {
       inside_the_engine inside;
       const F& f = *reinterpret_cast<const F*>(op.call_object);
       const Plain whole = replay_with<Plain, F, P...>(f, op, std::index_sequence_for<P...>{});
-      stan::math::var* x = vars_kept_for_a_read(op.R);
+      stan::math::var_value<double>* x = vars_kept_for_a_read(op.R);
       if constexpr (stan::is_std_vector<Plain>::value) {
-            for (long i = 0; i < op.R; i++) x[i] = whole[static_cast<std::size_t>(i)];
+            for (long i = 0; i < op.R; i++) {
+                  new (&x[i]) stan::math::var_value<double>(whole[static_cast<std::size_t>(i)]);
+            }
       } else {
-            for (long i = 0; i < op.R; i++) x[i] = whole.coeff(i);
+            for (long i = 0; i < op.R; i++) {
+                  new (&x[i]) stan::math::var_value<double>(whole.coeff(i));
+            }
       }
       return x;
 
@@ -114,8 +118,10 @@ inline const stan::math::var* replay_the_call_at_rows(operation& op,
       const F& f = *reinterpret_cast<const F*>(op.call_object);
       using Part = at_rows_known_at_run_time<Plain>;
       const Part part = replay_at_rows_with<Part, F, P...>(f, op, rows, n, std::index_sequence_for<P...>{});
-      stan::math::var* x = vars_kept_for_a_read(n);
-      for (long i = 0; i < n; i++) x[i] = part.coeff(i);
+      stan::math::var_value<double>* x = vars_kept_for_a_read(n);
+      for (long i = 0; i < n; i++) {
+            new (&x[i]) stan::math::var_value<double>(part.coeff(i));
+      }
       return x;
 
 }
@@ -3336,10 +3342,10 @@ inline const stan::math::var* replay_of_a_gp_lt_mv_at_rows(operation& op,
                                                            const long n) {
 
       gp_lt_mv_slot& mv = gp_chol_state().mv_slots[op.position];
-      stan::math::var* out = vars_kept_for_a_read(n);
+      stan::math::var_value<double>* out = vars_kept_for_a_read(n);
       for (long i = 0; i < n; i++) {
             const long r = rows == nullptr ? i : rows[i];
-            out[i] = ensure_gp_mv_replay_var(mv, r);
+            new (&out[i]) stan::math::var_value<double>(ensure_gp_mv_replay_var(mv, r));
       }
       return out;
 
@@ -3432,13 +3438,13 @@ class gp_cov_diag_elem_vari final : public stan::math::vari {
       }
 
 };
-inline bool gp_element_is_read(const var_matrix& x,
-                               const Eigen::Index row,
-                               const Eigen::Index col,
-                               stan::math::var& out) {
+inline bool gp_element_raw_is_read(const var_matrix& x,
+                                   const Eigen::Index row,
+                                   const Eigen::Index col,
+                                   std::uintptr_t& out_raw) {
 
       if (row != col) return false;
-      const auto& storage = reinterpret_cast<const var_matrix_storage&>(x);
+      const var_matrix_storage& storage = reinterpret_cast<const var_matrix_storage&>(x);
       if (!storage.nico_in_columns()) return false;
       if (state_of_this_thread().inside != 0 || !evaluation_runs()) return false;
       const long idx = gp_matrix_slot_index(storage, x.rows(), x.cols());
@@ -3448,11 +3454,24 @@ inline bool gp_element_is_read(const var_matrix& x,
       const double dv = slot.has_diag_vec ? slot.diag_vec.coeff(row) : slot.diag_val;
       if (slot.diag_varis != nullptr && slot.diag_varis[row] != nullptr) {
             stan::math::vari* const dv_vi = slot.diag_varis[row];
-            out = reinterpret_cast<std::uintptr_t>(dv_vi) > 1
-                      ? stan::math::var(dv_vi) : stan::math::var(dv);
+            out_raw = reinterpret_cast<std::uintptr_t>(dv_vi) > 1
+                          ? reinterpret_cast<std::uintptr_t>(dv_vi)
+                          : stan::math::var_value<double>(dv).vi_.raw();
             return true;
       }
-      out = stan::math::var(new gp_cov_diag_elem_vari(idx, row, dv));
+      stan::math::vari_value<double>* const made_node = new gp_cov_diag_elem_vari(idx, row, dv);
+      out_raw = reinterpret_cast<std::uintptr_t>(made_node);
+      return true;
+
+}
+inline bool gp_element_is_read(const var_matrix& x,
+                               const Eigen::Index row,
+                               const Eigen::Index col,
+                               stan::math::var_value<double>& out) {
+
+      std::uintptr_t raw = 0;
+      if (!gp_element_raw_is_read(x, row, col, raw)) return false;
+      out = stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(raw));
       return true;
 
 }
@@ -3874,8 +3893,10 @@ inline const stan::math::var* replay_of_an_affine_view_at_rows(operation& op,
       long* source = rows_kept_for_a_read(n);
       for (long i = 0; i < n; i++) source[i] = first + (rows == nullptr ? i : rows[i]) * stride;
       if (o.kind == held_operation || o.kind == cut_numbers_with_adjoints) return vars_at_rows(o, source, n);
-      stan::math::var* x = vars_kept_for_a_read(n);
-      for (long i = 0; i < n; i++) x[i] = o.vars[source[i]];
+      stan::math::var_value<double>* x = vars_kept_for_a_read(n);
+      for (long i = 0; i < n; i++) {
+            new (&x[i]) stan::math::var_value<double>(o.vars[source[i]]);
+      }
       return x;
 
 }
@@ -3894,7 +3915,10 @@ inline operand range_of_an_operand(const operand& source,
                                     const long number_to_make_fresh) {
 
       const bool at_a_given_number = number_to_make_fresh >= 0;
-      if (!at_a_given_number && source.kind == held_operation && first == 0 && stride == 1 && count == source.rows) {
+      if (!at_a_given_number
+          && (source.kind == held_operation
+              || (source.kind == cut_numbers_with_adjoints && source.operation >= 0))
+          && first == 0 && stride == 1 && count == source.rows) {
             return source;
       }
       state_of_the_thread& st = state_of_this_thread();

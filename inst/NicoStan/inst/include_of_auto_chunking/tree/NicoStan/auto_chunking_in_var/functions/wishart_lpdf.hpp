@@ -54,6 +54,65 @@ namespace chunked_functions {
 ////   the columns of W, chunk by chunk: - 0.5 trace(mdivide_left_ldlt(ldlt_S, block)), the block's share of the trace
 ////     (the diagonal of res in the block's columns), the block's columns of W new vars of the chunk
 //// The version of 21:5x, which wrote the chain rule by hand, is kept below as a comment.
+template <bool WHasVars, bool NuHasVars, bool SHasVars>
+class node_of_wishart_lpdf_run_by_chunks final : public stan::math::vari {
+
+public:
+      matrix_operand_run_by_chunks w_m_;
+      matrix_operand_run_by_chunks s_m_;
+      const double* w_adjoints_;
+      const double* s_adjoints_;
+      stan::math::vari* nu_node_;
+      const double d_nu_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_wishart_lpdf_run_by_chunks(const double value,
+                                         const matrix_operand_run_by_chunks& w_m,
+                                         const matrix_operand_run_by_chunks& s_m,
+                                         const double* w_adjoints,
+                                         const double* s_adjoints,
+                                         stan::math::vari* nu_node,
+                                         const double d_nu,
+                                         const long R,
+                                         const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            w_m_(w_m),
+            s_m_(s_m),
+            w_adjoints_(w_adjoints),
+            s_adjoints_(s_adjoints),
+            nu_node_(nu_node),
+            d_nu_(d_nu),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            const double a = this->adj_;
+            if constexpr (WHasVars) {
+                  for (long s = 0; s < R_; s += rows_of_a_chunk_) {
+                        const long e_end = std::min(R_, s + rows_of_a_chunk_);
+                        for (long e = s; e < e_end; e++) {
+                              w_m_.add_to_the_adjoint(e, a * w_adjoints_[e]);
+                        }
+                  }
+            }
+            if constexpr (NuHasVars) {
+                  if (nu_node_ != nullptr) nu_node_->adj_ += a * d_nu_;
+            }
+            if constexpr (SHasVars) {
+                  for (long s = 0; s < R_; s += rows_of_a_chunk_) {
+                        const long e_end = std::min(R_, s + rows_of_a_chunk_);
+                        for (long e = s; e < e_end; e++) {
+                              s_m_.add_to_the_adjoint(e, a * s_adjoints_[e]);
+                        }
+                  }
+            }
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_dof, typename T_scale>
 stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
                                                                 const T_dof& nu,
@@ -61,10 +120,7 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
 
       namespace ac = ::nico::auto_chunking;
       using stan::math::include_summand;
-      //// using new_vars = ::nico::auto_chunking::new_vars_of_a_chunk;
-      using block_t = Eigen::Map<Eigen::Matrix<double, -1, -1>>;
       static constexpr const char* function = "wishart_lpdf";
-      //// (Stan's own checks of the sizes and of nu, in Stan's order)
       const long k = static_cast<long>(W.rows());
       stan::math::check_size_match(function, "Rows of random variable", W.rows(), "columns of scale parameter",
                                    S.rows());
@@ -78,18 +134,11 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
       const long R = k * k;
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (whole columns in a chunk: the calculator's chunk length over the elements, at least one column, as agent 022)
       const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk / std::max(1L, k));
-      //// (operand 0: W's k x k vars, column-major; operand 1: nu; operand 2: S's)
-      operand_run_by_chunks o[3] = {W_has_vars ? one_operand_of_the_vars(R) : operand_run_by_chunks{},
-                                    operand_of(nu, R),
-                                    S_has_vars ? one_operand_of_the_vars(R) : operand_run_by_chunks{}};
-      operand_run_by_chunks& W_o = o[0];
-      operand_run_by_chunks& nu_o = o[1];
-      operand_run_by_chunks& S_o = o[2];
-      //// (the two LDLT factors, held once; two working blocks, k x columns_of_a_chunk each, shared by the routes)
-      //// (22:5x, agent 103, #2's dedupe: 089's held_factor_of_a_left_solve, kind ldlt; one working block of
-      ////  2 k x columns_of_a_chunk numbers shared by the routes, as before)
+      matrix_operand_run_by_chunks w_m = matrix_operand_of(W);
+      matrix_operand_run_by_chunks s_m = matrix_operand_of(S);
+      double* const W_adjoints = W_has_vars ? ac::numbers_of_the_evaluation(R) : nullptr;
+      double* const S_adjoints = S_has_vars ? ac::numbers_of_the_evaluation(R) : nullptr;
       held_factor_of_a_left_solve hW;
       held_factor_of_a_left_solve hS;
       hW.kind = hS.kind = static_cast<int>(factor_of_a_left_solve::ldlt);
@@ -98,69 +147,59 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
       hW.factor = ac::numbers_of_the_evaluation(R);
       hS.factor = ac::numbers_of_the_evaluation(R);
       double* const work_of_the_routes = ac::numbers_of_the_evaluation(2 * k * columns_of_a_chunk);
-      block_t W_factor(hW.factor, k, k);
-      block_t S_factor(hS.factor, k, k);
-      //// (set up, chunk by chunk: the nodes of the vars, their partials from 0, W's and S's values into their blocks)
-      //// (cut DIV6: e % k and e / k stepped with e instead of eight integer divisions an element)
-      long row_of_e = 0;
-      long column_of_e = 0;
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> W_factor(hW.factor, k, k);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> S_factor(hS.factor, k, k);
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long n = std::min(R - s, rows_of_a_chunk);
+            fill_the_elements_of(w_m, W, s, n);
+            fill_the_elements_of(s_m, S, s, n);
             for (long e = s; e < s + n; e++) {
-                  const long r_e = row_of_e;
-                  const long c_e = column_of_e;
-                  if (++row_of_e == k) {
-                        row_of_e = 0;
-                        column_of_e++;
-                  }
-                  hW.factor[e] = stan::math::value_of(W.coeff(r_e, c_e));
-                  hS.factor[e] = stan::math::value_of(S.coeff(r_e, c_e));
-                  if constexpr (W_has_vars) {
-                        W_o.nodes[e] = W.coeff(r_e, c_e).vi_;
-                        W_o.partials[e] = 0.0;
-                  }
-                  if constexpr (S_has_vars) {
-                        S_o.nodes[e] = S.coeff(r_e, c_e).vi_;
-                        S_o.partials[e] = 0.0;
-                  }
+                  hW.factor[e] = w_m.value(e);
+                  hS.factor[e] = s_m.value(e);
+                  if constexpr (W_has_vars) W_adjoints[e] = 0.0;
+                  if constexpr (S_has_vars) S_adjoints[e] = 0.0;
             }
       }
-      //// (Stan's check_symmetric of W, then of S, on the blocks; stock's own checks only when one failed)
-      const auto symmetric_in_the_block = [&](const block_t& y) {
+      const auto symmetric_in_the_block = [&](const Eigen::Map<Eigen::Matrix<double, -1, -1>>& y) {
             bool symmetric = true;
-            for (long m = 0; m < k; ++m) {
-                  for (long n = m + 1; n < k; ++n) {
+            for (long m = 0; m < k; m++) {
+                  for (long n = m + 1; n < k; n++) {
                         symmetric = symmetric && (std::fabs(y(m, n) - y(n, m)) <= stan::math::CONSTRAINT_TOLERANCE);
                   }
             }
             return symmetric;
       };
       if (!symmetric_in_the_block(W_factor) || !symmetric_in_the_block(S_factor)) {
-            stan::math::check_symmetric(function, "random variable", W);
-            stan::math::check_symmetric(function, "scale parameter", S);
+            stan::math::check_symmetric(function, "random variable", W_factor);
+            stan::math::check_symmetric(function, "scale parameter", S_factor);
       }
-      //// (Stan's make_ldlt_factor and check_ldlt_factor: Eigen's own LDLT in place on the block)
       bool W_is_positive = false;
       bool S_is_positive = false;
       const bool W_factored = ldlt_in_place_of_a_block(W_factor, hW.transpositions, W_is_positive);
       if (!W_factored || !W_is_positive || !(W_factor.diagonal().array() > 0).all()) {
-            auto ldlt_W = stan::math::make_ldlt_factor(W);
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long n = std::min(R - s, rows_of_a_chunk);
+                  fill_the_elements_of(w_m, W, s, n);
+                  for (long e = s; e < s + n; e++) hW.factor[e] = w_m.value(e);
+            }
+            auto ldlt_W = stan::math::make_ldlt_factor(W_factor);
             stan::math::check_ldlt_factor(function, "LDLT_Factor of random variable", ldlt_W);
       }
       const bool S_factored = ldlt_in_place_of_a_block(S_factor, hS.transpositions, S_is_positive);
       if (!S_factored || !S_is_positive || !(S_factor.diagonal().array() > 0).all()) {
-            auto ldlt_S = stan::math::make_ldlt_factor(S);
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long n = std::min(R - s, rows_of_a_chunk);
+                  fill_the_elements_of(s_m, S, s, n);
+                  for (long e = s; e < s + n; e++) hS.factor[e] = s_m.value(e);
+            }
+            auto ldlt_S = stan::math::make_ldlt_factor(S_factor);
             stan::math::check_ldlt_factor(function, "LDLT_Factor of scale parameter", ldlt_S);
       }
-      double* const W_adjoints = W_has_vars ? W_o.partials : nullptr;
-      double* const S_adjoints = S_has_vars ? S_o.partials : nullptr;
-      using nu_t = std::conditional_t<nu_has_vars, stan::math::var, double>;
       double lp = 0.0;
       double d_nu = 0.0;
-      //// (the terms read once, in stock's order)
       {
             ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
-            nu_t nu_v = nu_val;
+            std::conditional_t<nu_has_vars, stan::math::var, double> nu_v = nu_val;
             stan::math::var lp_once = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
                   stan::math::var lp_v = 0.0;
                   if constexpr (include_summand<propto, T_dof>::value) {
@@ -185,30 +224,19 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
             lp_once.grad();
             if constexpr (nu_has_vars) d_nu += nu_v.adj();
       }
-      //// (- 0.5 trace(mdivide_left_ldlt(ldlt_S, W)), the columns of W chunk by chunk)
       if constexpr (include_summand<propto, T_scale, T_y>::value) {
-            //// (the numbers of the chunk's block of W and their adjoints: one piece of the store of the largest block each,
-            ////  k x columns_of_a_chunk, taken once before the chunks and filled in place for every chunk; W's block is
-            ////  read as the numbers it is, never new vars of it)
             double* const values_of_the_block = ac::numbers_of_the_evaluation(k * columns_of_a_chunk);
             double* const adjoints_of_the_block = ac::numbers_of_the_evaluation(k * columns_of_a_chunk);
-            //// (the vars of res = mdivide_left_ldlt(ldlt_S, block): one more room of the store, taken once, as
-            ////  categorical_logit_lpmf.hpp:134-135)
             stan::math::var* const res_room = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(k * columns_of_a_chunk));
             for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
                   const long m = std::min(k - c0, columns_of_a_chunk);
                   ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
-                  //// new_vars B(k * m);
-                  //// Eigen::Map<Eigen::Matrix<stan::math::var, -1, 1>> B(vars_of_the_block, k * m);
                   for (long j = 0; j < m; j++) {
                         for (long i = 0; i < k; i++) {
-                              //// new (&B.coeffRef(j * k + i)) stan::math::var(stan::math::value_of(W.coeff(i, c0 + j)));
-                              values_of_the_block[j * k + i] = stan::math::value_of(W.coeff(i, c0 + j));
+                              values_of_the_block[j * k + i] = w_m.value((c0 + j) * k + i);
                         }
                   }
                   stan::math::var lp_block = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                        //// const new_vars res
-                        ////     = mdivide_left_ldlt_of_a_block_of_the_held_factor(hS, S_adjoints, B, m, work_of_the_routes);
                         const stan::math::var* const res
                             = mdivide_left_ldlt_of_a_block_of_numbers_of_the_held_factor(hS,
                                                                                          S_adjoints,
@@ -218,7 +246,6 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
                                                                                          work_of_the_routes,
                                                                                          res_room);
                         stan::math::var trace_of_the_block = 0.0;
-                        //// for (long j = 0; j < m; j++) trace_of_the_block += res.coeff(j * k + c0 + j);
                         for (long j = 0; j < m; j++) trace_of_the_block += res[j * k + c0 + j];
                         return -0.5 * trace_of_the_block;
                   });
@@ -226,20 +253,25 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
                   lp_block.grad();
                   if constexpr (W_has_vars) {
                         for (long j = 0; j < m; j++) {
-                              //// for (long i = 0; i < k; i++) W_o.partials[(c0 + j) * k + i] += B.coeff(j * k + i).adj();
-                              for (long i = 0; i < k; i++) W_o.partials[(c0 + j) * k + i] += adjoints_of_the_block[j * k + i];
+                              for (long i = 0; i < k; i++) W_adjoints[(c0 + j) * k + i] += adjoints_of_the_block[j * k + i];
                         }
                   }
             }
       }
-      if constexpr (nu_has_vars) {
-            nu_o.take_the_partial(0, d_nu);
-      }
       if constexpr (!W_has_vars && !nu_has_vars && !S_has_vars) {
-            //// (all numbers: the number, as stock returns it)
             return lp;
       } else {
-            return stan::math::var(new node_of_a_function_run_by_chunks<3>(lp, o, R, rows_of_a_chunk));
+            stan::math::vari* nu_node = nullptr;
+            if constexpr (nu_has_vars) nu_node = nu.vi_;
+            return stan::math::var(new node_of_wishart_lpdf_run_by_chunks<W_has_vars, nu_has_vars, S_has_vars>(lp,
+                                                                                                               w_m,
+                                                                                                               s_m,
+                                                                                                               W_adjoints,
+                                                                                                               S_adjoints,
+                                                                                                               nu_node,
+                                                                                                               d_nu,
+                                                                                                               R,
+                                                                                                               rows_of_a_chunk));
       }
 
 }

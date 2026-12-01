@@ -56,7 +56,18 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_cholesky_lpdf_by_chunks(const T_
       //// (y's and L's values into blocks and their nodes into their operands once, column-major, as stock's edges add
       ////  their adjoints; a held y or L read once in its store, design (B))
       double* const y_values = p103::values_and_nodes_of_a_matrix(y, y_o, rows_of_a_chunk);
-      double* const L_values = p103::values_and_nodes_of_a_matrix(L, L_o, rows_of_a_chunk);
+      //// (cut MG1: L of numbers is read where it is, as stock reads L_ref: the route's gate admits only a plain matrix or
+      ////  Map of numbers with a plain buffer (prim/prob/multi_gp_cholesky_lpdf.hpp :52-68), so its K K values are
+      ////  L.data() column-major, and the solves only read them; before, they were copied into the store each gradient,
+      ////  kept. L of vars still takes its values and nodes into its block)
+      // double* const L_values = p103::values_and_nodes_of_a_matrix(L, L_o, rows_of_a_chunk);
+      double* const L_values = [&]() -> double* {
+            if constexpr (!L_has_vars) {
+                  return const_cast<double*>(L.data());
+            } else {
+                  return p103::values_and_nodes_of_a_matrix(L, L_o, rows_of_a_chunk);
+            }
+      }();
       const bool L_is_square = L.rows() == L.cols();
       //// (stock's checks on the values in the blocks: y finite, L a Cholesky factor, w positive and finite; stock's own
       ////  check calls on the values, in stock's order, only when one fails)

@@ -584,8 +584,6 @@ inline Plain inverse_spd_of_vars_by_chunks(const TA& m) {
 
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(m.rows());
-      //// (stock: check_symmetric("inverse_spd", "m", m_ref))
-      stan::math::check_symmetric("inverse_spd", "m", m);
       inverse_spd_of_vars_in_the_store s;
       s.K = K;
       //// (cut MI1's chunk: a column of the chunk is K numbers wide, its value and adjoint, so its bytes are K of an element's)
@@ -609,6 +607,8 @@ inline Plain inverse_spd_of_vars_by_chunks(const TA& m) {
       //// (m's values into the block, a chunk of columns at a time; its nodes kept in the operand's store for the reverse)
       matrix_operand_run_by_chunks m_o = matrix_operand_of(m);
       values_into_a_block(m_o, m, s.factor, K * K, c * K);
+      //// (stock: check_symmetric("inverse_spd", "m", m_ref), on the filled values so a held matrix works)
+      stan::math::check_symmetric("inverse_spd", "m", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(s.factor, K, K));
       //// (stock: mmt = 0.5 * (m_ref + m_ref.transpose()), every element)
       for (long q = 0; q < K; q++) {
             for (long p = 0; p < q; p++) {

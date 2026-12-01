@@ -102,6 +102,10 @@ inline return_type_t<T1, T2> log_inv_logit_diff(const T1& x, const T2& y) {
 template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr>
 inline auto log_inv_logit_diff(const T1& a, const T2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF2: numbers alone, no var: stock's own lazy expression, nothing made, as multiply_log ML_UAF1)
+  if constexpr (stan::is_constant_all<T1, T2>::value) {
+    return apply_scalar_binary(a, b, [&](const auto& c, const auto& d) { return log_inv_logit_diff(c, d); });
+  } else {
   //// (a pair with a column of more than min(50, chunk_size) rows, read by chunks: Stan's own log_inv_logit_diff
   ////  chunk by chunk, NicoStan/auto_chunking_in_var/functions/log_inv_logit_diff.hpp)
   if constexpr (::nico::chunked_functions::is_a_pair_run_by_chunks<T1, T2>()) {
@@ -216,6 +220,7 @@ inline auto log_inv_logit_diff(const T1& a, const T2& b) {
       }
     }
     return nico_plain_fb(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
+  }
   }
 #endif
 }

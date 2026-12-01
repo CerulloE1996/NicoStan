@@ -77,51 +77,66 @@ stan::return_type_t<T_x, T_alpha, T_beta> bernoulli_logit_glm_lpmf_by_chunks(con
       ////  exp_m_ytheta = exp(-ytheta), the sum of the value with Stan's cutoff of 20, theta_derivative, its alpha
       ////  partials, and x' theta_derivative added into the weights' sums; ytheta, exp_m_ytheta and theta_derivative
       ////  held in the one workspace of the chunks, taken once and reused for every chunk)
-      using matrix_of_the_rows_of_x = Eigen::Map<const Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>>;
       const Eigen::Map<const Eigen::Matrix<double, -1, 1>> beta_vec(beta_values, K);
       Eigen::Map<Eigen::Matrix<double, -1, 1>> sums_of_beta_vec(sums_of_the_partials_of_beta, K);
-      workspace_of_a_chunk w_ytheta, w_exp_m_ytheta, w_theta_derivative;
+      workspace_of_a_chunk w_ytheta, w_theta_derivative;
+      constexpr bool y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value;
+      constexpr bool alpha_is_scalar = stan::is_stan_scalar<std::decay_t<T_alpha>>::value;
+      const double sign_scalar = y_is_scalar ? (2.0 * static_cast<double>(y_seq[0]) - 1.0) : 0.0;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long n = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(alpha_o, alpha, s, n);
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, n);
-            const auto signs = signs_of_bernoulli_logit_glm(y, s, n);
-            const matrix_of_the_rows_of_x x_val(x_values + s, n, K, Eigen::OuterStride<>(R));
-            //// (ytheta = x * beta, Eigen's product into its piece of the workspace, then signs * (ytheta + alpha))
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>> x_val(x_values + s, n, K,
+                                                                                                 Eigen::OuterStride<>(R));
             if (w_ytheta.room < n) {
                   w_ytheta.place = ::nico::auto_chunking::numbers_of_the_evaluation(n);
                   w_ytheta.room = n;
             }
             Eigen::Map<Eigen::Matrix<double, -1, 1>>(w_ytheta.place, n).noalias() = x_val * beta_vec;
-            partials_of_a_chunk ytheta_filled(w_ytheta.place, n);
-            ytheta_filled = signs * (ytheta_filled + alpha_val);
-            const array_of_a_chunk ytheta(w_ytheta.place, n);
-            if (first_row_not_finite < 0 && !ytheta.isFinite().all()) {
-                  for (long i = 0; i < n; i++) {
-                        if (!std::isfinite(ytheta[i])) {
-                              first_row_not_finite = s + i;
-                              ytheta_not_finite = ytheta[i];
-                              break;
-                        }
+            if constexpr (alpha_has_vars || beta_has_vars) {
+                  if (w_theta_derivative.room < n) {
+                        w_theta_derivative.place = ::nico::auto_chunking::numbers_of_the_evaluation(n);
+                        w_theta_derivative.room = n;
                   }
             }
-            const auto exp_m_ytheta = w_exp_m_ytheta.hold(exp_of(-ytheta), n);
-            logp += sum_of_the_chunk(
-                (ytheta > cutoff).select(-exp_m_ytheta, (ytheta < -cutoff).select(ytheta, -log1p_of(exp_m_ytheta))), n);
-            if constexpr (alpha_has_vars || beta_has_vars) {
-                  const auto theta_derivative = w_theta_derivative.hold(
-                      (ytheta > cutoff)
-                          .select(-exp_m_ytheta,
-                                  (ytheta < -cutoff).select(signs * 1.0, signs * exp_m_ytheta / (exp_m_ytheta + 1.0))),
-                      n);
-                  if constexpr (alpha_has_vars) {
-                        take_the_partials_of_the_chunk(alpha_o, s, n, theta_derivative);
+            const double* const ytheta_ptr = w_ytheta.place;
+            double* const d_ptr = w_theta_derivative.place;
+            double chunk_logp = 0.0;
+            for (long i = 0; i < n; i++) {
+                  double sign_i = sign_scalar;
+                  if constexpr (!y_is_scalar) {
+                        sign_i = 2.0 * static_cast<double>(y.data()[s + i]) - 1.0;
                   }
-                  if constexpr (beta_has_vars) {
-                        sums_of_beta_vec.noalias()
-                            += x_val.transpose()
-                               * Eigen::Map<const Eigen::Matrix<double, -1, 1>>(w_theta_derivative.place, n);
+                  double alpha_i = alpha_o.number;
+                  if constexpr (!alpha_is_scalar) {
+                        alpha_i = alpha_val[i];
                   }
+                  const double ytheta_i = sign_i * (ytheta_ptr[i] + alpha_i);
+                  if (first_row_not_finite < 0 && !std::isfinite(ytheta_i)) {
+                        first_row_not_finite = s + i;
+                        ytheta_not_finite = ytheta_i;
+                  }
+                  if (ytheta_i > cutoff) {
+                        const double em = std::exp(-ytheta_i);
+                        chunk_logp -= em;
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = -em;
+                  } else if (ytheta_i < -cutoff) {
+                        chunk_logp += ytheta_i;
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = sign_i;
+                  } else {
+                        const double em = std::exp(-ytheta_i);
+                        chunk_logp -= std::log1p(em);
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = sign_i * em / (em + 1.0);
+                  }
+            }
+            logp += chunk_logp;
+            if constexpr (alpha_has_vars) {
+                  take_the_partials_of_the_chunk(alpha_o, s, n, array_of_a_chunk(w_theta_derivative.place, n));
+            }
+            if constexpr (beta_has_vars) {
+                  sums_of_beta_vec.noalias()
+                      += x_val.transpose() * Eigen::Map<const Eigen::Matrix<double, -1, 1>>(w_theta_derivative.place, n);
             }
       }
       //// (the loop of one element at a time this body replaces, kept)

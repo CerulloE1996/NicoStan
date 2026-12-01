@@ -32,6 +32,10 @@ inline var determinant(const T& m) {
         && ::nico::chunked_functions::rows_are_read_by_chunks(m)) {
       return ::nico::chunked_functions::determinant_by_chunks(m);
     }
+  } else if constexpr (is_var_matrix<T>::value) {
+    if (m.size() > 0 && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(m.size()))) {
+      return ::nico::chunked_functions::determinant_by_chunks(m);
+    }
   }
   //// (no chunked route took the call: Stan's own whole body never runs above min(48, chunk_size - 1) elements)
   auto nico_body_of_the_call = [&]() -> stan::math::var {

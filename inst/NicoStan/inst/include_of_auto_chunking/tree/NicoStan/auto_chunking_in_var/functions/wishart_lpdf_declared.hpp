@@ -12,6 +12,8 @@ struct is_a_plain_square_operand_of_wishart {
 
       using D = std::decay_t<T>;
       static constexpr bool value = std::is_same<D, Eigen::Matrix<double, -1, -1>>::value
+                                    || std::is_same<D, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                                    || std::is_same<D, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value
                                     || std::is_same<D, Eigen::Matrix<stan::math::var, -1, -1>>::value;
 
 };

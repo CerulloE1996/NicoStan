@@ -52,6 +52,59 @@ inline auto each_of_poisson_cdf(const F& f,
 
 }
 
+//// (cut EX14: Task 20b streaming node of poisson_cdf over a pure-numbers held lambda, the WB1 form
+////  (weibull_lccdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Lambda's partial, stock's
+////  partials<0> = -exp(-lambda_val) * pow(lambda_val, n_val) / (tgamma(n_val + 1.0) * Pi) * P, Pi = gamma_q(n_val + 1.0,
+////  lambda_val) (prim/prob/poisson_cdf.hpp), the product P kept from the forward, worked out again in the reverse row by
+////  row)
+class node_of_streamed_poisson_cdf final : public stan::math::vari {
+
+public:
+      const long lambda_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const double P_;
+
+      node_of_streamed_poisson_cdf(const double value,
+                                   const long lambda_place,
+                                   const long R,
+                                   const long rows_of_a_chunk,
+                                   const int* const n_ptr,
+                                   const int n_scalar)
+          : stan::math::vari(value),
+            lambda_place_(lambda_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            P_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double P = P_;
+            stream_pure_numbers_held_reverse(lambda_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double n_dbl = static_cast<double>(n_ptr_ != nullptr ? n_ptr_[b + k] : n_scalar_);
+                                                         const double lambda_dbl = vals[k];
+                                                         const double Pi = stan::math::gamma_q(n_dbl + 1.0, lambda_dbl);
+                                                         adjs[k] = seed * (-std::exp(-lambda_dbl) * std::pow(lambda_dbl, n_dbl) / (stan::math::tgamma(n_dbl + 1.0) * Pi) * P);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_n, typename T_rate>
 stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
                                                   const T_rate& lambda) {
@@ -60,6 +113,72 @@ stan::return_type_t<T_rate> poisson_cdf_by_chunks(const T_n& n,
       NICO_AGENT_2_ENTERED(function);
       stan::math::check_consistent_sizes(function, "Random variable", n, "Rate parameter", lambda);
       const long R = static_cast<long>(stan::math::max_size(n, lambda));
+      //// (cut EX14: Task 20b streaming when lambda is a pure-numbers held DAG and n ints that persist (guard 1); any other
+      ////  operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_rate>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool ex14_n_is_a_number = std::is_integral<std::decay_t<T_n>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (ex14_n_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(lambda, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (ex14_n_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (ex14_n_is_a_number) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  double P = 1.0;
+                  bool an_n_below_0 = false;
+                  bool has_bad_lambda = false;
+                  double first_bad_lambda = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             //// (guard 3: Stan's check_nonnegative on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_lambda) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] >= 0.0)) {
+                                                                               has_bad_lambda = true;
+                                                                               first_bad_lambda = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             for (long k = 0; k < c; k++) {
+                                                                   if ((n_ptr != nullptr ? n_ptr[b + k] : n_sc) < 0) an_n_below_0 = true;
+                                                             }
+                                                             if (has_bad_lambda || an_n_below_0) return;
+                                                             //// (stock's Pi = gamma_q(n_val + 1.0, lambda_val), P = prod(Pi), row after row)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double n_dbl = static_cast<double>(n_ptr != nullptr ? n_ptr[b + k] : n_sc);
+                                                                   P *= stan::math::gamma_q(n_dbl + 1.0, vals[k]);
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's check: lambda nonnegative)
+                        if (has_bad_lambda) stan::math::check_nonnegative(function, "Rate parameter", first_bad_lambda);
+                        //// (stock: any n below 0 returns ops_partials.build(0.0), every partial 0)
+                        if (an_n_below_0) return stan::math::var(0.0);
+                        return stan::math::var(new node_of_streamed_poisson_cdf(P, held_place, R, stream_chunk, n_ptr, n_sc));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_rate>());
       //// (the counts, read in place; operand 0: lambda)
       stan::scalar_seq_view<T_n> n_vec(n);

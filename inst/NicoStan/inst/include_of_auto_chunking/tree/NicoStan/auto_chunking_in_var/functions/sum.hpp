@@ -14,6 +14,30 @@ namespace chunked_functions {
 template <typename T_v>
 stan::math::var sum_by_chunks(const T_v& v) {
 
+      //// (if v holds the engine's deferred scalar-repeat op (of_rep_vector / of_rep_row_vector / of_rep_array), let
+      ////  the engine's own fused chunked sum take it so zero N-sized replay buffers are carved)
+      {
+            namespace ac = ::nico::auto_chunking;
+            long rep_op_idx = -1;
+            if constexpr (std::is_same<std::decay_t<T_v>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                  const auto& st = ac::storage_of(const_cast<std::decay_t<T_v>&>(v));
+                  if (st.nico_holds_an_operation()) rep_op_idx = static_cast<long>(st.nico_operation()) - 1;
+            } else if constexpr (std::is_same<std::decay_t<T_v>, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
+                  const auto& st = reinterpret_cast<const Eigen::DenseStorage<stan::math::var, -1, 1, -1, Eigen::RowMajor>&>(v);
+                  if (st.nico_holds_an_operation()) rep_op_idx = static_cast<long>(st.nico_operation()) - 1;
+            } else if constexpr (std::is_same<std::decay_t<T_v>, std::vector<stan::math::var>>::value) {
+                  if (ac::is_a_held_op_array(v)) rep_op_idx = static_cast<long>(ac::operation_of_a_held_array(v)) - 1;
+            }
+            if (rep_op_idx >= 0) {
+                  const int op_name = ac::state_of_this_thread().pool[rep_op_idx].name;
+                  if ((op_name == static_cast<int>(::nico::chunked_var::call::of_rep_vector)
+                       || op_name == static_cast<int>(::nico::chunked_var::call::of_rep_row_vector)
+                       || op_name == static_cast<int>(::nico::chunked_var::call::of_rep_array))
+                      && ::nico::chunked_var::every_call_is_taken<stan::math::var, ::nico::chunked_var::call::of_sum>(v)) {
+                        return ::nico::chunked_var::every_call_taken<stan::math::var, ::nico::chunked_var::call::of_sum, false>([](const auto& nico_a) { return stan::math::sum(nico_a); }, v);
+                  }
+            }
+      }
       const long R = static_cast<long>(v.size());
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
       //// (agent 088, 25 Nov: the one calculator's own call, as every chunked file takes it: chunk_size_of(R), or R
@@ -285,6 +309,34 @@ inline bool sum_of_a_held_matrix_by_chunks(const T& x,
       }
       const matrix_operand_run_by_chunks held = matrix_operand_of(x);
       if (!held.held_in_columns_or_rows) {
+            if constexpr (std::is_same<std::decay_t<T>, ::nico::auto_chunking::var_matrix>::value) {
+                  namespace ac = ::nico::auto_chunking;
+                  const auto& st = reinterpret_cast<const ac::var_matrix_storage&>(x);
+                  if ((st.nico_in_columns() || st.nico_in_rows()) && !ac::is_gp_tagged_storage(st)) {
+                        const bool in_columns = st.nico_in_columns();
+                        const long lines = in_columns ? static_cast<long>(x.cols()) : static_cast<long>(x.rows());
+                        const long length = in_columns ? static_cast<long>(x.rows()) : static_cast<long>(x.cols());
+                        bool all_lines_have_handles = (lines > 0 && length > 0);
+                        for (long l = 0; l < lines && all_lines_have_handles; l++) {
+                              const std::uintptr_t h
+                                  = in_columns ? st.nico_operation_of_the_column(l) : st.nico_operation_of_the_row(l);
+                              if (h == 0) all_lines_have_handles = false;
+                        }
+                        if (all_lines_have_handles) {
+                              stan::math::var total(0.0);
+                              for (long l = 0; l < lines; l++) {
+                                    const std::uintptr_t h = in_columns ? st.nico_operation_of_the_column(l)
+                                                                        : st.nico_operation_of_the_row(l);
+                                    ac::operation_is_shared(h);
+                                    ac::var_vector line;
+                                    ac::storage_of(line).nico_hold(h, length);
+                                    total += stan::math::sum(line);
+                              }
+                              result = total;
+                              return true;
+                        }
+                  }
+            }
             //// (cut SD2: the stop names the matrix's state, so the log says which test failed: p, a plain matrix of
             ////  vars; c, r, held in columns or rows. A string literal chosen, nothing made)
             const char* name_of_the_stop = "sum of a held matrix (p0)";

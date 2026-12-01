@@ -56,6 +56,64 @@ inline long zeros_of_bernoulli_cdf(const C& n_c,
 
 }
 
+//// (cut EX15: Task 20b streaming node of bernoulli_cdf over a pure-numbers held theta, the WB1 form
+////  (weibull_lccdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Theta's partial, stock's
+////  partials<0> = select(n_arr == 0, -exp(P - P1), 0.0) (prim/prob/bernoulli_cdf.hpp), the sum P kept from the forward,
+////  worked out again in the reverse chunk by chunk in the helper's adjs room)
+class node_of_streamed_bernoulli_cdf final : public stan::math::vari {
+
+public:
+      const long theta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const double P_;
+
+      node_of_streamed_bernoulli_cdf(const double value,
+                                     const long theta_place,
+                                     const long R,
+                                     const long rows_of_a_chunk,
+                                     const int* const n_ptr,
+                                     const int n_scalar,
+                                     const double P)
+          : stan::math::vari(value),
+            theta_place_(theta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            P_(P) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double P = P_;
+            stream_pure_numbers_held_reverse(theta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log1m_then_adjs(adjs, m);
+                                                   log1m_then_adjs = log1m_theta_of_bernoulli_cdf(theta_val);
+                                                   if (n_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<int, -1, 1>> n_val(n_ptr_ + b, m);
+                                                         log1m_then_adjs = seed * (n_val == 0).select(-(P - log1m_then_adjs).exp(), 0.0);
+                                                   } else if (n_scalar_ == 0) {
+                                                         log1m_then_adjs = seed * (-(P - log1m_then_adjs).exp());
+                                                   } else {
+                                                         log1m_then_adjs.setZero();
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_n, typename T_prob>
 stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
                                                     const T_prob& theta) {
@@ -65,6 +123,78 @@ stan::return_type_t<T_prob> bernoulli_cdf_by_chunks(const T_n& n,
       static constexpr const char* function = "bernoulli_cdf";
       stan::math::check_consistent_sizes(function, "Random variable", n, "Probability parameter", theta);
       const long R = static_cast<long>(stan::math::max_size(n, theta));
+      //// (cut EX15: Task 20b streaming when theta is a pure-numbers held DAG and n ints that persist (guard 1); any other
+      ////  operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_prob>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool ex15_n_is_a_number = std::is_integral<std::decay_t<T_n>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (ex15_n_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(theta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (ex15_n_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (ex15_n_is_a_number) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  double P = 0.0;
+                  bool an_n_below_0 = false;
+                  bool has_bad_theta = false;
+                  double first_bad_theta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(vals, c);
+                                                             //// (guard 3: Stan's check_bounded on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_theta && !((theta_val >= 0.0) && (theta_val <= 1.0)).all()) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] >= 0.0 && vals[k] <= 1.0)) {
+                                                                               has_bad_theta = true;
+                                                                               first_bad_theta = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             //// (stock: any n below 0 gives 0, after the check)
+                                                             if (n_ptr != nullptr) {
+                                                                   if ((Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr + b, c) < 0).any()) an_n_below_0 = true;
+                                                             } else if (n_sc < 0) {
+                                                                   an_n_below_0 = true;
+                                                             }
+                                                             if (has_bad_theta || an_n_below_0) return;
+                                                             //// (stock's P = sum(select(n_arr == 0, log1m_theta, 0.0)))
+                                                             if (n_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<int, -1, 1>> n_val(n_ptr + b, c);
+                                                                   add_the_sum_of_the_chunk(P, (n_val == 0).select(log1m_theta_of_bernoulli_cdf(theta_val), 0.0), c);
+                                                             } else if (n_sc == 0) {
+                                                                   add_the_sum_of_the_chunk(P, log1m_theta_of_bernoulli_cdf(theta_val), c);
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's check: theta in [0, 1])
+                        if (has_bad_theta) stan::math::check_bounded(function, "Probability parameter", first_bad_theta, 0.0, 1.0);
+                        //// (stock: any n below 0 returns ops_partials.build(0.0), every partial 0)
+                        if (an_n_below_0) return stan::math::var(0.0);
+                        return stan::math::var(new node_of_streamed_bernoulli_cdf(std::exp(P), held_place, R, stream_chunk, n_ptr, n_sc, P));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_prob>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (kind 3 for the column of vars when the partials room of N would exceed a chunk: the reverse works the

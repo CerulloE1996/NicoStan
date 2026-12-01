@@ -414,19 +414,21 @@ inline std::size_t c09_chunk_budget_bytes() noexcept {
 //// (a row of the open chunk begins (at the chunk's opening and at each cycle end): the arena checkpoint of the row
 ////  start, the chain's span of the row (from the row's start to the end of its block: a pointer inside it was made in
 ////  this row, read inline by var.hpp's get() and plain()), and no earlier row read yet)
-__attribute__((always_inline)) inline void c09_note_the_row_start() {
+__attribute__((always_inline)) inline void c09_note_the_row_start(off_tls_aux_tables& aux,
+                                                                  stan::math::ChainableStack::AutodiffStackStorage* const tape) {
 
-      off_tls_aux_tables& aux = off_tls_aux();
       aux.c09_earlier_row_read = false;
       //// (the cycle's start for the per-cycle parts of the flush: the noted reads' count is taken at the cycle's first
       ////  read, c09_note_outer_read, as no read comes between)
       aux.c09_cycle_reads_set = false;
-      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
       if (tape == nullptr) {
             c09_row_window_len_of_this_chain() = 0;
             return;
       }
-      aux.c09_row_cp = tape->memalloc_.c09_save();
+      tape->memalloc_.c09_arena_save_into(aux.c09_row_cp);
+      the_place_of_the_numbers_now_with_aux(aux, tape, aux.c09_row_cp.numbers_evaluation,
+                                            aux.c09_row_cp.numbers_current, aux.c09_row_cp.numbers_used,
+                                            aux.c09_row_cp.numbers_big_current);
       //// (cut R1: the row's window written through the tape held here, whose chain state is the object
       ////  state_of_this_chain() gives (chainablestack.hpp:33), with no second read of the thread's tape)
       ::nico::made_once_per_chain::state_of_a_chain& chain = tape->nico_state_of_the_chain_;
@@ -442,6 +444,11 @@ __attribute__((always_inline)) inline void c09_note_the_row_start() {
       }
       chain.c09_row_window_lo = reinterpret_cast<std::uintptr_t>(span_lo);
       chain.c09_row_window_len = static_cast<std::uintptr_t>(aux.c09_row_cp.cur_block_end - span_lo);
+
+}
+__attribute__((always_inline)) inline void c09_note_the_row_start() {
+
+      c09_note_the_row_start(off_tls_aux(), stan::math::ChainableStack::instance_);
 
 }
 struct c09_live_heap_entry {
@@ -468,6 +475,19 @@ struct c09_live_heap_ranges_store {
       std::size_t deferrals_dropped = 0;
       bool escaped_this_eval = false;
       std::size_t escaped_mark_vs = 0;
+      //// (cut GU1: the site that first gave a loop chunk up in this evaluation, named in the after-seal error)
+      const char* escaped_where = nullptr;
+      //// (cut GU1b: the code of the c09_chunk_escaped setter at that moment, 0 if none had fired: 1 var.hpp, a non-double
+      ////  var; 2 piece_00, a freed element slot; 3 a write in a nested scope; 4 an unrecordable slot write)
+      std::uint8_t escaped_code = 0;
+      //// (cut GU1c: the first slot of a code-4 write in this evaluation: where it lies (1 the chain's workspace, 2 the
+      ////  tape's arena, 4 the pool of the evaluation), its bytes from the stack anchor and from the evaluation frame,
+      ////  and its writer's return address less the note's own address, for addr2line)
+      bool escaped_slot_set = false;
+      std::uint8_t escaped_slot_kind = 0;
+      long escaped_slot_from_anchor = 0;
+      long escaped_slot_from_frame = 0;
+      long escaped_ra_minus_note = 0;
       const char* pending_error = nullptr;
       long evaluation = -1;
       //// (cut XE1: the buffers of vars made with no chunk open in this evaluation (a
@@ -538,6 +558,13 @@ inline c09_live_heap_ranges_store& c09_live_heap_ranges_of_the_chain() {
             h.deferrals_dropped = 0;
             h.escaped_this_eval = false;
             h.escaped_mark_vs = 0;
+            h.escaped_where = nullptr;
+            h.escaped_code = 0;
+            h.escaped_slot_set = false;
+            h.escaped_slot_kind = 0;
+            h.escaped_slot_from_anchor = 0;
+            h.escaped_slot_from_frame = 0;
+            h.escaped_ra_minus_note = 0;
             h.pending_error = nullptr;
             ::nico::made_once_per_chain::state_of_this_chain().c09_heap_attention = 0;
       }
@@ -659,8 +686,8 @@ inline const void* c09_end_the_cycle_at_a_slot_write(const std::uintptr_t self_a
       void (*const fn)(void*, std::uintptr_t, std::uintptr_t) = aux.c09_open_chunk_flush_fn;
       void* const ctx = aux.c09_open_chunk_flush_ctx;
       const std::uintptr_t ra = aux.c09_open_chunk_flush_ra;
-      *reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(self_addr)
-          = static_cast<stan::math::vari_value<double>*>(const_cast<void*>(new_ptr));
+      reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(self_addr)
+          ->hold_a_handle(reinterpret_cast<std::uintptr_t>(new_ptr), false);
       fn(ctx, stack_anchor, ra);
       //// (cut G2S-1, cdb946f3's 08:1x: only a flush that gave the slot its node and opened the next chunk ends the
       ////  cycle; a flush refused or given up leaves the loop summing with no add to test it, so it stops by name as G2S
@@ -685,9 +712,16 @@ inline void c09_note_heap_alloc(
       *out_idx = 0ULL;
       if (base == nullptr
           || !::nico::made_once_per_chain::this_thread_has_a_chain()
-          || pointer_to_the_state_of_this_chain() == nullptr
-          || !evaluation_runs()) {
+          || pointer_to_the_state_of_this_chain() == nullptr) {
             return;
+      }
+      if (!evaluation_runs()) {
+            stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
+            const state_of_the_thread& st = state_of_this_thread();
+            if (tape == nullptr || !st.open || st.tape != tape || st.inside <= 0
+                || c09_chunk_active_of_this_chain() != 1) {
+                  return;
+            }
       }
       //// (cut XE1: a buffer of vars made with no chunk open goes on the list of the
       ////  evaluation's buffers made before a chunk, its header marked with the evaluation (the top bit set, so it is
@@ -732,9 +766,15 @@ inline void c09_note_heap_free(
       if (base == nullptr
           || epoch == 0ULL
           || !::nico::made_once_per_chain::this_thread_has_a_chain()
-          || pointer_to_the_state_of_this_chain() == nullptr
-          || !evaluation_runs()) {
+          || pointer_to_the_state_of_this_chain() == nullptr) {
             return;
+      }
+      if (!evaluation_runs()) {
+            stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
+            const state_of_the_thread& st = state_of_this_thread();
+            if (tape == nullptr || !st.open || st.tape != tape || st.inside <= 0) {
+                  return;
+            }
       }
       c09_live_heap_ranges_store& h = c09_live_heap_ranges_of_the_chain();
       //// (cut XE1: a buffer made before a chunk in this evaluation leaves its list; freed while a loop chunk is open,
@@ -788,6 +828,25 @@ inline void c09_note_heap_free(
             *reinterpret_cast<std::uint64_t*>(h.entries[i].idx_ptr) = static_cast<std::uint64_t>(i);
       }
       h.n_live = last;
+
+}
+//// (cut LB2: a storage that lent its own buffer of the pool lets go of it. Only a buffer of the pool of this evaluation,
+////  its header as vars_of_a_storage wrote it and not yet let go (the parameters' vars, a read kept in the storage made
+////  once, and a view into the middle of a buffer all fail the test), is noted free, once, as a_storage_lets_go_of_its_vars
+////  notes it; it is never put on a free list, as the operation that bound it may still read it through the evaluation)
+inline void a_storage_lets_go_of_its_lent_vars(stan::math::var_value<double>* const p,
+                                               const Eigen::Index n) noexcept {
+
+      if (p == nullptr || n <= 0 || pool_of_buffers_of_this_thread == nullptr) return;
+      if (!vars_are_in_the_pool_of_the_evaluation(static_cast<const void*>(p))) return;
+      std::uintptr_t* const buffer = reinterpret_cast<std::uintptr_t*>(p);
+      if (buffer[-2] != pool_of_buffers_of_this_thread->evaluation || (buffer[-1] & 1) == 0) return;
+      if (pointer_to_the_state_of_this_chain() != nullptr && off_tls_aux().own_vec_clean_buf == static_cast<const void*>(p)) {
+            off_tls_aux().own_vec_clean_buf = nullptr;
+      }
+      const std::uint64_t* const pool_hdr = reinterpret_cast<const std::uint64_t*>(p) - 4;
+      c09_note_heap_free(static_cast<const void*>(p), pool_hdr[0], pool_hdr[1]);
+      buffer[-1] &= ~static_cast<std::uintptr_t>(1);
 
 }
 inline bool c09_slot_in_live_heap_range(const std::uintptr_t addr) noexcept {
@@ -908,7 +967,9 @@ inline std::atomic<long>& c09_chunks_given_up() noexcept {
       return n;
 
 }
-inline void c09_note_escaped_for_seal_check() noexcept {
+//// (cut GU1: where, the site that gives the chunk up, kept for the first of the evaluation and named in the after-seal
+////  error)
+inline void c09_note_escaped_for_seal_check(const char* const where) noexcept {
 
       c09_chunks_given_up().fetch_add(1, std::memory_order_relaxed);
       if (!::nico::made_once_per_chain::this_thread_has_a_chain()
@@ -919,6 +980,8 @@ inline void c09_note_escaped_for_seal_check() noexcept {
       if (!h.escaped_this_eval) {
             h.escaped_this_eval = true;
             h.escaped_mark_vs = off_tls_aux().c09_mark_vs;
+            h.escaped_where = where;
+            h.escaped_code = c09_chunk_escaped_of_this_chain();
       }
 
 }
@@ -957,7 +1020,13 @@ inline void c09_check_loop_end_after_seal() {
                       "slot; or the chunk wrote elements of a buffer made before it and one kept node per element "
                       "would take more than half the chunk's bytes, as a recurrence of one operation a row does), "
                       "so the rest of the loop would run unchunked (var_stack grew by "
-                      + std::to_string(grew) + ")");
+                      + std::to_string(grew) + "; given up at: "
+                      + std::string(h.escaped_where != nullptr ? h.escaped_where : "a site with no name")
+                      + "; escaped_code=" + std::to_string(static_cast<int>(h.escaped_code))
+                      + "; slot_kind=" + std::to_string(static_cast<int>(h.escaped_slot_kind))
+                      + "; from_anchor=" + std::to_string(h.escaped_slot_from_anchor)
+                      + "; from_frame=" + std::to_string(h.escaped_slot_from_frame)
+                      + "; ra_minus_note=" + std::to_string(h.escaped_ra_minus_note) + ")");
             }
       }
 
@@ -984,9 +1053,13 @@ struct slots_written_by_the_flushed_chunks {
       //// (the varis the open chunk's writes held, by address: open addressing, two entries a place (the vari, 1 + the
       ////  slot that wrote it last), a power of two of places, at least twice the entries; emptied when the write log is)
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> vari_table;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> vari_unlogged_keys;
       Eigen::Index vari_places = 0;
+      Eigen::Index vari_backing_places = 0;
       int vari_shift = 63;
       Eigen::Index n_vari = 0;
+      std::uint32_t vari_gen = 1;
+      bool vari_has_unlogged = false;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> node;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> shared;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> made;
@@ -997,8 +1070,17 @@ struct slots_written_by_the_flushed_chunks {
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> old_first;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> old_count;
       Eigen::Index n_slots = 0;
+      std::uintptr_t last_slot_addr = 0;
+      Eigen::Index last_slot_idx = -1;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> merged_nodes[2];
       ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> merged_partials[2];
+      //// (cut NB2 a: one seed's adds into fixed adjoint elements (nuisance_row_vari, soa_element_vari) as pairs, the
+      ////  element's address | 4 then the bits of its partial; emptied at each seed, merged into the seed's table)
+      ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> captured;
+      Eigen::Index n_captured = 0;
+      //// (cut NB2 b: pre-chunk held parents newly captured by a seeded pass in this flush, each once per evaluation)
+      ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> deferred_parents;
+      Eigen::Index n_deferred_parents = 0;
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> table_nodes[2];
       ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> table_partials[2];
       Eigen::Index n_table[2] = {0, 0};
@@ -1047,6 +1129,8 @@ struct slots_written_by_the_flushed_chunks {
       //// (the last node whose read was noted in the open cycle of a loop chunk: each copy Stan's code makes of one of
       ////  its vars goes through get(), so one read is often noted two or three times running; 0 at each cycle's start)
       std::uintptr_t last_read_noted = 0;
+      //// (cut D2: open cycle's leaf count kept as a scalar while slots.n_log == 0, materialized at the first slot write)
+      std::uintptr_t open_cycle_leaves = 0;
       //// (the outer node this chunk appended last to its list of outer reads: while no slot is written in the chunk, no
       ////  cycle's own part of that list is read (the cycle log keeps one entry), so a read of it again in a later cycle
       ////  is not appended again; 0 at each chunk's open and give-up)
@@ -1071,6 +1155,7 @@ struct slots_written_by_the_flushed_chunks {
       //// (v4, per slot: 1 when its node from an earlier flush keeps its table in the kept stores, never rebuilt)
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> kept_old;
       Eigen::Index n_log = 0;
+      bool duplicate_vari_in_log = false;
       //// (at a flush: the place in the write log of each slot's last write, and the log's places in the order of their
       ////  held addresses, for the search of the write a carried read came from)
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> last_log_of_slot;
@@ -1083,6 +1168,7 @@ struct slots_written_by_the_flushed_chunks {
       ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1> address_table;
       Eigen::Index table_places = 0;
       int table_shift = 64;
+      std::uint32_t address_gen = 1;
       //// (the lowest and the highest address of a node of a slot made in this evaluation: a copy or an assignment of a
       ////  pointer outside them holds no node of a slot, so the walk of the slots is not needed)
       std::uintptr_t lowest_node = ~static_cast<std::uintptr_t>(0);
@@ -1102,58 +1188,165 @@ struct slots_written_by_the_flushed_chunks {
 //// (defined after c09_note_outer_read: at the chunk's first slot write, the outer node the dedupe skipped in this cycle
 ////  goes back into the cycle's own part of the outer reads)
 inline void c09_put_back_the_outer_read_skipped_in_this_cycle(slots_written_by_the_flushed_chunks& slots);
-inline void c09_note_the_vari_written(slots_written_by_the_flushed_chunks& slots,
-                                      const std::uintptr_t vari,
-                                      const Eigen::Index w) {
+//// (defined below, after c09_note_the_vari_written: the place after the last entry of a store of the workspace, read
+////  here first by the vari table's growth)
+template <typename Scalar>
+__attribute__((always_inline)) inline Scalar& place_at_the_end(::nico::made_once_per_chain::matrix_of_the_workspace<Scalar, -1, 1>& numbers,
+                                                               Eigen::Index& n);
+__attribute__((always_inline)) inline void c09_note_the_vari_written(slots_written_by_the_flushed_chunks& slots,
+                                                                     const std::uintptr_t vari,
+                                                                     const Eigen::Index w) {
 
-      const auto put = [&slots](const std::uintptr_t v, const Eigen::Index s) {
-            const std::uint64_t mask = static_cast<std::uint64_t>(slots.vari_places) - 1U;
-            std::uint64_t place = (static_cast<std::uint64_t>(v >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.vari_shift;
-            while (slots.vari_table[2 * place] != 0 && slots.vari_table[2 * place] != v) {
-                  place = (place + 1U) & mask;
-            }
-            if (slots.vari_table[2 * place] == 0) {
-                  slots.vari_table[2 * place] = v;
-                  slots.n_vari++;
-            }
-            slots.vari_table[2 * place + 1] = static_cast<std::uintptr_t>(s + 1);
-      };
-      if (2 * (slots.n_vari + 1) > slots.vari_places) {
-            //// (its first growth is to twice the entries one chunk can hold, so it grows once, in the set-up gradient)
-            const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
-            const Eigen::Index entries_of_a_chunk = bytes_of_a_chunk == static_cast<std::size_t>(-1)
-                                                        ? 0
-                                                        : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari));
-            Eigen::Index places = 8;
-            int shift = 61;
-            while (places < 4 * (slots.n_vari + 1) || places < 2 * entries_of_a_chunk) {
-                  places *= 2;
-                  shift--;
-            }
-            slots.vari_table.grow_keeping(2 * places);
-            for (Eigen::Index k = 0; k < 2 * places; k++) {
-                  slots.vari_table[k] = 0;
-            }
-            slots.vari_places = places;
-            slots.vari_shift = shift;
-            slots.n_vari = 0;
-            for (Eigen::Index e = 0; e < slots.n_log; e++) {
-                  put(slots.log_held[e], e);
-            }
+      static_assert(sizeof(std::uintptr_t) >= sizeof(std::uint64_t),
+                    "c09 32-bit generation-stamped vari_table requires 64-bit uintptr_t");
+      if (__builtin_expect(w < -1 || static_cast<std::uint64_t>(w + 1) > 0xFFFFFFFFULL, 0)) {
+            throw std::logic_error("auto-chunking: c09 vari write index exceeds 32-bit generation table");
       }
-      put(vari, w);
+      const bool promote_for_xr1
+          = w < 0 && !slots.vari_has_unlogged
+            && (slots.vari_places == 0 || slots.vari_places < slots.vari_backing_places);
+      if (__builtin_expect(2 * (slots.n_vari + 1) > slots.vari_places || promote_for_xr1, 0)) {
+            [](slots_written_by_the_flushed_chunks& st, const bool promote) __attribute__((noinline, cold)) {
+                  //// (Active hash window starts at 64 and doubles in-place for L1/L2 cache locality; backing storage is
+                  ////  pre-allocated once before seal to >= 2 * entries_of_a_chunk so post-seal doubling never allocates.
+                  ////  On the first w < 0 (XR1 c live-heap) write in a chunk, promote directly to vari_backing_places so
+                  ////  no budgeted chunk ever resizes after w < 0 entries exist; unbudgeted fallback preserves live w < 0 keys.)
+                  const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
+                  const Eigen::Index entries_of_a_chunk = bytes_of_a_chunk == static_cast<std::size_t>(-1)
+                                                              ? 0
+                                                              : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari));
+                  const Eigen::Index old_places = st.vari_places;
+                  const std::uintptr_t old_gen_u = static_cast<std::uintptr_t>(st.vari_gen);
+                  Eigen::Index places = old_places > 0 ? old_places : 64;
+                  int shift = old_places > 0 ? st.vari_shift : 58;
+                  while (places < 2 * (st.n_vari + 1)) {
+                        places *= 2;
+                        shift--;
+                  }
+                  Eigen::Index backing_places = places;
+                  int backing_shift = shift;
+                  while (backing_places < 2 * entries_of_a_chunk || backing_places < st.vari_backing_places) {
+                        backing_places *= 2;
+                        backing_shift--;
+                  }
+                  if (promote && places < backing_places) {
+                        places = backing_places;
+                        shift = backing_shift;
+                  }
+                  Eigen::Index n_saved_unlogged = 0;
+                  if (st.vari_has_unlogged && old_places > 0) {
+                        const std::uintptr_t* const vt_old = st.vari_table.data();
+                        for (Eigen::Index k = 0; k < old_places; k++) {
+                              const std::uintptr_t raw = vt_old[2 * k + 1];
+                              if ((raw >> 32) == old_gen_u && (raw & 0xFFFFFFFFULL) == 0) {
+                                    place_at_the_end(st.vari_unlogged_keys, n_saved_unlogged) = vt_old[2 * k];
+                              }
+                        }
+                  }
+                  if (2 * backing_places > st.vari_table.size()) {
+                        st.vari_table.grow_keeping(2 * backing_places);
+                  }
+                  st.vari_backing_places = backing_places;
+                  std::uintptr_t* const vt = st.vari_table.data();
+                  for (Eigen::Index k = 0; k < 2 * places; k++) {
+                        vt[k] = 0;
+                  }
+                  st.vari_places = places;
+                  st.vari_shift = shift;
+                  st.vari_gen = 1;
+                  st.n_vari = 0;
+                  const std::uint64_t mask = static_cast<std::uint64_t>(places) - 1U;
+                  const std::uintptr_t gen_u = 1U;
+                  const std::uintptr_t gen_hi = gen_u << 32;
+                  const std::uintptr_t* const held_ptr = st.log_held.data();
+                  for (Eigen::Index e = 0; e < st.n_log; e++) {
+                        if (__builtin_expect(static_cast<std::uint64_t>(e + 1) > 0xFFFFFFFFULL, 0)) {
+                              throw std::logic_error("auto-chunking: c09 vari log index exceeds 32-bit generation table");
+                        }
+                        const std::uintptr_t v = held_ptr[e];
+                        std::uint64_t place = (static_cast<std::uint64_t>(v >> 3) * 0x9E3779B97F4A7C15ULL) >> shift;
+                        while ((vt[2 * place + 1] >> 32) == gen_u && vt[2 * place] != v) {
+                              place = (place + 1U) & mask;
+                        }
+                        if ((vt[2 * place + 1] >> 32) != gen_u) {
+                              vt[2 * place] = v;
+                              st.n_vari++;
+                        }
+                        vt[2 * place + 1] = gen_hi | static_cast<std::uintptr_t>(static_cast<std::uint32_t>(e + 1));
+                  }
+                  if (n_saved_unlogged > 0) {
+                        const std::uintptr_t* const saved_ptr = st.vari_unlogged_keys.data();
+                        for (Eigen::Index u = 0; u < n_saved_unlogged; u++) {
+                              const std::uintptr_t v = saved_ptr[u];
+                              std::uint64_t place = (static_cast<std::uint64_t>(v >> 3) * 0x9E3779B97F4A7C15ULL) >> shift;
+                              while ((vt[2 * place + 1] >> 32) == gen_u && vt[2 * place] != v) {
+                                    place = (place + 1U) & mask;
+                              }
+                              if ((vt[2 * place + 1] >> 32) != gen_u) {
+                                    vt[2 * place] = v;
+                                    st.n_vari++;
+                              } else if ((vt[2 * place + 1] & 0xFFFFFFFFULL) != 0) {
+                                    st.duplicate_vari_in_log = true;
+                              }
+                              vt[2 * place + 1] = gen_hi;
+                        }
+                  }
+            }(slots, promote_for_xr1);
+      }
+      if (__builtin_expect(w < 0, 0)) {
+            slots.vari_has_unlogged = true;
+      }
+      std::uintptr_t* const vt = slots.vari_table.data();
+      const std::uint64_t mask = static_cast<std::uint64_t>(slots.vari_places) - 1U;
+      const std::uintptr_t gen_u = static_cast<std::uintptr_t>(slots.vari_gen);
+      const std::uintptr_t gen_hi = gen_u << 32;
+      const std::uintptr_t val_lo = static_cast<std::uintptr_t>(static_cast<std::uint32_t>(w + 1));
+      std::uint64_t place = (static_cast<std::uint64_t>(vari >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.vari_shift;
+      while ((vt[2 * place + 1] >> 32) == gen_u && vt[2 * place] != vari) {
+            place = (place + 1U) & mask;
+      }
+      if ((vt[2 * place + 1] >> 32) != gen_u) {
+            vt[2 * place] = vari;
+            slots.n_vari++;
+      } else if ((vt[2 * place + 1] & 0xFFFFFFFFULL) != val_lo) {
+            slots.duplicate_vari_in_log = true;
+      }
+      vt[2 * place + 1] = gen_hi | val_lo;
 
 }
-//// (the vari table emptied with the write log: every place zeroed, so a chunk's search never meets an earlier one's)
+//// (the vari table emptied with the write log: O(1) 32-bit generation bump, full zero only on 32-bit wrap)
 inline void c09_forget_the_varis_written(slots_written_by_the_flushed_chunks& slots) {
 
+      slots.duplicate_vari_in_log = false;
+      slots.vari_has_unlogged = false;
       if (slots.n_vari == 0) return;
-      //// (zeroed through the table's own pointer: one store per place, never a call per place)
-      std::uintptr_t* const places_of_the_vari_table = slots.vari_table.data();
-      for (Eigen::Index k = 0; k < 2 * slots.vari_places; k++) {
-            places_of_the_vari_table[k] = 0;
+      if (slots.vari_gen < 0xFFFFFFFFU) {
+            slots.vari_gen++;
+      } else {
+            std::uintptr_t* const places_of_the_vari_table = slots.vari_table.data();
+            for (Eigen::Index k = 0; k < 2 * slots.vari_places; k++) {
+                  places_of_the_vari_table[k] = 0;
+            }
+            slots.vari_gen = 1;
       }
       slots.n_vari = 0;
+
+}
+//// (the address table emptied at evaluation reset or slot retirement: O(1) 32-bit generation bump, full zero on wrap)
+inline void c09_forget_the_address_table(slots_written_by_the_flushed_chunks& slots) {
+
+      slots.last_slot_addr = 0;
+      slots.last_slot_idx = -1;
+      if (slots.table_places == 0) return;
+      if (slots.address_gen < 0xFFFFFFFFU) {
+            slots.address_gen++;
+      } else {
+            std::uintptr_t* const places_of_the_address_table = slots.address_table.data();
+            for (Eigen::Index k = 0; k < 2 * slots.table_places; k++) {
+                  places_of_the_address_table[k] = 0;
+            }
+            slots.address_gen = 1;
+      }
 
 }
 //// (at a flush: the place after each cycle's part of the outer reads and of the carried reads, from the last cycle
@@ -1161,43 +1354,50 @@ inline void c09_forget_the_varis_written(slots_written_by_the_flushed_chunks& sl
 inline void c09_ends_of_the_parts_of_the_cycles(slots_written_by_the_flushed_chunks& slots, const Eigen::Index n_reads) {
 
       //// (their first growth is to the entries one chunk can hold, so each grows once, in the set-up gradient)
-      const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
-      const Eigen::Index entries_of_a_chunk = bytes_of_a_chunk == static_cast<std::size_t>(-1)
-                                                  ? 0
-                                                  : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari));
-      if (slots.cycle_reads_hi.size() < slots.n_cycles) {
-            slots.cycle_reads_hi.grow_keeping(std::max<Eigen::Index>(slots.n_cycles, entries_of_a_chunk));
-      }
-      if (slots.cycle_carried_hi.size() < slots.n_cycles) {
-            slots.cycle_carried_hi.grow_keeping(std::max<Eigen::Index>(slots.n_cycles, entries_of_a_chunk));
+      if (slots.cycle_reads_hi.size() < slots.n_cycles || slots.cycle_carried_hi.size() < slots.n_cycles) {
+            const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
+            const Eigen::Index entries_of_a_chunk = bytes_of_a_chunk == static_cast<std::size_t>(-1)
+                                                        ? 0
+                                                        : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari));
+            const Eigen::Index need = std::max<Eigen::Index>(slots.n_cycles, entries_of_a_chunk);
+            if (slots.cycle_reads_hi.size() < slots.n_cycles) slots.cycle_reads_hi.grow_keeping(need);
+            if (slots.cycle_carried_hi.size() < slots.n_cycles) slots.cycle_carried_hi.grow_keeping(need);
       }
       const std::uintptr_t none = ~static_cast<std::uintptr_t>(0);
       std::uintptr_t end_of_reads = static_cast<std::uintptr_t>(n_reads);
       std::uintptr_t end_of_carried = static_cast<std::uintptr_t>(slots.n_carried);
+      const std::uintptr_t* const reads_lo = slots.cycle_reads_lo.data();
+      std::uintptr_t* const reads_hi = slots.cycle_reads_hi.data();
+      const std::uintptr_t* const carried_lo = slots.cycle_carried_lo.data();
+      std::uintptr_t* const carried_hi = slots.cycle_carried_hi.data();
       for (Eigen::Index c = slots.n_cycles; c-- > 0;) {
-            slots.cycle_reads_hi[c] = end_of_reads;
-            if (slots.cycle_reads_lo[c] != none) end_of_reads = slots.cycle_reads_lo[c];
-            slots.cycle_carried_hi[c] = end_of_carried;
-            if (slots.cycle_carried_lo[c] != none) end_of_carried = slots.cycle_carried_lo[c];
+            reads_hi[c] = end_of_reads;
+            if (reads_lo[c] != none) end_of_reads = reads_lo[c];
+            carried_hi[c] = end_of_carried;
+            if (carried_lo[c] != none) end_of_carried = carried_lo[c];
       }
 
 }
 //// (the place after the last entry of a store of the workspace, grown first when it is full)
 template <typename Scalar>
-inline Scalar& place_at_the_end(::nico::made_once_per_chain::matrix_of_the_workspace<Scalar, -1, 1>& numbers,
-                                Eigen::Index& n) {
+__attribute__((always_inline)) inline Scalar& place_at_the_end(::nico::made_once_per_chain::matrix_of_the_workspace<Scalar, -1, 1>& numbers,
+                                                               Eigen::Index& n) {
 
       //// (its first growth is to the entries one chunk can hold, the calculator's bytes of one chunk over a vari, so a
       ////  store of one chunk grows once, in the set-up gradient; at one chunk the bytes have no bound and the set-up
       ////  gradient's own count is the size)
-      if (n == numbers.size()) {
-            const std::size_t bytes = c09_chunk_budget_bytes();
-            const Eigen::Index entries_of_a_chunk
-                = bytes == static_cast<std::size_t>(-1) ? 0 : static_cast<Eigen::Index>(bytes / sizeof(stan::math::vari));
-            numbers.grow_keeping(std::max<Eigen::Index>(std::max<Eigen::Index>(2 * numbers.size(), n + 1), entries_of_a_chunk));
+      if (__builtin_expect(n == numbers.size(), 0)) {
+            [](::nico::made_once_per_chain::matrix_of_the_workspace<Scalar, -1, 1>& buf, const Eigen::Index need)
+                __attribute__((noinline, cold)) {
+                  const std::size_t bytes = c09_chunk_budget_bytes();
+                  const Eigen::Index entries_of_a_chunk
+                      = bytes == static_cast<std::size_t>(-1) ? 0 : static_cast<Eigen::Index>(bytes / sizeof(stan::math::vari));
+                  buf.grow_keeping(std::max<Eigen::Index>(std::max<Eigen::Index>(2 * buf.size(), need), entries_of_a_chunk));
+            }(numbers, n + 1);
       }
-      n++;
-      return numbers[n - 1];
+      const Eigen::Index pos = n;
+      n = pos + 1;
+      return numbers.data()[pos];
 
 }
 struct the_slots_written_by_the_flushed_chunks_of_the_chain {};
@@ -1227,21 +1427,80 @@ __attribute__((always_inline)) inline slots_written_by_the_flushed_chunks& slots
             slots.current = 0;
             slots.n_kept = 0;
             slots.n_copies = 0;
+            slots.n_deferred_parents = 0;
             slots.n_active = 0;
             slots.n_cycles = 0;
             slots.n_carried = 0;
             slots.n_log = 0;
             c09_forget_the_varis_written(slots);
-            //// (zeroed through the table's own pointer: one store per place, never a call per place)
-            std::uintptr_t* const places_of_the_address_table = slots.address_table.data();
-            for (Eigen::Index k = 0; k < 2 * slots.table_places; k++) {
-                  places_of_the_address_table[k] = 0;
-            }
+            c09_forget_the_address_table(slots);
             slots.lowest_node = ~static_cast<std::uintptr_t>(0);
             slots.highest_node = 0;
             c09_slot_nodes_live_of_this_chain() = 0;
       }
       return slots;
+
+}
+//// (cut NB2 a: an add of a seeded pass into a fixed adjoint element, kept as the seed's partial onto it: the element's
+////  address | 4 (a double is 8-aligned, so 4 mod 8 is no vari, no NL1 b entry and no NB1 block entry) then the bits of
+////  the partial, into the slots' store of the workspace, whose growth after the seal stops by name)
+inline void c09_capture_a_seeded_add(double* const address,
+                                     const double partial) {
+
+      static_assert(sizeof(std::uintptr_t) == sizeof(double), "the bits of a partial fit in one entry");
+      //// (cut NB2 a c: an element inside the open chunk's window (the adjoints of an arena column made in the chunk) is
+      ////  given back by the flush before the slot's chain could add into it: not captured, the flag of NL1 b as before)
+      stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_capture = stan::math::ChainableStack::instance_;
+      if (tape_of_the_capture == nullptr
+          || tape_of_the_capture->memalloc_.c09_in_window(off_tls_aux().c09_mem_cp, static_cast<const void*>(address))) {
+            off_tls_aux().c09_seeded_pass_reached_an_array = true;
+            return;
+      }
+      slots_written_by_the_flushed_chunks& slots = slots_written_by_the_flushed_chunks_of_the_chain();
+      Eigen::Index n = slots.n_captured;
+      place_at_the_end(slots.captured, n) = reinterpret_cast<std::uintptr_t>(address) | static_cast<std::uintptr_t>(4);
+      std::uintptr_t bits_of_the_partial = 0;
+      std::memcpy(&bits_of_the_partial, &partial, sizeof(double));
+      place_at_the_end(slots.captured, n) = bits_of_the_partial;
+      slots.n_captured = n;
+
+}
+//// (cut NB2 b: a seeded pass reaching an element read of a pre-chunk held operation captures the add onto a
+////  separate evaluation-scoped adjoint buffer in blocks_engine_num via NB2 a's | 4 path, and records the parent once
+////  per evaluation so c09_nodes_of_the_slots emits one deferred closing vari below the flush's slot nodes)
+inline void c09_capture_a_seeded_element_read(const long parent_op,
+                                              const long row,
+                                              const double partial) {
+
+      state_of_the_thread& st = state_of_this_thread();
+      off_tls_aux_tables& aux = off_tls_aux();
+      const long live_pool_floor
+          = aux.c09_held ? std::min(aux.c09_pool_at_open, aux.c09_held_pool_lo) : aux.c09_pool_at_open;
+      if (parent_op < 0 || parent_op >= live_pool_floor || parent_op >= st.taken) {
+            aux.c09_seeded_pass_reached_an_array = true;
+            return;
+      }
+      operation& h = st.pool[parent_op];
+      if (h.R <= 0 || row < 0 || row >= h.R || is_open_recurrence(h)) {
+            aux.c09_seeded_pass_reached_an_array = true;
+            return;
+      }
+      if (h.c09_deferred_element_adjoints_eval != st.evaluations) {
+            double* const buf = numbers_kept_for_a_read(h.R);
+            stan::math::ChainableStack::AutodiffStackStorage* const tape_now = stan::math::ChainableStack::instance_;
+            if (tape_now == nullptr
+                || tape_now->memalloc_.c09_in_window(aux.c09_mem_cp, static_cast<const void*>(buf))) {
+                  aux.c09_seeded_pass_reached_an_array = true;
+                  return;
+            }
+            std::fill(buf, buf + h.R, 0.0);
+            h.c09_deferred_element_adjoints = buf;
+            h.c09_deferred_element_adjoints_eval = st.evaluations;
+            slots_written_by_the_flushed_chunks& slots = slots_written_by_the_flushed_chunks_of_the_chain();
+            place_at_the_end(slots.deferred_parents, slots.n_deferred_parents)
+                = static_cast<std::uintptr_t>(parent_op);
+      }
+      c09_capture_a_seeded_add(h.c09_deferred_element_adjoints + row, partial);
 
 }
 //// (a var at a place other than the slot now holds a slot's node: a place in the model's frames (below the frame of the
@@ -1309,6 +1568,20 @@ inline void c09_settle_the_copies_of_the_slot_nodes(slots_written_by_the_flushed
 ////  array of adjoints, whose partial has no place in the table: 2 is never the address of a vari and never a tag of
 ////  the v3 route (odd); a later adjoint of the slot's node reaching it stops by name, a dead local's node never does)
 constexpr std::uintptr_t c09_entry_of_a_partial_with_no_node = 2;
+//// (cut NB2 a: a slot's share onto a fixed adjoint element its seed captured (entry address | 4): added into it; when
+////  the element lies in the nuisance block's gradient [gradient, gradient + size) it is zeroed first where first
+////  written, as every writer of that gradient is; an arena column's adjoints are added into as they are)
+inline void c09_add_into_a_captured_element(double* const element,
+                                            const double share) {
+
+      stan::math::internal::nicostan_nuisance_block_t* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+      if (block != nullptr && block->gradient != nullptr && element >= block->gradient
+          && element < block->gradient + block->size) {
+            zero_the_nuisance_gradient_first_written(element, 1);
+      }
+      *element += share;
+
+}
 class c09_node_of_a_slot_vari final : public stan::math::vari {
 
  public:
@@ -1344,6 +1617,12 @@ class c09_node_of_a_slot_vari final : public stan::math::vari {
                                             static_cast<long>(k));
                         continue;
                   }
+                  //// (cut NB2 a: an entry of a fixed adjoint element its seed captured: the share added into it)
+                  if (__builtin_expect((nodes[k] & 7U) == 4U, 0)) {
+                        c09_add_into_a_captured_element(reinterpret_cast<double*>(nodes[k] & ~static_cast<std::uintptr_t>(7)),
+                                                        adj_ * partials[k]);
+                        continue;
+                  }
                   //// (cut NB1: an entry of a value of the nuisance block, ((pos + 1) << 3) | 2, 2 mod 8: its share added into
                   ////  the block's gradient at pos, zeroed first where first written, as every writer of it is)
                   if (__builtin_expect((nodes[k] & 7U) == 2U, 0)) {
@@ -1365,22 +1644,75 @@ class c09_node_of_a_slot_vari final : public stan::math::vari {
       }
 
 };
+//// (cut NB2 b: outer-tape vari emitted once per evaluation per pre-chunk parent reached by a loop chunk's carried
+////  slot, placed below the flush's slot nodes so reverse runs it after every slot has added into
+////  c09_deferred_element_adjoints)
+class c09_deferred_element_reads_vari final : public stan::math::vari {
+
+      const long parent_op_;
+      const long evaluation_;
+
+ public:
+      c09_deferred_element_reads_vari(const long parent_op,
+                                      const long evaluation) noexcept
+          : stan::math::vari(0.0),
+            parent_op_(parent_op),
+            evaluation_(evaluation) {}
+      void chain() final {
+
+            state_of_the_thread& st = state_of_this_thread();
+            if (evaluation_ != st.evaluations || parent_op_ < 0 || parent_op_ >= st.taken) {
+                  return;
+            }
+            if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == st.evaluations, 0)) {
+                  return;
+            }
+            operation& h = st.pool[parent_op_];
+            if (h.c09_deferred_element_adjoints == nullptr
+                || h.c09_deferred_element_adjoints_eval != st.evaluations) {
+                  return;
+            }
+            before_the_first_reverse();
+            vec_collapse_check_handed_owners_after_seal(stan::math::ChainableStack::instance_);
+            st.reverse_ran = true;
+            reverse_gathered_scan(parent_op_, h.c09_deferred_element_adjoints);
+            std::fill(h.c09_deferred_element_adjoints,
+                      h.c09_deferred_element_adjoints + h.R,
+                      0.0);
+
+      }
+
+};
+static_assert(sizeof(c09_deferred_element_reads_vari) <= sizeof(c09_node_of_a_slot_vari),
+              "c09_deferred_element_reads_vari fits in the slot-node SR1c byte bound");
 //// (cut NSP2: the build's stack protector is off for this one note, run at each assignment while a chunk is open:
 ////  it has no local array to overrun, its canary came only from Eigen::Index locals passed by reference to
 ////  place_at_the_end; as NSP did for the scalar add and its hook)
 //// (cut TH2: the note gives back the pointer the slot is to hold: the pointer written, or,
 ////  for a handle of the open chunk's window written to a slot that outlives the statement, the vari it resolves to)
-__attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign(const void* slot_addr,
-                                                                                 const void* old_ptr,
-                                                                                 const void* new_ptr) {
+__attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_assign(const void* slot_addr,
+                                                                                     const void* old_ptr,
+                                                                                     const void* new_ptr,
+                                                                                     const bool a_read_resolving_its_handle) {
 
-      //// (cut NR2: the chain state, the thread's aux tables and the state of the thread each taken once in this call, and
-      ////  the stack anchor read once, as nothing in the call writes it; the same objects, the same order of side effects)
-      ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_write = ::nico::made_once_per_chain::state_of_this_chain();
-      if (chain_of_the_write.c09_chunk_active == 0 || chain_of_the_write.c09_chunk_escaped != 0 || new_ptr == nullptr) {
+      //// (cut NR2: tape, chain state, thread state, and aux tables each loaded once from ChainableStack::instance_)
+      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
+      if (tape == nullptr || new_ptr == nullptr) {
             return new_ptr;
       }
-      off_tls_aux_tables& aux = off_tls_aux();
+      ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_write = tape->nico_state_of_the_chain_;
+      if (chain_of_the_write.c09_chunk_active == 0 || chain_of_the_write.c09_chunk_escaped != 0) {
+            return new_ptr;
+      }
+      state_of_the_thread& thread_of_the_write
+          = chain_of_the_write.state_of_the_engine != nullptr
+                ? *chain_of_the_write.state_of_the_engine
+                : state_of_this_thread();
+      if (__builtin_expect(thread_of_the_write.inside > 0
+                           && tape->nested_var_stack_sizes_.size() > thread_of_the_write.depth, 0)) {
+            return new_ptr;
+      }
+      off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(thread_of_the_write).aux;
       //// (cut IA1: a note since the last add)
       aux.c09_events_since_add++;
       std::uintptr_t new_bits = reinterpret_cast<std::uintptr_t>(new_ptr);
@@ -1406,13 +1738,10 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
                   return new_ptr;
             }
       }
-      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
-      if (tape == nullptr) {
-            return new_ptr;
-      }
-      if (!tape->memalloc_.c09_in_window(
-              aux.c09_mem_cp,
-              new_ptr)) {
+      if (!(tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, new_ptr)
+            || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation, aux.c09_mem_cp.numbers_current,
+                                                  aux.c09_mem_cp.numbers_used, aux.c09_mem_cp.numbers_big_current,
+                                                  new_ptr))) {
             //// (a slot's node assigned to another var: its place noted, as for a copy)
             c09_note_a_holder_of_a_slot_node(slots_written_by_the_flushed_chunks_of_the_chain(),
                                              self_addr,
@@ -1425,7 +1754,6 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
       }
       //// (a slot of the model's own frames, above the anchor and below the frame of the evaluation: recorded, so the
       ////  flush gives it its node; any other slot (the heap, a frame above the evaluation) still escapes)
-      const state_of_the_thread& thread_of_the_write = state_of_this_thread();
       const std::uintptr_t evaluation_frame
           = reinterpret_cast<std::uintptr_t>(thread_of_the_write.evaluation_frame);
       const bool a_frame_slot = self_addr > stack_anchor && self_addr < evaluation_frame;
@@ -1434,25 +1762,30 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
       //// (cut XE1: or an element of a buffer of vars made before the chunk in this
       ////  evaluation (a std::vector of vars of the model, taken by buffer_of_vars, not the pool), found in the store's
       ////  list)
-      const auto in_a_buffer_made_before_the_chunk = [self_addr]() -> bool {
-            const c09_live_heap_ranges_store& h = c09_live_heap_ranges_of_the_chain();
-            for (Eigen::Index q = h.n_pre; q-- > 0;) {
-                  if (self_addr >= h.pre_entries[q].base && self_addr < h.pre_entries[q].end) {
-                        return true;
+      bool an_element_slot = false;
+      if (!a_frame_slot
+          && !(tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, slot_addr)
+               || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation,
+                                                     aux.c09_mem_cp.numbers_current, aux.c09_mem_cp.numbers_used,
+                                                     aux.c09_mem_cp.numbers_big_current, slot_addr))
+          && !c09_slot_in_live_heap_range(self_addr)) {
+            if (vars_are_in_the_pool_of_the_evaluation(slot_addr)) {
+                  an_element_slot = true;
+            } else {
+                  const c09_live_heap_ranges_store& h = c09_live_heap_ranges_of_the_chain();
+                  for (Eigen::Index q = h.n_pre; q-- > 0;) {
+                        if (self_addr >= h.pre_entries[q].base && self_addr < h.pre_entries[q].end) {
+                              an_element_slot = true;
+                              break;
+                        }
                   }
             }
-            return false;
-      };
-      const bool an_element_slot = !a_frame_slot
-                                   && !tape->memalloc_.c09_in_window(aux.c09_mem_cp, slot_addr)
-                                   && !c09_slot_in_live_heap_range(self_addr)
-                                   && (vars_are_in_the_pool_of_the_evaluation(slot_addr)
-                                       || in_a_buffer_made_before_the_chunk());
+      }
       //// (a slot written inside a nested scope opened in the chunk: its vari goes when the scope is recovered, and the
       ////  stack shrinks under the log, so the chunk is given up rather than the write logged)
       if ((a_frame_slot || an_element_slot)
           && tape->nested_var_stack_sizes_.size() != thread_of_the_write.depth) {
-            chain_of_the_write.c09_chunk_escaped = 1;
+            chain_of_the_write.c09_chunk_escaped = 3;
             return new_ptr;
       }
       if (a_frame_slot || an_element_slot) {
@@ -1463,14 +1796,22 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
             ////  the iteration would run unchunked, so it stops by name (B03 / G04))
             bool the_cycle_ends_at_this_write = false;
             {
-                  const std::size_t grown_in_the_row = tape->memalloc_.c09_bytes_since(aux.c09_row_cp);
-                  if (grown_in_the_row > c09_chunk_budget_bytes() && the_workspace_is_sealed() && chunking_is_on()
-                      && evaluation_runs()) {
-                        if (c09_a_slot_write_can_end_the_cycle()) {
-                              the_cycle_ends_at_this_write = true;
-                        } else {
-                              never_run_unchunked("one iteration of a loop writing a local or an element, past the bytes of one chunk",
-                                                  static_cast<long>(grown_in_the_row / 8));
+                  const std::size_t budget_now = aux.c09_open_chunk_budget;
+                  if (budget_now != static_cast<std::size_t>(-1)) {
+                        const std::size_t grown_in_the_row
+                            = tape->memalloc_.c09_arena_bytes_since(aux.c09_row_cp)
+                              + bytes_of_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                                    aux.c09_row_cp.numbers_current,
+                                                                    aux.c09_row_cp.numbers_used,
+                                                                    aux.c09_row_cp.numbers_big_current);
+                        if (__builtin_expect(grown_in_the_row > budget_now, 0) && the_workspace_is_sealed()
+                            && chunking_is_on() && evaluation_runs()) {
+                              if (c09_a_slot_write_can_end_the_cycle()) {
+                                    the_cycle_ends_at_this_write = true;
+                              } else {
+                                    never_run_unchunked("one iteration of a loop writing a local or an element, past the bytes of one chunk",
+                                                        static_cast<long>(grown_in_the_row / 8));
+                              }
                         }
                   }
             }
@@ -1479,74 +1820,116 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
                   range.c09_element_lo = std::min(range.c09_element_lo, self_addr);
                   range.c09_element_hi = std::max(range.c09_element_hi, self_addr);
             }
-            slots_written_by_the_flushed_chunks& slots = slots_written_by_the_flushed_chunks_of_the_chain();
-            //// (the slot of this address, found in the address table: its place from the address, then the next places
-            ////  in turn up to an empty one)
-            const auto first_place_of = [&slots](const std::uintptr_t address) -> std::uint64_t {
-                  return (static_cast<std::uint64_t>(address >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.table_shift;
-            };
-            if (slots.table_places > 0) {
+            slots_written_by_the_flushed_chunks* const cached_slots
+                = static_cast<slots_written_by_the_flushed_chunks*>(chain_of_the_write.c09_slots_object);
+            slots_written_by_the_flushed_chunks& slots
+                = (cached_slots != nullptr && cached_slots->evaluation == thread_of_the_write.evaluations)
+                      ? *cached_slots
+                      : slots_written_by_the_flushed_chunks_of_the_chain();
+            //// (the slot of this address, checked first against the 1-entry MRU cache then in the address table)
+            Eigen::Index found_slot_idx = -1;
+            if (slots.last_slot_idx >= 0 && slots.last_slot_idx < slots.n_slots && slots.last_slot_addr == self_addr) {
+                  found_slot_idx = slots.last_slot_idx;
+            } else if (slots.n_slots > 0 && slots.table_places > 0) {
+                  const std::uintptr_t* const addr_tbl = slots.address_table.data();
                   const std::uint64_t mask = static_cast<std::uint64_t>(slots.table_places) - 1U;
-                  for (std::uint64_t place = first_place_of(self_addr); slots.address_table[2 * place] != 0;
+                  const std::uintptr_t addr_gen_u = static_cast<std::uintptr_t>(slots.address_gen);
+                  for (std::uint64_t place = (static_cast<std::uint64_t>(self_addr >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.table_shift;
+                       (addr_tbl[2 * place + 1] >> 32) == addr_gen_u;
                        place = (place + 1U) & mask) {
-                        if (slots.address_table[2 * place] == self_addr) {
-                              const Eigen::Index i = static_cast<Eigen::Index>(slots.address_table[2 * place + 1]) - 1;
-                              //// (the slot's first write of the open cycle: what it held as the cycle began is the
-                              ////  write's old pointer; cut G2S-3: the budget test of every write, a second one in the
-                              ////  cycle too (G2S, G2S-1, G2S-2), is the one above the branches)
-                              if (slots.write_cycle[i] != static_cast<std::uintptr_t>(slots.n_cycles)) {
-                                    slots.held_at_the_cycle_start[i] = reinterpret_cast<std::uintptr_t>(old_ptr);
-                                    slots.write_cycle[i] = static_cast<std::uintptr_t>(slots.n_cycles);
-                              }
-                              slots.held[i] = new_bits;
-                              slots.stack_at_the_write[i] = static_cast<std::uintptr_t>(tape->var_stack_.size());
-                              if (slots.in_active[i] == 0) {
-                                    slots.in_active[i] = 1;
-                                    place_at_the_end(slots.active, slots.n_active) = static_cast<std::uintptr_t>(i);
-                              }
-                              //// (the write in the write log: its slot, the vari written, its cycle)
-                              if (slots.n_log == 0) {
-                                    //// (cut D2: the open cycle's two stack sizes, which the cycle-end note leaves
-                                    ////  to aux while no slot is written; every caller of the note set aux to them)
-                                    if (slots.n_cycles > 0) {
-                                          slots.cycle_vs.data()[slots.n_cycles - 1]
-                                              = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vs);
-                                          slots.cycle_vn.data()[slots.n_cycles - 1]
-                                              = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vn);
-                                    }
-                                    c09_put_back_the_outer_read_skipped_in_this_cycle(slots);
-                              }
-                              Eigen::Index n_entry = slots.n_log;
-                              place_at_the_end(slots.log_slot, n_entry) = static_cast<std::uintptr_t>(i);
-                              n_entry = slots.n_log;
-                              place_at_the_end(slots.log_held, n_entry) = new_bits;
-                              n_entry = slots.n_log;
-                              place_at_the_end(slots.log_cycle, n_entry)
-                                  = static_cast<std::uintptr_t>(slots.n_cycles > 0 ? slots.n_cycles - 1 : 0);
-                              n_entry = slots.n_log;
-                              place_at_the_end(slots.log_stack, n_entry)
-                                  = static_cast<std::uintptr_t>(tape->var_stack_.size());
-                              n_entry = slots.n_log;
-                              //// (a constant made in the open cycle: the newest no-chain vari, at or past the cycle's
-                              ////  first no-chain place; a copy of an earlier one is not)
-                              place_at_the_end(slots.log_constant, n_entry)
-                                  = (!tape->var_nochain_stack_.empty()
-                                     && reinterpret_cast<std::uintptr_t>(tape->var_nochain_stack_.back()) == new_bits
-                                     && tape->var_nochain_stack_.size() - 1
-                                            >= (slots.n_cycles > 0
-                                                    ? static_cast<std::size_t>(slots.cycle_vn[slots.n_cycles - 1])
-                                                    : aux.c09_mark_vn))
-                                        ? 1U
-                                        : 0U;
-                              slots.n_log = n_entry;
-                              c09_note_the_vari_written(slots, new_bits, n_entry - 1);
-                              //// (cut G2S-1: the write logged, the cycle ends here: the flush, then the slot's node)
-                              if (the_cycle_ends_at_this_write) {
-                                    return c09_end_the_cycle_at_a_slot_write(self_addr, new_ptr, stack_anchor);
-                              }
-                              return new_ptr;
+                        if (addr_tbl[2 * place] == self_addr) {
+                              found_slot_idx = static_cast<Eigen::Index>(addr_tbl[2 * place + 1] & 0xFFFFFFFFULL) - 1;
+                              slots.last_slot_addr = self_addr;
+                              slots.last_slot_idx = found_slot_idx;
+                              break;
                         }
                   }
+            }
+            if (found_slot_idx >= 0) {
+                  const Eigen::Index i = found_slot_idx;
+                  //// (the slot's first write of the open cycle: what it held as the cycle began is the
+                  ////  write's old pointer; cut G2S-3: the budget test of every write, a second one in the
+                  ////  cycle too (G2S, G2S-1, G2S-2), is the one above the branches)
+                  std::uintptr_t* const write_cycle_ptr = slots.write_cycle.data();
+                  if (write_cycle_ptr[i] != static_cast<std::uintptr_t>(slots.n_cycles)) {
+                        slots.held_at_the_cycle_start.data()[i] = reinterpret_cast<std::uintptr_t>(old_ptr);
+                        write_cycle_ptr[i] = static_cast<std::uintptr_t>(slots.n_cycles);
+                  }
+                  const std::size_t vs_now = tape->var_stack_.size();
+                  slots.held.data()[i] = new_bits;
+                  slots.stack_at_the_write.data()[i] = static_cast<std::uintptr_t>(vs_now);
+                  std::uintptr_t* const in_active_ptr = slots.in_active.data();
+                  if (in_active_ptr[i] == 0) {
+                        in_active_ptr[i] = 1;
+                        place_at_the_end(slots.active, slots.n_active) = static_cast<std::uintptr_t>(i);
+                  }
+                  //// (the write in the write log: its slot, the vari written, its cycle)
+                  if (slots.n_log == 0) {
+                        //// (cut D2: materialize the open cycle's lazy metadata before the chunk's first slot write)
+                        if (slots.n_cycles > 0) {
+                              const Eigen::Index open = slots.n_cycles - 1;
+                              const std::uintptr_t none = ~static_cast<std::uintptr_t>(0);
+                              slots.cycle_vs.data()[open]
+                                  = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vs);
+                              slots.cycle_vn.data()[open]
+                                  = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vn);
+                              slots.cycle_reads_lo.data()[open]
+                                  = aux.c09_cycle_reads_set
+                                        ? static_cast<std::uintptr_t>(aux.c09_cycle_reads)
+                                        : none;
+                              if (slots.n_carried == 0) slots.cycle_carried_lo.data()[open] = none;
+                              slots.cycle_leaves.data()[open] = slots.open_cycle_leaves;
+                        }
+                        c09_put_back_the_outer_read_skipped_in_this_cycle(slots);
+                  }
+                  const Eigen::Index w_pos = slots.n_log;
+                  if (__builtin_expect(w_pos >= slots.log_slot.size()
+                                           || w_pos >= slots.log_held.size()
+                                           || w_pos >= slots.log_cycle.size()
+                                           || w_pos >= slots.log_stack.size()
+                                           || w_pos >= slots.log_constant.size(),
+                                       0)) {
+                        [](slots_written_by_the_flushed_chunks& st, const Eigen::Index need)
+                            __attribute__((noinline, cold)) {
+                              const std::size_t bytes = c09_chunk_budget_bytes();
+                              const Eigen::Index entries_of_a_chunk
+                                  = bytes == static_cast<std::size_t>(-1) ? 0
+                                                                          : static_cast<Eigen::Index>(bytes / sizeof(stan::math::vari));
+                              auto grow_one = [need, entries_of_a_chunk](::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1>& buf) {
+                                    if (need > buf.size()) {
+                                          buf.grow_keeping(std::max<Eigen::Index>(std::max<Eigen::Index>(2 * buf.size(), need), entries_of_a_chunk));
+                                    }
+                              };
+                              grow_one(st.log_slot);
+                              grow_one(st.log_held);
+                              grow_one(st.log_cycle);
+                              grow_one(st.log_stack);
+                              grow_one(st.log_constant);
+                        }(slots, w_pos + 1);
+                  }
+                  slots.log_slot.data()[w_pos] = static_cast<std::uintptr_t>(i);
+                  slots.log_held.data()[w_pos] = new_bits;
+                  slots.log_cycle.data()[w_pos]
+                      = static_cast<std::uintptr_t>(slots.n_cycles > 0 ? slots.n_cycles - 1 : 0);
+                  slots.log_stack.data()[w_pos] = static_cast<std::uintptr_t>(vs_now);
+                  //// (a constant made in the open cycle: the newest no-chain vari, at or past the cycle's
+                  ////  first no-chain place; a copy of an earlier one is not)
+                  slots.log_constant.data()[w_pos]
+                      = (!tape->var_nochain_stack_.empty()
+                         && reinterpret_cast<std::uintptr_t>(tape->var_nochain_stack_.back()) == new_bits
+                         && tape->var_nochain_stack_.size() - 1
+                                >= (slots.n_cycles > 0
+                                        ? static_cast<std::size_t>(slots.cycle_vn.data()[slots.n_cycles - 1])
+                                        : aux.c09_mark_vn))
+                            ? 1U
+                            : 0U;
+                  slots.n_log = w_pos + 1;
+                  c09_note_the_vari_written(slots, new_bits, w_pos);
+                  //// (cut G2S-1: the write logged, the cycle ends here: the flush, then the slot's node)
+                  if (the_cycle_ends_at_this_write) {
+                        return c09_end_the_cycle_at_a_slot_write(self_addr, new_ptr, stack_anchor);
+                  }
+                  return new_ptr;
             }
             Eigen::Index n = slots.n_slots;
             place_at_the_end(slots.slot, n) = self_addr;
@@ -1585,16 +1968,26 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
             n = slots.n_slots;
             place_at_the_end(slots.in_active, n) = 1;
             slots.n_slots = n;
+            slots.last_slot_addr = self_addr;
+            slots.last_slot_idx = n - 1;
             place_at_the_end(slots.active, slots.n_active) = static_cast<std::uintptr_t>(n - 1);
             {
                   //// (the write in the write log: its slot, the vari written, its cycle)
                   if (slots.n_log == 0) {
-                        //// (cut D2: the open cycle's two stack sizes, as at the write of a slot already recorded)
+                        //// (cut D2: materialize the open cycle's lazy metadata before the chunk's first slot write)
                         if (slots.n_cycles > 0) {
-                              slots.cycle_vs.data()[slots.n_cycles - 1]
+                              const Eigen::Index open = slots.n_cycles - 1;
+                              const std::uintptr_t none = ~static_cast<std::uintptr_t>(0);
+                              slots.cycle_vs.data()[open]
                                   = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vs);
-                              slots.cycle_vn.data()[slots.n_cycles - 1]
+                              slots.cycle_vn.data()[open]
                                   = static_cast<std::uintptr_t>(aux.c09_prev_cycle_vn);
+                              slots.cycle_reads_lo.data()[open]
+                                  = aux.c09_cycle_reads_set
+                                        ? static_cast<std::uintptr_t>(aux.c09_cycle_reads)
+                                        : none;
+                              if (slots.n_carried == 0) slots.cycle_carried_lo.data()[open] = none;
+                              slots.cycle_leaves.data()[open] = slots.open_cycle_leaves;
                         }
                         c09_put_back_the_outer_read_skipped_in_this_cycle(slots);
                   }
@@ -1631,21 +2024,31 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
                         shift--;
                   }
                   slots.address_table.grow_keeping(2 * places);
+                  std::uintptr_t* const at_zero = slots.address_table.data();
                   for (Eigen::Index k = 0; k < 2 * places; k++) {
-                        slots.address_table[k] = 0;
+                        at_zero[k] = 0;
                   }
                   slots.table_places = places;
                   slots.table_shift = shift;
+                  slots.address_gen = 1;
             }
+            std::uintptr_t* const at = slots.address_table.data();
+            const std::uintptr_t* const sl_ptr = slots.slot.data();
             const std::uint64_t mask = static_cast<std::uint64_t>(slots.table_places) - 1U;
+            const std::uintptr_t addr_gen_u = static_cast<std::uintptr_t>(slots.address_gen);
+            const std::uintptr_t addr_gen_hi = addr_gen_u << 32;
             const Eigen::Index first_to_put = regrown ? 0 : slots.n_slots - 1;
             for (Eigen::Index i = first_to_put; i < slots.n_slots; i++) {
-                  std::uint64_t place = first_place_of(slots.slot[i]);
-                  while (slots.address_table[2 * place] != 0 && slots.address_table[2 * place] != slots.slot[i]) {
+                  if (__builtin_expect(i < 0 || static_cast<std::uint64_t>(i + 1) > 0xFFFFFFFFULL, 0)) {
+                        throw std::logic_error("auto-chunking: c09 slot index exceeds 32-bit generation table");
+                  }
+                  const std::uintptr_t sl_i = sl_ptr[i];
+                  std::uint64_t place = (static_cast<std::uint64_t>(sl_i >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.table_shift;
+                  while ((at[2 * place + 1] >> 32) == addr_gen_u && at[2 * place] != sl_i) {
                         place = (place + 1U) & mask;
                   }
-                  slots.address_table[2 * place] = slots.slot[i];
-                  slots.address_table[2 * place + 1] = static_cast<std::uintptr_t>(i + 1);
+                  at[2 * place] = sl_i;
+                  at[2 * place + 1] = addr_gen_hi | static_cast<std::uintptr_t>(static_cast<std::uint32_t>(i + 1));
             }
             //// (cut G2S-3: the new slot fully recorded (every store, its log entry, its place in the table), the cycle
             ////  ends here when the test above found the row past the budget)
@@ -1661,19 +2064,83 @@ __attribute__((cold, no_stack_protector)) inline const void* c09_note_var_assign
             //// (cut XR1 c: a write into a live heap buffer of the chunk, which N1b keeps safe
             ////  until it is freed: its vari goes into the vari table, with no write-log entry (-1), so XR1 knows a copy of
             ////  it read after an add is of a live node; the table is emptied at every flush and open, as for any write)
-            c09_note_the_vari_written(slots_written_by_the_flushed_chunks_of_the_chain(), new_bits, -1);
+            if (tape->nested_var_stack_sizes_.size() == thread_of_the_write.depth) {
+                  c09_note_the_vari_written(slots_written_by_the_flushed_chunks_of_the_chain(), new_bits, -1);
+            }
             return new_ptr;
       }
-      chain_of_the_write.c09_chunk_escaped = 1;
+      if (thread_of_the_write.inside > 0 && aux.blocks_engine_num != nullptr) {
+            const blocks_of_the_thread& est = *aux.blocks_engine_num;
+            if (self_addr >= est.min_addr && self_addr < est.max_addr) {
+                  if (est.current >= 0 && est.current < est.n) {
+                        const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(est.block[est.current]);
+                        const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(est.block[est.current] + est.used);
+                        if (self_addr >= lo && self_addr < hi) {
+                              return new_ptr;
+                        }
+                  }
+                  for (int blk = std::min(est.current, est.n); blk-- > 0;) {
+                        const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(est.block[blk]);
+                        const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(est.block[blk] + est.capacity[blk]);
+                        if (self_addr >= lo && self_addr < hi) {
+                              return new_ptr;
+                        }
+                  }
+            }
+            if (est.big_requests != nullptr) {
+                  const blocks_of_the_thread& big = *est.big_requests;
+                  if (self_addr >= big.min_addr && self_addr < big.max_addr) {
+                        for (int blk = std::min(big.current, big.n); blk-- > 0;) {
+                              const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(big.block[blk]);
+                              const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(big.block[blk] + big.capacity[blk]);
+                              if (self_addr >= lo && self_addr < hi) {
+                                    return new_ptr;
+                              }
+                        }
+                  }
+            }
+      }
+      //// (cut TH1b: a read resolving a row handle of an operation made before the chunk (TH1 in var.hpp's get()), its
+      ////  holder none the chunk can record: the holder keeps that handle, given back here, and only this read takes
+      ////  the vari, so nothing outside the chunk holds the chunk's vari; a write of the model still escapes, below)
+      if (a_read_resolving_its_handle) {
+            const std::uintptr_t old_bits = reinterpret_cast<std::uintptr_t>(old_ptr);
+            if ((old_bits & 1U) != 0 && (old_bits & bit_of_a_node) == 0
+                && operation_of_a_handle(old_bits) < aux.c09_pool_at_open) {
+                  return old_ptr;
+            }
+      }
+      chain_of_the_write.c09_chunk_escaped = 4;
+      {
+            //// (cut GU1c: the first code-4 slot of the evaluation, for the after-seal error)
+            c09_live_heap_ranges_store& hs = c09_live_heap_ranges_of_the_chain();
+            if (!hs.escaped_slot_set) {
+                  hs.escaped_slot_set = true;
+                  const char* const at = static_cast<const char*>(slot_addr);
+                  const bool in_the_workspace = chain_of_the_write.is_allocated && at >= chain_of_the_write.workspace
+                                                && at < chain_of_the_write.workspace + chain_of_the_write.allocated_bytes;
+                  hs.escaped_slot_kind = static_cast<std::uint8_t>((in_the_workspace ? 1 : 0)
+                                                                   | (tape->memalloc_.in_stack(slot_addr) ? 2 : 0)
+                                                                   | (vars_are_in_the_pool_of_the_evaluation(slot_addr) ? 4 : 0));
+                  hs.escaped_slot_from_anchor = static_cast<long>(static_cast<std::intptr_t>(self_addr)
+                                                                  - static_cast<std::intptr_t>(stack_anchor));
+                  hs.escaped_slot_from_frame = static_cast<long>(static_cast<std::intptr_t>(self_addr)
+                                                                 - static_cast<std::intptr_t>(evaluation_frame));
+                  const std::uintptr_t ra = reinterpret_cast<std::uintptr_t>(__builtin_return_address(0));
+                  const std::uintptr_t note = reinterpret_cast<std::uintptr_t>(&c09_note_var_assign);
+                  hs.escaped_ra_minus_note = static_cast<long>(static_cast<std::intptr_t>(ra) - static_cast<std::intptr_t>(note));
+            }
+      }
       return new_ptr;
 
 }
 //// (at the end of a cycle of the loop (a row): the vari each recorded slot holds, so the probe of the next cycle can
 ////  tell a read of a carried value through a slot from any other read of an earlier row)
 //// (vs, vn: the two stack sizes the caller read, with nothing pushed since; used only when the tape is there)
-__attribute__((always_inline)) inline void c09_note_the_slots_at_a_cycle_end(const std::size_t vs, const std::size_t vn) {
+__attribute__((always_inline)) inline void c09_note_the_slots_at_a_cycle_end(stan::math::ChainableStack::AutodiffStackStorage* const tape,
+                                                                             const std::size_t vs,
+                                                                             const std::size_t vn) {
 
-      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
       //// (cut N2: this note runs only inside a chunk open in this evaluation, and every open has called the slots
       ////  accessor first (c09_open_chunk), so the object is set and current: read straight from the tape's chain state,
       ////  with no evaluation check; a null tape keeps the accessor)
@@ -1695,11 +2162,12 @@ __attribute__((always_inline)) inline void c09_note_the_slots_at_a_cycle_end(con
             ////  sizes are the caller's aux.c09_prev_cycle_vs / vn, copied into it at the chunk's first slot write
             ////  (cut D2), the only point from which the entry's stack sizes are read)
             if (slots.n_log == 0 && slots.n_cycles > 0) {
-                  const Eigen::Index open = slots.n_cycles - 1;
-                  slots.cycle_reads_lo.data()[open] = none;
-                  slots.cycle_carried_lo.data()[open] = none;
-                  //// (cut NB1 b: the open cycle's first place in the chunk's list of leaves of the block, in place too)
-                  slots.cycle_leaves.data()[open] = static_cast<std::uintptr_t>(*slots.count_of_the_leaves_of_the_chunk);
+                  if (slots.n_carried != 0) {
+                        slots.cycle_carried_lo.data()[slots.n_cycles - 1] = none;
+                  }
+                  //// (cut D2: cycle_reads_lo is tracked by aux.c09_cycle_reads_set and cycle_leaves in open_cycle_leaves
+                  ////  until the chunk's first slot write)
+                  slots.open_cycle_leaves = static_cast<std::uintptr_t>(*slots.count_of_the_leaves_of_the_chunk);
                   return;
             }
             //// (a new entry of the log: out of line and cold, so its index passed by reference is in its own frame and
@@ -1718,44 +2186,67 @@ __attribute__((always_inline)) inline void c09_note_the_slots_at_a_cycle_end(con
                   place_at_the_end(logs.cycle_carried_lo, n) = none_read;
                   //// (cut NB1 b: the new cycle's first place in the chunk's list of leaves of the block)
                   n = place;
-                  place_at_the_end(logs.cycle_leaves, n) = static_cast<std::uintptr_t>(*logs.count_of_the_leaves_of_the_chunk);
+                  const std::uintptr_t leaves_now = static_cast<std::uintptr_t>(*logs.count_of_the_leaves_of_the_chunk);
+                  place_at_the_end(logs.cycle_leaves, n) = leaves_now;
+                  logs.open_cycle_leaves = leaves_now;
                   logs.n_cycles = n;
             }(slots, vs, vn);
       }
 
 }
+__attribute__((always_inline)) inline void c09_note_the_slots_at_a_cycle_end(const std::size_t vs, const std::size_t vn) {
+
+      c09_note_the_slots_at_a_cycle_end(stan::math::ChainableStack::instance_, vs, vn);
+
+}
 //// (a vari of an earlier row read by the last row: carried through a recorded slot when it is the vari that slot held
 ////  when the last row began)
-inline bool c09_is_held_by_a_slot_at_the_cycle_start(const void* const p) {
+__attribute__((always_inline)) inline bool c09_is_held_by_a_slot_at_the_cycle_start_with_slots(const slots_written_by_the_flushed_chunks& slots,
+                                                                                               const void* const p,
+                                                                                               const Eigen::Index known_vari_w) noexcept {
 
-      const slots_written_by_the_flushed_chunks& slots = slots_written_by_the_flushed_chunks_of_the_chain();
       const std::uintptr_t bits = reinterpret_cast<std::uintptr_t>(p);
       //// (p is a vari of this chunk, which only a slot this chunk has written can have held: its last writer, found in
       ////  the table of the varis written; that slot holds p as the open cycle began when its first write of the cycle
       ////  replaced p, or when it was not written in the cycle and holds p now. Another slot that may hold p too is not
       ////  looked at: a false no only lets the probe run)
-      if (slots.n_vari == 0) return false;
-      const std::uint64_t mask = static_cast<std::uint64_t>(slots.vari_places) - 1U;
-      for (std::uint64_t place = (static_cast<std::uint64_t>(bits >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.vari_shift;
-           slots.vari_table[2 * place] != 0;
-           place = (place + 1U) & mask) {
-            if (slots.vari_table[2 * place] != bits) continue;
-            const Eigen::Index w = static_cast<Eigen::Index>(slots.vari_table[2 * place + 1]) - 1;
+      Eigen::Index w = -1;
+      if (known_vari_w >= -1) {
+            if (known_vari_w < 0) return false;
+            w = known_vari_w;
+      } else {
+            if (slots.n_vari == 0) return false;
+            const std::uintptr_t* const vt = slots.vari_table.data();
+            const std::uint64_t mask = static_cast<std::uint64_t>(slots.vari_places) - 1U;
+            const std::uintptr_t gen_u = static_cast<std::uintptr_t>(slots.vari_gen);
+            bool found = false;
+            for (std::uint64_t place = (static_cast<std::uint64_t>(bits >> 3) * 0x9E3779B97F4A7C15ULL) >> slots.vari_shift;
+                 (vt[2 * place + 1] >> 32) == gen_u;
+                 place = (place + 1U) & mask) {
+                  if (vt[2 * place] != bits) continue;
+                  w = static_cast<Eigen::Index>(vt[2 * place + 1] & 0xFFFFFFFFULL) - 1;
+                  found = true;
+                  break;
+            }
             //// (cut XR1 c: a vari written into a live heap buffer of the chunk is in the table with no write-log entry,
             ////  only so XR1 knows it is alive; no slot carries it)
-            if (w < 0) return false;
-            const Eigen::Index i = static_cast<Eigen::Index>(slots.log_slot[w]);
-            //// (cut D1: a slot of a frame that has returned, not retired until the next flush, may still hold its last
-            ////  bits here, so the answer may be a false yes; a carried read of a dead slot's vari can come only through a
-            ////  live copy, an assignment (a recorded live slot, read at its own place) or an add (buf), so a false yes
-            ////  changes no flush that matters)
-            const std::uintptr_t at_the_start
-                = slots.write_cycle[i] == static_cast<std::uintptr_t>(slots.n_cycles)
-                      ? slots.held_at_the_cycle_start[i]
-                      : *reinterpret_cast<const std::uintptr_t*>(slots.slot[i]);
-            return at_the_start == bits;
+            if (!found || w < 0) return false;
       }
-      return false;
+      const Eigen::Index i = static_cast<Eigen::Index>(slots.log_slot.data()[w]);
+      //// (cut D1: a slot of a frame that has returned, not retired until the next flush, may still hold its last
+      ////  bits here, so the answer may be a false yes; a carried read of a dead slot's vari can come only through a
+      ////  live copy, an assignment (a recorded live slot, read at its own place) or an add (buf), so a false yes
+      ////  changes no flush that matters)
+      const std::uintptr_t at_the_start
+          = slots.write_cycle.data()[i] == static_cast<std::uintptr_t>(slots.n_cycles)
+                ? slots.held_at_the_cycle_start.data()[i]
+                : *reinterpret_cast<const std::uintptr_t*>(slots.slot.data()[i]);
+      return at_the_start == bits;
+
+}
+inline bool c09_is_held_by_a_slot_at_the_cycle_start(const void* const p) {
+
+      return c09_is_held_by_a_slot_at_the_cycle_start_with_slots(slots_written_by_the_flushed_chunks_of_the_chain(), p, -2);
 
 }
 //// (a chunk opened or abandoned: no slot holds a vari of a flushed chunk any more)
@@ -1831,6 +2322,38 @@ inline void c09_release_accumulator(
       off_tls_aux_tables& aux = off_tls_aux();
       if (aux.c09_owner == accum_ptr) {
             aux.c09_owner = nullptr;
+      }
+
+}
+inline void c09_clear_outer_mirror(::nico::made_once_per_chain::state_of_a_chain& chain_for_mirror) noexcept {
+
+      std::uintptr_t* const mirror = chain_for_mirror.c09_outer_mirror;
+      const std::uint16_t* const touched = chain_for_mirror.c09_outer_mirror_touched;
+      if (mirror != nullptr && touched != nullptr) {
+            const std::uint32_t n_t = chain_for_mirror.c09_outer_mirror_n_touched;
+            for (std::uint32_t k = 0; k < n_t; k++) {
+                  const std::uint32_t q = touched[k];
+                  mirror[2 * q] = 0;
+                  mirror[2 * q + 1] = 0;
+                  mirror[4096 + q] = 0;
+            }
+            chain_for_mirror.c09_outer_mirror_n_touched = 0;
+      }
+
+}
+inline void c09_prepare_outer_mirror(::nico::made_once_per_chain::state_of_a_chain& chain_for_mirror) {
+
+      std::uintptr_t* const mirror
+          = ::nico::made_once_per_chain::vector_of_the_chain<std::uintptr_t, std::integral_constant<long, 2811281622L>>(6144).data();
+      std::uint16_t* const touched
+          = ::nico::made_once_per_chain::vector_of_the_chain<std::uint16_t, std::integral_constant<long, 2811281623L>>(2048).data();
+      if (chain_for_mirror.c09_outer_mirror != mirror || chain_for_mirror.c09_outer_mirror_touched != touched) {
+            std::memset(mirror, 0, 6144 * sizeof(std::uintptr_t));
+            chain_for_mirror.c09_outer_mirror = mirror;
+            chain_for_mirror.c09_outer_mirror_touched = touched;
+            chain_for_mirror.c09_outer_mirror_n_touched = 0;
+      } else {
+            c09_clear_outer_mirror(chain_for_mirror);
       }
 
 }
@@ -1942,10 +2465,7 @@ inline bool c09_open_chunk(
       ////  sixteen nodes at 0 to 15 and at 16 + q the place in the outer list (plus 1, 0 none) of node q's last append;
       ////  cut W1h: 48 numbers, at 32 + q the row (its window's start) of the last read of node q the mirror skipped)
       {
-            std::uintptr_t* const mirror
-                = ::nico::made_once_per_chain::vector_of_the_chain<std::uintptr_t, std::integral_constant<long, 2811281622L>>(48).data();
-            for (int q = 0; q < 48; q++) mirror[q] = 0;
-            ::nico::made_once_per_chain::state_of_this_chain().c09_outer_mirror = mirror;
+            c09_prepare_outer_mirror(::nico::made_once_per_chain::state_of_this_chain());
       }
       disarm_scalar_vec_loop();
       c09_stack_anchor_of_this_chain() = stack_anchor;
@@ -2024,10 +2544,7 @@ inline void c09_abort_chunk() {
             slots_written_by_the_flushed_chunks_of_the_chain().last_outer_noted = 0;
             //// (cut D6: c09_last_outer_read is no longer zeroed here: nothing reads it)
             //// (cut W1: the mirror of the chunk given up, emptied; cut W1e: its stamps with it; cut W1h: and its rows)
-            std::uintptr_t* const mirror = ::nico::made_once_per_chain::state_of_this_chain().c09_outer_mirror;
-            if (mirror != nullptr) {
-                  for (int q = 0; q < 48; q++) mirror[q] = 0;
-            }
+            c09_clear_outer_mirror(::nico::made_once_per_chain::state_of_this_chain());
       }
 
 }
@@ -2059,7 +2576,11 @@ inline bool c09_check_cycle_before_flush(
       const std::size_t budget_of_the_open_chunk = aux.c09_open_chunk_budget;
       if (budget_of_the_open_chunk != static_cast<std::size_t>(-1)
           && !(under_the_budget && aux.c09_window_rows == 0)) {
-            const std::size_t grown_in_the_cycle = tape->memalloc_.c09_bytes_since(aux.c09_row_cp);
+            const std::size_t grown_in_the_cycle
+                = tape->memalloc_.c09_arena_bytes_since(aux.c09_row_cp)
+                  + bytes_of_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                        aux.c09_row_cp.numbers_current, aux.c09_row_cp.numbers_used,
+                                                        aux.c09_row_cp.numbers_big_current);
             if (__builtin_expect(grown_in_the_cycle > budget_of_the_open_chunk, 0) && the_workspace_is_sealed()
                 && chunking_is_on() && evaluation_runs()) {
                   never_run_unchunked("one iteration of a loop past the bytes of one chunk (a loop inside the iteration)",
@@ -2091,10 +2612,10 @@ inline bool c09_check_cycle_before_flush(
                   aux.c09_prev_cycle_vs = cur_vs;
                   aux.c09_prev_cycle_vn = cur_vn;
                   aux.c09_prev_cycle_buf = buf_size;
-                  c09_note_the_slots_at_a_cycle_end(cur_vs, cur_vn);
+                  c09_note_the_slots_at_a_cycle_end(tape, cur_vs, cur_vn);
                   //// (cut SR1e: a cycle end: the expression of the last flush's add has ended, so its old top is let go)
                   aux.c09_old_top.next_loc = nullptr;
-                  c09_note_the_row_start();
+                  c09_note_the_row_start(aux, tape);
                   return false;
             }
             if (aux.c09_prev_cycle_buf < buf_mark || aux.c09_prev_cycle_buf > buf_size) {
@@ -2105,10 +2626,10 @@ inline bool c09_check_cycle_before_flush(
       aux.c09_prev_cycle_vs = cur_vs;
       aux.c09_prev_cycle_vn = cur_vn;
       aux.c09_prev_cycle_buf = buf_size;
-      c09_note_the_slots_at_a_cycle_end(cur_vs, cur_vn);
+      c09_note_the_slots_at_a_cycle_end(tape, cur_vs, cur_vn);
       //// (cut SR1e: a cycle end: the expression of the last flush's add has ended, so its old top is let go)
       aux.c09_old_top.next_loc = nullptr;
-      c09_note_the_row_start();
+      c09_note_the_row_start(aux, tape);
       return false;
 
 }
@@ -2213,15 +2734,16 @@ __attribute__((always_inline)) inline bool c09_should_flush_chunk(off_tls_aux_ta
                                                                   stan::math::ChainableStack::AutodiffStackStorage* const tape,
                                                                   bool& under_the_budget) noexcept {
 
-      if (c09_chunk_active_of_this_chain() == 0 || c09_chunk_escaped_of_this_chain() != 0) {
+      if (tape == nullptr) {
+            return false;
+      }
+      const ::nico::made_once_per_chain::state_of_a_chain& chain = tape->nico_state_of_the_chain_;
+      if (chain.c09_chunk_active == 0 || chain.c09_chunk_escaped != 0) {
             return false;
       }
       if (aux.c09_window_rows > 0) {
             aux.c09_window_adds_seen++;
             return aux.c09_window_adds_seen >= aux.c09_window_rows;
-      }
-      if (tape == nullptr) {
-            return false;
       }
       if (tape->var_stack_.size() < aux.c09_mark_vs
           || tape->var_nochain_stack_.size() < aux.c09_mark_vn) {
@@ -2243,7 +2765,13 @@ __attribute__((always_inline)) inline bool c09_should_flush_chunk(off_tls_aux_ta
       if (stack_bytes >= budget) {
             return true;
       }
-      const bool past_the_budget = tape->memalloc_.c09_bytes_since(aux.c09_mem_cp) + stack_bytes >= budget;
+      const bool past_the_budget
+          = tape->memalloc_.c09_arena_bytes_since(aux.c09_mem_cp)
+                + bytes_of_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation,
+                                                      aux.c09_mem_cp.numbers_current, aux.c09_mem_cp.numbers_used,
+                                                      aux.c09_mem_cp.numbers_big_current)
+                + stack_bytes
+            >= budget;
       under_the_budget = !past_the_budget;
       return past_the_budget;
 
@@ -2310,11 +2838,12 @@ inline bool c09_outer_table_has_or_puts(outer_nodes_read_by_the_flushed_chunks& 
                   throw std::logic_error("auto-chunking: an outer node is not 8-aligned");
             }
             const std::uintptr_t gen = outer.generation;
-            while ((outer.table[place] & 7U) == gen) {
-                  if ((outer.table[place] & ~static_cast<std::uintptr_t>(7)) == v) return true;
+            std::uintptr_t* const tbl = outer.table.data();
+            while ((tbl[place] & 7U) == gen) {
+                  if ((tbl[place] & ~static_cast<std::uintptr_t>(7)) == v) return true;
                   place = (place + 1U) & mask;
             }
-            outer.table[place] = v | gen;
+            tbl[place] = v | gen;
             outer.n_in_table++;
             return false;
       };
@@ -2326,27 +2855,35 @@ inline bool c09_outer_table_has_or_puts(outer_nodes_read_by_the_flushed_chunks& 
                   shift--;
             }
             outer.table.grow_keeping(places);
+            std::uintptr_t* const tbl_zero = outer.table.data();
             for (Eigen::Index k = 0; k < places; k++) {
-                  outer.table[k] = 0;
+                  tbl_zero[k] = 0;
             }
             outer.table_places = places;
             outer.table_shift = shift;
             outer.n_in_table = 0;
+            const std::uintptr_t* const kept_nodes = outer.nodes.data();
             for (Eigen::Index k = 0; k < kept_to; k++) {
-                  find_or_put(outer.nodes[k]);
+                  find_or_put(kept_nodes[k]);
             }
       }
       return find_or_put(node);
 
 }
 struct the_outer_nodes_read_by_the_flushed_chunks_of_the_chain {};
-inline outer_nodes_read_by_the_flushed_chunks& outer_nodes_read_by_the_flushed_chunks_of_the_chain() {
+__attribute__((always_inline)) inline outer_nodes_read_by_the_flushed_chunks& outer_nodes_read_by_the_flushed_chunks_of_the_chain(::nico::made_once_per_chain::state_of_a_chain& chain,
+                                                                                                                                  const long eval_id) {
 
+      if (__builtin_expect(chain.c09_outer_nodes_object == nullptr, 0)) {
+            outer_nodes_read_by_the_flushed_chunks& made
+                = ::nico::made_once_per_chain::object_made_once<outer_nodes_read_by_the_flushed_chunks,
+                                                                the_outer_nodes_read_by_the_flushed_chunks_of_the_chain>();
+            chain.c09_outer_nodes_object = static_cast<void*>(&made);
+      }
       outer_nodes_read_by_the_flushed_chunks& outer
-          = ::nico::made_once_per_chain::object_made_once<outer_nodes_read_by_the_flushed_chunks,
-                                                          the_outer_nodes_read_by_the_flushed_chunks_of_the_chain>();
-      if (outer.evaluation != state_of_this_thread().evaluations) {
-            outer.evaluation = state_of_this_thread().evaluations;
+          = *static_cast<outer_nodes_read_by_the_flushed_chunks*>(chain.c09_outer_nodes_object);
+      if (__builtin_expect(outer.evaluation != eval_id, 0)) {
+            outer.evaluation = eval_id;
             outer.count = 0;
             outer.first_of_the_chunk = 0;
             c09_forget_the_outer_table(outer);
@@ -2354,31 +2891,65 @@ inline outer_nodes_read_by_the_flushed_chunks& outer_nodes_read_by_the_flushed_c
       return outer;
 
 }
+inline outer_nodes_read_by_the_flushed_chunks& outer_nodes_read_by_the_flushed_chunks_of_the_chain() {
+
+      return outer_nodes_read_by_the_flushed_chunks_of_the_chain(::nico::made_once_per_chain::state_of_this_chain(),
+                                                                 state_of_this_thread().evaluations);
+
+}
 //// (a node read whilst a c09 chunk is open: kept when it lies outside the chunk; every pointer it gets is a
 ////  vari_value<double>: var.hpp's get() and plain() of pointer_to_a_vari<vari_value<double>>, and piece_05's
 ////  vari_of_the_bits of a scalar handle, so the cut and the finalize read adj_ of a vari_value<double>)
-__attribute__((cold)) inline void c09_note_outer_read(const void* const p) {
+__attribute__((always_inline)) inline slots_written_by_the_flushed_chunks& c09_slots_for_outer_read(slots_written_by_the_flushed_chunks*& cached,
+                                                                                                    ::nico::made_once_per_chain::state_of_a_chain& chain,
+                                                                                                    const long eval_id) {
+
+      if (cached == nullptr) {
+            if (__builtin_expect(chain.c09_slots_object != nullptr, 1)) {
+                  slots_written_by_the_flushed_chunks* const ptr
+                      = static_cast<slots_written_by_the_flushed_chunks*>(chain.c09_slots_object);
+                  if (__builtin_expect(ptr->evaluation == eval_id, 1)) {
+                        cached = ptr;
+                        return *cached;
+                  }
+            }
+            cached = &slots_written_by_the_flushed_chunks_of_the_chain();
+      }
+      return *cached;
+
+}
+__attribute__((always_inline)) inline void c09_note_outer_read_with_state(const void* const p,
+                                                                          stan::math::ChainableStack::AutodiffStackStorage* const tape,
+                                                                          state_of_the_thread& st,
+                                                                          off_tls_aux_tables& aux,
+                                                                          const int known_in_chunk,
+                                                                          const int known_in_row,
+                                                                          const Eigen::Index known_vari_w) {
 
       if (p == nullptr) return;
-      //// (cut NR1: the thread's aux tables, the chain's state and the chain's slots object are each taken once in this
-      ////  call and used from there; the slots object at its first use on each path, so its evaluation reset comes where
-      ////  it came before. No lookup in one call can give another object: each is held by pointer until the chain ends)
-      off_tls_aux_tables& aux = off_tls_aux();
       //// (cut IA1: a note since the last add)
       aux.c09_events_since_add++;
-      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
       if (tape == nullptr) return;
       ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read = tape->nico_state_of_the_chain_;
+      const long eval_id = st.evaluations;
       //// (cut SR1c, SR1d on NR3's tape and aux: before every early out of this note, a read of a node a flush gave back,
       ////  in a window still held or in the arena's bytes at or above its top in its block, where nothing is made again
       ////  yet. Only a temporary of an expression made before an add inside it (an inlined _lp function) holds one: its
       ////  node was collapsed, so it stops by name (B03 / G04), never a wrong value or gradient)
       {
-            const stan::math::stack_alloc::c09_checkpoint top_now = tape->memalloc_.c09_save();
-            const char* const at = static_cast<const char*>(p);
-            const bool above_the_top = at >= top_now.next_loc && at < top_now.cur_block_end;
-            const bool in_the_held = aux.c09_held && tape->memalloc_.c09_in_window(aux.c09_held_lo, p)
-                                     && !tape->memalloc_.c09_in_window(aux.c09_held_hi, p);
+            const bool above_the_top = tape->memalloc_.c09_above_cur_top(p);
+            const bool in_the_held
+                = aux.c09_held
+                  && (tape->memalloc_.c09_arena_in_window(aux.c09_held_lo, p)
+                      || lies_in_the_numbers_since_with_aux(aux, aux.c09_held_lo.numbers_evaluation,
+                                                            aux.c09_held_lo.numbers_current,
+                                                            aux.c09_held_lo.numbers_used,
+                                                            aux.c09_held_lo.numbers_big_current, p))
+                  && !(tape->memalloc_.c09_arena_in_window(aux.c09_held_hi, p)
+                       || lies_in_the_numbers_since_with_aux(aux, aux.c09_held_hi.numbers_evaluation,
+                                                             aux.c09_held_hi.numbers_current,
+                                                             aux.c09_held_hi.numbers_used,
+                                                             aux.c09_held_hi.numbers_big_current, p));
             //// (cut XR1-P: in the probe, a read of a node a probe flush poisoned is the read
             ////  sampling would make of a node given back: seen, exactly, with no holder test; and SR1d's own stop is
             ////  seen too, so the probe's one gradient runs to its end and reports)
@@ -2398,71 +2969,75 @@ __attribute__((cold)) inline void c09_note_outer_read(const void* const p) {
             return;
       }
       slots_written_by_the_flushed_chunks* slots_of_the_read = nullptr;
-      //// (always inlined: an out-of-line call given the address of slots_of_the_read put a stack-protector canary on
-      ////  every call of this note)
-      const auto the_slots = [&slots_of_the_read]() __attribute__((always_inline)) -> slots_written_by_the_flushed_chunks& {
-            if (slots_of_the_read == nullptr) {
-                  slots_of_the_read = &slots_written_by_the_flushed_chunks_of_the_chain();
-            }
-            return *slots_of_the_read;
-      };
       //// (the same node as the last read noted in this cycle of a loop chunk: noted already, in whichever list it went
       ////  to, so nothing is noted again; the two window tests and the append are not paid a second time)
       if ((chain_of_the_read.c09_chunk_active & 1) != 0) {
-            slots_written_by_the_flushed_chunks& seen = the_slots();
+            slots_written_by_the_flushed_chunks& seen = c09_slots_for_outer_read(slots_of_the_read, chain_of_the_read, eval_id);
             if (seen.last_read_noted == reinterpret_cast<std::uintptr_t>(p)) return;
             seen.last_read_noted = reinterpret_cast<std::uintptr_t>(p);
             //// (the outer node this chunk appended last, read again in a later cycle while no slot is written: in the
             ////  chunk's list already, and no cycle's part of the list is read, so nothing more is noted)
             if (seen.n_log == 0 && seen.last_outer_noted == reinterpret_cast<std::uintptr_t>(p)) return;
       }
-      if (tape->memalloc_.c09_in_window(aux.c09_mem_cp, p)) {
+      const bool in_chunk_window
+          = known_in_chunk >= 0
+                ? (known_in_chunk != 0)
+                : (tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, p)
+                   || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation, aux.c09_mem_cp.numbers_current,
+                                                         aux.c09_mem_cp.numbers_used, aux.c09_mem_cp.numbers_big_current, p));
+      if (in_chunk_window) {
             //// (a node of this chunk made in an earlier row of it, and not the vari a recorded slot held as this row
             ////  began: a read carried across rows, so the flush runs its probe of the last row)
             //// (a read of a vari of an earlier cycle of this chunk: in the cycle's own part of the carried reads, for the
             ////  flush's own-cycle reverses; the first one of the cycle marks the cycle's first place)
-            if (!tape->memalloc_.c09_in_window(aux.c09_row_cp, p)) {
-                  slots_written_by_the_flushed_chunks& slots = the_slots();
+            const bool in_this_row
+                = known_in_row >= 0
+                      ? (known_in_row != 0)
+                      : (tape->memalloc_.c09_arena_in_window(aux.c09_row_cp, p)
+                         || lies_in_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                               aux.c09_row_cp.numbers_current, aux.c09_row_cp.numbers_used,
+                                                               aux.c09_row_cp.numbers_big_current, p));
+            if (!in_this_row) {
+                  slots_written_by_the_flushed_chunks& slots = c09_slots_for_outer_read(slots_of_the_read, chain_of_the_read, eval_id);
                   if (slots.n_cycles > 0
-                      && slots.cycle_carried_lo[slots.n_cycles - 1] == ~static_cast<std::uintptr_t>(0)) {
-                        slots.cycle_carried_lo[slots.n_cycles - 1] = static_cast<std::uintptr_t>(slots.n_carried);
+                      && slots.cycle_carried_lo.data()[slots.n_cycles - 1] == ~static_cast<std::uintptr_t>(0)) {
+                        slots.cycle_carried_lo.data()[slots.n_cycles - 1] = static_cast<std::uintptr_t>(slots.n_carried);
                   }
                   place_at_the_end(slots.carried_reads, slots.n_carried) = reinterpret_cast<std::uintptr_t>(p);
-            }
-            //// (the held test is one search of the table of the varis written, whatever the number of slots, so it is
-            ////  made for every carried read; the probe runs only for a read that goes round the slots)
-            if (!aux.c09_earlier_row_read
-                && !tape->memalloc_.c09_in_window(aux.c09_row_cp, p)
-                && !c09_is_held_by_a_slot_at_the_cycle_start(p)) {
-                  aux.c09_earlier_row_read = true;
+                  //// (the held test is one search of the table of the varis written, whatever the number of slots, so it is
+                  ////  made for every carried read; the probe runs only for a read that goes round the slots)
+                  if (!aux.c09_earlier_row_read
+                      && !c09_is_held_by_a_slot_at_the_cycle_start_with_slots(slots, p, known_vari_w)) {
+                        aux.c09_earlier_row_read = true;
+                  }
             }
             return;
       }
-      outer_nodes_read_by_the_flushed_chunks& outer = outer_nodes_read_by_the_flushed_chunks_of_the_chain();
+      outer_nodes_read_by_the_flushed_chunks& outer
+          = outer_nodes_read_by_the_flushed_chunks_of_the_chain(chain_of_the_read, eval_id);
       //// (the cycle's first read: the count of the noted reads at the cycle's start, for the cycle's own part of the
       ////  list)
       off_tls_aux_tables& cycle = aux;
       if (!cycle.c09_cycle_reads_set) {
             cycle.c09_cycle_reads = outer.count;
             cycle.c09_cycle_reads_set = true;
-            slots_written_by_the_flushed_chunks& slots = the_slots();
-            if (slots.n_cycles > 0) {
-                  slots.cycle_reads_lo[slots.n_cycles - 1] = static_cast<std::uintptr_t>(outer.count);
+            slots_written_by_the_flushed_chunks& slots = c09_slots_for_outer_read(slots_of_the_read, chain_of_the_read, eval_id);
+            if (slots.n_log != 0 && slots.n_cycles > 0) {
+                  slots.cycle_reads_lo.data()[slots.n_cycles - 1] = static_cast<std::uintptr_t>(outer.count);
             }
-      }
-      //// (the same node as the last one this chunk noted: already in the chunk's list, which the flush sorts and keeps
-      ////  each once, so it is not noted again; only within the current cycle's own part of the list, so a node is
-      ////  never dropped from what this chunk, or this cycle, read)
-      if (outer.count > std::max(outer.first_of_the_chunk, cycle.c09_cycle_reads)
-          && outer.nodes[outer.count - 1] == reinterpret_cast<std::uintptr_t>(p)) {
+      } else if (outer.count > std::max(outer.first_of_the_chunk, cycle.c09_cycle_reads)
+                 && outer.nodes.data()[outer.count - 1] == reinterpret_cast<std::uintptr_t>(p)) {
+            //// (the same node as the last one this chunk noted: already in the chunk's list, which the flush sorts and keeps
+            ////  each once, so it is not noted again; only within the current cycle's own part of the list, so a node is
+            ////  never dropped from what this chunk, or this cycle, read)
             return;
       }
-      if (outer.count == outer.nodes.size()) {
+      if (__builtin_expect(outer.count == outer.nodes.size(), 0)) {
             outer.nodes.grow_keeping(std::max<Eigen::Index>(2 * outer.nodes.size(), outer.count + 1));
       }
-      outer.nodes[outer.count] = reinterpret_cast<std::uintptr_t>(p);
+      outer.nodes.data()[outer.count] = reinterpret_cast<std::uintptr_t>(p);
       outer.count++;
-      slots_written_by_the_flushed_chunks& noted = the_slots();
+      slots_written_by_the_flushed_chunks& noted = c09_slots_for_outer_read(slots_of_the_read, chain_of_the_read, eval_id);
       noted.last_outer_noted = reinterpret_cast<std::uintptr_t>(p);
       //// (cut W1h: c09_last_outer_read is no longer written here, at every append: nothing reads it, var.hpp's read test
       ////  reads only the mirror)
@@ -2470,7 +3045,8 @@ __attribute__((cold)) inline void c09_note_outer_read(const void* const p) {
       ////  test skips its later reads inline; a node it takes the place of may have had reads skipped in this cycle, so
       ////  it is put in the list again here (one node more in a part costs a partial of 0, never a wrong one), and no
       ////  skipped read is ever missing from the cycle's part when the first slot write reads it)
-      if (noted.n_log == 0 && (chain_of_the_read.c09_chunk_active & 1) != 0 && chain_of_the_read.c09_outer_mirror != nullptr) {
+      if (((chain_of_the_read.c09_chunk_active & 1) == 0 || noted.n_log == 0)
+          && (chain_of_the_read.c09_chunk_active & 3) != 0 && chain_of_the_read.c09_outer_mirror != nullptr) {
             //// (cut W1e: at 16 + q the stamp of node q, the place of its last append plus 1; p was appended just above,
             ////  at outer.count - 1. An evicted node whose last append lies in the current cycle's part of the list (from
             ////  max(first of the chunk, the cycle's first read), the bounds of the dedupe above) has every read skipped
@@ -2478,14 +3054,19 @@ __attribute__((cold)) inline void c09_note_outer_read(const void* const p) {
             ////  only if a read of it was skipped in this cycle, its skipped row at 32 + q the current row's window start
             ////  (both are set at the cycle end, c09_note_the_row_start), as a node no read skipped in this cycle needs
             ////  nothing in this cycle's part; a row whose start repeats gives one node more, never one missing)
-            const int q = static_cast<int>((reinterpret_cast<std::uintptr_t>(p) >> 3) & 15);
-            std::uintptr_t& place = chain_of_the_read.c09_outer_mirror[q];
-            std::uintptr_t& stamp = chain_of_the_read.c09_outer_mirror[16 + q];
-            std::uintptr_t& skipped_row = chain_of_the_read.c09_outer_mirror[32 + q];
+            const std::uintptr_t p_bits = reinterpret_cast<std::uintptr_t>(p);
+            const std::uint32_t q = static_cast<std::uint32_t>((static_cast<std::uint64_t>(p_bits >> 3) * 0x9E3779B97F4A7C15ULL) >> 53);
+            std::uintptr_t& place = chain_of_the_read.c09_outer_mirror[2 * q];
+            std::uintptr_t& skipped_row = chain_of_the_read.c09_outer_mirror[2 * q + 1];
+            std::uintptr_t& stamp = chain_of_the_read.c09_outer_mirror[4096 + q];
             const std::uintptr_t evicted = place;
             const std::uintptr_t evicted_stamp = stamp;
             const std::uintptr_t evicted_hit_row = skipped_row;
-            place = reinterpret_cast<std::uintptr_t>(p);
+            if (evicted == 0 && chain_of_the_read.c09_outer_mirror_touched != nullptr
+                && chain_of_the_read.c09_outer_mirror_n_touched < 2048U) {
+                  chain_of_the_read.c09_outer_mirror_touched[chain_of_the_read.c09_outer_mirror_n_touched++] = static_cast<std::uint16_t>(q);
+            }
+            place = p_bits;
             stamp = static_cast<std::uintptr_t>(outer.count);
             skipped_row = 0;
             const Eigen::Index part_lo = std::max(outer.first_of_the_chunk, cycle.c09_cycle_reads);
@@ -2494,13 +3075,21 @@ __attribute__((cold)) inline void c09_note_outer_read(const void* const p) {
                   && static_cast<Eigen::Index>(evicted_stamp - 1) >= part_lo;
             if (evicted != 0 && evicted != reinterpret_cast<std::uintptr_t>(p)
                 && evicted_hit_row == chain_of_the_read.c09_row_window_lo && !evicted_appended_in_this_cycle) {
-                  if (outer.count == outer.nodes.size()) {
+                  if (__builtin_expect(outer.count == outer.nodes.size(), 0)) {
                         outer.nodes.grow_keeping(std::max<Eigen::Index>(2 * outer.nodes.size(), outer.count + 1));
                   }
-                  outer.nodes[outer.count] = evicted;
+                  outer.nodes.data()[outer.count] = evicted;
                   outer.count++;
             }
       }
+
+}
+__attribute__((noinline)) inline void c09_note_outer_read(const void* const p) {
+
+      if (p == nullptr) return;
+      state_of_the_thread& st = state_of_this_thread();
+      off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(st).aux;
+      c09_note_outer_read_with_state(p, stan::math::ChainableStack::instance_, st, aux, -1, -1, -2);
 
 }
 //// (the chunk's first slot write (n_log 0): from here on the cycle's own part of the outer reads is read at the flush,
@@ -2536,14 +3125,19 @@ inline void c09_put_back_the_outer_read_skipped_in_this_cycle(slots_written_by_t
       };
       const std::uintptr_t last_appended = slots.last_outer_noted;
       put_back(last_appended);
-      std::uintptr_t* const mirror = ::nico::made_once_per_chain::state_of_this_chain().c09_outer_mirror;
-      if (mirror != nullptr) {
-            for (int q = 0; q < 16; q++) {
-                  put_back(mirror[q]);
-                  mirror[q] = 0;
-                  mirror[16 + q] = 0;
-                  mirror[32 + q] = 0;
+      ::nico::made_once_per_chain::state_of_a_chain& chain_for_mirror = ::nico::made_once_per_chain::state_of_this_chain();
+      std::uintptr_t* const mirror = chain_for_mirror.c09_outer_mirror;
+      const std::uint16_t* const touched = chain_for_mirror.c09_outer_mirror_touched;
+      if (mirror != nullptr && touched != nullptr) {
+            const std::uint32_t n_t = chain_for_mirror.c09_outer_mirror_n_touched;
+            for (std::uint32_t k = 0; k < n_t; k++) {
+                  const std::uint32_t q = touched[k];
+                  put_back(mirror[2 * q]);
+                  mirror[2 * q] = 0;
+                  mirror[2 * q + 1] = 0;
+                  mirror[4096 + q] = 0;
             }
+            chain_for_mirror.c09_outer_mirror_n_touched = 0;
       }
       if (last_appended != 0) slots.last_outer_noted = last_appended;
 
@@ -2602,6 +3196,13 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                         never_run_unchunked("a slot read after its loop chunk depends on a value of the nuisance block or an"
                                             " array of adjoints (its partial has no node in the slot's table)",
                                             static_cast<long>(k));
+                        continue;
+                  }
+                  //// (cut NB2 a: an entry of a fixed adjoint element its seed captured: the share added into it, as the slot
+                  ////  node's chain adds it)
+                  if (__builtin_expect((onto & 7U) == 4U, 0)) {
+                        c09_add_into_a_captured_element(reinterpret_cast<double*>(onto & ~static_cast<std::uintptr_t>(7)),
+                                                        n->adj_ * n->partial_store_->data()[n->first_ + k]);
                         continue;
                   }
                   //// (cut NB1: an entry of a value of the nuisance block: its share into the block's gradient at pos, zeroed
@@ -2753,8 +3354,58 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
             }
       }
       std::uintptr_t* const read = slots.chunk_nodes.data();
-      std::sort(read, read + n_read);
-      n_read = static_cast<Eigen::Index>(std::unique(read, read + n_read) - read);
+      if (n_read > 1) {
+            int bad = 0;
+            for (Eigen::Index k = 1; k < n_read; k++) {
+                  if (read[k] <= read[k - 1]) {
+                        bad++;
+                        if (bad > 10) break;
+                  }
+            }
+            if (bad == 0) {
+                  //// (already strictly increasing and distinct)
+            } else if (bad <= 10) {
+                  //// (nearly sorted: bounded insertion sort keeps O(n) for 1..few out-of-order slot/scalar nodes
+                  ////  and guarantees O(n log n) worst case via shift_limit fallback to std::sort)
+                  bool sorted_in_budget = true;
+                  Eigen::Index shifts = 0;
+                  const Eigen::Index shift_limit = 6 * n_read;
+                  for (Eigen::Index k = 1; k < n_read; k++) {
+                        if (read[k] < read[k - 1]) {
+                              const std::uintptr_t key = read[k];
+                              Eigen::Index j = k;
+                              while (j > 0 && read[j - 1] > key) {
+                                    read[j] = read[j - 1];
+                                    j--;
+                                    shifts++;
+                              }
+                              read[j] = key;
+                              if (shifts > shift_limit) {
+                                    sorted_in_budget = false;
+                                    break;
+                              }
+                        }
+                  }
+                  if (!sorted_in_budget) {
+                        std::sort(read, read + n_read);
+                  }
+                  n_read = static_cast<Eigen::Index>(std::unique(read, read + n_read) - read);
+            } else {
+                  bool strict_dec = true;
+                  for (Eigen::Index k = 1; k < n_read; k++) {
+                        if (read[k] >= read[k - 1]) {
+                              strict_dec = false;
+                              break;
+                        }
+                  }
+                  if (strict_dec) {
+                        std::reverse(read, read + n_read);
+                  } else {
+                        std::sort(read, read + n_read);
+                        n_read = static_cast<Eigen::Index>(std::unique(read, read + n_read) - read);
+                  }
+            }
+      }
       //// (its first growth is to the entries one chunk can hold, so it grows once, in the set-up gradient)
       if (slots.outer_adjoints.size() < n_read) {
             const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
@@ -2790,6 +3441,64 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
       ////  Cut NB1 b: now only while the chunk's bulk range is open: a bulk read's leaves are not in the list, so no cycle
       ////  could name them; the list's leaves are walked by their own cycle's writes below, and the leak scan sends a leaf
       ////  read again in a later cycle the way below)
+      //// (Register-resident 6-slot vptr cache shared across v4 zeroing, v4 leak scan, and v2/v3 per-slot zeroing:
+      ////  stan::math::vari_value<double>::set_zero_adjoint() is C++ `final` (vari.hpp:236), so any subclass with
+      ////  dynamic_cast<vari_value<double>*> != nullptr is guaranteed to zero its scalar adj_ directly without a
+      ////  virtual call; non-scalar subclasses (sc == 0) fall back to virtual vb->set_zero_adjoint().)
+      struct scalar_vptr_cache {
+            enum : std::ptrdiff_t { k_non_scalar = std::numeric_limits<std::ptrdiff_t>::min() };
+            const void* vt0 = nullptr;
+            const void* vt1 = nullptr;
+            const void* vt2 = nullptr;
+            const void* vt3 = nullptr;
+            const void* vt4 = nullptr;
+            const void* vt5 = nullptr;
+            std::ptrdiff_t off0 = k_non_scalar, off1 = k_non_scalar, off2 = k_non_scalar;
+            std::ptrdiff_t off3 = k_non_scalar, off4 = k_non_scalar, off5 = k_non_scalar;
+            int n_seen = 0;
+            __attribute__((noinline, cold)) std::ptrdiff_t resolve_miss(const stan::math::vari_base* const vb,
+                                                                        const void* const vt) noexcept {
+                  const stan::math::vari_value<double>* const sv
+                      = dynamic_cast<const stan::math::vari_value<double>*>(vb);
+                  const std::ptrdiff_t off
+                      = sv != nullptr ? (reinterpret_cast<const char*>(sv) - reinterpret_cast<const char*>(vb))
+                                      : k_non_scalar;
+                  if (n_seen == 0) { vt0 = vt; off0 = off; n_seen = 1; }
+                  else if (n_seen == 1) { vt1 = vt; off1 = off; n_seen = 2; }
+                  else if (n_seen == 2) { vt2 = vt; off2 = off; n_seen = 3; }
+                  else if (n_seen == 3) { vt3 = vt; off3 = off; n_seen = 4; }
+                  else if (n_seen == 4) { vt4 = vt; off4 = off; n_seen = 5; }
+                  else if (n_seen == 5) { vt5 = vt; off5 = off; n_seen = 6; }
+                  return off;
+            }
+            __attribute__((always_inline)) inline std::ptrdiff_t lookup_off(const stan::math::vari_base* const vb) noexcept {
+                  const void* const vt = *reinterpret_cast<const void* const*>(vb);
+                  if (vt == vt0) return off0;
+                  if (vt == vt1) return off1;
+                  if (vt == vt2) return off2;
+                  if (vt == vt3) return off3;
+                  if (vt == vt4) return off4;
+                  if (vt == vt5) return off5;
+                  return resolve_miss(vb, vt);
+            }
+            __attribute__((always_inline)) inline void zero_adjoint(stan::math::vari_base* const vb) noexcept {
+                  const std::ptrdiff_t off = lookup_off(vb);
+                  if (__builtin_expect(off != k_non_scalar, 1)) {
+                        char* const sv_bytes = reinterpret_cast<char*>(vb) + off;
+                        reinterpret_cast<stan::math::vari_value<double>*>(sv_bytes)->adj_ = 0.0;
+                  } else {
+                        vb->set_zero_adjoint();
+                  }
+            }
+            __attribute__((always_inline)) inline bool has_nonzero_scalar_adj(const stan::math::vari_base* const vb) noexcept {
+                  if (vb == nullptr) return false;
+                  const std::ptrdiff_t off = lookup_off(vb);
+                  if (__builtin_expect(off == k_non_scalar, 0)) return false;
+                  const char* const sv_bytes = reinterpret_cast<const char*>(vb) + off;
+                  return reinterpret_cast<const stan::math::vari_value<double>*>(sv_bytes)->adj_ != 0.0;
+            }
+      };
+      scalar_vptr_cache vptr_cache;
       if (slots.n_log > 0 && slots.n_cycles > 0 && slots.v4_pays && !pool_operations_in_the_window
           && !(block_leaves_in_the_chunk && leaves_of_the_chunk.lo < leaves_of_the_chunk.hi)) {
             const std::uintptr_t none = ~static_cast<std::uintptr_t>(0);
@@ -2814,21 +3523,25 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                   }
             }
             if (done_by_v3) {
-                  //// (its first growth is to the entries one chunk can hold, so it grows once, in the set-up gradient)
-                  if (slots.log_order.size() < slots.n_log) {
-                        const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
-                        slots.log_order.grow_keeping(std::max<Eigen::Index>(slots.n_log,
-                                                                            bytes_of_a_chunk == static_cast<std::size_t>(-1)
-                                                                                ? 0
-                                                                                : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari))));
+                  const bool use_hash_maker = !slots.duplicate_vari_in_log && slots.vari_places > 0;
+                  if (!use_hash_maker) {
+                        //// (its first growth is to the entries one chunk can hold, so it grows once, in the set-up gradient)
+                        if (slots.log_order.size() < slots.n_log) {
+                              const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
+                              slots.log_order.grow_keeping(std::max<Eigen::Index>(slots.n_log,
+                                                                                  bytes_of_a_chunk == static_cast<std::size_t>(-1)
+                                                                                      ? 0
+                                                                                      : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari))));
+                        }
+                        std::uintptr_t* const order = slots.log_order.data();
+                        for (Eigen::Index w = 0; w < slots.n_log; w++) {
+                              order[w] = static_cast<std::uintptr_t>(w);
+                        }
+                        const std::uintptr_t* const log_held_sort_ptr = slots.log_held.data();
+                        std::sort(order, order + slots.n_log, [log_held_sort_ptr](const std::uintptr_t a, const std::uintptr_t b) {
+                              return log_held_sort_ptr[static_cast<Eigen::Index>(a)] < log_held_sort_ptr[static_cast<Eigen::Index>(b)];
+                        });
                   }
-                  for (Eigen::Index w = 0; w < slots.n_log; w++) {
-                        slots.log_order[w] = static_cast<std::uintptr_t>(w);
-                  }
-                  std::uintptr_t* const order = slots.log_order.data();
-                  std::sort(order, order + slots.n_log, [&slots](const std::uintptr_t a, const std::uintptr_t b) {
-                        return slots.log_held[static_cast<Eigen::Index>(a)] < slots.log_held[static_cast<Eigen::Index>(b)];
-                  });
                   //// (the outer nodes' adjoints kept and set to zero, so each cycle's partials are read as they stand; the
                   ////  chunk's part of both stacks zeroed once)
                   for (Eigen::Index k = 0; k < n_read; k++) {
@@ -2836,11 +3549,13 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                         slots.outer_adjoints[k] = o->adj_;
                         o->adj_ = 0.0;
                   }
+                  stan::math::vari_base* const* const init_vs_data = tape->var_stack_.data();
                   for (std::size_t r = aux.c09_mark_vs; r < cur_vs; r++) {
-                        tape->var_stack_[r]->set_zero_adjoint();
+                        vptr_cache.zero_adjoint(init_vs_data[r]);
                   }
+                  stan::math::vari_base* const* const init_vn_data = tape->var_nochain_stack_.data();
                   for (std::size_t r = aux.c09_mark_vn; r < cur_vn; r++) {
-                        tape->var_nochain_stack_[r]->set_zero_adjoint();
+                        vptr_cache.zero_adjoint(init_vn_data[r]);
                   }
                   //// (the places of a cycle's part of a list: from its first place to the next cycle's first, or the end;
                   ////  the ends from one pass over the cycles, so each part is O(1))
@@ -2875,211 +3590,315 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                         slots.write_needed[w] = 0;
                         slots.write_node[w] = 0;
                   }
-                  //// (the write that made vari v, before write w: the earliest e < w that held v (a copy comes later),
-                  ////  found in the log by address (log_order sorted by the vari held), whose own reverse reached v (#3);
-                  ////  -1 when there is none, and then the flush goes the way below)
-                  const auto maker_of = [&slots](const std::uintptr_t v, const Eigen::Index w) {
-                        const std::uintptr_t* const order = slots.log_order.data();
-                        const std::uintptr_t* lo = order;
-                        const std::uintptr_t* hi = order + slots.n_log;
-                        while (lo < hi) {
-                              const std::uintptr_t* const mid = lo + (hi - lo) / 2;
-                              if (slots.log_held[static_cast<Eigen::Index>(*mid)] < v) {
-                                    lo = mid + 1;
-                              } else {
-                                    hi = mid;
+                  //// (the write that made vari v, before write w: O(1) via log_held[w - 1] / vari_table when every
+                  ////  written vari in the chunk is unique; else earliest e < w via sorted log_order)
+                  struct maker_lookup {
+                        const slots_written_by_the_flushed_chunks& slots_ref;
+                        const std::uintptr_t* log_held_ptr;
+                        const std::uintptr_t* write_needed_ptr;
+                        const std::uintptr_t* vari_table_ptr;
+                        const std::uint64_t vari_mask;
+                        const int vari_shift;
+                        const std::uintptr_t vari_gen_u;
+                        const bool use_hash;
+                        inline Eigen::Index operator()(const std::uintptr_t v, const Eigen::Index w) const noexcept {
+                              if (use_hash) {
+                                    if (w > 0 && log_held_ptr[w - 1] == v) {
+                                          return (write_needed_ptr[w - 1] & 2U) != 0 ? (w - 1) : -1;
+                                    }
+                                    for (std::uint64_t place = (static_cast<std::uint64_t>(v >> 3) * 0x9E3779B97F4A7C15ULL) >> vari_shift;
+                                         (vari_table_ptr[2 * place + 1] >> 32) == vari_gen_u;
+                                         place = (place + 1U) & vari_mask) {
+                                          if (vari_table_ptr[2 * place] == v) {
+                                                const Eigen::Index e = static_cast<Eigen::Index>(vari_table_ptr[2 * place + 1] & 0xFFFFFFFFULL) - 1;
+                                                if (e >= 0 && e < w && (write_needed_ptr[e] & 2U) != 0) return e;
+                                                return -1;
+                                          }
+                                    }
+                                    return -1;
                               }
+                              const std::uintptr_t* const order = slots_ref.log_order.data();
+                              const std::uintptr_t* lo = order;
+                              const std::uintptr_t* hi = order + slots_ref.n_log;
+                              while (lo < hi) {
+                                    const std::uintptr_t* const mid = lo + (hi - lo) / 2;
+                                    if (log_held_ptr[static_cast<Eigen::Index>(*mid)] < v) {
+                                          lo = mid + 1;
+                                    } else {
+                                          hi = mid;
+                                    }
+                              }
+                              Eigen::Index earliest = -1;
+                              for (const std::uintptr_t* e = lo;
+                                   e < order + slots_ref.n_log && log_held_ptr[static_cast<Eigen::Index>(*e)] == v;
+                                   e++) {
+                                    const Eigen::Index at = static_cast<Eigen::Index>(*e);
+                                    if (at < w && (earliest < 0 || at < earliest)) earliest = at;
+                              }
+                              if (earliest >= 0 && (write_needed_ptr[earliest] & 2U) == 0) earliest = -1;
+                              return earliest;
                         }
-                        Eigen::Index earliest = -1;
-                        for (const std::uintptr_t* e = lo;
-                             e < order + slots.n_log && slots.log_held[static_cast<Eigen::Index>(*e)] == v;
-                             e++) {
-                              const Eigen::Index at = static_cast<Eigen::Index>(*e);
-                              if (at < w && (earliest < 0 || at < earliest)) earliest = at;
-                        }
-                        if (earliest >= 0 && (slots.write_needed[earliest] & 2U) == 0) earliest = -1;
-                        return earliest;
                   };
-                  for (Eigen::Index w = 0; w < slots.n_log && done_by_v3; w++) {
-                        const std::uintptr_t now = slots.log_held[w];
-                        const Eigen::Index c = static_cast<Eigen::Index>(slots.log_cycle[w]);
-                        const std::size_t vs_lo = std::max(aux.c09_mark_vs, static_cast<std::size_t>(slots.cycle_vs[c]));
-                        const std::size_t vs_hi
-                            = std::min(cur_vs, std::max(vs_lo, static_cast<std::size_t>(slots.log_stack[w])));
-                        const std::size_t vn_lo = std::max(aux.c09_mark_vn, static_cast<std::size_t>(slots.cycle_vn[c]));
-                        const std::size_t vn_hi
-                            = c + 1 < slots.n_cycles ? std::min(cur_vn, static_cast<std::size_t>(slots.cycle_vn[c + 1])) : cur_vn;
-                        stan::math::vari_value<double>* const held = reinterpret_cast<stan::math::vari_value<double>*>(now);
+                  const maker_lookup maker_of{slots,
+                                              slots.log_held.data(),
+                                              slots.write_needed.data(),
+                                              slots.vari_table.data(),
+                                              slots.vari_places > 0 ? static_cast<std::uint64_t>(slots.vari_places) - 1U : 0U,
+                                              slots.vari_shift,
+                                              static_cast<std::uintptr_t>(slots.vari_gen),
+                                              use_hash_maker};
+                  if (slots.n_log > 0 && aux.c09_block_column_in_the_open_chunk) {
                         //// (cut BC1: a column of the nuisance block a function run by chunks read in this chunk has no
                         ////  node, and its record adds straight into the block's gradient: this reverse, seeded at a slot,
                         ////  would add there as well as the flush's own, and the slot's table would miss the column, a
                         ////  wrong gradient no test sees, so it stops by name (B03 / G04) before the seed)
-                        if (aux.c09_block_column_in_the_open_chunk) {
-                              never_run_unchunked("a slot written in a loop chunk whose function run by chunks reads a"
-                                                  " column of the nuisance block (the column has no node yet)",
-                                                  static_cast<long>(slots.n_log));
-                        }
-                        //// (cut G12s: the pass marked by its evaluation, as at the per-slot seed below; through
-                        ////  off_tls_aux(), as aux is held const here)
-                        off_tls_aux().c09_seeded_pass_reached_an_array = false;
-                        off_tls_aux().c09_seeded_pass_of_the_evaluation = state_of_this_thread().evaluations;
+                        never_run_unchunked("a slot written in a loop chunk whose function run by chunks reads a"
+                                            " column of the nuisance block (the column has no node yet)",
+                                            static_cast<long>(slots.n_log));
+                  }
+                  off_tls_aux_tables& mut_aux = off_tls_aux();
+                  const long eval_id_now = state_of_this_thread().evaluations;
+                  stan::math::vari_base* const* const vs_data = tape->var_stack_.data();
+                  stan::math::vari_base* const* const vn_data = tape->var_nochain_stack_.data();
+                  const std::uintptr_t* const log_held_data = slots.log_held.data();
+                  const std::uintptr_t* const log_cycle_data = slots.log_cycle.data();
+                  const std::uintptr_t* const log_stack_data = slots.log_stack.data();
+                  const std::uintptr_t* const log_constant_data = slots.log_constant.data();
+                  const std::uintptr_t* const cycle_vs_data = slots.cycle_vs.data();
+                  const std::uintptr_t* const cycle_vn_data = slots.cycle_vn.data();
+                  const std::uintptr_t* const cycle_reads_lo_data = slots.cycle_reads_lo.data();
+                  const std::uintptr_t* const cycle_reads_hi_data = slots.cycle_reads_hi.data();
+                  const std::uintptr_t* const cycle_carried_lo_data = slots.cycle_carried_lo.data();
+                  const std::uintptr_t* const cycle_carried_hi_data = slots.cycle_carried_hi.data();
+                  const std::uintptr_t* const cycle_leaves_data = slots.cycle_leaves.data();
+                  const std::uintptr_t* const outer_nodes_data = outer.nodes.data();
+                  const std::uintptr_t* const carried_reads_data = slots.carried_reads.data();
+                  std::uintptr_t* const write_needed_data = slots.write_needed.data();
+                  std::uintptr_t* const write_first_data = slots.write_first.data();
+                  std::uintptr_t* const write_count_data = slots.write_count.data();
+                  double* const write_value_data = slots.write_value.data();
+                  for (Eigen::Index w = 0; w < slots.n_log && done_by_v3; w++) {
+                        const std::uintptr_t now = log_held_data[w];
+                        const Eigen::Index c = static_cast<Eigen::Index>(log_cycle_data[w]);
+                        const std::size_t vs_lo = std::max(aux.c09_mark_vs, static_cast<std::size_t>(cycle_vs_data[c]));
+                        const std::size_t vs_hi
+                            = std::min(cur_vs, std::max(vs_lo, static_cast<std::size_t>(log_stack_data[w])));
+                        const std::size_t vn_lo = std::max(aux.c09_mark_vn, static_cast<std::size_t>(cycle_vn_data[c]));
+                        const std::size_t vn_hi
+                            = c + 1 < slots.n_cycles ? std::min(cur_vn, static_cast<std::size_t>(cycle_vn_data[c + 1])) : cur_vn;
+                        stan::math::vari_value<double>* const held = reinterpret_cast<stan::math::vari_value<double>*>(now);
+                        //// (cut G12s: the pass marked by its evaluation, hoisted mut_aux and eval_id_now)
+                        mut_aux.c09_seeded_pass_reached_an_array = false;
+                        //// (cut NB2 a: this seed's captures start empty)
+                        slots.n_captured = 0;
+                        mut_aux.c09_seeded_pass_of_the_evaluation = eval_id_now;
                         held->adj_ = 1.0;
                         //// (whether the reverse reaches the held vari: it does not when the write was a copy of a vari
                         ////  made before its cycle (y[i] = y[i - 1], or an outer node), taken after the reads below)
                         bool held_reached = false;
+                        const stan::math::vari_base* const held_base = static_cast<const stan::math::vari_base*>(held);
                         for (std::size_t r = vs_hi; r-- > vs_lo;) {
-                              held_reached = held_reached
-                                             || tape->var_stack_[r] == static_cast<stan::math::vari_base*>(held);
-                              tape->var_stack_[r]->chain();
+                              stan::math::vari_base* const vb = vs_data[r];
+                              if (vb == held_base) held_reached = true;
+                              vb->chain();
                         }
-                        off_tls_aux().c09_seeded_pass_of_the_evaluation = -1;
-                        if (held_reached) slots.write_needed[w] |= 2U;
+                        mut_aux.c09_seeded_pass_of_the_evaluation = -1;
+                        if (held_reached) write_needed_data[w] |= 2U;
                         //// (cut NL1 b: a v3 seed that reached a row of the block or an array of adjoints has a partial
                         ////  with no node: the per-slot pass takes the chunk, which marks the slot)
-                        if (off_tls_aux().c09_seeded_pass_reached_an_array) done_by_v3 = false;
+                        //// (cut NB2 a: a seed that captured an add into a fixed adjoint element also goes to the per-slot
+                        ////  pass, which merges the captures into the slot's table; v3's walk has no place for them)
+                        if (mut_aux.c09_seeded_pass_reached_an_array || slots.n_captured > 0) done_by_v3 = false;
                         const Eigen::Index new_first = slots.n_table[next];
-                        //// (onto the outer nodes its cycle read: each once, its adjoint read then set back to zero; an
-                        ////  unshared node of a live slot (rebuilt in place by a flush) is left to the way below)
-                        Eigen::Index from = 0;
-                        Eigen::Index to = 0;
-                        part_of(slots.cycle_reads_lo, slots.cycle_reads_hi, c, from, to);
-                        for (Eigen::Index k = from; k < to && done_by_v3; k++) {
-                              stan::math::vari_value<double>* const o
-                                  = reinterpret_cast<stan::math::vari_value<double>*>(outer.nodes[k]);
-                              //// (cut ZS1: a read of adjoint 0 is no longer skipped)
-                              //// (a live slot's old node is never rebuilt in place on this path (it keeps its table in
-                              ////  the kept stores, c09_nodes_of_the_slots), so its read is a plain outer read)
-                              Eigen::Index n_nodes = slots.n_table[next];
-                              place_at_the_end(slots.table_nodes[next], n_nodes) = outer.nodes[k];
-                              place_at_the_end(slots.table_partials[next], slots.n_table[next]) = o->adj_;
-                              o->adj_ = 0.0;
-                        }
-                        //// (onto the node of each earlier element its cycle read: the write whose held vari it is, found
-                        ////  in the log by address, the last write of an element slot written before this one; one entry,
-                        ////  its slot's index tagged, set to that slot's node when the nodes are made)
-                        part_of(slots.cycle_carried_lo, slots.cycle_carried_hi, c, from, to);
-                        for (Eigen::Index k = from; k < to && done_by_v3; k++) {
-                              stan::math::vari_value<double>* const v
-                                  = reinterpret_cast<stan::math::vari_value<double>*>(slots.carried_reads[k]);
-                              //// (cut ZS1: a carried read of adjoint 0 is no longer skipped)
-                              const Eigen::Index from_write = maker_of(slots.carried_reads[k], w);
-                              if (from_write < 0) {
-                                    done_by_v3 = false;
-                                    break;
+                        if (done_by_v3) {
+                              const Eigen::Index reads_from
+                                  = cycle_reads_lo_data[c] != none ? static_cast<Eigen::Index>(cycle_reads_lo_data[c]) : 0;
+                              const Eigen::Index reads_to
+                                  = cycle_reads_lo_data[c] != none ? static_cast<Eigen::Index>(cycle_reads_hi_data[c]) : 0;
+                              const Eigen::Index carried_from
+                                  = cycle_carried_lo_data[c] != none ? static_cast<Eigen::Index>(cycle_carried_lo_data[c]) : 0;
+                              const Eigen::Index carried_to
+                                  = cycle_carried_lo_data[c] != none ? static_cast<Eigen::Index>(cycle_carried_hi_data[c]) : 0;
+                              const Eigen::Index leaves_from
+                                  = block_leaves_in_the_chunk ? static_cast<Eigen::Index>(cycle_leaves_data[c]) : 0;
+                              const Eigen::Index leaves_to
+                                  = block_leaves_in_the_chunk
+                                        ? (c + 1 < slots.n_cycles
+                                               ? static_cast<Eigen::Index>(cycle_leaves_data[c + 1])
+                                               : leaves_of_the_chunk.n_values)
+                                        : 0;
+                              const Eigen::Index max_add
+                                  = (reads_to - reads_from) + (carried_to - carried_from) + 1 + (leaves_to - leaves_from);
+                              const Eigen::Index need_cap = new_first + max_add;
+                              if (__builtin_expect(need_cap > slots.table_nodes[next].size()
+                                                       || need_cap > slots.table_partials[next].size(),
+                                                   0)) {
+                                    const Eigen::Index grow_to
+                                        = std::max<Eigen::Index>(need_cap, 2 * std::max<Eigen::Index>(slots.table_nodes[next].size(), 1));
+                                    if (need_cap > slots.table_nodes[next].size()) slots.table_nodes[next].grow_keeping(grow_to);
+                                    if (need_cap > slots.table_partials[next].size()) slots.table_partials[next].grow_keeping(grow_to);
                               }
-                              Eigen::Index n_nodes = slots.n_table[next];
-                              place_at_the_end(slots.table_nodes[next], n_nodes)
-                                  = (static_cast<std::uintptr_t>(from_write) << 1) | 1U;
-                              place_at_the_end(slots.table_partials[next], slots.n_table[next]) = v->adj_;
-                              v->adj_ = 0.0;
-                        }
-                        //// (a copy: the held vari was made before its cycle, so the reverse did not reach it and its seed
-                        ////  is still on it (less what the reads above took, when it was also read). It is a vari of the
-                        ////  chunk (a written slot's vari is in the window), so it is an earlier element's last write: one
-                        ////  entry of what is left, tagged to that slot; a constant (no inputs) needs none; any other goes
-                        ////  the way below. A copy of an outer node is not a write of the chunk and keeps that node)
-                        if (done_by_v3 && !held_reached && held->adj_ != 0.0 && slots.log_constant[w] == 0) {
-                              const Eigen::Index from_write = maker_of(now, w);
-                              if (from_write < 0) {
-                                    done_by_v3 = false;
-                              } else {
-                                    Eigen::Index n_nodes = slots.n_table[next];
-                                    place_at_the_end(slots.table_nodes[next], n_nodes)
-                                        = (static_cast<std::uintptr_t>(from_write) << 1) | 1U;
-                                    place_at_the_end(slots.table_partials[next], slots.n_table[next]) = held->adj_;
+                              std::uintptr_t* const tn_ptr = slots.table_nodes[next].data();
+                              double* const tp_ptr = slots.table_partials[next].data();
+                              Eigen::Index pos = new_first;
+                              //// (onto the outer nodes its cycle read: each once, its adjoint read then set back to zero; an
+                              ////  unshared node of a live slot (rebuilt in place by a flush) is left to the way below)
+                              for (Eigen::Index k = reads_from; k < reads_to; k++) {
+                                    const std::uintptr_t node_bits = outer_nodes_data[k];
+                                    stan::math::vari_value<double>* const o
+                                        = reinterpret_cast<stan::math::vari_value<double>*>(node_bits);
+                                    //// (cut ZS1: a read of adjoint 0 is no longer skipped)
+                                    tn_ptr[pos] = node_bits;
+                                    tp_ptr[pos] = o->adj_;
+                                    pos++;
+                                    o->adj_ = 0.0;
                               }
-                        }
-                        //// (cut NB1 b: onto the values of the nuisance block this write's own cycle made leaves for, read
-                        ////  alone (the chunk's list from the cycle's first place to the next cycle's, or the list's end): each
-                        ////  leaf with an adjoint gives one entry of its value, ((v + 1) << 3) | 2, its adjoint the partial, in
-                        ////  this write's run; the zeroing below clears the leaves as before. A leaf of an earlier cycle read
-                        ////  again keeps its adjoint, walked by no cycle, and the leak scan sends the flush the way below)
-                        if (done_by_v3 && block_leaves_in_the_chunk) {
-                              const Eigen::Index leaves_from = static_cast<Eigen::Index>(slots.cycle_leaves[c]);
-                              const Eigen::Index leaves_to = c + 1 < slots.n_cycles
-                                                                 ? static_cast<Eigen::Index>(slots.cycle_leaves[c + 1])
-                                                                 : leaves_of_the_chunk.n_values;
-                              for (Eigen::Index k = leaves_from; k < leaves_to; k++) {
-                                    const std::uintptr_t value = leaves_of_the_chunk.values.data()[k];
-                                    const stan::math::vari* const leaf = node_of_each_block_value[static_cast<std::size_t>(value)];
-                                    //// (cut ZS1: a leaf of adjoint 0 is no longer skipped; one with no node still is)
-                                    if (leaf == nullptr) continue;
-                                    Eigen::Index n_nodes = slots.n_table[next];
-                                    place_at_the_end(slots.table_nodes[next], n_nodes) = ((value + 1) << 3) | 2U;
-                                    place_at_the_end(slots.table_partials[next], slots.n_table[next]) = leaf->adj_;
+                              //// (onto the node of each earlier element its cycle read: the write whose held vari it is, found
+                              ////  in the log by address, the last write of an element slot written before this one; one entry,
+                              ////  its slot's index tagged, set to that slot's node when the nodes are made)
+                              for (Eigen::Index k = carried_from; k < carried_to; k++) {
+                                    const std::uintptr_t carried_bits = carried_reads_data[k];
+                                    stan::math::vari_value<double>* const v
+                                        = reinterpret_cast<stan::math::vari_value<double>*>(carried_bits);
+                                    //// (cut ZS1: a carried read of adjoint 0 is no longer skipped)
+                                    const Eigen::Index from_write = maker_of(carried_bits, w);
+                                    if (from_write < 0) {
+                                          done_by_v3 = false;
+                                          break;
+                                    }
+                                    tn_ptr[pos] = (static_cast<std::uintptr_t>(from_write) << 1) | 1U;
+                                    tp_ptr[pos] = v->adj_;
+                                    pos++;
+                                    v->adj_ = 0.0;
                               }
+                              //// (a copy: the held vari was made before its cycle, so the reverse did not reach it and its seed
+                              ////  is still on it (less what the reads above took, when it was also read). It is a vari of the
+                              ////  chunk (a written slot's vari is in the window), so it is an earlier element's last write: one
+                              ////  entry of what is left, tagged to that slot; a constant (no inputs) needs none; any other goes
+                              ////  the way below. A copy of an outer node is not a write of the chunk and keeps that node)
+                              if (done_by_v3 && !held_reached && held->adj_ != 0.0 && log_constant_data[w] == 0) {
+                                    const Eigen::Index from_write = maker_of(now, w);
+                                    if (from_write < 0) {
+                                          done_by_v3 = false;
+                                    } else {
+                                          tn_ptr[pos] = (static_cast<std::uintptr_t>(from_write) << 1) | 1U;
+                                          tp_ptr[pos] = held->adj_;
+                                          pos++;
+                                    }
+                              }
+                              //// (cut NB1 b: onto the values of the nuisance block this write's own cycle made leaves for, read
+                              ////  alone (the chunk's list from the cycle's first place to the next cycle's, or the list's end): each
+                              ////  leaf with an adjoint gives one entry of its value, ((v + 1) << 3) | 2, its adjoint the partial, in
+                              ////  this write's run; the zeroing below clears the leaves as before. A leaf of an earlier cycle read
+                              ////  again keeps its adjoint, walked by no cycle, and the leak scan sends the flush the way below)
+                              if (done_by_v3 && leaves_from < leaves_to) {
+                                    const std::uintptr_t* const leaf_vals_ptr = leaves_of_the_chunk.values.data();
+                                    for (Eigen::Index k = leaves_from; k < leaves_to; k++) {
+                                          const std::uintptr_t value = leaf_vals_ptr[k];
+                                          const stan::math::vari* const leaf = node_of_each_block_value[static_cast<std::size_t>(value)];
+                                          //// (cut ZS1: a leaf of adjoint 0 is no longer skipped; one with no node still is)
+                                          if (leaf == nullptr) continue;
+                                          tn_ptr[pos] = ((value + 1) << 3) | 2U;
+                                          tp_ptr[pos] = leaf->adj_;
+                                          pos++;
+                                    }
+                              }
+                              slots.n_table[next] = pos;
                         }
                         //// (its own cycle zeroed again on both stacks, so only a true leak is left below a cycle)
                         held->adj_ = 0.0;
                         for (std::size_t r = vs_lo; r < vs_hi; r++) {
-                              tape->var_stack_[r]->set_zero_adjoint();
+                              vptr_cache.zero_adjoint(vs_data[r]);
                         }
                         for (std::size_t r = vn_lo; r < vn_hi; r++) {
-                              tape->var_nochain_stack_[r]->set_zero_adjoint();
+                              vptr_cache.zero_adjoint(vn_data[r]);
                         }
-                        slots.write_first[w] = static_cast<std::uintptr_t>(new_first);
-                        slots.write_count[w] = static_cast<std::uintptr_t>(slots.n_table[next] - new_first);
-                        slots.write_value[w] = held->val_;
+                        write_first_data[w] = static_cast<std::uintptr_t>(new_first);
+                        write_count_data[w] = static_cast<std::uintptr_t>(slots.n_table[next] - new_first);
+                        write_value_data[w] = held->val_;
                   }
                   //// (needed-ness, backward (#2): a written slot's last write is needed, and so is every write a needed
                   ////  write's entry names; from the last write down, so an entry is followed only from a write already
                   ////  known to be needed, and a write named only by unneeded ones gets no node)
-                  for (Eigen::Index w = slots.n_log; done_by_v3 && w-- > 0;) {
-                        const Eigen::Index i = static_cast<Eigen::Index>(slots.log_slot[w]);
-                        const std::uintptr_t now = slots.held[i] != 0 ? *reinterpret_cast<const std::uintptr_t*>(slots.slot[i]) : 0;
-                        if (slots.last_log_of_slot[i] == static_cast<std::uintptr_t>(w) && slots.held[i] != 0
-                            && now == slots.held[i]
-                            && tape->memalloc_.c09_in_window(aux.c09_mem_cp, reinterpret_cast<const void*>(now))) {
-                              slots.write_needed[w] |= 1U;
+                  if (done_by_v3) {
+                        std::uintptr_t* const write_needed_ptr = slots.write_needed.data();
+                        const std::uintptr_t* const write_first_ptr = slots.write_first.data();
+                        const std::uintptr_t* const write_count_ptr = slots.write_count.data();
+                        const std::uintptr_t* const table_nodes_ptr = slots.table_nodes[next].data();
+                        for (Eigen::Index i = 0; i < slots.n_slots; i++) {
+                              const std::uintptr_t last_w = slots.last_log_of_slot[i];
+                              if (last_w == none || slots.held[i] == 0) continue;
+                              const std::uintptr_t now = *reinterpret_cast<const std::uintptr_t*>(slots.slot[i]);
+                              if (now == slots.held[i]
+                                  && (tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, reinterpret_cast<const void*>(now))
+                                      || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation,
+                                                                            aux.c09_mem_cp.numbers_current,
+                                                                            aux.c09_mem_cp.numbers_used,
+                                                                            aux.c09_mem_cp.numbers_big_current,
+                                                                            reinterpret_cast<const void*>(now)))) {
+                                    write_needed_ptr[static_cast<Eigen::Index>(last_w)] |= 1U;
+                              }
                         }
-                        if ((slots.write_needed[w] & 1U) == 0) continue;
-                        const Eigen::Index first_of_w = static_cast<Eigen::Index>(slots.write_first[w]);
-                        const Eigen::Index count_of_w = static_cast<Eigen::Index>(slots.write_count[w]);
-                        for (Eigen::Index k = 0; k < count_of_w; k++) {
-                              const std::uintptr_t entry = slots.table_nodes[next][first_of_w + k];
-                              if ((entry & 1U) != 0) {
-                                    slots.write_needed[static_cast<Eigen::Index>(entry >> 1)] |= 1U;
+                        for (Eigen::Index w = slots.n_log; w-- > 0;) {
+                              if ((write_needed_ptr[w] & 1U) == 0) continue;
+                              const Eigen::Index first_of_w = static_cast<Eigen::Index>(write_first_ptr[w]);
+                              const Eigen::Index count_of_w = static_cast<Eigen::Index>(write_count_ptr[w]);
+                              for (Eigen::Index k = 0; k < count_of_w; k++) {
+                                    const std::uintptr_t entry = table_nodes_ptr[first_of_w + k];
+                                    if ((entry & 1U) != 0) {
+                                          write_needed_ptr[static_cast<Eigen::Index>(entry >> 1)] |= 1U;
+                                    }
                               }
                         }
                   }
                   //// (the slots: a written one takes its last write's part, value and made mark; any other carries its
                   ////  table into the next buffer as it is, its node pointed there after the flush)
-                  for (Eigen::Index i = 0; i < slots.n_slots && done_by_v3; i++) {
-                        const std::uintptr_t now = slots.held[i] != 0 ? *reinterpret_cast<const std::uintptr_t*>(slots.slot[i]) : 0;
-                        const bool written = slots.held[i] != 0 && now == slots.held[i]
-                                             && tape->memalloc_.c09_in_window(aux.c09_mem_cp, reinterpret_cast<const void*>(now));
-                        if (!written) {
-                              const Eigen::Index old_first = static_cast<Eigen::Index>(slots.first[i]);
-                              const Eigen::Index old_count = static_cast<Eigen::Index>(slots.count[i]);
-                              const std::uintptr_t* const old_nodes = slots.table_nodes[slots.current].data() + old_first;
-                              const double* const old_partials = slots.table_partials[slots.current].data() + old_first;
-                              const Eigen::Index new_first = slots.n_table[next];
-                              for (Eigen::Index k = 0; k < old_count; k++) {
-                                    Eigen::Index n_nodes = slots.n_table[next];
-                                    place_at_the_end(slots.table_nodes[next], n_nodes) = old_nodes[k];
-                                    place_at_the_end(slots.table_partials[next], slots.n_table[next]) = old_partials[k];
+                  if (done_by_v3) {
+                        const std::uintptr_t* const s_held_ptr = slots.held.data();
+                        const std::uintptr_t* const s_slot_ptr = slots.slot.data();
+                        const std::uintptr_t* const s_last_log_ptr = slots.last_log_of_slot.data();
+                        std::uintptr_t* const s_first_ptr = slots.first.data();
+                        std::uintptr_t* const s_count_ptr = slots.count.data();
+                        double* const s_value_ptr = slots.value.data();
+                        std::uintptr_t* const s_made_ptr = slots.made.data();
+                        for (Eigen::Index i = 0; i < slots.n_slots; i++) {
+                              const std::uintptr_t h_i = s_held_ptr[i];
+                              const std::uintptr_t now = h_i != 0 ? *reinterpret_cast<const std::uintptr_t*>(s_slot_ptr[i]) : 0;
+                              const bool written = h_i != 0 && now == h_i
+                                                   && tape->memalloc_.c09_in_window(aux.c09_mem_cp, reinterpret_cast<const void*>(now));
+                              if (!written) {
+                                    const Eigen::Index old_first = static_cast<Eigen::Index>(s_first_ptr[i]);
+                                    const Eigen::Index old_count = static_cast<Eigen::Index>(s_count_ptr[i]);
+                                    const std::uintptr_t* const old_nodes = slots.table_nodes[slots.current].data() + old_first;
+                                    const double* const old_partials = slots.table_partials[slots.current].data() + old_first;
+                                    const Eigen::Index new_first = slots.n_table[next];
+                                    for (Eigen::Index k = 0; k < old_count; k++) {
+                                          Eigen::Index n_nodes = slots.n_table[next];
+                                          place_at_the_end(slots.table_nodes[next], n_nodes) = old_nodes[k];
+                                          place_at_the_end(slots.table_partials[next], slots.n_table[next]) = old_partials[k];
+                                    }
+                                    s_first_ptr[i] = static_cast<std::uintptr_t>(new_first);
+                                    s_made_ptr[i] = 0;
+                                    continue;
                               }
-                              slots.first[i] = static_cast<std::uintptr_t>(new_first);
-                              slots.made[i] = 0;
-                              continue;
+                              const Eigen::Index w = static_cast<Eigen::Index>(s_last_log_ptr[i]);
+                              s_first_ptr[i] = write_first_data[w];
+                              s_count_ptr[i] = write_count_data[w];
+                              s_value_ptr[i] = write_value_data[w];
+                              s_made_ptr[i] = 1;
                         }
-                        const Eigen::Index w = static_cast<Eigen::Index>(slots.last_log_of_slot[i]);
-                        slots.first[i] = slots.write_first[w];
-                        slots.count[i] = slots.write_count[w];
-                        slots.value[i] = slots.write_value[w];
-                        slots.made[i] = 1;
                   }
                   //// (the leak scan: any adjoint left on the chunk's part of either stack is a read the chain did not
-                  ////  carry; then the whole flush goes the way below)
-                  for (std::size_t r = aux.c09_mark_vs; r < cur_vs && done_by_v3; r++) {
-                        const stan::math::vari_value<double>* const sv
-                            = dynamic_cast<const stan::math::vari_value<double>*>(tape->var_stack_[r]);
-                        if (sv != nullptr && sv->adj_ != 0.0) done_by_v3 = false;
-                  }
-                  for (std::size_t r = aux.c09_mark_vn; r < cur_vn && done_by_v3; r++) {
-                        const stan::math::vari_value<double>* const sv
-                            = dynamic_cast<const stan::math::vari_value<double>*>(tape->var_nochain_stack_[r]);
-                        if (sv != nullptr && sv->adj_ != 0.0) done_by_v3 = false;
+                  ////  carry; reuses register-resident vptr_cache already warmed by zeroing above)
+                  if (done_by_v3) {
+                        stan::math::vari_base* const* const vs_ptr = tape->var_stack_.data();
+                        for (std::size_t r = aux.c09_mark_vs; r < cur_vs && done_by_v3; r++) {
+                              if (vptr_cache.has_nonzero_scalar_adj(vs_ptr[r])) done_by_v3 = false;
+                        }
+                        stan::math::vari_base* const* const vn_ptr = tape->var_nochain_stack_.data();
+                        for (std::size_t r = aux.c09_mark_vn; r < cur_vn && done_by_v3; r++) {
+                              if (vptr_cache.has_nonzero_scalar_adj(vn_ptr[r])) done_by_v3 = false;
+                        }
                   }
                   //// (the outer nodes' adjoints given back)
                   for (Eigen::Index k = 0; k < n_read; k++) {
@@ -3151,16 +3970,19 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
             ////  returned its value, so before the write); a later entry only reads the vari, and with every other
             ////  adjoint zero it gives the slot nothing. So its zeroing and its reverse run from the stack size at the
             ////  write down, kept within the chunk's part)
-            const std::size_t at_the_write = static_cast<std::size_t>(slots.stack_at_the_write[i]);
+            const std::size_t at_the_write = static_cast<std::size_t>(slots.stack_at_the_write.data()[i]);
             const std::size_t end_of_its_reverse = std::min(cur_vs, std::max(aux.c09_mark_vs, at_the_write));
+            stan::math::vari_base* const* const v2_vs_data = tape->var_stack_.data();
             for (std::size_t rev_i = aux.c09_mark_vs; rev_i < end_of_its_reverse; rev_i++) {
-                  tape->var_stack_[rev_i]->set_zero_adjoint();
+                  vptr_cache.zero_adjoint(v2_vs_data[rev_i]);
             }
+            stan::math::vari_base* const* const v2_vn_data = tape->var_nochain_stack_.data();
             for (std::size_t rev_i = aux.c09_mark_vn; rev_i < cur_vn; rev_i++) {
-                  tape->var_nochain_stack_[rev_i]->set_zero_adjoint();
+                  vptr_cache.zero_adjoint(v2_vn_data[rev_i]);
             }
+            double* const outer_adj_ptr = slots.outer_adjoints.data();
             for (Eigen::Index k = 0; k < n_read; k++) {
-                  slots.outer_adjoints[k] = reinterpret_cast<stan::math::vari_value<double>*>(read[k])->adj_;
+                  outer_adj_ptr[k] = reinterpret_cast<stan::math::vari_value<double>*>(read[k])->adj_;
             }
             stan::math::vari_value<double>* const held = reinterpret_cast<stan::math::vari_value<double>*>(now);
             //// (cut BC1: the same stop before this slot's seeded reverse, as at the v3 path's seed above)
@@ -3191,10 +4013,12 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
             //// (cut G12s: the pass marked by its evaluation, so an add into an operation taken before
             ////  the chunk stops by name (piece_01's add_into_the_operand*, kernels_on_numbers))
             off_tls_aux().c09_seeded_pass_reached_an_array = false;
+            //// (cut NB2 a: this seed's captures start empty, so one seed's partials never go to another slot)
+            slots.n_captured = 0;
             off_tls_aux().c09_seeded_pass_of_the_evaluation = state_of_this_thread().evaluations;
             held->adj_ = 1.0;
             for (std::size_t rev_i = end_of_its_reverse; rev_i-- > aux.c09_mark_vs;) {
-                  tape->var_stack_[rev_i]->chain();
+                  v2_vs_data[rev_i]->chain();
             }
             off_tls_aux().c09_seeded_pass_of_the_evaluation = -1;
             //// (cut NL1 b: this seed's reach of an array of adjoints, read before anything below changes an adjoint; cut NB1:
@@ -3207,11 +4031,19 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                   if (slots.slot_of_the_read.size() < n_read) {
                         slots.slot_of_the_read.grow_keeping(n_read);
                   }
+                  std::uintptr_t* const sor_ptr = slots.slot_of_the_read.data();
+                  const std::uintptr_t* const s_node_ptr = slots.node.data();
+                  const std::uintptr_t* const s_shared_ptr = slots.shared.data();
+                  const std::uintptr_t lo_nd = slots.lowest_node;
+                  const std::uintptr_t hi_nd = slots.highest_node;
+                  const bool has_slot_nodes = lo_nd <= hi_nd;
                   for (Eigen::Index k = 0; k < n_read; k++) {
-                        slots.slot_of_the_read[k] = 0;
+                        sor_ptr[k] = 0;
+                        const std::uintptr_t rk = read[k];
+                        if (!has_slot_nodes || rk < lo_nd || rk > hi_nd) continue;
                         for (Eigen::Index j = 0; j < slots.n_slots; j++) {
-                              if (slots.node[j] == read[k] && slots.shared[j] == 0) {
-                                    slots.slot_of_the_read[k] = static_cast<std::uintptr_t>(j + 1);
+                              if (s_node_ptr[j] == rk && s_shared_ptr[j] == 0) {
+                                    sor_ptr[k] = static_cast<std::uintptr_t>(j + 1);
                                     break;
                               }
                         }
@@ -3264,13 +4096,54 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
                   }
             };
             next_entry_of_the_block();
+            //// (cut NB2 a: the seed's captures, pairs of an element's address | 4 and the bits of its partial, sorted in
+            ////  place by entry (std::sort, no container), equal entries summed; each placed among the block's entries and
+            ////  read[]'s addresses by raw value, so the list stays sorted for the merge below. 4 mod 8 is never equal to a
+            ////  block entry (2 mod 8) or a vari (0 mod 8))
+            struct c09_captured_add {
+                  std::uintptr_t entry;
+                  std::uintptr_t bits;
+            };
+            static_assert(sizeof(c09_captured_add) == 2 * sizeof(std::uintptr_t), "a capture is two entries of the store");
+            c09_captured_add* const captured = reinterpret_cast<c09_captured_add*>(slots.captured.data());
+            const Eigen::Index n_captures = slots.n_captured / 2;
+            std::sort(captured, captured + n_captures, [](const c09_captured_add& a, const c09_captured_add& b) {
+                  return a.entry < b.entry;
+            });
+            Eigen::Index at_the_capture = 0;
             for (Eigen::Index k = 0; k <= n_read; k++) {
-                  //// (the block's entries below read[k], or all that are left after the last of read[])
-                  while (entry_of_the_block != no_entry_of_the_block && (k == n_read || entry_of_the_block < read[k])) {
-                        Eigen::Index n_nodes = n_merged;
-                        place_at_the_end(slots.merged_nodes[merged], n_nodes) = entry_of_the_block;
-                        place_at_the_end(slots.merged_partials[merged], n_merged) = partial_of_the_block;
-                        next_entry_of_the_block();
+                  //// (the block's entries and the captures below read[k], or all that are left after the last of read[],
+                  ////  in increasing entry)
+                  // while (entry_of_the_block != no_entry_of_the_block && (k == n_read || entry_of_the_block < read[k])) {
+                  //       Eigen::Index n_nodes = n_merged;
+                  //       place_at_the_end(slots.merged_nodes[merged], n_nodes) = entry_of_the_block;
+                  //       place_at_the_end(slots.merged_partials[merged], n_merged) = partial_of_the_block;
+                  //       next_entry_of_the_block();
+                  // }
+                  while (true) {
+                        const bool a_block_entry_below
+                            = entry_of_the_block != no_entry_of_the_block && (k == n_read || entry_of_the_block < read[k]);
+                        const bool a_capture_below
+                            = at_the_capture < n_captures && (k == n_read || captured[at_the_capture].entry < read[k]);
+                        if (!a_block_entry_below && !a_capture_below) break;
+                        if (a_block_entry_below && (!a_capture_below || entry_of_the_block < captured[at_the_capture].entry)) {
+                              Eigen::Index n_nodes = n_merged;
+                              place_at_the_end(slots.merged_nodes[merged], n_nodes) = entry_of_the_block;
+                              place_at_the_end(slots.merged_partials[merged], n_merged) = partial_of_the_block;
+                              next_entry_of_the_block();
+                        } else {
+                              const std::uintptr_t entry_of_the_capture = captured[at_the_capture].entry;
+                              double partial_of_the_capture = 0.0;
+                              while (at_the_capture < n_captures && captured[at_the_capture].entry == entry_of_the_capture) {
+                                    double partial_of_one = 0.0;
+                                    std::memcpy(&partial_of_one, &captured[at_the_capture].bits, sizeof(double));
+                                    partial_of_the_capture += partial_of_one;
+                                    at_the_capture++;
+                              }
+                              Eigen::Index n_nodes = n_merged;
+                              place_at_the_end(slots.merged_nodes[merged], n_nodes) = entry_of_the_capture;
+                              place_at_the_end(slots.merged_partials[merged], n_merged) = partial_of_the_capture;
+                        }
                   }
                   if (k == n_read) break;
                   const double partial
@@ -3350,6 +4223,15 @@ inline void c09_partials_of_the_slots(stan::math::ChainableStack::AutodiffStackS
 inline void c09_nodes_of_the_slots(stan::math::ChainableStack::AutodiffStackStorage* const tape) {
 
       slots_written_by_the_flushed_chunks& slots = slots_written_by_the_flushed_chunks_of_the_chain();
+      //// (cut NB2 b: emit each newly deferred pre-chunk parent BEFORE this flush's slot nodes so reverse runs it after
+      ////  all carried slots of this and later flushes have added into c09_deferred_element_adjoints)
+      if (slots.n_deferred_parents > 0) {
+            const long cur_eval = state_of_this_thread().evaluations;
+            for (Eigen::Index d = 0; d < slots.n_deferred_parents; d++) {
+                  (void)new c09_deferred_element_reads_vari(static_cast<long>(slots.deferred_parents[d]), cur_eval);
+            }
+            slots.n_deferred_parents = 0;
+      }
       //// (v4: the flush's partials were per write. First each written slot's old node (from an earlier flush) keeps
       ////  its table where no flush writes, copied only when it is not there already (#2), and stops being the slot's
       ////  node: never rebuilt in place, so it stays below every node made now. Then one node per needed write, in log
@@ -3376,31 +4258,58 @@ inline void c09_nodes_of_the_slots(stan::math::ChainableStack::AutodiffStackStor
                   slots.kept_old[i] = 1;
                   slots.node[i] = 0;
             }
+            const std::uintptr_t* const write_needed_ptr = slots.write_needed.data();
+            const std::uintptr_t* const write_first_ptr = slots.write_first.data();
+            const std::uintptr_t* const write_count_ptr = slots.write_count.data();
+            const double* const write_value_ptr = slots.write_value.data();
+            std::uintptr_t* const write_node_ptr = slots.write_node.data();
+            const std::uintptr_t* const table_nodes_ptr = slots.table_nodes[slots.current].data();
+            const double* const table_partials_ptr = slots.table_partials[slots.current].data();
+            Eigen::Index needed_kept = 0;
             for (Eigen::Index w = 0; w < slots.n_log; w++) {
-                  if ((slots.write_needed[w] & 1U) == 0) continue;
-                  const Eigen::Index first_of_w = static_cast<Eigen::Index>(slots.write_first[w]);
-                  const Eigen::Index count_of_w = static_cast<Eigen::Index>(slots.write_count[w]);
-                  const Eigen::Index kept_first = slots.n_kept;
-                  for (Eigen::Index k = 0; k < count_of_w; k++) {
-                        std::uintptr_t entry = slots.table_nodes[slots.current][first_of_w + k];
-                        if ((entry & 1U) != 0) {
-                              entry = slots.write_node[static_cast<Eigen::Index>(entry >> 1)];
-                        }
-                        Eigen::Index n_nodes = slots.n_kept;
-                        place_at_the_end(slots.kept_nodes, n_nodes) = entry;
-                        place_at_the_end(slots.kept_partials, slots.n_kept)
-                            = slots.table_partials[slots.current][first_of_w + k];
+                  if ((write_needed_ptr[w] & 1U) != 0) {
+                        needed_kept += static_cast<Eigen::Index>(write_count_ptr[w]);
                   }
-                  c09_node_of_a_slot_vari* const made = new c09_node_of_a_slot_vari(slots.write_value[w],
+            }
+            const Eigen::Index kept_need = slots.n_kept + needed_kept;
+            if (kept_need > slots.kept_nodes.size() || kept_need > slots.kept_partials.size()) {
+                  const std::size_t bytes_of_a_chunk = c09_chunk_budget_bytes();
+                  const Eigen::Index entries_of_a_chunk
+                      = bytes_of_a_chunk == static_cast<std::size_t>(-1)
+                            ? 0
+                            : static_cast<Eigen::Index>(bytes_of_a_chunk / sizeof(stan::math::vari));
+                  const Eigen::Index new_cap
+                      = std::max<Eigen::Index>(std::max<Eigen::Index>(2 * slots.kept_nodes.size(), kept_need), entries_of_a_chunk);
+                  if (kept_need > slots.kept_nodes.size()) slots.kept_nodes.grow_keeping(new_cap);
+                  if (kept_need > slots.kept_partials.size()) slots.kept_partials.grow_keeping(new_cap);
+            }
+            std::uintptr_t* const kept_nodes_ptr = slots.kept_nodes.data();
+            double* const kept_partials_ptr = slots.kept_partials.data();
+            Eigen::Index kept_pos = slots.n_kept;
+            for (Eigen::Index w = 0; w < slots.n_log; w++) {
+                  if ((write_needed_ptr[w] & 1U) == 0) continue;
+                  const Eigen::Index first_of_w = static_cast<Eigen::Index>(write_first_ptr[w]);
+                  const Eigen::Index count_of_w = static_cast<Eigen::Index>(write_count_ptr[w]);
+                  const Eigen::Index kept_first = kept_pos;
+                  for (Eigen::Index k = 0; k < count_of_w; k++) {
+                        std::uintptr_t entry = table_nodes_ptr[first_of_w + k];
+                        if ((entry & 1U) != 0) {
+                              entry = write_node_ptr[static_cast<Eigen::Index>(entry >> 1)];
+                        }
+                        kept_nodes_ptr[kept_pos] = entry;
+                        kept_partials_ptr[kept_pos] = table_partials_ptr[first_of_w + k];
+                        kept_pos++;
+                  }
+                  c09_node_of_a_slot_vari* const made = new c09_node_of_a_slot_vari(write_value_ptr[w],
                                                                                    &slots.kept_nodes,
                                                                                    &slots.kept_partials,
                                                                                    kept_first,
                                                                                    count_of_w);
-                  slots.write_node[w] = reinterpret_cast<std::uintptr_t>(made);
-                  slots.lowest_node = std::min(slots.lowest_node, reinterpret_cast<std::uintptr_t>(made));
-                  slots.highest_node = std::max(slots.highest_node, reinterpret_cast<std::uintptr_t>(made));
+                  write_node_ptr[w] = reinterpret_cast<std::uintptr_t>(made);
             }
-            c09_slot_nodes_live_of_this_chain() = 1;
+            slots.n_kept = kept_pos;
+            //// (v4 nodes keep their tables in immutable kept_nodes/kept_partials and mark slots.shared[i] = 1 below,
+            ////  so they never need c09_slot_nodes_live copy-tracking; v2/v3 unshared nodes still set it below)
       }
       for (Eigen::Index i = 0; i < slots.n_slots; i++) {
             const ::nico::made_once_per_chain::matrix_of_the_workspace<std::uintptr_t, -1, 1>* const table_nodes
@@ -3437,8 +4346,8 @@ inline void c09_nodes_of_the_slots(stan::math::ChainableStack::AutodiffStackStor
                   slots.shared[i] = 1;
                   slots.first[i] = 0;
                   slots.count[i] = 0;
-                  *reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(slots.slot[i])
-                      = of_the_write;
+                  reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(slots.slot[i])
+                      ->hold_a_handle(reinterpret_cast<std::uintptr_t>(of_the_write), false);
                   slots.held[i] = 0;
                   slots.made[i] = 0;
                   if (slots.element[i] != 0) {
@@ -3487,8 +4396,8 @@ inline void c09_nodes_of_the_slots(stan::math::ChainableStack::AutodiffStackStor
             slots.lowest_node = std::min(slots.lowest_node, reinterpret_cast<std::uintptr_t>(made));
             slots.highest_node = std::max(slots.highest_node, reinterpret_cast<std::uintptr_t>(made));
             c09_slot_nodes_live_of_this_chain() = 1;
-            *reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(slots.slot[i])
-                = static_cast<stan::math::vari_value<double>*>(made);
+            reinterpret_cast<::nico::auto_chunking::pointer_to_a_vari<stan::math::vari_value<double>>*>(slots.slot[i])
+                ->hold_a_handle(reinterpret_cast<std::uintptr_t>(made), false);
             slots.held[i] = 0;
             slots.made[i] = 0;
             //// (an element's slot leaves once its node is made: its partials copied where no later flush writes, the
@@ -3511,52 +4420,61 @@ inline void c09_nodes_of_the_slots(stan::math::ChainableStack::AutodiffStackStor
       ////  its start and every held and made mark is cleared, so no index is held anywhere; then the active list emptied
       ////  and the address table filled again, so a later write of the element finds no slot and records it anew)
       Eigen::Index kept_slots = 0;
+      const std::uintptr_t* const retired_ptr = slots.retired.data();
       for (Eigen::Index i = 0; i < slots.n_slots; i++) {
-            if (slots.retired[i] != 0) continue;
+            if (retired_ptr[i] != 0) continue;
             if (kept_slots != i) {
-                  const auto move_entry = [i, kept_slots](auto& store) { store[kept_slots] = store[i]; };
-                  move_entry(slots.slot);
-                  move_entry(slots.held);
-                  move_entry(slots.stack_at_the_write);
-                  move_entry(slots.held_at_the_cycle_start);
-                  move_entry(slots.write_cycle);
-                  move_entry(slots.kept_old);
-                  move_entry(slots.node);
-                  move_entry(slots.shared);
-                  move_entry(slots.made);
-                  move_entry(slots.first);
-                  move_entry(slots.count);
-                  move_entry(slots.value);
-                  move_entry(slots.expand_by);
-                  move_entry(slots.old_first);
-                  move_entry(slots.old_count);
-                  move_entry(slots.element);
-                  move_entry(slots.retired);
-                  move_entry(slots.in_active);
+                  slots.slot.data()[kept_slots] = slots.slot.data()[i];
+                  slots.held.data()[kept_slots] = slots.held.data()[i];
+                  slots.stack_at_the_write.data()[kept_slots] = slots.stack_at_the_write.data()[i];
+                  slots.held_at_the_cycle_start.data()[kept_slots] = slots.held_at_the_cycle_start.data()[i];
+                  slots.write_cycle.data()[kept_slots] = slots.write_cycle.data()[i];
+                  slots.kept_old.data()[kept_slots] = slots.kept_old.data()[i];
+                  slots.node.data()[kept_slots] = slots.node.data()[i];
+                  slots.shared.data()[kept_slots] = slots.shared.data()[i];
+                  slots.made.data()[kept_slots] = slots.made.data()[i];
+                  slots.first.data()[kept_slots] = slots.first.data()[i];
+                  slots.count.data()[kept_slots] = slots.count.data()[i];
+                  slots.value.data()[kept_slots] = slots.value.data()[i];
+                  slots.expand_by.data()[kept_slots] = slots.expand_by.data()[i];
+                  slots.old_first.data()[kept_slots] = slots.old_first.data()[i];
+                  slots.old_count.data()[kept_slots] = slots.old_count.data()[i];
+                  slots.element.data()[kept_slots] = slots.element.data()[i];
+                  slots.retired.data()[kept_slots] = slots.retired.data()[i];
+                  slots.in_active.data()[kept_slots] = slots.in_active.data()[i];
             }
             kept_slots++;
       }
       if (kept_slots != slots.n_slots) {
             slots.n_slots = kept_slots;
-            //// (zeroed through the table's own pointer: one store per place, never a call per place)
-            std::uintptr_t* const places_of_the_address_table = slots.address_table.data();
-            for (Eigen::Index k = 0; k < 2 * slots.table_places; k++) {
-                  places_of_the_address_table[k] = 0;
-            }
-            const std::uint64_t mask = static_cast<std::uint64_t>(slots.table_places) - 1U;
-            for (Eigen::Index i = 0; i < slots.n_slots; i++) {
-                  std::uint64_t place = (static_cast<std::uint64_t>(slots.slot[i] >> 3) * 0x9E3779B97F4A7C15ULL)
-                                        >> slots.table_shift;
-                  while (slots.address_table[2 * place] != 0) {
-                        place = (place + 1U) & mask;
+            c09_forget_the_address_table(slots);
+            if (slots.n_slots > 0 && slots.table_places > 0) {
+                  std::uintptr_t* const at = slots.address_table.data();
+                  const std::uintptr_t* const sl_ptr = slots.slot.data();
+                  const std::uint64_t mask = static_cast<std::uint64_t>(slots.table_places) - 1U;
+                  const std::uintptr_t addr_gen_u = static_cast<std::uintptr_t>(slots.address_gen);
+                  const std::uintptr_t addr_gen_hi = addr_gen_u << 32;
+                  for (Eigen::Index i = 0; i < slots.n_slots; i++) {
+                        if (__builtin_expect(static_cast<std::uint64_t>(i + 1) > 0xFFFFFFFFULL, 0)) {
+                              throw std::logic_error("auto-chunking: c09 slot index exceeds 32-bit generation table");
+                        }
+                        const std::uintptr_t sl_i = sl_ptr[i];
+                        std::uint64_t place = (static_cast<std::uint64_t>(sl_i >> 3) * 0x9E3779B97F4A7C15ULL)
+                                              >> slots.table_shift;
+                        while ((at[2 * place + 1] >> 32) == addr_gen_u) {
+                              place = (place + 1U) & mask;
+                        }
+                        at[2 * place] = sl_i;
+                        at[2 * place + 1] = addr_gen_hi | static_cast<std::uintptr_t>(static_cast<std::uint32_t>(i + 1));
                   }
-                  slots.address_table[2 * place] = slots.slot[i];
-                  slots.address_table[2 * place + 1] = static_cast<std::uintptr_t>(i + 1);
             }
       }
+      std::uintptr_t* const in_active_reset_ptr = slots.in_active.data();
+      std::uintptr_t* const write_cycle_reset_ptr = slots.write_cycle.data();
+      const std::uintptr_t no_cycle = ~static_cast<std::uintptr_t>(0);
       for (Eigen::Index i = 0; i < slots.n_slots; i++) {
-            slots.in_active[i] = 0;
-            slots.write_cycle[i] = ~static_cast<std::uintptr_t>(0);
+            in_active_reset_ptr[i] = 0;
+            write_cycle_reset_ptr[i] = no_cycle;
       }
       slots.n_active = 0;
       slots.n_cycles = 0;
@@ -3597,7 +4515,19 @@ inline void c09_cut_the_outer_nodes_of_the_chunk() {
       outer_nodes_read_by_the_flushed_chunks& outer = outer_nodes_read_by_the_flushed_chunks_of_the_chain();
       std::uintptr_t* const nodes = outer.nodes.data();
       Eigen::Index kept = outer.first_of_the_chunk;
+      const Eigen::Index prefetch_ahead = 6;
       for (Eigen::Index k = outer.first_of_the_chunk; k < outer.count; k++) {
+            if (k + prefetch_ahead < outer.count && outer.table_places > 0) {
+                  const std::uintptr_t pf_node = nodes[k + prefetch_ahead];
+                  __builtin_prefetch(reinterpret_cast<const void*>(pf_node), 0, 1);
+                  const std::uint64_t pf_mask = static_cast<std::uint64_t>(outer.table_places) - 1U;
+                  const int pf_shift = outer.table_shift + 3;
+                  const std::uint64_t pf_line
+                      = pf_shift >= 64 ? 0U : (static_cast<std::uint64_t>(pf_node >> 6) * 0x9E3779B97F4A7C15ULL) >> pf_shift;
+                  const std::uint64_t pf_place = ((pf_line << 3) | static_cast<std::uint64_t>((pf_node >> 3) & 7U)) & pf_mask;
+                  const std::uintptr_t* const pf_tbl = outer.table.data();
+                  __builtin_prefetch(static_cast<const void*>(pf_tbl + pf_place), 1, 1);
+            }
             const stan::math::vari_value<double>* const vi
                 = reinterpret_cast<const stan::math::vari_value<double>*>(nodes[k]);
             //// (the list stays the distinct outer nodes of the loop, in the order first kept: a node given an adjoint
@@ -3721,7 +4651,7 @@ inline bool c09_flush_chunk(
       ////  seal check, as an escape is, so that after the seal the loop's end stops by name when the tape grew past
       ////  min(48, chunk_size - 1) from here; nothing runs unchunked in silence)
       if (c09_chunk_escaped_of_this_chain() != 0) {
-            c09_note_escaped_for_seal_check();
+            c09_note_escaped_for_seal_check("the flush found the chunk escaped (a write outside it)");
             return false;
       }
       state_of_the_thread& st = state_of_this_thread();
@@ -3731,7 +4661,7 @@ inline bool c09_flush_chunk(
           || st.reverse_ran
           || !evaluation_runs()
           || tape->nested_var_stack_sizes_.size() != st.depth) {
-            c09_note_escaped_for_seal_check();
+            c09_note_escaped_for_seal_check("the flush found the tape not the chunk's own (a reverse ran, no evaluation, or a nested tape open)");
             return false;
       }
       off_tls_aux_tables& aux = off_tls_aux();
@@ -3740,7 +4670,7 @@ inline bool c09_flush_chunk(
           || tape->var_nochain_stack_.size() < aux.c09_mark_vn
           || tape->var_alloc_stack_.size() < aux.c09_mark_va
           || st.taken < pool_mark) {
-            c09_note_escaped_for_seal_check();
+            c09_note_escaped_for_seal_check("the flush found the stacks or the pool below the chunk's marks");
             return false;
       }
       for (long op_i = pool_mark; op_i < st.taken; op_i++) {
@@ -3842,7 +4772,7 @@ inline bool c09_flush_chunk(
             ////  v4; a chunk that wrote elements of buffers made before it, which only v4 can flush, is given up)
             slots.v4_pays = chunk_bytes >= 2 * kept_bytes;
             if (!slots.v4_pays && aux.c09_element_lo <= aux.c09_element_hi) {
-                  c09_note_escaped_for_seal_check();
+                  c09_note_escaped_for_seal_check("the flush: elements of a buffer made before the chunk were written and v4 does not pay");
                   return false;
             }
       }
@@ -3988,7 +4918,7 @@ inline bool c09_flush_chunk(
                   st.reverse_ran = saved_reverse_ran;
                   fast_kept_reads_of_this_chain() = saved_fast_kept;
                   aux.c09_last_flush_cross_iter = true;
-                  c09_note_escaped_for_seal_check();
+                  c09_note_escaped_for_seal_check("the flush: a read carried across rows not through a recorded slot");
                   return false;
             }
             for (std::size_t idx = buf_mark; idx < aux.c09_prev_cycle_buf; idx++) {
@@ -4264,6 +5194,7 @@ inline bool c09_flush_chunk(
             for (Eigen::Index i = 0; i < slots_of_the_count.n_slots; i++) {
                   if (slots_of_the_count.made[i] != 0) slot_nodes_of_the_flush++;
             }
+            slot_nodes_of_the_flush += static_cast<std::size_t>(slots_of_the_count.n_deferred_parents);
       }
       //// (cut NW1 e: the arena's own bytes, where the slot nodes are made, never the numbers of the evaluation's)
       const std::size_t bytes_before_the_last_cycle
@@ -4464,16 +5395,14 @@ inline stan::math::var_value<double> c09_finalize_flushed_var(
             //// (only the nodes outside the chunks that the chunks read, recorded by the read hook and cut at each
             ////  flush; with no repeats across the chunks, so each node is counted and taken once)
             outer_nodes_read_by_the_flushed_chunks& outer = outer_nodes_read_by_the_flushed_chunks_of_the_chain();
-            std::uintptr_t* const nodes = outer.nodes.data();
-            //// (cut S1: every entry cut (first_of_the_chunk == count): the cut kept each node only when the table did
-            ////  not have it, and the table held every kept node until now, so the list is distinct and no sort is
-            ////  needed; c09_flushed_grad_vari adds once into each distinct target, so the order changes no number. An
-            ////  uncut tail: sorted and made distinct as before)
-            Eigen::Index n_distinct = outer.count;
+            //// (cut S1: every cut entry [0, first_of_the_chunk) is distinct and already in outer.table; deduplicate
+            ////  any uncut tail [first_of_the_chunk, count) in O(tail) via c09_cut_the_outer_nodes_of_the_chunk instead
+            ////  of sorting all outer.count entries)
             if (outer.first_of_the_chunk != outer.count) {
-                  std::sort(nodes, nodes + outer.count);
-                  n_distinct = static_cast<Eigen::Index>(std::unique(nodes, nodes + outer.count) - nodes);
+                  c09_cut_the_outer_nodes_of_the_chunk();
             }
+            std::uintptr_t* const nodes = outer.nodes.data();
+            const Eigen::Index n_distinct = outer.count;
             std::size_t n_nz = 0;
             for (Eigen::Index k = 0; k < n_distinct; k++) {
                   if (reinterpret_cast<const stan::math::vari_value<double>*>(nodes[k])->adj_ != 0.0) {
@@ -5028,10 +5957,31 @@ inline void a_vector_lets_go_of_the_completed_fill_mark(const void* const addres
       vec_collapse_take_a_vector_key(st, address);
 
 }
+inline void vec_collapse_set_row_window(::nico::made_once_per_chain::state_of_a_chain& chain,
+                                        const off_tls_aux_tables& aux,
+                                        const stan::math::stack_alloc::c09_checkpoint& cp) noexcept {
+
+      if (cp.next_loc != nullptr && cp.cur_block_end >= cp.next_loc) {
+            const char* span_lo = cp.next_loc;
+            if (aux.c09_old_top.next_loc != nullptr && aux.c09_old_top.cur_block == cp.cur_block
+                && aux.c09_old_top.next_loc > cp.next_loc && aux.c09_old_top.next_loc < cp.cur_block_end) {
+                  span_lo = aux.c09_old_top.next_loc;
+            }
+            chain.c09_row_window_lo = reinterpret_cast<std::uintptr_t>(span_lo);
+            chain.c09_row_window_len = static_cast<std::uintptr_t>(cp.cur_block_end - span_lo);
+      } else {
+            chain.c09_row_window_lo = 0;
+            chain.c09_row_window_len = 0;
+      }
+
+}
 inline void vec_collapse_disarm_clean() noexcept {
 
       if (!::nico::made_once_per_chain::this_thread_has_a_chain()) return;
-      c09_chunk_active_of_this_chain() &= ~static_cast<std::uint8_t>(2);
+      ::nico::made_once_per_chain::state_of_a_chain& chain_for_disarm = ::nico::made_once_per_chain::state_of_this_chain();
+      chain_for_disarm.c09_chunk_active &= ~static_cast<std::uint8_t>(2);
+      chain_for_disarm.c09_row_window_len = 0;
+      c09_clear_outer_mirror(chain_for_disarm);
       collapsed_vec_store& st = collapsed_vec_store_of_this_chain();
       if (st.cb_saved) {
             blocks_of_the_thread& cb = connected_blocks();
@@ -5237,9 +6187,54 @@ __attribute__((cold)) inline void vec_collapse_disarm_for_accumulator(const bool
       }
 
 }
-__attribute__((cold)) inline void vec_collapse_note_read(const void* p, const void* holder, const bool a_scalar_node) {
+__attribute__((noinline)) inline void vec_collapse_note_read(const void* p, const void* holder, const bool a_scalar_node) {
 
       if (p == nullptr) return;
+      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
+      if (tape == nullptr) return;
+      const ::nico::made_once_per_chain::state_of_a_chain& chain = tape->nico_state_of_the_chain_;
+      state_of_the_thread& thread_of_the_read
+          = chain.state_of_the_engine != nullptr
+                ? *chain.state_of_the_engine
+                : state_of_this_thread();
+      off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(thread_of_the_read).aux;
+      if (__builtin_expect(tape->nested_var_stack_sizes_.size() > thread_of_the_read.depth, 0)) {
+            if ((chain.c09_chunk_active & 1) != 0 && tape->memalloc_.c09_arena_in_window(aux.c09_row_cp, p)) {
+                  return;
+            }
+            if (thread_of_the_read.inside > 0 && aux.blocks_engine_num != nullptr) {
+                  const blocks_of_the_thread& est = *aux.blocks_engine_num;
+                  const std::uintptr_t p_addr = reinterpret_cast<std::uintptr_t>(p);
+                  if (p_addr >= est.min_addr && p_addr < est.max_addr) {
+                        if (est.current >= 0 && est.current < est.n) {
+                              const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(est.block[est.current]);
+                              const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(est.block[est.current] + est.used);
+                              if (p_addr >= lo && p_addr < hi) {
+                                    return;
+                              }
+                        }
+                        for (int blk = std::min(est.current, est.n); blk-- > 0;) {
+                              const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(est.block[blk]);
+                              const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(est.block[blk] + est.capacity[blk]);
+                              if (p_addr >= lo && p_addr < hi) {
+                                    return;
+                              }
+                        }
+                  }
+                  if (est.big_requests != nullptr) {
+                        const blocks_of_the_thread& big = *est.big_requests;
+                        if (p_addr >= big.min_addr && p_addr < big.max_addr) {
+                              for (int blk = std::min(big.current, big.n); blk-- > 0;) {
+                                    const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(big.block[blk]);
+                                    const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(big.block[blk] + big.capacity[blk]);
+                                    if (p_addr >= lo && p_addr < hi) {
+                                          return;
+                                    }
+                              }
+                        }
+                  }
+            }
+      }
       //// (cut XR1, the belt: a read of a node made in an EARLIER cycle of the open loop chunk,
       ////  by a holder no flush repoints, is r3's read: a temporary of a statement of log_prob around an _lp function's
       ////  adds. A flush between the make and the read gives the node back, so it stops by name after the seal. Holders
@@ -5247,28 +6242,45 @@ __attribute__((cold)) inline void vec_collapse_note_read(const void* p, const vo
       ////  never flush, ADD1), a recorded slot (the flush repoints it), and an arena holder made in this cycle (Stan's own
       ////  copy inside a function, which no add falls inside). An element of a live heap buffer of the chunk is seen
       ////  apart and never stopped, as N1b defers the flush whilst the buffer lives)
-      if (holder != nullptr) {
-            stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
-            if (tape != nullptr) {
-                  const ::nico::made_once_per_chain::state_of_a_chain& chain = tape->nico_state_of_the_chain_;
-                  if ((chain.c09_chunk_active & 1) != 0 && chain.c09_chunk_escaped == 0 && chain.c09_lr_frame_bottom != 0) {
-                        state_of_the_thread& thread_of_the_read = state_of_this_thread();
-                        off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(thread_of_the_read).aux;
-                        const bool of_an_earlier_cycle = tape->memalloc_.c09_in_window(aux.c09_mem_cp, p)
-                                                         && !tape->memalloc_.c09_in_window(aux.c09_row_cp, p);
-                        const std::uintptr_t h = reinterpret_cast<std::uintptr_t>(holder);
-                        const std::uintptr_t frame_bottom = chain.c09_lr_frame_bottom;
-                        //// (cut LP1: a callee's add takes the cycle path, so a frame at or above the last cold add was
-                        ////  live at that add: only a holder below both it and log_prob's frame bottom is exempt)
-                        const std::uintptr_t place_of_the_cold_add = aux.c09_place_of_the_last_cold_add;
-                        const std::uintptr_t exempt_below = place_of_the_cold_add != 0 && place_of_the_cold_add < frame_bottom
-                                                            ? place_of_the_cold_add : frame_bottom;
-                        const bool a_callee_local = h < exempt_below && frame_bottom - h < (1ULL << 20);
-                        if (of_an_earlier_cycle && !a_callee_local
-                            && !tape->memalloc_.c09_in_window(aux.c09_row_cp, holder)) {
+      int known_in_chunk = -1;
+      int known_in_row = -1;
+      Eigen::Index known_vari_w = -2;
+      if (holder != nullptr && (chain.c09_chunk_active & 1) != 0 && chain.c09_chunk_escaped == 0
+          && chain.c09_lr_frame_bottom != 0) {
+            const std::uintptr_t h = reinterpret_cast<std::uintptr_t>(holder);
+            const std::uintptr_t frame_bottom = chain.c09_lr_frame_bottom;
+            //// (cut LP1: a callee's add takes the cycle path, so a frame at or above the last cold add was
+            ////  live at that add: only a holder below both it and log_prob's frame bottom is exempt)
+            const std::uintptr_t place_of_the_cold_add = aux.c09_place_of_the_last_cold_add;
+            const std::uintptr_t exempt_below = place_of_the_cold_add != 0 && place_of_the_cold_add < frame_bottom
+                                                ? place_of_the_cold_add : frame_bottom;
+            const bool a_callee_local = h < exempt_below && frame_bottom - h < (1ULL << 20);
+            if (!a_callee_local) {
+                  const bool p_in_chunk
+                      = tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, p)
+                        || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation,
+                                                              aux.c09_mem_cp.numbers_current,
+                                                              aux.c09_mem_cp.numbers_used,
+                                                              aux.c09_mem_cp.numbers_big_current, p);
+                  known_in_chunk = p_in_chunk ? 1 : 0;
+                  if (p_in_chunk) {
+                        const bool p_in_row
+                            = tape->memalloc_.c09_arena_in_window(aux.c09_row_cp, p)
+                              || lies_in_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                                    aux.c09_row_cp.numbers_current,
+                                                                    aux.c09_row_cp.numbers_used,
+                                                                    aux.c09_row_cp.numbers_big_current, p);
+                        known_in_row = p_in_row ? 1 : 0;
+                        if (!p_in_row
+                            && !(tape->memalloc_.c09_arena_in_window(aux.c09_row_cp, holder)
+                                 || lies_in_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                                       aux.c09_row_cp.numbers_current,
+                                                                       aux.c09_row_cp.numbers_used,
+                                                                       aux.c09_row_cp.numbers_big_current, holder))) {
                               //// (the address table of the slots, read in place: the chain's kept object when it is
                               ////  this evaluation's; none recorded otherwise)
                               bool a_recorded_slot = false;
+                              known_vari_w = -1;
                               const slots_written_by_the_flushed_chunks* const slots
                                   = static_cast<const slots_written_by_the_flushed_chunks*>(chain.c09_slots_object);
                               //// (cut XR1 c: p written into a recorded slot or a live heap buffer of
@@ -5277,23 +6289,36 @@ __attribute__((cold)) inline void vec_collapse_note_read(const void* p, const vo
                               if (slots != nullptr && slots->evaluation == thread_of_the_read.evaluations
                                   && slots->n_vari > 0) {
                                     const std::uintptr_t bits = reinterpret_cast<std::uintptr_t>(p);
-                                    const std::uint64_t mask = static_cast<std::uint64_t>(slots->vari_places) - 1U;
-                                    for (std::uint64_t place
-                                         = (static_cast<std::uint64_t>(bits >> 3) * 0x9E3779B97F4A7C15ULL) >> slots->vari_shift;
-                                         slots->vari_table[2 * place] != 0; place = (place + 1U) & mask) {
-                                          if (slots->vari_table[2 * place] == bits) {
-                                                a_recorded_slot = true;
-                                                break;
+                                    if (!slots->vari_has_unlogged && slots->n_log > 0
+                                        && slots->log_held.data()[slots->n_log - 1] == bits) {
+                                          a_recorded_slot = true;
+                                          known_vari_w = slots->n_log - 1;
+                                    } else {
+                                          const std::uintptr_t* const vt = slots->vari_table.data();
+                                          const std::uint64_t mask = static_cast<std::uint64_t>(slots->vari_places) - 1U;
+                                          const std::uintptr_t gen_u = static_cast<std::uintptr_t>(slots->vari_gen);
+                                          for (std::uint64_t place
+                                               = (static_cast<std::uint64_t>(bits >> 3) * 0x9E3779B97F4A7C15ULL) >> slots->vari_shift;
+                                               (vt[2 * place + 1] >> 32) == gen_u; place = (place + 1U) & mask) {
+                                                if (vt[2 * place] == bits) {
+                                                      a_recorded_slot = true;
+                                                      const Eigen::Index w_found
+                                                          = static_cast<Eigen::Index>(vt[2 * place + 1] & 0xFFFFFFFFULL) - 1;
+                                                      known_vari_w = w_found >= 0 ? w_found : -1;
+                                                      break;
+                                                }
                                           }
                                     }
                               }
                               if (!a_recorded_slot && slots != nullptr && slots->evaluation == thread_of_the_read.evaluations
-                                  && slots->table_places > 0) {
+                                  && slots->n_slots > 0 && slots->table_places > 0) {
+                                    const std::uintptr_t* const at = slots->address_table.data();
                                     const std::uint64_t mask = static_cast<std::uint64_t>(slots->table_places) - 1U;
+                                    const std::uintptr_t addr_gen_u = static_cast<std::uintptr_t>(slots->address_gen);
                                     for (std::uint64_t place
                                          = (static_cast<std::uint64_t>(h >> 3) * 0x9E3779B97F4A7C15ULL) >> slots->table_shift;
-                                         slots->address_table[2 * place] != 0; place = (place + 1U) & mask) {
-                                          if (slots->address_table[2 * place] == h) {
+                                         (at[2 * place + 1] >> 32) == addr_gen_u; place = (place + 1U) & mask) {
+                                          if (at[2 * place] == h) {
                                                 a_recorded_slot = true;
                                                 break;
                                           }
@@ -5321,19 +6346,25 @@ __attribute__((cold)) inline void vec_collapse_note_read(const void* p, const vo
       ////  the outer matrix's adjoint, which the per-slot seeded passes would run once per slot, so a read of one outside
       ////  the open loop chunk's window is marked for BC1, whose stops name it when slots are written)
       if (!a_scalar_node) {
-            stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read = stan::math::ChainableStack::instance_;
-            if (tape_of_the_read == nullptr) return;
-            off_tls_aux_tables& aux_of_the_read = off_tls_aux();
-            if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) != 0
-                && !tape_of_the_read->memalloc_.c09_in_window(aux_of_the_read.c09_mem_cp, p)) {
-                  aux_of_the_read.c09_block_column_in_the_open_chunk = true;
+            if ((chain.c09_chunk_active & 1) != 0) {
+                  const bool p_in_chunk
+                      = known_in_chunk >= 0
+                            ? (known_in_chunk != 0)
+                            : (tape->memalloc_.c09_arena_in_window(aux.c09_mem_cp, p)
+                               || lies_in_the_numbers_since_with_aux(aux, aux.c09_mem_cp.numbers_evaluation,
+                                                                     aux.c09_mem_cp.numbers_current,
+                                                                     aux.c09_mem_cp.numbers_used,
+                                                                     aux.c09_mem_cp.numbers_big_current, p));
+                  if (!p_in_chunk) {
+                        aux.c09_block_column_in_the_open_chunk = true;
+                  }
             }
-            aux_of_the_read.c09_note_reads_without_record = true;
-            c09_note_outer_read(p);
-            aux_of_the_read.c09_note_reads_without_record = false;
+            aux.c09_note_reads_without_record = true;
+            c09_note_outer_read_with_state(p, tape, thread_of_the_read, aux, known_in_chunk, known_in_row, known_vari_w);
+            aux.c09_note_reads_without_record = false;
             return;
       }
-      c09_note_outer_read(p);
+      c09_note_outer_read_with_state(p, tape, thread_of_the_read, aux, known_in_chunk, known_in_row, known_vari_w);
 
 }
 inline void vec_collapse_note_nuisance(stan::math::vari_value<double>* vi, int pos) noexcept {
@@ -5667,7 +6698,8 @@ inline void vec_collapse_collect_held_dag(state_of_the_thread& th,
                   vec_collapse_collect_held_dag(th, st, op.operands[j].operation, expected_R);
             } else if (okind == one_var) {
                   if (op.operands[j].node != nullptr) c09_note_outer_read(op.operands[j].node);
-            } else if (okind != cut_numbers && okind != small_numbers
+            } else if (okind != cut_numbers && okind != cut_numbers_with_adjoints
+                       && okind != small_numbers
                        && okind != cut_integers && okind != small_integers
                        && okind != cut_vars && okind != small_vars
                        && okind != one_number && okind != one_integer) {
@@ -5707,7 +6739,8 @@ inline bool vec_collapse_collect_single_row_dag(state_of_the_thread& th,
                         stan::math::vari_value<double>* const vi = o.vars[row * o.stride].vi_.get();
                         if (vi != nullptr) c09_note_outer_read(vi);
                   }
-            } else if (o.kind != cut_numbers && o.kind != small_numbers
+            } else if (o.kind != cut_numbers && o.kind != cut_numbers_with_adjoints
+                       && o.kind != small_numbers
                        && o.kind != cut_integers && o.kind != small_integers
                        && o.kind != one_number && o.kind != one_integer) {
                   return false;
@@ -5759,9 +6792,17 @@ class fused_held_single_row_vari final : public stan::math::vari {
             ////  above), so a dead local runs exactly and a carried one stops by name)
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) {
                   for (std::size_t di = 0; di < st.single_row_dag.size; di++) {
-                        if (st.single_row_dag.data[di] < off_tls_aux().c09_pool_at_open) {
+                        const long dag_op_id = st.single_row_dag.data[di];
+                        if (dag_op_id < off_tls_aux().c09_pool_at_open) {
                               off_tls_aux().c09_seeded_pass_reached_an_array = true;
                               return;
+                        }
+                        const operation& dag_op = th.pool[dag_op_id];
+                        for (int j = 0; j < dag_op.n_operands; j++) {
+                              if (dag_op.operands[j].kind == cut_numbers_with_adjoints) {
+                                    off_tls_aux().c09_seeded_pass_reached_an_array = true;
+                                    return;
+                              }
                         }
                   }
             }
@@ -5772,11 +6813,19 @@ class fused_held_single_row_vari final : public stan::math::vari {
             ////  noted in the probe's pass, as op_ is above)
             const bool in_the_probe_pass = off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations;
             for (std::size_t di = 0; di < st.single_row_dag.size; di++) {
-                  if (__builtin_expect(in_the_probe_pass, 0)
-                      && st.single_row_dag.data[di] < off_tls_aux().c09_pool_at_open) {
-                        off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
-                  }
                   operation& dop = th.pool[st.single_row_dag.data[di]];
+                  if (__builtin_expect(in_the_probe_pass, 0)) {
+                        if (st.single_row_dag.data[di] < off_tls_aux().c09_pool_at_open) {
+                              off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                        } else {
+                              for (int j = 0; j < dop.n_operands; j++) {
+                                    if (dop.operands[j].kind == cut_numbers_with_adjoints) {
+                                          off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                                          break;
+                                    }
+                              }
+                        }
+                  }
                   size_the_workspace(dop, 0, 1);
                   bind_the_connected_workspace(dop, 1);
                   dop.rows = nullptr;
@@ -5896,9 +6945,9 @@ inline stan::math::var vec_collapse_eval_held_row(const long dep_op,
 ////  had before the fill (in place, x[i] = f(x[i])), read from the operation it held then as a fill reads any held
 ////  operation's row; a row the fill has already written, or one past the front with no operation of before, stops
 ////  by name (r1))
-inline bool vec_collapse_read_a_row_of_its_target(const void* const vec_obj,
-                                                 const long k,
-                                                 stan::math::var& out) {
+inline bool vec_collapse_read_a_row_raw_of_its_target(const void* const vec_obj,
+                                                     const long k,
+                                                     std::uintptr_t& out_raw) {
 
       if (!::nico::made_once_per_chain::this_thread_has_a_chain()) return false;
       //// (cut RD2 (3) b: only while a fill is armed, so every read site calls this with no test of its own)
@@ -5914,7 +6963,7 @@ inline bool vec_collapse_read_a_row_of_its_target(const void* const vec_obj,
                       "auto-chunking: fused fill read a row of its own target it has not written yet, and the"
                       " target held no operation before the fill");
             }
-            out = vec_collapse_eval_held_row(static_cast<long>(st.operation_of_before) - 1, k);
+            out_raw = vec_collapse_eval_held_row(static_cast<long>(st.operation_of_before) - 1, k).vi_.raw();
             return true;
       }
       //// (cut RD2 (2) r1: a row the fill has already written is never served here: the write of a chunk's last row
@@ -5923,6 +6972,16 @@ inline bool vec_collapse_read_a_row_of_its_target(const void* const vec_obj,
       throw std::runtime_error(
           "auto-chunking: fused fill read a row of its own target that it has already written (row "
           + std::to_string(k + 1) + ", the fill's front at row " + std::to_string(st.last_row + 1) + ")");
+
+}
+inline bool vec_collapse_read_a_row_of_its_target(const void* const vec_obj,
+                                                 const long k,
+                                                 stan::math::var_value<double>& out) {
+
+      std::uintptr_t raw = 0;
+      if (!vec_collapse_read_a_row_raw_of_its_target(vec_obj, k, raw)) return false;
+      out = stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(raw));
+      return true;
 
 }
 inline bool vec_collapse_record_or_consume_closing(const long k,
@@ -6646,7 +7705,12 @@ __attribute__((noinline)) inline bool vec_collapse_arm_common(
           : reinterpret_cast<std::uintptr_t>(&stack_probe);
       st.caller_anchor = 0;
       c09_chunk_escaped_of_this_chain() = 0;
-      c09_chunk_active_of_this_chain() = 2;
+      {
+            ::nico::made_once_per_chain::state_of_a_chain& chain_for_vc = ::nico::made_once_per_chain::state_of_this_chain();
+            c09_prepare_outer_mirror(chain_for_vc);
+            vec_collapse_set_row_window(chain_for_vc, off_tls_aux(), st.chunk_mem_cp);
+            chain_for_vc.c09_chunk_active = 2;
+      }
       return true;
 
 }
@@ -6831,6 +7895,7 @@ inline void vec_collapse_flush_chunk(const bool is_final) {
             cb.used = st.cb_after_fc_used;
       }
       c09_cut_the_outer_nodes_of_the_chunk();
+      c09_clear_outer_mirror(::nico::made_once_per_chain::state_of_this_chain());
       if (st.chunk_nuis_pos.size > 0) {
             stan::math::internal::nicostan_nuisance_block_t* const blk
                 = stan::math::internal::nicostan_nuisance_block_of_this_chain();
@@ -6942,6 +8007,7 @@ inline void vec_collapse_flush_chunk(const bool is_final) {
             st.chunk_mark_va = tape->var_alloc_stack_.size();
             st.chunk_mem_cp = tape->memalloc_.c09_save();
             aux.c09_mem_cp = st.chunk_mem_cp;
+            vec_collapse_set_row_window(::nico::made_once_per_chain::state_of_this_chain(), aux, st.chunk_mem_cp);
             st.chunk_pool_mark = th.taken;
             c09_chunk_escaped_of_this_chain() = 0;
             c09_chunk_active_of_this_chain() |= 2;
@@ -8000,6 +9066,16 @@ inline const stan::math::var* vars_of_the_operation_at_rows(const std::uintptr_t
           && op.nuisance_gradient != nullptr && inside_a_chunk()) {
             return replay_of_arena_column_with_adjoints_at_rows(op, rows, n);
       }
+      if (op.whole == nullptr && inside_a_chunk()) {
+            stan::math::ChainableStack::AutodiffStackStorage* const tape_now = stan::math::ChainableStack::instance_;
+            if (tape_now != nullptr && tape_now->nested_var_stack_sizes_.size() > s.depth) {
+                  const replay_at_rows_t at_rows = replay_at_rows_of(op);
+                  if (at_rows != nullptr) {
+                        const stan::math::var* const x = at_rows(op, rows, n);
+                        if (x != nullptr) return x;
+                  }
+            }
+      }
       if (rows == nullptr && n == op.R) return whole_vars_of_the_operation(number);
       if (op.whole == nullptr && 2 * n < op.R) {
             if (op.part != nullptr && op.n_of_the_part == n
@@ -8912,7 +9988,7 @@ inline bool write_a_vector_index(V& x,
             const auto make_multi_mapping = [&](const long rows) -> multi_write_mapping& {
                   multi_write_mapping& mm = *new (bytes_on_the_arena(sizeof(multi_write_mapping))) multi_write_mapping();
                   mm.rows = rows;
-                  mm.branch_of_row = static_cast<std::int16_t*>(bytes_on_the_arena(rows * sizeof(std::int16_t)));
+                  mm.branch_of_row = reinterpret_cast<std::int16_t*>(bytes_kept_for_a_read<std::uint8_t>(rows * static_cast<long>(sizeof(std::int16_t))));
                   mm.src_of_row = integers_kept_for_a_read(rows);
                   for (long r = 0; r < rows; r++) {
                         mm.branch_of_row[r] = 0;
@@ -8943,8 +10019,7 @@ inline bool write_a_vector_index(V& x,
                               multi_write_mapping& mm
                                   = *new (bytes_on_the_arena(sizeof(multi_write_mapping))) multi_write_mapping();
                               mm.rows = rows;
-                              mm.branch_of_row
-                                  = static_cast<std::int16_t*>(bytes_on_the_arena(rows * sizeof(std::int16_t)));
+                              mm.branch_of_row = reinterpret_cast<std::int16_t*>(bytes_kept_for_a_read<std::uint8_t>(rows * static_cast<long>(sizeof(std::int16_t))));
                               mm.src_of_row = integers_kept_for_a_read(rows);
                               std::memcpy(mm.branch_of_row, prev_mm.branch_of_row,
                                           static_cast<std::size_t>(rows) * sizeof(std::int16_t));

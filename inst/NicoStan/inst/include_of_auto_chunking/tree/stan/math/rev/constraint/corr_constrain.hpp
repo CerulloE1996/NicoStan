@@ -55,6 +55,69 @@ inline auto corr_constrain(const Eigen::Matrix<S, -1, 1>& x, S& lp) {
   return corr_constrain<Jacobian, column_of_vars, S>(x, lp);
 }
 
+template <typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, -1, -1>& x) {
+  const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<false>(x, nullptr);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Eigen::Matrix<S, -1, -1>>(x);
+}
+
+template <typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, -1, -1>& x, S& lp) {
+  const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<true>(x, &lp);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Eigen::Matrix<S, -1, -1>, S>(x, lp);
+}
+
+template <bool Jacobian, typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, -1, -1>& x, S& lp) {
+  const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<Jacobian>(x, &lp);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Jacobian, Eigen::Matrix<S, -1, -1>, S>(x, lp);
+}
+
+template <typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, 1, -1>& x) {
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<false>(x, nullptr);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Eigen::Matrix<S, 1, -1>>(x);
+}
+
+template <typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, 1, -1>& x, S& lp) {
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<true>(x, &lp);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Eigen::Matrix<S, 1, -1>, S>(x, lp);
+}
+
+template <bool Jacobian, typename S, require_var_t<S>* = nullptr>
+inline auto corr_constrain(const Eigen::Matrix<S, 1, -1>& x, S& lp) {
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+      && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+    return ::nico::chunked_functions::corr_constrain_by_chunks<Jacobian>(x, &lp);
+  }
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("corr_constrain", static_cast<long>(x.size()));
+  return corr_constrain<Jacobian, Eigen::Matrix<S, 1, -1>, S>(x, lp);
+}
+
 }  // namespace math
 }  // namespace stan
 #endif

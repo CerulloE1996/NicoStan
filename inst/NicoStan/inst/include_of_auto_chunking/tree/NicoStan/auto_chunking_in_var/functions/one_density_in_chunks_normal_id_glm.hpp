@@ -143,12 +143,21 @@ inline return_type_t<T_y, T_x, T_alpha, T_beta, T_scale> normal_id_glm_lpdf_in_c
             if constexpr (is_constant_all<T_x>::value) {
                   x_beta.noalias() = x_ref.middleRows(first_row, rows) * beta_val;
             } else {
-                  for (long i = 0; i < rows; i++) {
-                        double s = 0.0;
-                        for (long j = 0; j < K; j++) {
-                              s += x_ref.coeff(first_row + i, j).val() * beta_values[j];
+                  //// (cut NG3: stock's column-major gemv order, x_beta += x.col(j) beta_j on the chunk's rows, each
+                  ////  column's run read in place; before, row by row across the columns, a stride of N a step, kept:)
+                  // for (long i = 0; i < rows; i++) {
+                  //       double s = 0.0;
+                  //       for (long j = 0; j < K; j++) {
+                  //             s += x_ref.coeff(first_row + i, j).val() * beta_values[j];
+                  //       }
+                  //       x_beta.coeffRef(i) = s;
+                  // }
+                  x_beta.setZero();
+                  for (long j = 0; j < K; j++) {
+                        const double beta_j = beta_values[j];
+                        for (long i = 0; i < rows; i++) {
+                              x_beta.coeffRef(i) += x_ref.coeff(first_row + i, j).val() * beta_j;
                         }
-                        x_beta.coeffRef(i) = s;
                   }
             }
             //// (cut NG2: Stan's own expressions of prim/prob/normal_id_glm_lpdf.hpp on the chunk's rows, in the chunk's
@@ -200,11 +209,18 @@ inline return_type_t<T_y, T_x, T_alpha, T_beta, T_scale> normal_id_glm_lpdf_in_c
                       += y_scaled.matrix() * beta_val.transpose();
                   if constexpr (!is_constant_all<T_beta>::value) {
                         //// (beta's partial: x transposed times mu_derivative, added up across the chunks)
-                        for (long i = 0; i < rows; i++) {
-                              const long n = first_row + i;
-                              for (long j = 0; j < K; j++) {
-                                    partials[place_of_beta + j] += value_of(x_ref.coeff(n, j)) * y_scaled.coeff(i);
-                              }
+                        //// (cut NG3 b: stock's x_val' mu_derivative, a dot product down each column of the chunk's rows;
+                        ////  before, row by row across the columns, a stride of N a step, kept:)
+                        // for (long i = 0; i < rows; i++) {
+                        //       const long n = first_row + i;
+                        //       for (long j = 0; j < K; j++) {
+                        //             partials[place_of_beta + j] += value_of(x_ref.coeff(n, j)) * y_scaled.coeff(i);
+                        //       }
+                        // }
+                        for (long j = 0; j < K; j++) {
+                              double s = 0.0;
+                              for (long i = 0; i < rows; i++) s += value_of(x_ref.coeff(first_row + i, j)) * y_scaled.coeff(i);
+                              partials[place_of_beta + j] += s;
                         }
                   }
             }

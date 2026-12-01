@@ -2,6 +2,7 @@
 #define STAN_MATH_PRIM_PROB_SKEW_DOUBLE_EXPONENTIAL_LCCDF_HPP
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #endif
 
 #include <stan/math/prim/meta.hpp>
@@ -62,6 +63,9 @@ return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lccdf(
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_loc, T_scale, T_skewness> {
+  if constexpr (!stan::is_constant_all<T_y, T_loc, T_scale, T_skewness>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("skew_double_exponential_lccdf", static_cast<long>(max_size(y, mu, sigma, tau)));
+  }
 #endif
 
   static constexpr const char* function = "skew_double_exponential_lccdf";

@@ -34,6 +34,33 @@ public:
 
             const long R = m2_.rows;
             const long elements = m2_.rows * m2_.cols;
+            //// (cut DPM1: both operands one piece of numbers: each column segment of a chunk two adds of Maps, as
+            ////  stock's two Eigen expressions; the same one add an element per operand, in the same order)
+            const bool m1_in_one_piece = m1_.nodes == nullptr && m1_.values != nullptr
+                                         && (!m1_.has_vars || m1_.adjoints != nullptr);
+            const bool m2_in_one_piece = m2_.nodes == nullptr && m2_.values != nullptr
+                                         && (!m2_.has_vars || m2_.adjoints != nullptr);
+            if (m1_in_one_piece && m2_in_one_piece) {
+                  for (long s = 0; s < elements; s += elements_of_a_chunk_) {
+                        const long e = std::min(elements, s + elements_of_a_chunk_);
+                        long k = s;
+                        while (k < e) {
+                              const long i0 = k % R;
+                              const long n = std::min(e - k, R - i0);
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> g(result_adjoints_ + k, n);
+                              if (m1_.has_vars) {
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(m1_.adjoints + i0, n)
+                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(m2_.values + k, n) * g;
+                              }
+                              if (m2_.has_vars) {
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(m2_.adjoints + k, n)
+                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(m1_.values + i0, n) * g;
+                              }
+                              k += n;
+                        }
+                  }
+                  return;
+            }
             for (long s = 0; s < elements; s += elements_of_a_chunk_) {
                   const long e = std::min(elements, s + elements_of_a_chunk_);
                   //// (the row of element k, stepped from the first of the chunk, no remainder a element)

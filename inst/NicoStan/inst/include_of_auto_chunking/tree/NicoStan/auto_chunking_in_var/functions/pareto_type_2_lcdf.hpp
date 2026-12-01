@@ -36,7 +36,8 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lcdf_by_chunks(c
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
                                          + number_column_copied_under_kind_3<T_scale>() + number_column_copied_under_kind_3<T_shape>();
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 2 && columns_of_vars > columns_of_numbers
+                    && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2, 3: y, mu, lambda, alpha)
       operand_run_by_chunks o[4] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(lambda, R, kind_of_the_partials), operand_of(alpha, R, kind_of_the_partials)};

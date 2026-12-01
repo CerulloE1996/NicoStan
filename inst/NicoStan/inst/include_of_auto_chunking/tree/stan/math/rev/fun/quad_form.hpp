@@ -311,6 +311,15 @@ inline promote_scalar_t<var, EigMat2> quad_form(const EigMat1& A,
     if constexpr (::nico::chunked_var::every_call_is_given_a_moved_matrix_of_vars<decltype(A), decltype(B), decltype(symmetric)>::value) {
       return nico_plain_of_the_call([](const auto&... nico_a) { return quad_form(nico_a...); }(A, B, symmetric));
     } else {
+      //// (cut QFM1: B of more than min(48, chunk_size - 1) columns, chunk by chunk in its own file, functions/quad_form.hpp;
+      ////  fewer columns keep the route below)
+      if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
+        if (::nico::chunked_functions::quad_form_of_a_matrix_runs_by_chunks(A, B)) {
+          nico_plain_of_the_call nico_result;
+          ::nico::chunked_functions::quad_form_of_a_matrix_by_chunks(nico_result, A, B, symmetric);
+          return nico_result;
+        }
+      }
       if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
                     && (std::is_same<std::decay_t<EigMat1>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
                         || std::is_same<std::decay_t<EigMat1>, Eigen::Matrix<double, -1, -1>>::value)
@@ -512,6 +521,13 @@ inline auto quad_form(const Mat1& A, const Mat2& B, bool symmetric = false) {
 
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
+  //// (cut QFV2: a var_value matrix (or one with a plain operand) takes the Eigen matrix overload's route,
+  ////  functions/quad_form.hpp, into the lambda's own result type; stock's checks and symmetric step inside it)
+  if (::nico::chunked_functions::quad_form_of_a_matrix_runs_by_chunks(A, B)) {
+    std::decay_t<decltype(nico_body_of_the_call())> nico_result;
+    ::nico::chunked_functions::quad_form_of_a_matrix_by_chunks(nico_result, A, B, symmetric);
+    return nico_result;
+  }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<
                     decltype(nico_body_of_the_call()), decltype(A), decltype(B), decltype(symmetric)>::value) {
     using nico_plain_of_the_call
@@ -559,6 +575,13 @@ template <typename Mat, typename Vec, require_matrix_t<Mat>* = nullptr,
           require_any_var_matrix_t<Mat, Vec>* = nullptr>
 inline var quad_form(const Mat& A, const Vec& B, bool symmetric = false) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut QFV1: at the overload's top, before Stan's body and its named stop, as rev/fun/cbrt.hpp: a var_value of a
+  ////  matrix or of a column (or one of each with a plain operand) takes the Eigen column overload's route,
+  ////  functions/quad_form.hpp, stock's check_square and check_multiplicable first inside it; for a column the
+  ////  symmetric form is the same number)
+  if (::nico::chunked_functions::quad_form_of_a_column_runs_by_chunks(A, B)) {
+    return ::nico::chunked_functions::quad_form_of_a_column_by_chunks(A, B);
+  }
   auto nico_body_of_the_call = [&]() -> stan::math::var {
 #endif
 

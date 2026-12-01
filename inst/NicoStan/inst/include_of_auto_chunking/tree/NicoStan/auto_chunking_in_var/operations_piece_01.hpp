@@ -1699,6 +1699,8 @@ inline blocks_of_the_thread& kept_value_arena_of_this_thread() {
       if (s.shared_temps->kept_value_arena == nullptr) {
             s.shared_temps->kept_value_arena = new blocks_of_the_thread(doubles_of_a_block);
             s.shared_temps->free_kept_value_arena = &destroy_kept_value_arena;
+            the_vector_of_the_engine_may_grow(s.shared_temps->kept_op_ids, 128, "the kept operation ids of the thread");
+            the_vector_of_the_engine_may_grow(s.shared_temps->compact_patches, 128, "the compaction patches of the thread");
             s.shared_temps->kept_op_ids.reserve(128);
             s.shared_temps->compact_patches.reserve(128);
       }
@@ -1820,11 +1822,13 @@ inline void reclaim_unused_kept_value_blocks(const long eval,
       if (kept_ids.empty()) return;
       std::vector<unsigned char>& live = off_tls_aux().reclaim_live;
       std::vector<long>& work = off_tls_aux().reclaim_work;
+      the_vector_of_the_engine_may_grow(live, static_cast<std::size_t>(pool_taken), "the live-reclaim marks of the thread");
       live.assign(static_cast<std::size_t>(pool_taken), 0);
       work.clear();
       const auto enqueue = [&](const long id) {
             if (id >= 0 && id < pool_taken && live[id] == 0) {
                   live[id] = 1;
+                  the_vector_of_the_engine_may_grow(work, work.size() + 1, "the live-reclaim work queue of the thread");
                   work.push_back(id);
             }
       };
@@ -1938,6 +1942,7 @@ inline void reclaim_unused_kept_value_blocks(const long eval,
                   double* dst = carve_existing(len);
                   if (dst == nullptr) { rollback(); return; }
                   std::memcpy(stage + pos, op.kept_values, static_cast<std::size_t>(len) * sizeof(double));
+                  the_vector_of_the_engine_may_grow(patches, patches.size() + 1, "the compaction patches of the thread");
                   patches.push_back(compact_patch{&op, dst, len, false});
                   pos += len;
             }
@@ -1946,6 +1951,7 @@ inline void reclaim_unused_kept_value_blocks(const long eval,
                   double* fdst = carve_existing(fd);
                   if (fdst == nullptr) { rollback(); return; }
                   std::memcpy(stage + pos, op.row_is_kept, static_cast<std::size_t>(op.R));
+                  the_vector_of_the_engine_may_grow(patches, patches.size() + 1, "the compaction patches of the thread");
                   patches.push_back(compact_patch{&op, fdst, fd, true});
                   pos += fd;
             }

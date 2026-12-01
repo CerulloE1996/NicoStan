@@ -15,11 +15,36 @@
 //// (agent 014, 25 Nov: a column of vars x with one finite upper bound of numbers runs Stan's own body below chunk by
 ////  chunk, functions/ub_constrain.hpp; every other matrix call above min(50, chunk_size) elements stops, named)
 #define NICO_UB_CONSTRAIN_ROUTE_BY_CHUNKS(JACOBIAN, LP_POINTER)                                              \
-  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value                \
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value                \
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)            \
                 && std::is_arithmetic<std::decay_t<U>>::value) {                                            \
     if (static_cast<double>(ub) != INFTY && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size())) \
-        && ::nico::chunked_functions::elementwise_constrain_runs_by_chunks(x)) {                             \
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {                                         \
       return ::nico::chunked_functions::ub_constrain_by_chunks<JACOBIAN>(static_cast<double>(ub), x, LP_POINTER); \
+    }                                                                                                        \
+  }                                                                                                          \
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value               \
+                && std::is_arithmetic<std::decay_t<U>>::value) {                                            \
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x); \
+    if (static_cast<double>(ub) != INFTY && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size())) \
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {                                \
+      return ::nico::chunked_functions::ub_constrain_by_chunks<JACOBIAN>(static_cast<double>(ub), x, LP_POINTER); \
+    }                                                                                                        \
+  }                                                                                                          \
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value                \
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)            \
+                && std::is_same<std::decay_t<U>, stan::math::var>::value) {                                  \
+    if (stan::math::value_of(ub) != INFTY && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size())) \
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {                                         \
+      return ::nico::chunked_functions::ub_constrain_with_var_ub_by_chunks<JACOBIAN>(ub, x, LP_POINTER);    \
+    }                                                                                                        \
+  }                                                                                                          \
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value               \
+                && std::is_same<std::decay_t<U>, stan::math::var>::value) {                                  \
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x); \
+    if (stan::math::value_of(ub) != INFTY && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size())) \
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {                                \
+      return ::nico::chunked_functions::ub_constrain_with_var_ub_by_chunks<JACOBIAN>(ub, x, LP_POINTER);    \
     }                                                                                                        \
   }                                                                                                          \
   if (stan::math::value_of(ub) != INFTY) {                                                                   \
@@ -265,6 +290,16 @@ template <typename T, typename U, require_all_matrix_t<T, U>* = nullptr,
           require_any_st_var<T, U>* = nullptr>
 inline auto ub_constrain(const T& x, const U& ub) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+                && std::is_same<value_type_t<U>, double>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::elementwise_constrain_runs_by_chunks(x)) {
+      check_matching_dims("ub_constrain", "x", x, "ub", ub);
+      return ::nico::chunked_functions::elementwise_constrain_by_chunks<false>(::nico::chunked_functions::ub_constrain_with_bounds_by_rows_run_by_chunks<U>{ub},
+                                                                               x,
+                                                                               nullptr);
+    }
+  }
   //// (a matrix of bounds: no chunked route yet, the named stop above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ub_constrain", static_cast<long>(x.size()));
 #endif
@@ -332,6 +367,16 @@ template <typename T, typename U, require_all_matrix_t<T, U>* = nullptr,
           require_any_st_var<T, U>* = nullptr>
 inline auto ub_constrain(const T& x, const U& ub, return_type_t<T, U>& lp) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+                && std::is_same<value_type_t<U>, double>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::elementwise_constrain_runs_by_chunks(x)) {
+      check_matching_dims("ub_constrain", "x", x, "ub", ub);
+      return ::nico::chunked_functions::elementwise_constrain_by_chunks<true>(::nico::chunked_functions::ub_constrain_with_bounds_by_rows_run_by_chunks<U>{ub},
+                                                                              x,
+                                                                              &lp);
+    }
+  }
   //// (a matrix of bounds: no chunked route yet, the named stop above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ub_constrain", static_cast<long>(x.size()));
 #endif

@@ -195,13 +195,30 @@ stan::return_type_t<T_y, T_dof, T_scale> inv_wishart_cholesky_lpdf_by_chunks(con
             for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
                   const long m = std::min(k - c0, columns_of_a_chunk);
                   ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
-                  for (long j = 0; j < m; j++) {
-                        for (long i = 0; i < k; i++) {
-                              B_values[j * k + i] = s_of(i, c0 + j);
+                  //// (cut IWS1: L_S of numbers is read by the solve where it is, L_S.data() + c0 k, element stride 1 and
+                  ////  column stride k, the solve's own strided form (it copies them into work itself); the route's gate
+                  ////  admits for numbers only a plain matrix or a Map of one (prim/prob/inv_wishart_cholesky_lpdf.hpp
+                  ////  :57-60); before, every block was first copied into B_values, kept for L_S of vars)
+                  // for (long j = 0; j < m; j++) {
+                  //       for (long i = 0; i < k; i++) {
+                  //             B_values[j * k + i] = s_of(i, c0 + j);
+                  //       }
+                  // }
+                  const double* const B_of_the_block = [&]() -> const double* {
+                        if constexpr (L_S_has_vars) {
+                              for (long j = 0; j < m; j++) {
+                                    for (long i = 0; i < k; i++) {
+                                          B_values[j * k + i] = s_of(i, c0 + j);
+                                    }
+                              }
+                              return B_values;
+                        } else {
+                              return L_S.data() + c0 * k;
                         }
-                  }
+                  }();
                   stan::math::var lp_block = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                        const stan::math::var* const C = mdivide_left_tri_low_of_a_block_of_numbers_held_once(f, a_adjoints, B_values, B_adjoints_or_none, 1, k, m, work, c_room);
+                        // const stan::math::var* const C = mdivide_left_tri_low_of_a_block_of_numbers_held_once(f, a_adjoints, B_values, B_adjoints_or_none, 1, k, m, work, c_room);
+                        const stan::math::var* const C = mdivide_left_tri_low_of_a_block_of_numbers_held_once(f, a_adjoints, B_of_the_block, B_adjoints_or_none, 1, k, m, work, c_room);
                         stan::math::var dot_LYinvLS = 0.0;
                         //// (Stan's dot_self of each column's k - c lower elements: Stan's dot_self on pieces of a fixed 48
                         ////  elements when a chunk holds more than 48, its copy of each onto the arena of that fixed size, and

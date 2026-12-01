@@ -174,7 +174,7 @@ class deserializer {
    */
   template <typename RVec, typename IntVec,
             require_all_vector_like_t<RVec, IntVec>* = nullptr>
-  deserializer(const RVec& data_r, const IntVec& data_i)
+  __attribute__((always_inline)) deserializer(const RVec& data_r, const IntVec& data_i)
       : map_r_(data_r.data(), data_r.size()),
         map_i_(data_i.data(), data_i.size()),
         r_size_(data_r.size()),
@@ -1278,7 +1278,10 @@ class deserializer {
       const Eigen::Index n_rows = static_cast<Eigen::Index>(vecsize);
       if (n_rows <= 0 || k_dim < 1) return false;
       const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(k_dim);
-      if (!nico_can_chunk_read_span(total, n_rows)) return false;
+      const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+          || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(k_dim))
+              && nico_can_chunk_read_span(total, static_cast<Eigen::Index>(total)));
+      if (!col_route_ok) return false;
       const size_t saved_pos = this->pos_r_;
       check_r_capacity(total);
       const bool is_nuis = (saved_pos < nuisance_size_);
@@ -1415,9 +1418,20 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lb_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(inner_sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(InnerSizes) == 1
+                    && (std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, row_vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, std::vector<T>>::value)) {
+        const long inner_k = static_cast<long>((inner_sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lb_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(inner_sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -1528,9 +1542,20 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ub_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(inner_sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(InnerSizes) == 1
+                    && (std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, row_vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, std::vector<T>>::value)) {
+        const long inner_k = static_cast<long>((inner_sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ub_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(inner_sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -1666,9 +1691,20 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lub_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(inner_sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(InnerSizes) == 1
+                    && (std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, row_vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, std::vector<T>>::value)) {
+        const long inner_k = static_cast<long>((inner_sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lub_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(inner_sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -1787,9 +1823,20 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("offset_multiplier_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(inner_sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(InnerSizes) == 1
+                    && (std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, row_vector_t>::value
+                        || std::is_same<std::decay_t<value_type_t<Ret>>, std::vector<T>>::value)) {
+        const long inner_k = static_cast<long>((inner_sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("offset_multiplier_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(inner_sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -2873,7 +2920,10 @@ class deserializer {
       const Eigen::Index k_dim = static_cast<Eigen::Index>((sizes, ...));
       const Eigen::Index n_rows = static_cast<Eigen::Index>(vecsize);
       const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(k_dim);
-      if (n_rows > 0 && k_dim >= 2 && nico_can_chunk_read_span(total, n_rows)) {
+      const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+          || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(k_dim))
+              && nico_can_chunk_read_span(total, static_cast<Eigen::Index>(total)));
+      if (n_rows > 0 && k_dim >= 2 && col_route_ok) {
         const size_t saved_pos = this->pos_r_;
         check_r_capacity(total);
         const bool is_nuis = (saved_pos < nuisance_size_);
@@ -2944,9 +2994,17 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("unit_vector_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(Sizes) == 1 && std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value) {
+        const long inner_k = static_cast<long>((sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("unit_vector_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -3050,7 +3108,11 @@ class deserializer {
       if (n_rows > 0 && k_dim >= 2) {
         const Eigen::Index km1 = k_dim - 1;
         const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(km1);
-        if (nico_can_chunk_read_span(total, n_rows)) {
+        const Eigen::Index out_total = n_rows * k_dim;
+        const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+            || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(km1))
+                && nico_can_chunk_read_span(total, out_total));
+        if (col_route_ok) {
           const size_t saved_pos = this->pos_r_;
           check_r_capacity(total);
           const bool is_nuis = (saved_pos < nuisance_size_);
@@ -3137,9 +3199,18 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("simplex_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(Sizes) == 1 && std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value) {
+        const long inner_km1 = static_cast<long>((sizes, ...)) - 1;
+        inner_chunked = inner_km1 >= 2
+                        && !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_km1);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("simplex_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -3241,7 +3312,11 @@ class deserializer {
       if (n_rows > 0 && k_dim >= 2) {
         const Eigen::Index km1 = k_dim - 1;
         const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(km1);
-        if (nico_can_chunk_read_span(total, n_rows)) {
+        const Eigen::Index out_total = n_rows * k_dim;
+        const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+            || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(km1))
+                && nico_can_chunk_read_span(total, out_total));
+        if (col_route_ok) {
           const size_t saved_pos = this->pos_r_;
           check_r_capacity(total);
           const bool is_nuis = (saved_pos < nuisance_size_);
@@ -3308,9 +3383,18 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("sum_to_zero_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(Sizes) == 1 && std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value) {
+        const long inner_km1 = static_cast<long>((sizes, ...)) - 1;
+        inner_chunked = inner_km1 >= 2
+                        && !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_km1);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("sum_to_zero_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -3404,7 +3488,10 @@ class deserializer {
       const Eigen::Index k_dim = static_cast<Eigen::Index>((sizes, ...));
       const Eigen::Index n_rows = static_cast<Eigen::Index>(vecsize);
       const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(k_dim);
-      if (n_rows > 0 && k_dim >= 2 && nico_can_chunk_read_span(total, n_rows)) {
+      const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+          || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(k_dim))
+              && nico_can_chunk_read_span(total, static_cast<Eigen::Index>(total)));
+      if (n_rows > 0 && k_dim >= 2 && col_route_ok) {
         const size_t saved_pos = this->pos_r_;
         check_r_capacity(total);
         const bool is_nuis = (saved_pos < nuisance_size_);
@@ -3466,9 +3553,17 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ordered_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(Sizes) == 1 && std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value) {
+        const long inner_k = static_cast<long>((sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("ordered_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;
@@ -3560,7 +3655,10 @@ class deserializer {
       const Eigen::Index k_dim = static_cast<Eigen::Index>((sizes, ...));
       const Eigen::Index n_rows = static_cast<Eigen::Index>(vecsize);
       const size_t total = static_cast<size_t>(n_rows) * static_cast<size_t>(k_dim);
-      if (n_rows > 0 && k_dim >= 2 && nico_can_chunk_read_span(total, n_rows)) {
+      const bool col_route_ok = nico_can_chunk_read_span(total, n_rows)
+          || (!::nico::auto_chunking::rows_are_cut(static_cast<long>(k_dim))
+              && nico_can_chunk_read_span(total, static_cast<Eigen::Index>(total)));
+      if (n_rows > 0 && k_dim >= 2 && col_route_ok) {
         const size_t saved_pos = this->pos_r_;
         check_r_capacity(total);
         const bool is_nuis = (saved_pos < nuisance_size_);
@@ -3622,9 +3720,17 @@ class deserializer {
     //// (sweep B: no route above took the array; Stan's read of its vecsize pieces makes every element of it during
     ////  sampling, so above min(48, chunk_size - 1) elements of the whole array it stops by name)
     if constexpr (is_var<T>::value) {
-      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_ordered_constrain of an array",
-                                                                   static_cast<long>(vecsize)
-                                                                       * static_cast<long>(nico_total_elems(sizes...)));
+      bool inner_chunked = false;
+      if constexpr (sizeof...(Sizes) == 1 && std::is_same<std::decay_t<value_type_t<Ret>>, vector_t>::value) {
+        const long inner_k = static_cast<long>((sizes, ...));
+        inner_chunked = !::nico::auto_chunking::rows_are_cut(static_cast<long>(vecsize))
+                        && ::nico::auto_chunking::rows_are_cut(inner_k);
+      }
+      if (!inner_chunked) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_ordered_constrain of an array",
+                                                                     static_cast<long>(vecsize)
+                                                                         * static_cast<long>(nico_total_elems(sizes...)));
+      }
     }
 #endif
     std::decay_t<Ret> ret;

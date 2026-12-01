@@ -31,8 +31,10 @@ constexpr bool tcrossprod_takes() {
             } else {
                   //// (cut CR1: also the Transpose of a matrix of vars, stock crossprod's tcrossprod(M.transpose()), read
                   ////  through its nested matrix by tcrossprod_of_vars_by_chunks)
+                  //// (cut CR2: and the Transpose of a Map of one, a matrix parameter as stanc gives it)
                   return std::is_same<D, Eigen::Matrix<stan::math::var, -1, -1>>::value
-                         || std::is_same<D, Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value;
+                         || std::is_same<D, Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value
+                         || std::is_same<D, Eigen::Transpose<const Eigen::Map<Eigen::Matrix<stan::math::var, -1, -1>>>>::value;
             }
       } else {
             return false;
@@ -84,8 +86,10 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
       long stride = 1;
       //// (cut CR1, cdb946f3's 07:0x: a Transpose of a matrix of vars M (J x K) is read through M itself, x(i, j) = M(j, i):
       ////  element k = i + j K of x is element j + i J of M; every other operand, element k itself)
+      //// (cut CR2: also the Transpose of a Map of a plain matrix of vars, its nested Map read the same way)
       constexpr bool x_is_a_transpose
-          = std::is_same<D, Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value;
+          = std::is_same<D, Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value
+            || std::is_same<D, Eigen::Transpose<const Eigen::Map<Eigen::Matrix<stan::math::var, -1, -1>>>>::value;
       const auto place_in_the_read = [K, J](const long k) -> long {
             if constexpr (x_is_a_transpose) {
                   return (k / K) + (k % K) * J;
@@ -114,16 +118,44 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
             x_adjoints = ac::numbers_of_the_evaluation(K * J);
             if (!o.is_a_scalar && o.vars == nullptr && o.adjoints != nullptr && o.has_vars) {
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) x_values[k] = o.value(place_in_the_read(k));
+                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
+                        long place = place_in_the_read(s);
+                        long i_of_k = s % K;
+                        for (long k = s; k < s + len; k++) {
+                              x_values[k] = o.value(place);
+                              if constexpr (x_is_a_transpose) {
+                                    if (++i_of_k == K) {
+                                          i_of_k = 0;
+                                          place = place - (K - 1) * J + 1;
+                                    } else {
+                                          place += J;
+                                    }
+                              } else {
+                                    ++place;
+                              }
+                        }
                   });
                   block_adds = o.adjoints;
                   stride = o.stride;
             } else {
                   places = reinterpret_cast<double**>(ac::numbers_of_the_evaluation(K * J));
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
+                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
+                        long place = place_in_the_read(s);
+                        long i_of_k = s % K;
                         for (long k = s; k < s + len; k++) {
-                              x_values[k] = o.value(place_in_the_read(k));
-                              places[k] = o.place_of_the_adjoint(place_in_the_read(k));
+                              x_values[k] = o.value(place);
+                              places[k] = o.place_of_the_adjoint(place);
+                              if constexpr (x_is_a_transpose) {
+                                    if (++i_of_k == K) {
+                                          i_of_k = 0;
+                                          place = place - (K - 1) * J + 1;
+                                    } else {
+                                          place += J;
+                                    }
+                              } else {
+                                    ++place;
+                              }
                         }
                   });
             }
@@ -146,36 +178,26 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
       //// (cut TC2: stock's res = val * val^T, one Eigen GEMM over the Maps; the upper-then-copy before, kept)
       // upper_then_lower_of_tcrossprod_by_chunks(va, vr);
       vr.noalias() = va * va.transpose();
-      //// (cut TC1: stock's reverse forms S = res.adj + res.adj^T, then ONE GEMM S val into a temporary T, then adds T;
-      ////  S and T in the store of the evaluation, made here)
-      double* const sum_of_the_adjoint_and_its_transpose = ac::numbers_of_the_evaluation(K * K);
-      double* const product_of_the_reverse = ac::numbers_of_the_evaluation(K * J);
+      //// (stock's reverse forms S = res.adj + res.adj^T in place in result_adjoints, then ONE GEMM S * val directly
+      ////  into x_adjoints, avoiding K x K and K x J temporary stores)
       stan::math::reverse_pass_callback([x_values, x_adjoints, places, block_adds, stride, result_adjoints, K, J,
-                                         place_in_the_read, sum_of_the_adjoint_and_its_transpose,
-                                         product_of_the_reverse]() mutable {
+                                         place_in_the_read]() mutable {
             const map_t va_r(x_values, K, J);
-            const map_t g(result_adjoints, K, K);
+            map_t S(result_adjoints, K, K);
+            for (long j = 0; j < K; j++) {
+                  S.coeffRef(j, j) += S.coeff(j, j);
+                  for (long i = j + 1; i < K; i++) {
+                        const double s = S.coeff(i, j) + S.coeff(j, i);
+                        S.coeffRef(i, j) = s;
+                        S.coeffRef(j, i) = s;
+                  }
+            }
             map_t x_adj(x_adjoints, K, J);
             if (places != nullptr || block_adds != nullptr) {
-                  ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) x_adjoints[k] = 0.0;
-                  });
+                  x_adj.noalias() = S * va_r;
+            } else {
+                  x_adj.noalias() += S * va_r;
             }
-            // ac::for_each_chunk(K, [&](const long s, const long len) {
-            //       x_adj.noalias() += g.middleCols(s, len) * va_r.middleRows(s, len);
-            //       x_adj.noalias() += g.middleRows(s, len).transpose() * va_r.middleRows(s, len);
-            // });
-            map_t S(sum_of_the_adjoint_and_its_transpose, K, K);
-            ac::for_each_chunk(K, [&](const long s, const long len) {
-                  for (long j = s; j < s + len; j++) {
-                        for (long i = 0; i < K; i++) S.coeffRef(i, j) = g.coeff(i, j) + g.coeff(j, i);
-                  }
-            });
-            map_t product_of_s_and_the_values(product_of_the_reverse, K, J);
-            product_of_s_and_the_values.noalias() = S * va_r;
-            ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                  for (long k = s; k < s + len; k++) x_adjoints[k] += product_of_the_reverse[k];
-            });
             if (places != nullptr) {
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
                         for (long k = s; k < s + len; k++) {
@@ -186,7 +208,22 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
                   //// (cut RA2: a block read's sums into block_adds[k stride], k up, as its places would take them)
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
                         //// (cut CR1, cdb946f3's remap: a Transpose's element k adds at M's element place_in_the_read(k))
-                        for (long k = s; k < s + len; k++) block_adds[place_in_the_read(k) * stride] += x_adjoints[k];
+                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
+                        long place = place_in_the_read(s);
+                        long i_of_k = s % K;
+                        for (long k = s; k < s + len; k++) {
+                              block_adds[place * stride] += x_adjoints[k];
+                              if constexpr (x_is_a_transpose) {
+                                    if (++i_of_k == K) {
+                                          i_of_k = 0;
+                                          place = place - (K - 1) * J + 1;
+                                    } else {
+                                          place += J;
+                                    }
+                              } else {
+                                    ++place;
+                              }
+                        }
                   });
             }
       });

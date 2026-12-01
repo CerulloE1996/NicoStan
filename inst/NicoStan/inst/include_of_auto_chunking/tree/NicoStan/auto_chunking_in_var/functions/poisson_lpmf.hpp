@@ -12,6 +12,55 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD5: streaming vari node for poisson_lpmf(n, lambda_held) over a pure-numbers held lambda DAG,
+////  Task 20b: 5 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_poisson_lpmf final : public stan::math::vari {
+
+public:
+      const long lambda_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+
+      node_of_streamed_poisson_lpmf(const double value,
+                                    const long lambda_place,
+                                    const long R,
+                                    const long rows_of_a_chunk,
+                                    const int* const n_ptr,
+                                    const int n_scalar)
+          : stan::math::vari(value),
+            lambda_place_(lambda_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(lambda_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> lam_v(vals, m);
+                                                   if (n_ptr_ != nullptr) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>() / lam_v - 1.0);
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (static_cast<double>(n_scalar_) / lam_v - 1.0);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_n, typename T_rate>
 stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
                                                    const T_rate& lambda) {
@@ -21,6 +70,116 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
       NICO_AGENT_2_ENTERED(function);
       stan::math::check_consistent_sizes(function, "Random variable", n, "Rate parameter", lambda);
       const long R = static_cast<long>(stan::math::max_size(n, lambda));
+      //// (cut SD5: Task 20b O(chunk_size) streaming path for poisson_lpmf(n, lambda_held))
+      if constexpr (!stan::is_constant_all<T_rate>::value && !stan::is_stan_scalar<std::decay_t<T_rate>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool sd5_n_is_column = !std::is_integral<std::decay_t<T_n>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (!sd5_n_is_column) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n);
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(lambda, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (!sd5_n_is_column) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (!sd5_n_is_column) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_of_multiply_log = 0.0;
+                  double sum_of_lambda = 0.0;
+                  double sum_of_lgamma = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_lambda = false;
+                  double first_bad_lambda = 0.0;
+                  bool an_infinite_lambda = false;
+                  bool a_lambda_of_0_with_a_count = false;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> lam_v(vals, c);
+                                                             const auto n_val = [&]() {
+                                                                   if constexpr (sd5_n_is_column) {
+                                                                         return Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr + b, c).template cast<double>();
+                                                                   } else {
+                                                                         return static_cast<double>(n_sc);
+                                                                   }
+                                                             }();
+                                                             const bool lam_ok = (lam_v >= 0.0).all();
+                                                             if (!lam_ok && !has_bad_lambda) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] >= 0.0)) {
+                                                                               has_bad_lambda = true;
+                                                                               first_bad_lambda = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             every_row_checks = every_row_checks && every_one_of(n_val >= 0.0) && lam_ok;
+                                                             if (!every_row_checks) return;
+                                                             an_infinite_lambda = an_infinite_lambda || (lam_v == inf).any();
+                                                             if constexpr (sd5_n_is_column) {
+                                                                   a_lambda_of_0_with_a_count = a_lambda_of_0_with_a_count || ((lam_v == 0.0) && (n_val != 0.0)).any();
+                                                             } else {
+                                                                   a_lambda_of_0_with_a_count = a_lambda_of_0_with_a_count || ((lam_v == 0.0).any() && (n_sc != 0));
+                                                             }
+                                                             if (an_infinite_lambda || a_lambda_of_0_with_a_count) return;
+                                                             if constexpr (sd5_n_is_column) {
+                                                                   add_the_sum_of_the_chunk(sum_of_multiply_log,
+                                                                                            n_val.binaryExpr(lam_v, [](const double x, const double y) { return stan::math::multiply_log(x, y); }),
+                                                                                            c);
+                                                             } else {
+                                                                   const double n_d = static_cast<double>(n_sc);
+                                                                   add_the_sum_of_the_chunk(sum_of_multiply_log,
+                                                                                            lam_v.unaryExpr([n_d](const double y) { return stan::math::multiply_log(n_d, y); }),
+                                                                                            c);
+                                                             }
+                                                             sum_of_lambda += sum_of_the_chunk(lam_v, c);
+                                                             if constexpr (include_summand<propto>::value && sd5_n_is_column) {
+                                                                   add_the_sum_of_the_chunk(sum_of_lgamma, (n_val + 1.0).unaryExpr([](const double x) { return stan::math::lgamma(x); }), c);
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              stan::math::check_nonnegative(function, "Random variable", n);
+                              if (has_bad_lambda) {
+                                    stan::math::check_nonnegative(function, "Rate parameter", first_bad_lambda);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_rate>::value) {
+                              return 0.0;
+                        }
+                        if (an_infinite_lambda || a_lambda_of_0_with_a_count) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        const double N = static_cast<double>(R);
+                        if constexpr (include_summand<propto>::value && !sd5_n_is_column) {
+                              sum_of_lgamma = stan::math::lgamma(static_cast<double>(n_sc) + 1.0);
+                        }
+                        double logp = sum_of_multiply_log;
+                        if constexpr (include_summand<propto, T_rate>::value) {
+                              logp -= sum_of_lambda * N / static_cast<double>(stan::math::size(lambda));
+                        }
+                        if constexpr (include_summand<propto>::value) {
+                              logp -= sum_of_lgamma * N / static_cast<double>(stan::math::size(n));
+                        }
+                        return stan::math::var(new node_of_streamed_poisson_lpmf(logp, held_place, R, stream_chunk, n_ptr, n_sc));
+                  }
+            }
+      }
       //// (cut MW3: the calculator's bytes of a row; before, chunk_size_of(R), kept)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_rate>());

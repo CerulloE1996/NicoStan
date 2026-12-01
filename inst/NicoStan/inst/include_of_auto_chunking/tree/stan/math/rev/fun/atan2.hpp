@@ -3,6 +3,7 @@
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/elementwise_function_run_by_chunks_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <array>
 #include <stdexcept>
@@ -158,6 +159,10 @@ template <typename Mat1, typename Mat2,
           require_all_matrix_t<Mat1, Mat2>* = nullptr>
 inline auto atan2(const Mat1& a, const Mat2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::var_matrix_pair_runs_by_chunks(a, b)) {
+    check_matching_dims("atan2", "a", a, "b", b);
+    return ::nico::chunked_functions::var_matrix_elementwise_of_a_pair_by_chunks<::nico::chunked_functions::atan2_run_by_chunks>(a, b);
+  }
   auto nico_body_of_the_call = [&]() {
     //// (cut SB6 (4), cdb946f3's 06:5x class: the named stop as the lambda's first statement, for every operand type)
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("atan2",
@@ -264,6 +269,9 @@ template <typename Scalar, typename VarMat,
           require_stan_scalar_t<Scalar>* = nullptr>
 inline auto atan2(const Scalar& a, const VarMat& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::var_matrix_pair_runs_by_chunks(a, b)) {
+    return ::nico::chunked_functions::var_matrix_elementwise_of_a_pair_by_chunks<::nico::chunked_functions::atan2_run_by_chunks>(a, b);
+  }
   auto nico_body_of_the_call = [&]() {
 #endif
 #ifdef NICOSTAN_AUTO_CHUNKING
@@ -359,6 +367,9 @@ template <typename VarMat, typename Scalar,
           require_stan_scalar_t<Scalar>* = nullptr>
 inline auto atan2(const VarMat& a, const Scalar& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::var_matrix_pair_runs_by_chunks(a, b)) {
+    return ::nico::chunked_functions::var_matrix_elementwise_of_a_pair_by_chunks<::nico::chunked_functions::atan2_run_by_chunks>(a, b);
+  }
   auto nico_body_of_the_call = [&]() {
 #endif
 #ifdef NICOSTAN_AUTO_CHUNKING

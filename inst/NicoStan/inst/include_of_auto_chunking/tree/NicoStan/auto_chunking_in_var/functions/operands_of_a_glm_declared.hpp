@@ -43,8 +43,10 @@ struct is_a_plain_matrix {
 
       using D = std::decay_t<T>;
       using S = stan::scalar_type_t<D>;
-      static constexpr bool value = (std::is_same<S, double>::value || stan::is_var<S>::value)
-          && std::is_same<D, Eigen::Matrix<S, -1, -1>>::value;
+      static constexpr bool value = ((std::is_same<S, double>::value || stan::is_var<S>::value)
+          && std::is_same<D, Eigen::Matrix<S, -1, -1>>::value)
+          || std::is_same<D, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+          || std::is_same<D, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value;
 
 };
 

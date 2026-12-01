@@ -1047,6 +1047,8 @@ struct operation {
       bool element_reads_at_once = false;
       bool element_reads_have_adjoints = false;
       double* adjoints_of_the_element_reads = nullptr;
+      double* c09_deferred_element_adjoints = nullptr;
+      long c09_deferred_element_adjoints_eval = -1;
       //// (the columns of the scratch: 3; a row sum of NicoSIMD's its derivatives, its one-value operands and its work)
       int scratch_columns = 3;
       //// (the chunk a chain's forward last ran in: its middle function steps' values in its scratch are of it)
@@ -1623,9 +1625,6 @@ struct shared_closing_temps_of_the_thread {
       long cap[max_depths] = {};
       std::uint64_t gen[max_depths] = {};
       std::vector<double*> retired[max_depths];
-      std::vector<long> places_in_turn;
-      std::vector<int> places_of_the_rows;
-      std::vector<std::uint64_t> keys_of_the_rows;
       std::uint64_t ws_reserved_epoch = 0ULL;
       //// (the bytes of one chunk the headroom was reserved at, and after the first reverse: never the model's N)
       double ws_reserved_bytes = -1.0;
@@ -2878,6 +2877,42 @@ inline tail_row_fold_state& tail_row_fold() {
 }
 inline void take_the_pool_of_buffers_from_its_start();
 inline void maybe_push_after_first_reverse_node(std::size_t depth);
+//// (cut RG1: a std::vector of the engine's own state grows only before the seal, in the sizing gradients; after the
+////  seal, a growth past the capacity they reached would be a heap request during sampling: it is the error naming the
+////  vector, its new size and its capacity, as the kept indices' own (below), never an allocation. Called just before
+////  the growth, whose line is unchanged; a growth within the capacity allocates nothing and goes on)
+inline void stop_if_engine_container_grows_after_seal(const std::size_t cap,
+                                                      const std::size_t n,
+                                                      const char* name_of_the_vector) {
+
+      if (__builtin_expect(n <= cap, 1)) return;
+      if (!the_workspace_is_sealed()) return;
+      const std::string message = std::string("auto-chunking: ") + name_of_the_vector + " of the engine asked for room for "
+                                  + std::to_string(n) + " during sampling (its capacity at the seal "
+                                  + std::to_string(cap)
+                                  + "), outside the workspace of the chain made once before sampling";
+      std::fprintf(stderr,
+                   "%s\n",
+                   message.c_str());
+      throw std::runtime_error(message);
+
+}
+template <typename V>
+inline void the_vector_of_the_engine_may_grow(const V& v,
+                                              const std::size_t n,
+                                              const char* name_of_the_vector) {
+
+      stop_if_engine_container_grows_after_seal(v.capacity(), n, name_of_the_vector);
+
+}
+template <typename T, typename A>
+inline void the_vector_of_the_engine_may_grow(const std::deque<T, A>& d,
+                                              const std::size_t n,
+                                              const char* name_of_the_vector) {
+
+      stop_if_engine_container_grows_after_seal(d.size(), n, name_of_the_vector);
+
+}
 inline void start_of_an_evaluation_at(const void* const frame) {
 
       //// (t1: no vector written into from an evaluation before)
@@ -3106,16 +3141,6 @@ inline void start_of_an_evaluation_at(const void* const frame) {
             s.read_steps.reserve(128);
             if (s.shared_temps == nullptr) {
                   s.shared_temps = new shared_closing_temps_of_the_thread;
-            }
-            shared_closing_temps_of_the_thread& st_ws = *s.shared_temps;
-            if (static_cast<long>(st_ws.places_in_turn.capacity()) < 64L) {
-                  st_ws.places_in_turn.reserve(64L);
-            }
-            if (static_cast<long>(st_ws.places_of_the_rows.capacity()) < 64L) {
-                  st_ws.places_of_the_rows.reserve(64L);
-            }
-            if (static_cast<long>(st_ws.keys_of_the_rows.capacity()) < 128L) {
-                  st_ws.keys_of_the_rows.reserve(128L);
             }
             s.active.resize(64);
             s.waiting_steps.assign(16, 0);
@@ -3453,9 +3478,8 @@ inline stan::math::var_value<double>* vars_of_a_storage(const Eigen::Index n) {
                   one.used = slots_of_the_header_of_a_block_of_vars;
             }
             if (one.current == nullptr) {
-                  const long capacity = std::max(
-                      pool_of_buffers_of_vars::vars_of_a_block,
-                      2 * need + slots_of_the_header_of_a_block_of_vars);
+                  const long capacity = std::max(pool_of_buffers_of_vars::vars_of_a_block,
+                                                 need + slots_of_the_header_of_a_block_of_vars);
                   std::uintptr_t* const made = static_cast<std::uintptr_t*>(::nico::made_once_per_chain::take(
                       64,
                       static_cast<std::size_t>(capacity) * sizeof(std::uintptr_t),
@@ -3518,7 +3542,7 @@ inline void a_storage_lets_go_of_its_vars(
             const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(p);
             const std::uintptr_t hi = lo + static_cast<std::uintptr_t>(n) * sizeof(stan::math::var_value<double>);
             if (range.c09_element_lo <= range.c09_element_hi && lo <= range.c09_element_hi && hi > range.c09_element_lo) {
-                  c09_chunk_escaped_of_this_chain() = 1;
+                  c09_chunk_escaped_of_this_chain() = 2;
             }
       }
       const std::uint64_t* const pool_hdr = reinterpret_cast<const std::uint64_t*>(p) - 4;
@@ -3697,10 +3721,11 @@ struct rows_of_a_write {
 };
 //// (the source of every row of the vector a write writes into, rows of them: -1 where it writes none; on the
 ////  arena of the evaluation, as the write's own rows are)
+inline int* integers_kept_for_a_read(const long n);
 inline void make_the_source_of_every_row(rows_of_a_write& mapping,
                                          const long rows) {
 
-      int* const all = static_cast<int*>(bytes_on_the_arena(rows * sizeof(int)));
+      int* const all = integers_kept_for_a_read(rows);
       std::fill(all, all + rows, -1);
       if (mapping.increasing != nullptr) {
             for (long j = 0; j < mapping.size; j++) all[mapping.increasing[j] - 1] = static_cast<int>(j);
@@ -3710,65 +3735,58 @@ inline void make_the_source_of_every_row(rows_of_a_write& mapping,
       mapping.source_of_row = all;
 
 }
-//// (the places 0, 1, 2, ... to n - 1, the thread's own: the positions of rows that are in turn)
+//// (the three row-mapping buffers of the closings, carved once per chain from the workspace)
+struct closing_row_temps_of_the_chain {
+
+      ::nico::made_once_per_chain::matrix_of_the_workspace<long, -1, 1> places_in_turn;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<int, -1, 1> places_of_the_rows;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<std::uint64_t, -1, 1> keys_of_the_rows;
+      closing_row_temps_of_the_chain() {
+            places_in_turn.name_of_the_store = "the places in turn of the closings";
+            places_of_the_rows.name_of_the_store = "the places of the rows of the closings";
+            keys_of_the_rows.name_of_the_store = "the keys of the rows of the closings";
+      }
+
+};
+struct the_closing_row_temps_of_the_chain {};
+//// (the places 0, 1, 2, ... to n - 1, the chain's own: the positions of rows that are in turn)
 inline const long* places_in_turn_of_this_thread(const long n) {
 
-      state_of_the_thread& s = state_of_this_thread();
-      if (s.shared_temps == nullptr) s.shared_temps = new shared_closing_temps_of_the_thread;
-      std::vector<long>& places = s.shared_temps->places_in_turn;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<long, -1, 1>& places
+          = ::nico::made_once_per_chain::object_made_once<closing_row_temps_of_the_chain,
+                                                          the_closing_row_temps_of_the_chain>().places_in_turn;
       if (static_cast<long>(places.size()) < n) {
-            if (static_cast<long>(places.capacity()) < n) {
-                  places.reserve(
-                      std::max(
-                          2 * n,
-                          256L));
-            }
-            const long before = static_cast<long>(places.size());
-            places.resize(n);
-            for (long i = before; i < n; i++) {
-                  places[i] = i;
+            const long cap = std::max(2 * n, 256L);
+            places.setZero(cap);
+            long* const p = places.data();
+            for (long i = 0; i < cap; i++) {
+                  p[i] = i;
             }
       }
       return places.data();
 
 }
-//// (n places for the marks of the rows asked, the thread's own, grown when more are asked)
+//// (n places for the marks of the rows asked, the chain's own, grown before the seal)
 inline int* places_of_the_rows_of_this_thread(const long n) {
 
-      state_of_the_thread& s = state_of_this_thread();
-      if (s.shared_temps == nullptr) {
-            s.shared_temps = new shared_closing_temps_of_the_thread;
-      }
-      std::vector<int>& places = s.shared_temps->places_of_the_rows;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<int, -1, 1>& places
+          = ::nico::made_once_per_chain::object_made_once<closing_row_temps_of_the_chain,
+                                                          the_closing_row_temps_of_the_chain>().places_of_the_rows;
       if (static_cast<long>(places.size()) < n) {
-            if (static_cast<long>(places.capacity()) < n) {
-                  places.reserve(
-                      std::max(
-                          2 * n,
-                          256L));
-            }
-            places.resize(n);
+            places.setZero(std::max(2 * n, 256L));
       }
       return places.data();
 
 }
 //// (the keys of the rows an operation is read at in a chunk, n of them and as many beside them for the sort:
-////  the thread's own, grown when more are asked)
+////  the chain's own, grown before the seal)
 inline std::uint64_t* keys_of_the_rows_of_this_thread(const long n) {
 
-      state_of_the_thread& s = state_of_this_thread();
-      if (s.shared_temps == nullptr) {
-            s.shared_temps = new shared_closing_temps_of_the_thread;
-      }
-      std::vector<std::uint64_t>& keys = s.shared_temps->keys_of_the_rows;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<std::uint64_t, -1, 1>& keys
+          = ::nico::made_once_per_chain::object_made_once<closing_row_temps_of_the_chain,
+                                                          the_closing_row_temps_of_the_chain>().keys_of_the_rows;
       if (static_cast<long>(keys.size()) < 2 * n) {
-            if (static_cast<long>(keys.capacity()) < 2 * n) {
-                  keys.reserve(
-                      2 * std::max(
-                          n,
-                          256L));
-            }
-            keys.resize(2 * n);
+            keys.setZero(2 * std::max(n, 256L));
       }
       return keys.data();
 
@@ -3944,17 +3962,7 @@ inline kept_index* index_kept_once(const I& index,
       }
       //// (no cap on their count: the kept indices are made by the sizing evaluations, before the seal; after it, one
       ////  more than they made room for is the error naming it, never an allocation during sampling)
-      if (kv.size() == kv.capacity() && ::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
-            const std::string message = "auto-chunking: the kept indices of the chain asked for room for "
-                                        + std::to_string(kv.size() + 1)
-                                        + " during sampling, outside the workspace of the chain made once before"
-                                        + " sampling";
-            std::fprintf(
-                stderr,
-                "%s\n",
-                message.c_str());
-            throw std::runtime_error(message);
-      }
+      the_vector_of_the_engine_may_grow(kv, kv.size() + 1, "the kept indices of the chain");
       int* copy = static_cast<int*>(carve_for_the_kept_indices(R * sizeof(int)));
       const auto keep = [&](const long b, const long n) {
 
@@ -4374,6 +4382,9 @@ inline void mark_to_keep_its_values(const long place) {
       operation& h = state_of_this_thread().pool[place];
       if (h.kept_for_later_closings || is_open_recurrence(h)) return;
       h.kept_for_later_closings = true;
+      if (marks_of_this_thread != nullptr) {
+            the_vector_of_the_engine_may_grow(marks_of_this_thread->marked, marks_of_this_thread->marked.size() + 1, "the marked operations of the thread");
+      }
       if (marks_of_this_thread != nullptr) marks_of_this_thread->marked.push_back(static_cast<int>(place));
 
 }
@@ -4489,6 +4500,7 @@ inline void place_the_operations_made() {
             } else {
                   ++m.not_found;
             }
+            the_vector_of_the_engine_may_grow(m.now, m.now.size() + 1, "the placed operations of the evaluation");
             m.now.push_back(marks_of_the_operations_made::made_operation{x.name, 0, x.R, k_sig});
       }
 
@@ -4549,9 +4561,14 @@ inline long next_operation(const long number_to_make_fresh) {
             }
             if (__builtin_expect(k >= static_cast<long>(st.pool.size()), 0)) {
                   if (st.completed > 0) st.made_after_the_first += 1;
+                  //// (cut RG1: after the seal the pool never grows past its capacity, so no operation moves)
+                  the_vector_of_the_engine_may_grow(st.pool, st.pool.size() + 1, "the pool of operations");
                   st.pool.emplace_back();
                   if (st.marked.size() < st.pool.size()) {
                         const std::size_t room = std::max<std::size_t>(256, 2 * st.pool.size());
+                        the_vector_of_the_engine_may_grow(st.connected, room, "the connected operations");
+                        the_vector_of_the_engine_may_grow(st.marked, room, "the marks of the operations");
+                        the_vector_of_the_engine_may_grow(st.rel_id, room, "the relative ids of the operations");
                         st.connected.reserve(room);
                         st.marked.resize(room, 0);
                         st.rel_id.resize(room, 0);
@@ -4688,6 +4705,7 @@ struct blocks_of_the_thread {
       bool grows_by_an_eighth = false;
       int n = 0;
       int current = 0;
+      int big_current_cached = 0;
       long used = 0;
       long reserved = 0;
       int peak_current = 0;
@@ -4703,6 +4721,8 @@ struct blocks_of_the_thread {
       ////  carve ever shifts them: the k-th big request of an evaluation takes the k-th big block. Only the two stores that
       ////  grow by an eighth have one, made with them before the seal; its current is the next big block)
       blocks_of_the_thread* big_requests = nullptr;
+      std::uintptr_t min_addr = ~std::uintptr_t{0};
+      std::uintptr_t max_addr = 0;
       explicit blocks_of_the_thread(const long doubles)
           : block_doubles(doubles) {}
       ~blocks_of_the_thread() {
@@ -4773,6 +4793,10 @@ inline void add_a_block(
       storage.capacity.push_back(capacity);
       storage.n++;
       storage.reserved += capacity;
+      const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(memory);
+      const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(memory + capacity);
+      if (lo < storage.min_addr) storage.min_addr = lo;
+      if (hi > storage.max_addr) storage.max_addr = hi;
 
 }
 inline double* carve_from(blocks_of_the_thread& storage,
@@ -4788,6 +4812,7 @@ inline double* carve_from(blocks_of_the_thread& storage,
             blocks_of_the_thread& big = *storage.big_requests;
             const int k = big.current;
             while (big.current < big.n && rounded > big.capacity[big.current]) big.current += 1;
+            storage.big_current_cached = big.current;
             if (big.current == big.n) {
                   if (::nico::made_once_per_chain::this_thread_has_a_chain()
                       && ::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
@@ -4803,6 +4828,7 @@ inline double* carve_from(blocks_of_the_thread& storage,
             }
             double* const out = big.block[big.current];
             big.current += 1;
+            storage.big_current_cached = big.current;
             return out;
       }
       while (storage.current < storage.n
@@ -4962,6 +4988,7 @@ inline double* numbers_of_the_blocks_made_once(const long n,
             storage.current = 0;
             storage.used = 0;
             if (storage.big_requests != nullptr) storage.big_requests->current = 0;
+            storage.big_current_cached = 0;
       }
       return carve_from(storage, std::max(n, 1L));
 
@@ -4988,6 +5015,7 @@ inline bool give_back_the_last_numbers_of_the_evaluation(const double* p,
                   blocks_of_the_thread& big = *storage.big_requests;
                   if (big.current > 0 && big.block[big.current - 1] == p) {
                         big.current -= 1;
+                        storage.big_current_cached = big.current;
                         return true;
                   }
                   return false;
@@ -5066,27 +5094,88 @@ inline place_of_the_store place_of_the_store_of_the_evaluation() {
 }
 //// (cut NW1: the place of the numbers of the evaluation now, for stack_alloc's c09_save: this evaluation, and its
 ////  store's block and place, or its start when nothing was carved from it yet in this evaluation)
-inline void the_place_of_the_numbers_now(long& evaluation, int& current, long& used, int& big_current) {
+__attribute__((always_inline)) inline void the_place_of_the_numbers_now_with_aux(const off_tls_aux_tables& aux,
+                                                                                 stan::math::ChainableStack::AutodiffStackStorage* const tape,
+                                                                                 long& evaluation,
+                                                                                 int& current,
+                                                                                 long& used,
+                                                                                 int& big_current) noexcept {
 
       //// (cut NW1 c: this evaluation's start even with no holder yet: a holder made later in the same evaluation starts
       ////  at block 0, so only what is carved after the mark can match, and nothing matches while there is none)
       //// (cut NW1 f: only while an evaluation runs; outside one the mark has no place, -1)
-      evaluation = evaluation_runs() ? state_of_this_thread().evaluations : -1;
-      current = 0;
-      used = 0;
-      big_current = 0;
-      if (evaluation < 0 || blocks_of_the_numbers_of_the_evaluation == nullptr) return;
-      if (evaluation_of_the_numbers_of_the_evaluation != evaluation) return;
-      const blocks_of_the_thread& storage = *blocks_of_the_numbers_of_the_evaluation;
-      current = storage.current;
-      used = storage.used;
-      //// (cut BS2 b: and the big requests' cursor)
-      big_current = storage.big_requests != nullptr ? storage.big_requests->current : 0;
+      const state_of_the_thread* const st
+          = tape != nullptr ? tape->nico_state_of_the_chain_.state_of_the_engine : nullptr;
+      const bool runs = st != nullptr && st->open && st->tape == tape
+                        && tape->nested_var_stack_sizes_.size() == st->depth
+                        && tape->var_stack_.size() >= st->stack_at_the_start;
+      evaluation = runs ? st->evaluations : -1;
+      const blocks_of_the_thread* const blocks = aux.blocks_eval_num;
+      if (evaluation < 0 || blocks == nullptr || aux.eval_of_num_blocks != evaluation) {
+            current = 0;
+            used = 0;
+            big_current = 0;
+            return;
+      }
+      current = blocks->current;
+      used = blocks->used;
+      //// (cut BS2 b: cached big requests cursor on the same cache line as current and used)
+      big_current = blocks->big_current_cached;
+
+}
+inline void the_place_of_the_numbers_now(long& evaluation, int& current, long& used, int& big_current) {
+
+      the_place_of_the_numbers_now_with_aux(off_tls_aux(), stan::math::ChainableStack::instance_,
+                                            evaluation, current, used, big_current);
 
 }
 //// (cut NW1: p carved from the numbers of the evaluation after the place kept, in the same evaluation: from the
 ////  place's block and place to the store's block and place now, each block between whole; cut BS2 b: or in a big
 ////  block taken since the mark's big cursor, each whole)
+__attribute__((always_inline)) inline bool lies_in_the_numbers_since_with_aux(const off_tls_aux_tables& aux,
+                                                                              const long evaluation,
+                                                                              const int current,
+                                                                              const long used,
+                                                                              const int big_current,
+                                                                              const void* p) noexcept {
+
+      if (p == nullptr || evaluation < 0) return false;
+      const blocks_of_the_thread* const blocks = aux.blocks_eval_num;
+      if (blocks == nullptr || aux.eval_of_num_blocks != evaluation) return false;
+      const blocks_of_the_thread& storage = *blocks;
+      const int big_now = storage.big_current_cached;
+      //// (cut NW1 b: nothing carved since the place kept, the common case: a no in three compares, before any walk)
+      if (storage.current == current && storage.used == used && big_now == big_current) return false;
+      const std::uintptr_t p_addr = reinterpret_cast<std::uintptr_t>(p);
+      const bool in_small_env = p_addr >= storage.min_addr && p_addr < storage.max_addr;
+      const bool in_big_env = storage.big_requests != nullptr && big_now > big_current
+          && p_addr >= storage.big_requests->min_addr && p_addr < storage.big_requests->max_addr;
+      if (!in_small_env && !in_big_env) return false;
+      return [](const blocks_of_the_thread* const st, const int cur, const long u, const int big_cur,
+                const int big_n, const void* const ptr) __attribute__((noinline, cold)) -> bool {
+            const std::uintptr_t q_addr = reinterpret_cast<std::uintptr_t>(ptr);
+            if (!(st->current == cur && st->used == u)
+                && q_addr >= st->min_addr && q_addr < st->max_addr) {
+                  for (int blk = cur; blk <= st->current && blk < st->n; blk++) {
+                        const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(st->block[blk] + (blk == cur ? u : 0));
+                        const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(st->block[blk] + (blk == st->current ? st->used : st->capacity[blk]));
+                        if (q_addr >= lo && q_addr < hi) return true;
+                  }
+            }
+            if (st->big_requests != nullptr && big_n > big_cur) {
+                  const blocks_of_the_thread& big = *st->big_requests;
+                  if (q_addr >= big.min_addr && q_addr < big.max_addr) {
+                        for (int blk = std::min(big_n, big.n); blk-- > big_cur;) {
+                              const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(big.block[blk]);
+                              const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(big.block[blk] + big.capacity[blk]);
+                              if (q_addr >= lo && q_addr < hi) return true;
+                        }
+                  }
+            }
+            return false;
+      }(blocks, current, used, big_current, big_now, p);
+
+}
 inline bool lies_in_the_numbers_since(const long evaluation,
                                       const int current,
                                       const long used,
@@ -5094,55 +5183,50 @@ inline bool lies_in_the_numbers_since(const long evaluation,
                                       const void* p) {
 
       if (p == nullptr || evaluation < 0) return false;
-      if (blocks_of_the_numbers_of_the_evaluation == nullptr) return false;
-      if (evaluation_of_the_numbers_of_the_evaluation != evaluation) return false;
-      const blocks_of_the_thread& storage = *blocks_of_the_numbers_of_the_evaluation;
-      const int big_now = storage.big_requests != nullptr ? storage.big_requests->current : 0;
-      //// (cut NW1 b: nothing carved since the place kept, the common case: a no in three compares, before any walk)
-      if (storage.current == current && storage.used == used && big_now == big_current) return false;
-      const double* const q = static_cast<const double*>(p);
-      if (!(storage.current == current && storage.used == used)) {
-            for (int blk = current; blk <= storage.current && blk < storage.n; blk++) {
-                  const double* const lo = storage.block[blk] + (blk == current ? used : 0);
-                  const double* const hi = storage.block[blk] + (blk == storage.current ? storage.used : storage.capacity[blk]);
-                  if (q >= lo && q < hi) return true;
-            }
-      }
-      if (storage.big_requests != nullptr) {
-            const blocks_of_the_thread& big = *storage.big_requests;
-            for (int blk = big_current; blk < big_now && blk < big.n; blk++) {
-                  if (q >= big.block[blk] && q < big.block[blk] + big.capacity[blk]) return true;
-            }
-      }
-      return false;
+      return lies_in_the_numbers_since_with_aux(off_tls_aux(), evaluation, current, used, big_current, p);
 
 }
 //// (cut NW1 d: the bytes carved from the numbers of the evaluation since the place kept, in the same evaluation;
 ////  0 when nothing was carved since, or when the store went back below the place; cut BS2 b: and the big blocks
 ////  taken since the mark's big cursor, each whole)
+__attribute__((always_inline)) inline std::size_t bytes_of_the_numbers_since_with_aux(const off_tls_aux_tables& aux,
+                                                                                      const long evaluation,
+                                                                                      const int current,
+                                                                                      const long used,
+                                                                                      const int big_current) noexcept {
+
+      if (evaluation < 0) return 0;
+      const blocks_of_the_thread* const blocks = aux.blocks_eval_num;
+      if (blocks == nullptr || aux.eval_of_num_blocks != evaluation) return 0;
+      const blocks_of_the_thread& storage = *blocks;
+      const int big_now = storage.big_current_cached;
+      if (storage.current == current && storage.used == used && big_now == big_current) return 0;
+      return [](const blocks_of_the_thread* const st, const int cur, const long u,
+                const int big_cur) __attribute__((noinline, cold)) -> std::size_t {
+            long doubles = 0;
+            const bool the_small_moved_on = st->current > cur || (st->current == cur && st->used > u);
+            if (the_small_moved_on) {
+                  for (int blk = cur; blk <= st->current && blk < st->n; blk++) {
+                        const long lo = blk == cur ? u : 0;
+                        const long hi = blk == st->current ? st->used : st->capacity[blk];
+                        if (hi > lo) doubles += hi - lo;
+                  }
+            }
+            if (st->big_requests != nullptr) {
+                  const blocks_of_the_thread& big = *st->big_requests;
+                  for (int blk = big_cur; blk < big.current && blk < big.n; blk++) doubles += big.capacity[blk];
+            }
+            return static_cast<std::size_t>(doubles) * sizeof(double);
+      }(blocks, current, used, big_current);
+
+}
 inline std::size_t bytes_of_the_numbers_since(const long evaluation,
                                               const int current,
                                               const long used,
                                               const int big_current) {
 
       if (evaluation < 0) return 0;
-      if (blocks_of_the_numbers_of_the_evaluation == nullptr) return 0;
-      if (evaluation_of_the_numbers_of_the_evaluation != evaluation) return 0;
-      const blocks_of_the_thread& storage = *blocks_of_the_numbers_of_the_evaluation;
-      long doubles = 0;
-      const bool the_small_moved_on = storage.current > current || (storage.current == current && storage.used > used);
-      if (the_small_moved_on) {
-            for (int blk = current; blk <= storage.current && blk < storage.n; blk++) {
-                  const long lo = blk == current ? used : 0;
-                  const long hi = blk == storage.current ? storage.used : storage.capacity[blk];
-                  if (hi > lo) doubles += hi - lo;
-            }
-      }
-      if (storage.big_requests != nullptr) {
-            const blocks_of_the_thread& big = *storage.big_requests;
-            for (int blk = big_current; blk < big.current && blk < big.n; blk++) doubles += big.capacity[blk];
-      }
-      return static_cast<std::size_t>(doubles) * sizeof(double);
+      return bytes_of_the_numbers_since_with_aux(off_tls_aux(), evaluation, current, used, big_current);
 
 }
 inline void back_to_the_place(const place_of_the_store& place) {
@@ -5173,6 +5257,7 @@ inline void back_to_the_place(const place_of_the_store& place) {
                                            "below the place kept, so numbers taken before it would be given out again");
             }
             storage.big_requests->current = big_current;
+            storage.big_current_cached = big_current;
       }
 
 }
@@ -5377,6 +5462,8 @@ inline void reset_kept_set_ups_for_sweep(const bool model_or_N_changed) {
                   cb.peak_current = 0;
                   cb.peak_used = 0;
                   cb.n_given_back = 0;
+                  cb.min_addr = ~std::uintptr_t{0};
+                  cb.max_addr = 0;
             }
             if (s.shared_temps != nullptr) {
                   shared_closing_temps_of_the_thread& st = *s.shared_temps;
@@ -5599,6 +5686,7 @@ inline double* acquire_shared_closing_temp(const int depth,
               static_cast<std::size_t>(new_cap) * sizeof(double),
               "a closing temp (acquire_shared_closing_temp)"));
       if (st.temp[depth] != nullptr) {
+            the_vector_of_the_engine_may_grow(st.retired[depth], st.retired[depth].size() + 1, "the retired closing temps of the thread");
             st.retired[depth].push_back(st.temp[depth]);
             st.has_retired[depth] = true;
       }

@@ -457,19 +457,34 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf_by_chunks(co
       double* const y_partials = y_block.is_a_column ? y_block.partials : o.partials + y_place;
       double* const mu_partials = mu_block.is_a_column ? mu_block.partials : o.partials + mu_place;
       double* const L_partials = L_is_held ? L_held.partials : o.partials + L_place;
-      //// (the factor's numbers, once, in the store of the evaluation; its nodes into the one operand, or, held, its values
-      ////  from the store its own operand reads)
-      double* const L_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
-      if (L_is_held) {
-            for (long k = 0; k < K * K; k++) L_numbers[k] = L_held.block_values[k];
-      } else {
-            for (long c = 0; c < K; c++) {
-                  for (long r = 0; r < K; r++) {
-                        if constexpr (L_has_vars) {
-                              L_numbers[r + c * K] = L.coeff(r, c).val();
-                              o.nodes[L_place + r + c * K] = L.coeff(r, c).vi_;
-                        } else {
-                              L_numbers[r + c * K] = static_cast<double>(L.coeff(r, c));
+      //// (the factor's numbers, once, in the store of the evaluation; when L is a plain data matrix of doubles, map its
+      ////  own buffer directly without carving or copying K*K doubles)
+      constexpr bool L_is_plain_double_matrix
+          = !L_has_vars
+            && (std::is_same<std::decay_t<T_covar>, Eigen::Matrix<double, -1, -1>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value);
+      double* const L_numbers_store
+          = L_is_plain_double_matrix ? nullptr : ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      const double* const L_numbers = [&]() -> const double* {
+            if constexpr (L_is_plain_double_matrix) {
+                  return L.data();
+            } else {
+                  return L_numbers_store;
+            }
+      }();
+      if constexpr (!L_is_plain_double_matrix) {
+            if (L_is_held) {
+                  for (long k = 0; k < K * K; k++) L_numbers_store[k] = L_held.block_values[k];
+            } else {
+                  for (long c = 0; c < K; c++) {
+                        for (long r = 0; r < K; r++) {
+                              if constexpr (L_has_vars) {
+                                    L_numbers_store[r + c * K] = L.coeff(r, c).val();
+                                    o.nodes[L_place + r + c * K] = L.coeff(r, c).vi_;
+                              } else {
+                                    L_numbers_store[r + c * K] = static_cast<double>(L.coeff(r, c));
+                              }
                         }
                   }
             }

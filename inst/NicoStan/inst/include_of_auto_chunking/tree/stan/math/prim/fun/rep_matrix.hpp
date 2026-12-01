@@ -49,8 +49,10 @@ template <typename T, require_stan_scalar_t<T>* = nullptr>
 inline auto rep_matrix(const T& x, int m, int n) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   auto nico_body_of_the_call = [&]() {
-    //// (cut SB6 (4), the named stop as the lambda's first statement, for every type of x: the result's m * n)
-    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("rep_matrix", static_cast<long>(m) * static_cast<long>(n));
+    //// (cut SB6 (4), the named stop as the lambda's first statement for non-constant x: the result's m * n)
+    if constexpr (!stan::is_constant_all<std::decay_t<T>>::value) {
+      ::nico::chunked_functions::stop_if_stans_whole_body_would_run("rep_matrix", static_cast<long>(m) * static_cast<long>(n));
+    }
 #endif
   return rep_matrix<
       Eigen::Matrix<return_type_t<T>, -1, -1>>(x, m, n);

@@ -80,10 +80,13 @@ inline value_type_t<T> min(const T& m) {
         && ::nico::chunked_functions::rows_are_read_by_chunks(m)) {
       return ::nico::chunked_functions::min_by_chunks(m);
     }
+  }
+  auto nico_body_of_the_call = [&]() -> value_type_t<T> {
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value) {
     //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("min", static_cast<long>(m.size()));
   }
-  auto nico_body_of_the_call = [&]() -> value_type_t<T> {
 #endif
   if (std::is_integral<value_type_t<T>>::value) {
     check_nonzero_size("min", "int vector", m);

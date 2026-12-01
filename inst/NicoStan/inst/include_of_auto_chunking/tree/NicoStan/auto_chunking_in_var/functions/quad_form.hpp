@@ -10,6 +10,7 @@
 //// The decision is Rule 0's: the K K elements of A against min(50, chunk_size), never K alone.
 #include <NicoStan/auto_chunking_in_var/functions/gather_of_a_container_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/quad_form_declared.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/gaussian_dlm_obs_lpdf_declared.hpp>
 #include <stan/math/prim/err.hpp>
 #include <algorithm>
 
@@ -145,9 +146,14 @@ template <typename M, typename V>
 inline bool quad_form_of_a_column_runs_by_chunks(const M& A,
                                                  const V& B) {
 
-      if constexpr (is_a_source_of_a_gather<M>::value && is_a_source_of_a_gather<V>::value
-                    && stan::is_eigen_matrix_dynamic<std::decay_t<M>>::value
-                    && stan::is_eigen_col_vector<std::decay_t<V>>::value && !stan::is_constant_all<M, V>::value) {
+      //// (cut QFV1: A also a var_value of a dynamic matrix of numbers and B also a var_value of a column of numbers, read
+      ////  in place as a gather reads a source, its adjoints added into, never assigned)
+      constexpr bool a_matrix = stan::is_eigen_matrix_dynamic<std::decay_t<M>>::value
+                                || std::is_same<std::decay_t<M>, stan::math::var_value<Eigen::Matrix<double, -1, -1>>>::value;
+      constexpr bool a_column = stan::is_eigen_col_vector<std::decay_t<V>>::value
+                                || std::is_same<std::decay_t<V>, stan::math::var_value<Eigen::Matrix<double, -1, 1>>>::value;
+      if constexpr (is_a_source_of_a_gather<M>::value && is_a_source_of_a_gather<V>::value && a_matrix && a_column
+                    && !stan::is_constant_all<M, V>::value) {
             const long n = static_cast<long>(A.size());
             return n > 0 && runs_by_chunks_at_or_above_min_of_50_and_chunk_size(n)
                    && source_of_a_gather_is_read_by_chunks(A) && source_of_a_gather_is_read_by_chunks(B);
@@ -208,6 +214,228 @@ inline stan::math::var quad_form_of_a_column_by_chunks(const M& A,
       const double value = Cd_value[0];
       return stan::math::var(new node_of_quad_form_of_a_column_run_by_chunks(value, A_o, B_o, K, rows_of_a_chunk, A_values,
                                                                               B_values, t_values, u_values));
+
+}
+
+//// (cut QFM1: quad_form(A, B) with B a K x m matrix, Stan's own body of rev/fun/quad_form.hpp quad_form_vari:
+////  C = (B' A) B, symmetric as 0.5 (C + C'); its reverse A.adj += (B C.adj) B' and B.adj += (A B) C.adj' + (A' B) C.adj,
+////  in stock's groupings; the products a chunk of columns at a time; every room from the store of the evaluation, taken
+////  once in the setup. An operand of numbers is read in place from its own buffer)
+class node_of_quad_form_of_a_matrix_run_by_chunks final : public stan::math::vari {
+
+public:
+      static constexpr long numbers_of_a_record = static_cast<long>((sizeof(operand_run_by_chunks) + sizeof(double) - 1)
+                                                                    / sizeof(double));
+      operand_run_by_chunks* const operands_;
+      operand_run_by_chunks& A_;
+      operand_run_by_chunks& B_;
+      const long K_;
+      const long m_;
+      const long columns_of_a_chunk_;
+      const double* A_values_;
+      const double* B_values_;
+      const double* C_adjoints_;
+      double* W_;
+      double* AB_;
+      double* AtB_;
+      double* T_;
+      double* T2_;
+
+      node_of_quad_form_of_a_matrix_run_by_chunks(const operand_run_by_chunks& A,
+                                                  const operand_run_by_chunks& B,
+                                                  const long K,
+                                                  const long m,
+                                                  const long columns_of_a_chunk,
+                                                  const double* A_values,
+                                                  const double* B_values,
+                                                  const double* C_adjoints,
+                                                  double* W,
+                                                  double* AB,
+                                                  double* AtB,
+                                                  double* T,
+                                                  double* T2)
+          : stan::math::vari(0.0),
+            operands_(reinterpret_cast<operand_run_by_chunks*>(::nico::auto_chunking::numbers_of_the_evaluation(2 * numbers_of_a_record))),
+            A_(*::new (static_cast<void*>(operands_)) operand_run_by_chunks(A)),
+            B_(*::new (static_cast<void*>(operands_ + 1)) operand_run_by_chunks(B)),
+            K_(K),
+            m_(m),
+            columns_of_a_chunk_(columns_of_a_chunk),
+            A_values_(A_values),
+            B_values_(B_values),
+            C_adjoints_(C_adjoints),
+            W_(W),
+            AB_(AB),
+            AtB_(AtB),
+            T_(T),
+            T2_(T2) {}
+
+      void chain() final {
+
+            const long K = K_;
+            const long m = m_;
+            const long c = columns_of_a_chunk_;
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ad(A_values_, K, K);
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Bd(B_values_, K, m);
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> adjC(C_adjoints_, m, m);
+            if (A_.has_vars) {
+                  //// (stock: A.adj() += Bd * adjC * Bd.transpose(), grouped (Bd adjC) Bd')
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> W(W_, K, m);
+                  W.noalias() = Bd * adjC;
+                  for (long c0 = 0; c0 < K; c0 += c) {
+                        const long n = std::min(c, K - c0);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> T(T_, K, n);
+                        T.noalias() = W * Bd.middleRows(c0, n).transpose();
+                        for (long jj = 0; jj < n; jj++) {
+                              for (long i = 0; i < K; i++) A_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj));
+                        }
+                  }
+            }
+            if (B_.has_vars) {
+                  //// (stock: B.adj() += Ad * Bd * adjC.transpose() + Ad.transpose() * Bd * adjC, each grouped from the left)
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> AB(AB_, K, m);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> AtB(AtB_, K, m);
+                  AB.noalias() = Ad * Bd;
+                  AtB.noalias() = Ad.transpose() * Bd;
+                  for (long c0 = 0; c0 < m; c0 += c) {
+                        const long n = std::min(c, m - c0);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> T(T_, K, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> T2(T2_, K, n);
+                        T.noalias() = AB * adjC.middleRows(c0, n).transpose();
+                        T2.noalias() = AtB * adjC.middleCols(c0, n);
+                        for (long jj = 0; jj < n; jj++) {
+                              for (long i = 0; i < K; i++) {
+                                    B_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj) + T2.coeff(i, jj));
+                              }
+                        }
+                  }
+            }
+
+      }
+
+};
+
+template <typename M, typename B>
+inline bool quad_form_of_a_matrix_runs_by_chunks(const M& A,
+                                                 const B& Bm) {
+
+      constexpr bool A_has_vars = !stan::is_constant_all<M>::value;
+      constexpr bool B_has_vars = !stan::is_constant_all<B>::value;
+      //// (cut QFV2: A and B also a var_value of a dynamic matrix of numbers, read in place as a gather reads a source)
+      constexpr bool A_is_read = the_dlm_reads_a_plain_matrix<M>()
+                                 || std::is_same<std::decay_t<M>, stan::math::var_value<Eigen::Matrix<double, -1, -1>>>::value;
+      constexpr bool B_is_read = the_dlm_reads_a_plain_matrix<B>()
+                                 || std::is_same<std::decay_t<B>, stan::math::var_value<Eigen::Matrix<double, -1, -1>>>::value;
+      if constexpr (A_is_read && B_is_read && (A_has_vars || B_has_vars)) {
+            if (!(A.rows() == A.cols() && A.cols() == Bm.rows() && A.size() > 0 && Bm.cols() > 0)) return false;
+            //// (the total count of elements alone decides whether it runs by chunks, for every matrix B; cut QFM1 b:
+            ////  before, a test that B had more than min(48, chunk_size - 1) columns kept few columns on the older route,
+            ////  which takes no Map)
+            const long n = std::max(static_cast<long>(A.size()), static_cast<long>(Bm.size()));
+            if (!runs_by_chunks_at_or_above_min_of_50_and_chunk_size(n)) return false;
+            if constexpr (A_has_vars) {
+                  if (!source_of_a_gather_is_read_by_chunks(A)) return false;
+            }
+            if constexpr (B_has_vars) {
+                  if (!source_of_a_gather_is_read_by_chunks(Bm)) return false;
+            }
+            return true;
+      } else {
+            return false;
+      }
+
+}
+
+template <typename R, typename M, typename B>
+inline void quad_form_of_a_matrix_by_chunks(R& result,
+                                            const M& A,
+                                            const B& Bm,
+                                            const bool symmetric) {
+
+      namespace ac = ::nico::auto_chunking;
+      stan::math::check_square("quad_form", "A", A);
+      stan::math::check_multiplicable("quad_form", "A", A, "B", Bm);
+      constexpr bool A_has_vars = !stan::is_constant_all<M>::value;
+      constexpr bool B_has_vars = !stan::is_constant_all<B>::value;
+      const long K = static_cast<long>(A.rows());
+      const long m = static_cast<long>(Bm.cols());
+      const long nA = K * K;
+      const long nB = K * m;
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(std::max(nA, nB), 16);
+      const long columns_of_a_chunk = std::max(1L, std::min(std::max(K, m), rows_of_a_chunk / std::max(1L, K)));
+      //// (each operand: of vars, its nodes through the gather and its values into a room, chunk by chunk; of numbers,
+      ////  its own column-major buffer read in place, no copy)
+      operand_run_by_chunks A_o{};
+      operand_run_by_chunks B_o{};
+      const double* A_values = nullptr;
+      const double* B_values = nullptr;
+      if constexpr (A_has_vars) {
+            A_o = source_of_a_gather(A, nA);
+            fill_the_nodes_of_a_source(A_o, A, nA);
+            double* const room = ac::numbers_of_the_evaluation(nA);
+            for (long s = 0; s < nA; s += rows_of_a_chunk) {
+                  const long e = std::min(nA, s + rows_of_a_chunk);
+                  for (long k = s; k < e; k++) room[k] = A_o.value(k);
+            }
+            A_values = room;
+      } else {
+            A_values = A.data();
+      }
+      if constexpr (B_has_vars) {
+            B_o = source_of_a_gather(Bm, nB);
+            fill_the_nodes_of_a_source(B_o, Bm, nB);
+            double* const room = ac::numbers_of_the_evaluation(nB);
+            for (long s = 0; s < nB; s += rows_of_a_chunk) {
+                  const long e = std::min(nB, s + rows_of_a_chunk);
+                  for (long k = s; k < e; k++) room[k] = B_o.value(k);
+            }
+            B_values = room;
+      } else {
+            B_values = Bm.data();
+      }
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ad(A_values, K, K);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Bd(B_values, K, m);
+      //// (stock: Cd = B.transpose() * A * B, grouped (B' A) B; P = B' A once, then C a chunk of columns at a time)
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> P(ac::numbers_of_the_evaluation(m * K), m, K);
+      P.noalias() = Bd.transpose() * Ad;
+      double* const C_values = ac::numbers_of_the_evaluation(m * m);
+      double* const C_adjoints = ac::numbers_of_the_evaluation(m * m);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> C(C_values, m, m);
+      for (long c0 = 0; c0 < m; c0 += columns_of_a_chunk) {
+            const long n = std::min(columns_of_a_chunk, m - c0);
+            C.middleCols(c0, n).noalias() = P * Bd.middleCols(c0, n);
+      }
+      //// (stock: if symmetric, M = 0.5 * (Cd + Cd'), Cd = M: each pair (i, j), (j, i) takes 0.5 (C(i, j) + C(j, i)),
+      ////  the same number both ways; the diagonal is unchanged)
+      if (symmetric) {
+            for (long j = 0; j < m; j++) {
+                  for (long i = j + 1; i < m; i++) {
+                        const double v = 0.5 * (C.coeff(i, j) + C.coeff(j, i));
+                        C.coeffRef(i, j) = v;
+                        C.coeffRef(j, i) = v;
+                  }
+            }
+      }
+      for (long s = 0; s < m * m; s += rows_of_a_chunk) {
+            const long e = std::min(m * m, s + rows_of_a_chunk);
+            for (long k = s; k < e; k++) C_adjoints[k] = 0.0;
+      }
+      double* const W = A_has_vars ? ac::numbers_of_the_evaluation(nB) : nullptr;
+      double* const AB = B_has_vars ? ac::numbers_of_the_evaluation(nB) : nullptr;
+      double* const AtB = B_has_vars ? ac::numbers_of_the_evaluation(nB) : nullptr;
+      double* const T = ac::numbers_of_the_evaluation(K * columns_of_a_chunk);
+      double* const T2 = B_has_vars ? ac::numbers_of_the_evaluation(K * columns_of_a_chunk) : nullptr;
+      (void)(new node_of_quad_form_of_a_matrix_run_by_chunks(A_o, B_o, K, m, columns_of_a_chunk, A_values, B_values,
+                                                             C_adjoints, W, AB, AtB, T, T2));
+      //// (cut QFV2: a var_value result, made over C's two stores as MLT5 / MSV1 make one, a view, nothing copied; made
+      ////  after the node, so the node reads C_adjoints after the result's reverse)
+      if constexpr (stan::is_var_matrix<R>::value) {
+            const Eigen::Map<typename R::value_type> values_of_the_result(C_values, m, m);
+            const Eigen::Map<typename R::value_type> adjoints_of_the_result(C_adjoints, m, m);
+            result = R(new stan::math::vari_value<typename R::value_type>(values_of_the_result, adjoints_of_the_result));
+      } else {
+            hold_the_result_over_two_stores(result, C_values, C_adjoints, m, m);
+      }
 
 }
 

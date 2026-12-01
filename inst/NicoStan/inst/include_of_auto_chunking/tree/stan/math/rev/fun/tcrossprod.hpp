@@ -47,8 +47,11 @@ inline auto tcrossprod(const T& M) {
       if constexpr (is_var_matrix<T>::value) {
         return ::nico::chunked_functions::tcrossprod_of_vars_by_chunks(M);
       } else if constexpr (std::is_same<std::decay_t<T>,
-                                        Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value) {
-        //// (cut CR1: stock crossprod's tcrossprod(M.transpose()), its nested matrix read by chunks)
+                                        Eigen::Transpose<const Eigen::Matrix<stan::math::var, -1, -1>>>::value
+                           || std::is_same<std::decay_t<T>,
+                                           Eigen::Transpose<const Eigen::Map<Eigen::Matrix<stan::math::var, -1, -1>>>>::value) {
+        //// (cut CR1: stock crossprod's tcrossprod(M.transpose()), its nested matrix read by chunks; cut CR2: also of a
+        ////  Map of one, a matrix parameter as stanc gives it)
         if (::nico::chunked_functions::a_rearrangement_reads_by_chunks(M.nestedExpression())) {
           return ::nico::chunked_functions::tcrossprod_of_vars_by_chunks(M);
         }

@@ -73,11 +73,11 @@ inline std::vector<plain_type_t<In>> rep_array(const In& x, int n) {
                     decltype(nico_body_of_the_call()), decltype(x), decltype(n)>::value) {
     using nico_plain_of_the_call
         = ::nico::chunked_var::plain_result_of_every_call_t<decltype(nico_body_of_the_call())>;
-    //// (chunk by chunk, the gather route of functions/gather_of_a_container_run_by_chunks.hpp: an array of n vars,
-    ////  each x, more than min(50, chunk_size) during an evaluation; the result the engine's held array over two
-    ////  stores of the evaluation)
+    //// (chunk by chunk, the gather route of functions/gather_of_a_container_run_by_chunks.hpp: only when the engine's
+    ////  deferred scalar-repeat kernel (kernel_of_rep_scalar, zero N-sized buffers) does not take the call below)
     if constexpr (::nico::chunked_functions::gather_has_a_chunked_route<nico_plain_of_the_call, In>::value) {
-      if (::nico::chunked_functions::gather_runs_by_chunks(x, static_cast<long>(n))) {
+      if (!::nico::chunked_var::every_call_is_taken<nico_plain_of_the_call, ::nico::chunked_var::call::of_rep_array>(x, n)
+          && ::nico::chunked_functions::gather_runs_by_chunks(x, static_cast<long>(n))) {
         check_nonnegative("rep_array", "n", n);
         nico_plain_of_the_call nico_result;
         ::nico::chunked_functions::gather_by_chunks(nico_result, x, static_cast<long>(n), 1L,

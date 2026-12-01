@@ -264,6 +264,9 @@ stan::plain_type_t<T> elementwise_constrain_by_chunks(const Of& of,
             ////  x; the 81 and 961 elements of eigenvalues_sym N 9 and inverse N 31's lub_constrain)
             hold_a_matrix_over_two_stores_of_the_evaluation(x, x_values, x_adjoints, static_cast<long>(y.rows()),
                                                             static_cast<long>(y.cols()));
+      } else if constexpr (std::is_same<stan::plain_type_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
+            reinterpret_cast<Eigen::DenseStorage<stan::math::var, -1, 1, -1, Eigen::RowMajor>&>(x).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, R, 1),
+                                                                                                              R);
       } else {
             //// (x holds no rows of its own: a handle onto the engine's operation over x_values and x_adjoints)
             ac::storage_of(x).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, R, 1), R);

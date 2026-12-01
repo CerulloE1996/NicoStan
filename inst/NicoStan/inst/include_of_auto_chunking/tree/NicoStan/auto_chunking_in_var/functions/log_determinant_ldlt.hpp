@@ -100,7 +100,11 @@ inline stan::math::var log_determinant_ldlt_of_the_held_factor(const held_factor
                                                                double* work,
                                                                const long columns_of_a_chunk) {
 
-      const double value = Eigen::Map<Eigen::Matrix<double, -1, -1>>(f.factor, f.K, f.K).diagonal().array().log().sum();
+      //// (cut MST1: an LLT factor's log determinant is 2 sum log L_kk; an LDLT's, sum log D_kk, as before)
+      const double sum_of_the_log_of_the_diagonal
+          = Eigen::Map<Eigen::Matrix<double, -1, -1>>(f.factor, f.K, f.K).diagonal().array().log().sum();
+      const double value = f.kind == static_cast<int>(factor_of_a_left_solve::llt) ? 2.0 * sum_of_the_log_of_the_diagonal
+                                                                                    : sum_of_the_log_of_the_diagonal;
       if (a_adjoints == nullptr) return stan::math::var(value);
       return stan::math::var(new node_of_log_determinant_ldlt_of_the_held_factor(
           value, f, a_adjoints, work, std::max(1L, std::min(f.K, columns_of_a_chunk))));

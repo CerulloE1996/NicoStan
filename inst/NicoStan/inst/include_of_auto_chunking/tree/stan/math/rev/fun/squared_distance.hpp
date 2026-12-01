@@ -494,6 +494,12 @@ template <typename T1, typename T2, require_all_vector_t<T1, T2>* = nullptr,
           require_any_var_vector_t<T1, T2>* = nullptr>
 inline var squared_distance(const T1& A, const T2& B) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (::nico::chunked_functions::is_contiguous_vector_for_squared_distance<T1>()
+                && ::nico::chunked_functions::is_contiguous_vector_for_squared_distance<T2>()) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() + B.size()))) {
+      return ::nico::chunked_functions::squared_distance_var_vec_by_chunks(A, B);
+    }
+  }
   auto nico_body_of_the_call = [&]() -> stan::math::var {
 #endif
 

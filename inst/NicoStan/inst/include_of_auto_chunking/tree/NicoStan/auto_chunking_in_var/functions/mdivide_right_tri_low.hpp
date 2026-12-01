@@ -44,6 +44,8 @@ struct triangle_of_vars_solved_in_the_store {
       double* r_values = nullptr;
       double* b_values = nullptr;
       double* x_values = nullptr;
+      //// (cut MRT1: x again, row by row, R x K row-major, for the reverse's reads of a row of x)
+      double* x_rows = nullptr;
       double* x_adjoints = nullptr;
       double* G = nullptr;
       double* a_adj_blocks = nullptr;
@@ -184,7 +186,8 @@ public:
                         const long m_begin = lower ? j + 1 : 0;
                         const long m_end = lower ? K : j;
                         for (long m = m_begin; m < m_end; m++) {
-                              s.A_adjoints[m + j * K] += minus_r_adj * s.x_values[i + m * R];
+                              //// (cut MRT1: x's row i read row-major, one cache line for many m, not stride R)
+                              s.A_adjoints[m + j * K] += minus_r_adj * s.x_rows[i * K + m];
                               s.G[m] += minus_r_adj * s.A_values[m + j * K];
                         }
                   }
@@ -233,6 +236,7 @@ inline result_of_rows_solved_t<Plain> mdivide_right_tri_of_a_triangle_of_vars(co
       s.r_values = ac::numbers_of_the_evaluation(R * K);
       s.b_values = ac::numbers_of_the_evaluation(R * K);
       s.x_values = ac::numbers_of_the_evaluation(R * K);
+      s.x_rows = ac::numbers_of_the_evaluation(R * K);
       s.x_adjoints = zeros_in_the_store(R * K, s.rows_of_a_chunk * K);
       s.G = ac::numbers_of_the_evaluation(K);
       s.a_adj_blocks = ac::numbers_of_the_evaluation(K * s.blocks_of_eigen);
@@ -255,6 +259,7 @@ inline result_of_rows_solved_t<Plain> mdivide_right_tri_of_a_triangle_of_vars(co
                   one_of_b_solved_on_the_right_as_stock_on_vars(s.A_values, s.recip, K, s.kc_of_eigen, s.one_of_b,
                                                                 s.r_values + i, R, lower, odd_last);
                   for (long j = 0; j < K; j++) s.x_values[i + j * R] = s.one_of_b[j];
+                  for (long j = 0; j < K; j++) s.x_rows[i * K + j] = s.one_of_b[j];
             }
       }
       (void)(new node_of_a_triangle_of_vars_solved<TriView>(s, a_o, b_o));

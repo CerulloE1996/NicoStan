@@ -13,6 +13,73 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX4 c: Task 20b streaming node of rayleigh_cdf over a pure-numbers held sigma, the WB1 form
+////  (weibull_lccdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Sigma's partial, stock's
+////  partials<1> = -y_val * inv_sigma * common_deriv, common_deriv = y_val * inv_sigma_square * exp_val / (1.0 -
+////  exp_val) * cdf (prim/prob/rayleigh_cdf.hpp), the product cdf kept from the forward, worked out again in the
+////  reverse chunk by chunk, inv_sigma and inv_sigma_square in the chain's scratch of the forward (tag 2811281660L, the
+////  same size, so the same block), exp_val in the helper's adjs room)
+class node_of_streamed_rayleigh_cdf final : public stan::math::vari {
+
+public:
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double cdf_;
+
+      node_of_streamed_rayleigh_cdf(const double value,
+                                    const long sigma_place,
+                                    const long R,
+                                    const long rows_of_a_chunk,
+                                    const double* const y_ptr,
+                                    const double y_scalar)
+          : stan::math::vari(value),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            cdf_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double cdf = cdf_;
+            const long chunk_cap = std::min(R_, rows_of_a_chunk_);
+            double* const ex4_buf
+                = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281660L>>(3 * chunk_cap).data();
+            stream_pure_numbers_held_reverse(sigma_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> inv_sigma(ex4_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> inv_sigma_square(ex4_buf + chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_then_adjs(adjs, m);
+                                                   //// (stock's inv_sigma = inv(sigma_val), inv_sigma_square = square(inv_sigma), exp_val =
+                                                   ////  exp(-0.5 * square(y_val) * inv_sigma_square))
+                                                   inv_sigma = sigma_val.inverse();
+                                                   inv_sigma_square = inv_sigma.square();
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr_ + b, m);
+                                                         exp_then_adjs = (-0.5 * y_val.square() * inv_sigma_square).exp();
+                                                         exp_then_adjs = seed * (-y_val * inv_sigma * (y_val * inv_sigma_square * exp_then_adjs / (1.0 - exp_then_adjs) * cdf));
+                                                   } else {
+                                                         exp_then_adjs = (-0.5 * (y_scalar_ * y_scalar_) * inv_sigma_square).exp();
+                                                         exp_then_adjs = seed * (-y_scalar_ * inv_sigma * (y_scalar_ * inv_sigma_square * exp_then_adjs / (1.0 - exp_then_adjs) * cdf));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_scale>
 stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
                                                          const T_scale& sigma) {
@@ -20,6 +87,91 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
       static constexpr const char* function = "rayleigh_cdf";
       stan::math::check_consistent_sizes(function, "Random variable", y, "Scale parameter", sigma);
       const long R = static_cast<long>(stan::math::max_size(y, sigma));
+      //// (cut EX4 c: Task 20b streaming when sigma is a pure-numbers held DAG and y numbers that persist (guard 1); any
+      ////  other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex4_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex4_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(sigma, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  //// (three chunks of doubles: inv_sigma, inv_sigma_square, exp_val, each held apart as stock's to_ref)
+                  double* const ex4_buf
+                      = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281660L>>(3 * chunk_cap).data();
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex4_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex4_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double cdf = 1.0;
+                  bool a_y_below_0 = false;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_val(vals, c);
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_sigma && !(sigma_val > 0.0).all()) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] > 0.0)) {
+                                                                               has_bad_sigma = true;
+                                                                               first_bad_sigma = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> inv_sigma(ex4_buf, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> inv_sigma_square(ex4_buf + chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_val(ex4_buf + 2 * chunk_cap, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr + b, c);
+                                                                   if (!(y_val >= 0.0).all()) a_y_below_0 = true;
+                                                                   if (a_y_below_0 || has_bad_sigma) return;
+                                                                   inv_sigma = sigma_val.inverse();
+                                                                   inv_sigma_square = inv_sigma.square();
+                                                                   exp_val = (-0.5 * y_val.square() * inv_sigma_square).exp();
+                                                             } else {
+                                                                   if (!(y_sc >= 0.0)) a_y_below_0 = true;
+                                                                   if (a_y_below_0 || has_bad_sigma) return;
+                                                                   inv_sigma = sigma_val.inverse();
+                                                                   inv_sigma_square = inv_sigma.square();
+                                                                   exp_val = (-0.5 * (y_sc * y_sc) * inv_sigma_square).exp();
+                                                             }
+                                                             //// (stock's cdf = prod(1 - exp_val), chunk by chunk as exponential_cdf.hpp :73)
+                                                             cdf *= (1 - exp_val).prod();
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y, then sigma)
+                        if (a_y_below_0) stan::math::check_nonnegative(function, "Random variable", y);
+                        if (has_bad_sigma) stan::math::check_positive(function, "Scale parameter", first_bad_sigma);
+                        return stan::math::var(new node_of_streamed_rayleigh_cdf(cdf, held_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       //// (cut MW3: the calculator's bytes of a row; before, chunk_size_of(R), kept)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>());

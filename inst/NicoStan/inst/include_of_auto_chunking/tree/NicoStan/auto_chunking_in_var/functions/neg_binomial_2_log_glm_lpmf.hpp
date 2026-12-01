@@ -103,7 +103,6 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
       double sum_of_y_plus_phi_times_logsumexp = 0.0;
       double sum_of_y_theta = 0.0;
       double sum_of_lgamma_of_y_plus_phi = 0.0;
-      workspace_of_a_chunk w_y_plus_phi, w_logsumexp_theta_logphi;
       if constexpr (the_y_sum_goes_first) {
             if constexpr (y_is_a_vector) {
                   for (long i = 0; i < N; i++) sum_of_lgamma_of_y_plus_1 += stan::math::lgamma(static_cast<double>(y_vec[i]) + 1.0);
@@ -126,18 +125,6 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
             const auto theta_exp_of_the_chunk = w_theta_exp.hold(theta_of_the_chunk.array().exp(), c);
             const auto phi_val = values_of_the_chunk(phi_o, phi, s, c);
             const auto log_phi_of_the_chunk = w_log_phi.hold(log_of(phi_val), c);
-            //// (cut NB4: the chunk's y_plus_phi and logsumexp_theta_logphi in two pieces of the one workspace, taken at
-            ////  the first chunk, for stock's sum of their product)
-            if (w_y_plus_phi.room < c) {
-                  w_y_plus_phi.place = ::nico::auto_chunking::numbers_of_the_evaluation(c);
-                  w_y_plus_phi.room = c;
-            }
-            if (w_logsumexp_theta_logphi.room < c) {
-                  w_logsumexp_theta_logphi.place = ::nico::auto_chunking::numbers_of_the_evaluation(c);
-                  w_logsumexp_theta_logphi.room = c;
-            }
-            double* const place_of_y_plus_phi = w_y_plus_phi.place;
-            double* const place_of_logsumexp_theta_logphi = w_logsumexp_theta_logphi.place;
             for (long i = s; i < s + c; i++) {
                   const double alpha_i = alpha_o.value(i);
                   const double y_i = static_cast<double>(y_vec[i]);
@@ -168,8 +155,7 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
                   if constexpr (include_summand<propto, T_precision>::value && phi_is_a_vector) {
                         logp += stan::math::multiply_log(phi_i, phi_i) - stan::math::lgamma(phi_i);
                   }
-                  place_of_y_plus_phi[i - s] = y_plus_phi;
-                  place_of_logsumexp_theta_logphi[i - s] = logsumexp_theta_logphi;
+                  sum_of_y_plus_phi_times_logsumexp += y_plus_phi * logsumexp_theta_logphi;
                   if constexpr (include_summand<propto, T_x, T_alpha, T_beta>::value) {
                         sum_of_y_theta += y_i * theta_i;
                   }
@@ -197,10 +183,6 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
                         }
                   }
             }
-            //// (cut NB4: stock's sum(y_plus_phi logsumexp_theta_logphi) (:182), two plain arrays, Eigen's packet sum over
-            ////  the chunk)
-            sum_of_y_plus_phi_times_logsumexp
-                += (array_of_a_chunk(place_of_y_plus_phi, c) * array_of_a_chunk(place_of_logsumexp_theta_logphi, c)).sum();
             //// (Stan's partial of beta, x' theta_derivative, this chunk's rows)
             if constexpr (beta_has_vars) {
                   Eigen::Map<Eigen::Matrix<double, -1, 1>> partials_of_beta(beta_o.partials, K);

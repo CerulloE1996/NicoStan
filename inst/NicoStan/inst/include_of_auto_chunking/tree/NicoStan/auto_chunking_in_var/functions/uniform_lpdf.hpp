@@ -15,6 +15,64 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD12: streaming vari node for uniform_lpdf(y_const, alpha, beta) with either alpha or beta held as a
+////  pure-numbers DAG, Task 20b: 9 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_uniform_lpdf_bound final : public stan::math::vari {
+
+public:
+      const long held_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double other_val_;
+      stan::math::vari* const other_vi_;
+      const double d_other_;
+      const bool held_is_upper_;
+
+      node_of_streamed_uniform_lpdf_bound(const double value,
+                                          const long held_place,
+                                          const long R,
+                                          const long rows_of_a_chunk,
+                                          const double other_val,
+                                          stan::math::vari* const other_vi,
+                                          const double d_other,
+                                          const bool held_is_upper)
+          : stan::math::vari(value),
+            held_place_(held_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            other_val_(other_val),
+            other_vi_(other_vi),
+            d_other_(d_other),
+            held_is_upper_(held_is_upper) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (other_vi_ != nullptr) {
+                  other_vi_->adj_ += seed * d_other_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double other_v = other_val_;
+            const bool is_upper = held_is_upper_;
+            stream_pure_numbers_held_reverse(held_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> held_v(vals, m);
+                                                   if (is_upper) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (-(held_v - other_v).inverse());
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * ((other_v - held_v).inverse());
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_low, typename T_high>
 stan::return_type_t<T_y, T_low, T_high> uniform_lpdf_by_chunks(const T_y& y,
                                                                const T_low& alpha,
@@ -25,6 +83,224 @@ stan::return_type_t<T_y, T_low, T_high> uniform_lpdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Lower bound parameter", alpha,
                                          "Upper bound parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(y, alpha, beta));
+      //// (cut SD12: Task 20b O(chunk_size) streaming path for uniform_lpdf with either beta or alpha held)
+      constexpr bool sd12_y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value && stan::is_constant_all<T_y>::value;
+      constexpr bool sd12_y_is_contig_double
+          = std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      constexpr bool sd12_beta_held
+          = (sd12_y_is_scalar || sd12_y_is_contig_double)
+            && stan::is_stan_scalar<std::decay_t<T_low>>::value
+            && !stan::is_constant_all<T_high>::value && !stan::is_stan_scalar<std::decay_t<T_high>>::value;
+      constexpr bool sd12_alpha_held
+          = (sd12_y_is_scalar || sd12_y_is_contig_double)
+            && !stan::is_constant_all<T_low>::value && !stan::is_stan_scalar<std::decay_t<T_low>>::value
+            && stan::is_stan_scalar<std::decay_t<T_high>>::value;
+      if constexpr (sd12_beta_held || sd12_alpha_held) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd12_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            const bool can_stream = [&]() -> bool {
+                  if constexpr (sd12_beta_held) {
+                        return R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place);
+                  } else {
+                        return R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place);
+                  }
+            }();
+            if (can_stream) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd12_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd12_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd12_other_has_vars
+                      = sd12_beta_held ? !stan::is_constant_all<T_low>::value : !stan::is_constant_all<T_high>::value;
+                  const double other_val = [&]() -> double {
+                        if constexpr (sd12_beta_held) {
+                              return static_cast<double>(stan::math::value_of(alpha));
+                        } else {
+                              return static_cast<double>(stan::math::value_of(beta));
+                        }
+                  }();
+                  stan::math::vari* const other_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd12_other_has_vars) {
+                              if constexpr (sd12_beta_held) {
+                                    return alpha.vi_;
+                              } else {
+                                    return beta.vi_;
+                              }
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd12_other_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), other_vi);
+                        }
+                  }
+                  const bool other_ok = std::isfinite(other_val);
+                  constexpr bool sd12_ab_summand = include_summand<propto, T_low, T_high>::value;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_log_diff = 0.0;
+                  double d_other = 0.0;
+                  bool every_row_checks = other_ok;
+                  bool a_y_is_outside = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_held_fin = false;
+                  double first_bad_held_fin = 0.0;
+                  bool has_bad_order = false;
+                  double first_bad_order_alpha = 0.0;
+                  double first_bad_order_beta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> held_v(vals, m);
+                                                             const bool held_fin = ((held_v > -inf) && (held_v < inf)).all();
+                                                             if (!held_fin && !has_bad_held_fin) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
+                                                                               has_bad_held_fin = true;
+                                                                               first_bad_held_fin = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             const bool order_ok = sd12_beta_held ? (held_v > other_val).all() : (other_val > held_v).all();
+                                                             if (!order_ok && !has_bad_order) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         const double a_k = sd12_beta_held ? other_val : vals[k];
+                                                                         const double b_k = sd12_beta_held ? vals[k] : other_val;
+                                                                         if (!(b_k > a_k)) {
+                                                                               has_bad_order = true;
+                                                                               first_bad_order_alpha = a_k;
+                                                                               first_bad_order_beta = b_k;
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             bool chunk_outside = false;
+                                                             if constexpr (sd12_y_is_scalar) {
+                                                                   y_ok = (y_sc == y_sc);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                                   if constexpr (sd12_beta_held) {
+                                                                         chunk_outside = (y_sc < other_val) || (held_v < y_sc).any();
+                                                                   } else {
+                                                                         chunk_outside = (y_sc < held_v).any() || (other_val < y_sc);
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = (y_v == y_v).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (std::isnan(y_ptr[b + k])) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                                   if constexpr (sd12_beta_held) {
+                                                                         chunk_outside = (y_v < other_val).any() || (held_v < y_v).any();
+                                                                   } else {
+                                                                         chunk_outside = (y_v < held_v).any() || (other_val < y_v).any();
+                                                                   }
+                                                             }
+                                                             if (chunk_outside) {
+                                                                   a_y_is_outside = true;
+                                                             }
+                                                             if (!y_ok || !other_ok || !held_fin || !order_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if (chunk_outside || a_y_is_outside) {
+                                                                   return;
+                                                             }
+                                                             if constexpr (sd12_beta_held) {
+                                                                   if constexpr (sd12_ab_summand) {
+                                                                         sum_log_diff += (held_v - other_val).log().sum();
+                                                                   }
+                                                                   if constexpr (sd12_other_has_vars) {
+                                                                         d_other += (held_v - other_val).inverse().sum();
+                                                                   }
+                                                             } else {
+                                                                   if constexpr (sd12_ab_summand) {
+                                                                         sum_log_diff += (other_val - held_v).log().sum();
+                                                                   }
+                                                                   if constexpr (sd12_other_has_vars) {
+                                                                         d_other -= (other_val - held_v).inverse().sum();
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if constexpr (sd12_beta_held) {
+                                    if (!other_ok) {
+                                          stan::math::check_finite(function, "Lower bound parameter", other_val);
+                                    }
+                                    if (has_bad_held_fin) {
+                                          stan::math::check_finite(function, "Upper bound parameter", first_bad_held_fin);
+                                    }
+                              } else {
+                                    if (has_bad_held_fin) {
+                                          stan::math::check_finite(function, "Lower bound parameter", first_bad_held_fin);
+                                    }
+                                    if (!other_ok) {
+                                          stan::math::check_finite(function, "Upper bound parameter", other_val);
+                                    }
+                              }
+                              if (has_bad_order) {
+                                    stan::math::check_greater(function, "Upper bound parameter", first_bad_order_beta, first_bad_order_alpha);
+                              }
+                        }
+                        if (a_y_is_outside) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        double logp = 0.0;
+                        if constexpr (sd12_ab_summand) {
+                              logp = -sum_log_diff;
+                        }
+                        return stan::math::var(new node_of_streamed_uniform_lpdf_bound(logp,
+                                                                                       held_place,
+                                                                                       R,
+                                                                                       stream_chunk,
+                                                                                       other_val,
+                                                                                       other_vi,
+                                                                                       d_other,
+                                                                                       sd12_beta_held));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_low>() + bytes_of_a_row_of<T_high>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)

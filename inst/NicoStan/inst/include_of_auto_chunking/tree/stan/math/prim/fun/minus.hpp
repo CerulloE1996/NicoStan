@@ -40,10 +40,12 @@ inline auto minus(const T& x) {
       return plain_type_t<T>(
           ::nico::chunked_functions::elementwise_by_chunks<::nico::chunked_functions::minus_run_by_chunks>(x));
     }
+  }
+  auto nico_body_of_the_call = [&]() {
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value) {
     //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("minus", static_cast<long>(x.size()));
   }
-  auto nico_body_of_the_call = [&]() {
 #endif
   return -x;
 #ifdef NICOSTAN_AUTO_CHUNKING

@@ -14,6 +14,7 @@
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_open_rows_batch_0.hpp>
 #endif
 
 namespace stan {
@@ -88,6 +89,11 @@ inline auto read_cov_L(const T_CPCs& CPCs, const T_sds& sds,
       }
     });
     return res;
+  }
+  if constexpr (std::is_same<std::decay_t<scalar_type_t<T_CPCs>>, stan::math::var_value<double>>::value) {
+    if (::nico::chunked_functions::read_of_a_correlation_runs_by_chunks(CPCs, &sds, static_cast<long>(K))) {
+      return ::nico::chunked_functions::read_of_a_correlation_as_var_matrix_by_chunks<var_value<Eigen::Matrix<double, -1, -1>>>(CPCs, &sds, static_cast<long>(K), false, &log_prob);
+    }
   }
   //// (agent 063, 25 Nov, no fallback, his rules B03 / G04, as rev/fun/read_cov_matrix.hpp and rev/fun/rep_matrix.hpp:
   ////  the K x K var_value result is itself a whole container, so above min(50, chunk_size) elements it stops with

@@ -94,35 +94,39 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(m.rows());
       o.K = K;
-      double* const store = ac::numbers_of_the_evaluation(K * K);
       if constexpr (stan::is_var_matrix<std::decay_t<T>>::value) {
+            double* const store = ac::numbers_of_the_evaluation(K * K);
             const double* const values = m.vi_->val_.data();
             o.adjoints = m.vi_->adj_.data();
             for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                   const long c1 = std::min(K, c0 + columns_of_a_chunk);
                   for (long k = c0 * K; k < c1 * K; k++) store[k] = values[k];
             }
+            return store;
       } else {
-            //// (a matrix the engine holds in columns or rows: read a line at a time by matrix_operand_of
-            ////  (read_a_matrix_held_in_columns_or_rows, operands_of_a_function_run_by_chunks.hpp 1039-1092), which makes
-            ////  node_that_gives_a_held_matrix_its_adjoints before the function's own node, so its reverse runs after the
-            ////  function's; its values into the K x K store a chunk of columns at a time, and the function's reverse adds
-            ////  into its adjoints' store through square_matrix_operand::add_to_the_adjoint)
+            //// (a matrix the engine holds in columns or rows: read a line at a time by matrix_operand_of; if
+            ////  read_a_matrix_held_in_columns_or_rows allocated a fresh values store of its own (values_in_the_store),
+            ////  reuse it in place instead of allocating and copying a second K x K store)
             if constexpr (std::is_same<std::decay_t<T>, ac::var_matrix>::value) {
                   const auto& st = reinterpret_cast<const ac::var_matrix_storage&>(m);
                   if ((st.nico_in_columns() || st.nico_in_rows()) && !ac::is_gp_tagged_storage(st)) {
                         const matrix_operand_run_by_chunks held = matrix_operand_of(m);
                         if (held.held_in_columns_or_rows) {
+                              o.adjoints = held.adjoints;
+                              o.nodes = nullptr;
+                              if (held.values_in_the_store) {
+                                    return const_cast<double*>(held.values);
+                              }
+                              double* const store = ac::numbers_of_the_evaluation(K * K);
                               for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                                     const long c1 = std::min(K, c0 + columns_of_a_chunk);
                                     for (long k = c0 * K; k < c1 * K; k++) store[k] = held.values[k];
                               }
-                              o.adjoints = held.adjoints;
-                              o.nodes = nullptr;
                               return store;
                         }
                   }
             }
+            double* const store = ac::numbers_of_the_evaluation(K * K);
             static_assert(sizeof(stan::math::vari*) == sizeof(double), "a node's pointer fits in one number");
             o.nodes = reinterpret_cast<stan::math::vari**>(ac::numbers_of_the_evaluation(K * K));
             const stan::math::var* const vars = m.data();
@@ -133,8 +137,8 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
                         store[k] = vars[k].vi_->val_;
                   }
             }
+            return store;
       }
-      return store;
 
 }
 //// (a result of K x C numbers over two stores of the evaluation: a column (C = 1) or a matrix of vars the engine holds,

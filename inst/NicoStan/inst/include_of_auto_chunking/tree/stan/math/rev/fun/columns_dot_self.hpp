@@ -169,6 +169,15 @@ inline Eigen::Matrix<var, 1, Mat::ColsAtCompileTime> columns_dot_self(
           return stan::math::transpose(stan::math::elt_multiply(vx, vx));
         }
       }
+      //// (cut CDS2: a plain matrix of vars no branch above took (a parameter, a local matrix of vars) with more than
+      ////  min(48, chunk_size - 1) columns: the var_value route, functions/columns_dot_self.hpp, its nodes into the store
+      ////  chunk by chunk, the result a row held over the two stores)
+      if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value
+                    && std::is_same<std::decay_t<Mat>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
+        if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+          return ::nico::chunked_functions::columns_dot_self_by_chunks<nico_plain_of_the_call>(x);
+        }
+      }
       //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
       ::nico::chunked_functions::stop_if_stans_whole_body_would_run("columns_dot_self", static_cast<long>(x.size()));
       return nico_plain_of_the_call(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
@@ -220,7 +229,8 @@ inline auto columns_dot_self(const Mat& x) {
   if constexpr (::nico::chunked_functions::is_a_matrix_operand_read_by_chunks<Mat>::value) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
       using nico_result_of_stans_body = std::decay_t<decltype(nico_body_of_the_call())>;
-      return ::nico::chunked_functions::columns_dot_self_by_chunks<typename nico_result_of_stans_body::value_type>(x);
+      //// (cut CDS2: the route takes the result's type itself)
+      return ::nico::chunked_functions::columns_dot_self_by_chunks<nico_result_of_stans_body>(x);
     }
   }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<

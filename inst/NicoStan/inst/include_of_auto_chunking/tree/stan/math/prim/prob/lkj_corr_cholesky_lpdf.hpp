@@ -38,7 +38,7 @@ return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf(const T_covar& L,
   if constexpr (std::is_same<std::decay_t<T_covar>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
                 && is_stan_scalar<std::decay_t<T_shape>>::value) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(L.size()))
-        && ::nico::chunked_functions::rows_are_read_by_chunks(L)) {
+        && ::nico::chunked_functions::a_matrix_is_a_plain_buffer(L)) {
       return ::nico::chunked_functions::lkj_corr_cholesky_lpdf_by_chunks<propto>(L, eta);
     }
   }

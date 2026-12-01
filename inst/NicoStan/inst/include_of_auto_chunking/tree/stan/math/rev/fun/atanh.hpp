@@ -4,6 +4,7 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/elementwise_function_run_by_chunks_declared.hpp>
 #include <stdexcept>
 #endif
 
@@ -89,6 +90,9 @@ inline var atanh(const var& x) {
 template <typename VarMat, require_var_matrix_t<VarMat>* = nullptr>
 inline auto atanh(const VarMat& x) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::var_matrix_runs_by_chunks(x)) {
+    return ::nico::chunked_functions::var_matrix_elementwise_by_chunks<::nico::chunked_functions::atanh_run_by_chunks>(x);
+  }
   auto nico_body_of_the_call = [&]() {
 #endif
 

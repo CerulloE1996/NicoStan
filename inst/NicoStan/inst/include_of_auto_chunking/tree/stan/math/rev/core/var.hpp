@@ -80,12 +80,13 @@ inline std::uintptr_t& c09_row_window_len_of_this_chain() {
 }
 __attribute__((cold, noinline)) inline void c09_note_a_copy_of_a_slot_node(const void* where,
                                                                            const void* p);
-__attribute__((cold, noinline)) inline const void* c09_note_var_assign(const void* slot_addr,
-                                                                       const void* old_ptr,
-                                                                       const void* new_ptr);
-__attribute__((cold, noinline)) inline void vec_collapse_note_read(const void* p,
-                                                                   const void* holder,
-                                                                   const bool a_scalar_node);
+__attribute__((noinline)) inline const void* c09_note_var_assign(const void* slot_addr,
+                                                                 const void* old_ptr,
+                                                                 const void* new_ptr,
+                                                                 const bool a_read_resolving_its_handle);
+__attribute__((noinline)) inline void vec_collapse_note_read(const void* p,
+                                                             const void* holder,
+                                                             const bool a_scalar_node);
 __attribute__((cold)) inline void vec_collapse_disarm_for_accumulator(const bool only_the_probes);
 
 //// The pointer to the vari of a var: a var that holds a handle is made a var of its own the first time Stan's
@@ -139,7 +140,8 @@ class pointer_to_a_vari {
                               ////  handle of the open window resolves to when it is written to a slot past the statement)
                               p_ = static_cast<V*>(const_cast<void*>(::nico::auto_chunking::c09_note_var_assign(static_cast<const void*>(this),
                                                                                                                  static_cast<const void*>(p_),
-                                                                                                                 static_cast<const void*>(next_p))));
+                                                                                                                 static_cast<const void*>(next_p),
+                                                                                                                 false)));
                               return *this;
                         } else {
                               ::nico::auto_chunking::c09_chunk_escaped_of_this_chain() = 1;
@@ -265,9 +267,20 @@ class pointer_to_a_vari {
                         stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read
                             = stan::math::ChainableStack::instance_;
                         if (tape_of_the_read != nullptr && tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active != 0) {
-                              ::nico::auto_chunking::c09_note_var_assign(static_cast<const void*>(this),
-                                                                         the_handle,
-                                                                         static_cast<const void*>(p_));
+                              if (::nico::auto_chunking::c09_note_var_assign(static_cast<const void*>(this),
+                                                                             the_handle,
+                                                                             static_cast<const void*>(p_),
+                                                                             true)
+                                  == the_handle) {
+                                    //// (cut TH1b: a holder the chunk cannot record (memory made before it, as a held
+                                    ////  parameter block in the chain's workspace) keeps its handle of an operation made
+                                    ////  before the chunk, as a read never writes the model's own vars: this read takes the
+                                    ////  vari it resolves to, the next read resolves it again)
+                                    V* const resolved = p_;
+                                    note_the_read_in_an_open_chunk();
+                                    p_ = static_cast<V*>(const_cast<void*>(the_handle));
+                                    return resolved;
+                              }
                         }
                   }
                   note_the_read_in_an_open_chunk();
@@ -303,10 +316,10 @@ class pointer_to_a_vari {
                   ////  the list again only if a read of it was skipped in this cycle)
                   if ((state.c09_chunk_active & 3) != 0
                       && reinterpret_cast<std::uintptr_t>(p_) - state.c09_row_window_lo >= state.c09_row_window_len) {
-                        const std::uintptr_t q = (reinterpret_cast<std::uintptr_t>(p_) >> 3) & 15;
-                        if ((state.c09_chunk_active & 1) != 0
-                            && state.c09_outer_mirror[q] == reinterpret_cast<std::uintptr_t>(p_)) {
-                              state.c09_outer_mirror[32 + q] = state.c09_row_window_lo;
+                        const std::uintptr_t p_bits = reinterpret_cast<std::uintptr_t>(p_);
+                        const std::uintptr_t q = static_cast<std::uintptr_t>((static_cast<std::uint64_t>(p_bits >> 3) * 0x9E3779B97F4A7C15ULL) >> 53);
+                        if (state.c09_outer_mirror[2 * q] == p_bits) {
+                              state.c09_outer_mirror[2 * q + 1] = state.c09_row_window_lo;
                         } else {
                               ::nico::auto_chunking::vec_collapse_note_read(static_cast<const void*>(p_),
                                                                             static_cast<const void*>(this),
@@ -359,7 +372,8 @@ class pointer_to_a_vari {
                         if (tape != nullptr && tape->nico_state_of_the_chain_.c09_chunk_active != 0) {
                               p_ = static_cast<V*>(const_cast<void*>(::nico::auto_chunking::c09_note_var_assign(static_cast<const void*>(this),
                                                                                                                  static_cast<const void*>(p_),
-                                                                                                                 reinterpret_cast<const void*>(handle))));
+                                                                                                                 reinterpret_cast<const void*>(handle),
+                                                                                                                 false)));
                               return;
                         }
                   }

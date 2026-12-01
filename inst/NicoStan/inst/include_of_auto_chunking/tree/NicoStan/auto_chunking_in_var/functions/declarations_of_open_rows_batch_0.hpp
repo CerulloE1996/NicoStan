@@ -27,11 +27,18 @@ struct is_a_source_of_a_gather {
       template <typename E>
       static constexpr bool plain_eigen_of_numbers_or_vars() {
             if constexpr (stan::is_eigen<E>::value) {
-                  using S = typename E::Scalar;
-                  return (std::is_same<S, double>::value || std::is_same<S, stan::math::var_value<double>>::value)
-                         && (std::is_same<E, Eigen::Matrix<S, -1, 1>>::value
-                             || std::is_same<E, Eigen::Matrix<S, 1, -1>>::value
-                             || std::is_same<E, Eigen::Matrix<S, -1, -1>>::value);
+                  return std::is_same<E, Eigen::Matrix<double, -1, 1>>::value
+                         || std::is_same<E, Eigen::Matrix<double, 1, -1>>::value
+                         || std::is_same<E, Eigen::Matrix<double, -1, -1>>::value
+                         || std::is_same<E, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                         || std::is_same<E, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+                         || std::is_same<E, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value
+                         || std::is_same<E, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+                         || std::is_same<E, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                         || std::is_same<E, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value
+                         || std::is_same<E, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                         || std::is_same<E, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value
+                         || std::is_same<E, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value;
             } else {
                   return false;
             }
@@ -205,10 +212,14 @@ template <typename T_cpcs, typename T_sds>
 struct read_of_a_correlation_has_a_chunked_route
     : std::integral_constant<bool, (std::is_same<std::decay_t<T_cpcs>, Eigen::Matrix<double, -1, 1>>::value
                                     || std::is_same<std::decay_t<T_cpcs>,
-                                                    Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value)
+                                                    Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                                    || std::is_same<std::decay_t<T_cpcs>,
+                                                    stan::math::var_value<Eigen::Matrix<double, -1, 1>>>::value)
                                        && (std::is_same<std::decay_t<T_sds>, Eigen::Matrix<double, -1, 1>>::value
                                            || std::is_same<std::decay_t<T_sds>,
-                                                           Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value)
+                                                           Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                                           || std::is_same<std::decay_t<T_sds>,
+                                                           stan::math::var_value<Eigen::Matrix<double, -1, 1>>>::value)
                                        && !stan::is_constant_all<T_cpcs, T_sds>::value> {};
 template <typename T_cpcs, typename T_sds>
 inline bool read_of_a_correlation_runs_by_chunks(const T_cpcs& CPCs,
@@ -221,6 +232,12 @@ inline void read_of_a_correlation_by_chunks(R& result,
                                             const long K,
                                             const bool has_the_product,
                                             stan::math::var_value<double>* log_prob);
+template <typename Result, typename T_cpcs, typename T_sds>
+inline Result read_of_a_correlation_as_var_matrix_by_chunks(const T_cpcs& CPCs,
+                                                            const T_sds* sds,
+                                                            const long K,
+                                                            const bool has_the_product,
+                                                            stan::math::var_value<double>* log_prob);
 
 }  // namespace chunked_functions
 }  // namespace nico

@@ -193,6 +193,15 @@ inline auto append_row(const Scal& A, const var_value<ColVec>& B) {
 
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
+  //// (cut AR1: the scalar read in place as a one-element matrix, a Map of it, nothing made; then the two matrices'
+  ////  route, functions/append_row.hpp, its result's type Stan's own body's; stock's overload has no checks)
+  if constexpr (std::is_same<Scal, double>::value || std::is_same<Scal, stan::math::var>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(B.size() + 1))) {
+      const Eigen::Map<const Eigen::Matrix<Scal, 1, 1>> nico_A_as_one_element(&A);
+      return ::nico::chunked_functions::append_row_of_matrices_by_chunks<
+          typename std::decay_t<decltype(nico_body_of_the_call())>::value_type>(nico_A_as_one_element, B);
+    }
+  }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<
                     decltype(nico_body_of_the_call()), decltype(A), decltype(B)>::value) {
     using nico_plain_of_the_call
@@ -279,6 +288,15 @@ inline auto append_row(const var_value<ColVec>& A, const Scal& B) {
 
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
+  //// (cut AR1: the scalar read in place as a one-element matrix, a Map of it, nothing made, below the vector; then the
+  ////  two matrices' route, functions/append_row.hpp, its result's type Stan's own body's; stock's overload has no checks)
+  if constexpr (std::is_same<Scal, double>::value || std::is_same<Scal, stan::math::var>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() + 1))) {
+      const Eigen::Map<const Eigen::Matrix<Scal, 1, 1>> nico_B_as_one_element(&B);
+      return ::nico::chunked_functions::append_row_of_matrices_by_chunks<
+          typename std::decay_t<decltype(nico_body_of_the_call())>::value_type>(A, nico_B_as_one_element);
+    }
+  }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<
                     decltype(nico_body_of_the_call()), decltype(A), decltype(B)>::value) {
     using nico_plain_of_the_call

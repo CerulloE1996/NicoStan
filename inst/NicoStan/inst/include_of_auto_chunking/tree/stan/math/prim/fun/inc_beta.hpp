@@ -61,6 +61,10 @@ template <typename T1, typename T2, typename T3,
           require_all_not_var_matrix_t<T1, T2, T3>* = nullptr>
 inline auto inc_beta(const T1& a, const T2& b, const T3& c) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF3: pure-constant 3-arg container call returns Stock's lazy apply_scalar_ternary directly, zero heap temp, zero UAF)
+  if constexpr (stan::is_constant_all<T1, T2, T3>::value) {
+    return apply_scalar_ternary([](const auto& d, const auto& e, const auto& f) { return inc_beta(d, e, f); }, a, b, c);
+  } else {
   //// (a triple with a column of more than min(50, chunk_size) rows, read by chunks: Stan's own inc_beta chunk by
   ////  chunk, NicoStan/auto_chunking_in_var/functions/inc_beta.hpp)
   if constexpr (::nico::chunked_functions::is_a_triple_of_inc_beta_run_by_chunks<T1, T2, T3>()) {
@@ -379,6 +383,7 @@ inline auto inc_beta(const T1& a, const T2& b, const T3& c) {
       }
     }
     return nico_plain_fb();
+  }
   }
 #endif
 }

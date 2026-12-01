@@ -164,12 +164,43 @@ log_determinant_by_chunks(const T& m) {
             double* const inverse_transpose = qr_store;
             Eigen::Map<Eigen::Matrix<double, -1, -1>> c(c_store, K, K);
             Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_t(inverse_transpose, K, K);
+            //// (cut LDQ1 b: the blocked branch's T and two tmp pieces sized from K alone, the largest block Eigen can
+            ////  take for any rank (len <= K), and carved every evaluation, so their sizes never follow the rank)
+            const long max_bs = K >= 48 ? (K < 96 ? (K + 1) / 2 : 48) : 0;
+            double* const t_store = max_bs > 0 ? ac::numbers_of_the_evaluation(max_bs * max_bs) : nullptr;
+            double* const tmp_store = max_bs > 0 ? ac::numbers_of_the_evaluation(max_bs * K) : nullptr;
+            double* const t_tmp_store = max_bs > 0 ? ac::numbers_of_the_evaluation(max_bs * K) : nullptr;
             if (nonzero_pivots == 0) {
                   inv_t.setZero();
             } else {
                   c.setIdentity();
-                  for (long k = 0; k < nonzero_pivots; ++k) {
-                        c.bottomRows(K - k).applyHouseholderOnTheLeft(qr.col(k).tail(K - k - 1), h_coeffs[k], temp);
+                  //// (cut LDQ1: Eigen's own HouseholderSequence::applyThisOnTheLeft (HouseholderSequence.h :374-397) as
+                  ////  stock's m_hh.inverse() runs it, Q^T reversed: its blocked branch for nonzero_pivots >= 48 (its
+                  ////  BlockSize) and more than one column, blocks of (len + 1) / 2 below 96 else 48, k = i, each block
+                  ////  apply_block_householder_on_the_left (BlockHouseholder.h) on rows k..K-1, all columns: T, tmp = V' A,
+                  ////  T' tmp, A -= V (T' tmp); T and the two tmp pieces in the store of the evaluation, taken once before
+                  ////  the blocks; below that, its unblocked branch, the reflectors one by one, as before)
+                  if (nonzero_pivots >= 48 && K > 1) {
+                        const long block_size = nonzero_pivots < 96 ? (nonzero_pivots + 1) / 2 : 48;
+                        for (long i = 0; i < nonzero_pivots; i += block_size) {
+                              const long k = i;
+                              const long bs = std::min(nonzero_pivots, i + block_size) - k;
+                              const auto vectors = qr.block(k, k, K - k, bs);
+                              auto sub_dst = c.block(k, 0, K - k, K);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1, Eigen::RowMajor>> t(t_store, bs, bs);
+                              Eigen::internal::make_block_householder_triangular_factor(t, vectors,
+                                                                                        Eigen::Map<const Eigen::Matrix<double, -1, 1>>(h_coeffs + k, bs).conjugate());
+                              const Eigen::TriangularView<const decltype(vectors), Eigen::UnitLower> v(vectors);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> tmp(tmp_store, bs, K);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> t_tmp(t_tmp_store, bs, K);
+                              tmp.noalias() = v.adjoint() * sub_dst;
+                              t_tmp.noalias() = t.template triangularView<Eigen::Upper>().adjoint() * tmp;
+                              sub_dst.noalias() -= v * t_tmp;
+                        }
+                  } else {
+                        for (long k = 0; k < nonzero_pivots; k++) {
+                              c.bottomRows(K - k).applyHouseholderOnTheLeft(qr.col(k).tail(K - k - 1), h_coeffs[k], temp);
+                        }
                   }
                   qr.topLeftCorner(nonzero_pivots, nonzero_pivots)
                       .template triangularView<Eigen::Upper>()

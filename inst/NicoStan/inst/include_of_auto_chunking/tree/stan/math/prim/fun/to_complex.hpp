@@ -284,8 +284,19 @@ inline auto to_complex(const T1& re, const T2& im) {
   ////  IS its source's element: read through its source's own operation (held_operation_handle_of,
   ////  operations_piece_03.hpp :6, after bind, as element_of_a_held_vector binds). get_real and get_imag read it as that
   ////  part; any other reader of its elements stops by name)
-  if constexpr (std::is_same<std::decay_t<T1>, Eigen::Matrix<var_value<double>, -1, 1>>::value
-                && std::is_same<std::decay_t<T2>, Eigen::Matrix<var_value<double>, -1, 1>>::value
+  //// (cut TC2: either part may also be a column of numbers, plain or a Map, the other a column of vars; its
+  ////  operation is the identity operation over the numbers (bind's cut_numbers / small_numbers), as stock's element
+  ////  makes the number a constant var. A column of vars with one number stops by name below, never the whole Res)
+  if constexpr ((std::is_same<std::decay_t<T1>, Eigen::Matrix<var_value<double>, -1, 1>>::value
+                 || std::is_same<std::decay_t<T1>, Eigen::Matrix<double, -1, 1>>::value
+                 || std::is_same<std::decay_t<T1>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                 || std::is_same<std::decay_t<T1>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)
+                && (std::is_same<std::decay_t<T2>, Eigen::Matrix<var_value<double>, -1, 1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Matrix<double, -1, 1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)
+                && (std::is_same<std::decay_t<T1>, Eigen::Matrix<var_value<double>, -1, 1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Matrix<var_value<double>, -1, 1>>::value)
                 && std::is_same<nico_plain_of_the_call, Eigen::Matrix<std::complex<var_value<double>>, -1, 1>>::value) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(re.size()))) {
       check_matching_sizes("to_complex", "real part", re, "imaginary part", im);
@@ -305,6 +316,16 @@ inline auto to_complex(const T1& re, const T2& im) {
     if (::nico::auto_chunking::more_than_one_chunk()
         && ::nico::auto_chunking::buffers_go_on_the_arena()
         && (internal::to_complex_has_held(re) || internal::to_complex_has_held(im))) {
+      //// (cut TC2 b: a column of vars with one number, either side, has no two-part hold: stopped by name here,
+      ////  never the whole Res of the held apply)
+      if constexpr ((std::is_same<std::decay_t<T1>, Eigen::Matrix<var_value<double>, -1, 1>>::value
+                     && stan::is_stan_scalar<std::decay_t<T2>>::value)
+                    || (stan::is_stan_scalar<std::decay_t<T1>>::value
+                        && std::is_same<std::decay_t<T2>, Eigen::Matrix<var_value<double>, -1, 1>>::value)) {
+        ::nico::chunked_functions::stop_if_stans_whole_body_would_run("to_complex of a column of vars and one number",
+                                                                      std::max(::nico::chunked_functions::elements_of_an_operand(re),
+                                                                               ::nico::chunked_functions::elements_of_an_operand(im)));
+      }
       return internal::to_complex_held_apply<nico_plain_of_the_call>(re, im);
     }
   }

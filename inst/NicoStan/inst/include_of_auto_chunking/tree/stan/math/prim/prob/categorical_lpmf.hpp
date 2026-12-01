@@ -96,7 +96,9 @@ return_type_t<T_prob> categorical_lpmf(const std::vector<int>& ns,
     return 0.0;
   }
 
-#ifdef NICOSTAN_AUTO_CHUNKING
+#ifdef NICOSTAN_THE_WHOLE_LOOP_BLOCK_OF_BEFORE_THE_ONE_DENSITY_DESIGN
+  //// (BL1 c: the block of before the one density design, left here unused, as normal_lpdf.hpp:86-88; never defined, so
+  ////  never compiled, and stock's body runs)
   if (::nico::auto_chunking::buffers_go_on_the_arena()) {
     auto ops_partials = make_partials_propagator(theta_ref);
     const auto& theta_val = value_of(theta_ref);

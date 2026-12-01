@@ -102,13 +102,23 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_cholesky_lpdf_by_chunks(const T
       held_factor_of_a_left_solve f;
       f.K = k;
       f.rows_of_a_chunk = rows_of_a_chunk;
-      f.factor = ::nico::auto_chunking::numbers_of_the_evaluation(R);
+      //// (cut WCS1: L_S of numbers is read where it is, as MG1 (multi_gp_cholesky_lpdf.hpp): the route's gate admits
+      ////  for numbers only a plain matrix or a Map of one (prim/prob/wishart_cholesky_lpdf.hpp :53-60), so its k k
+      ////  values are L_S.data() column-major, and the factor is only read after; before, they were copied into the
+      ////  store each gradient, kept. L_S of vars keeps the copy)
+      // f.factor = ::nico::auto_chunking::numbers_of_the_evaluation(R);
+      if constexpr (L_S_has_vars) {
+            f.factor = ::nico::auto_chunking::numbers_of_the_evaluation(R);
+      } else {
+            f.factor = const_cast<double*>(L_S.data());
+      }
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long n = std::min(R - s, rows_of_a_chunk);
             for (long e = s; e < s + n; e++) {
                   const long i = e % k;
                   const long j = e / k;
-                  f.factor[e] = s_of(i, j);
+                  // f.factor[e] = s_of(i, j);
+                  if constexpr (L_S_has_vars) f.factor[e] = s_of(i, j);
                   if constexpr (L_S_has_vars) {
                         if (!L_S_is_held) L_S_o.nodes[e] = L_S.coeff(i, j).vi_;
                         L_S_o.partials[e] = 0.0;

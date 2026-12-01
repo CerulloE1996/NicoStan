@@ -4,6 +4,9 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_agent_1_of_autochunking_2.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rows_dot_self_declared.hpp>
 #include <type_traits>
 #endif
 
@@ -137,6 +140,15 @@ inline Eigen::Matrix<var, Mat::RowsAtCompileTime, 1> rows_dot_self(
           return res;
         }
       }
+      //// (cut RDS2: a plain matrix of vars no branch above took (a parameter, a local matrix of vars): RDS1's route,
+      ////  functions/rows_dot_self.hpp, its nodes into the store chunk by chunk, the result a column held over the two
+      ////  stores)
+      if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
+                    && std::is_same<std::decay_t<Mat>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
+        if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+          return ::nico::chunked_functions::rows_dot_self_by_chunks<nico_plain_of_the_call>(x);
+        }
+      }
       //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements of vars)
       if constexpr (!stan::is_constant_all<std::decay_t<decltype(x)>>::value) {
         namespace ncf = ::nico::chunked_functions;
@@ -182,6 +194,15 @@ inline auto rows_dot_self(const Mat& x) {
 
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
+  //// (cut RDS1: chunk by chunk in its own file, functions/rows_dot_self.hpp, as columns_dot_self's wiring: a var_value
+  ////  of more than min(48, chunk_size - 1) elements during an evaluation; the result's type Stan's own body's)
+  if constexpr (::nico::chunked_functions::is_a_matrix_operand_read_by_chunks<Mat>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+      using nico_result_of_stans_body = std::decay_t<decltype(nico_body_of_the_call())>;
+      //// (cut RDS2: the route takes the result's type itself)
+      return ::nico::chunked_functions::rows_dot_self_by_chunks<nico_result_of_stans_body>(x);
+    }
+  }
   if constexpr (::nico::chunked_var::every_call_may_be_taken<
                     decltype(nico_body_of_the_call()), decltype(x)>::value) {
     using nico_plain_of_the_call

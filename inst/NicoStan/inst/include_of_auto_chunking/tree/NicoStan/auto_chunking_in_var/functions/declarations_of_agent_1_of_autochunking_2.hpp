@@ -107,7 +107,9 @@ struct is_a_plain_column_of_numbers_or_vars<E, std::enable_if_t<stan::is_eigen_c
       ////  PlainObjectBase: it is taken by its own name, as is_a_plain_operand does)
       static constexpr bool value = (std::is_same<S, double>::value || stan::is_var<S>::value)
                                     && (std::is_base_of<Eigen::PlainObjectBase<F>, F>::value
-                                        || std::is_same<F, Eigen::Matrix<S, -1, 1>>::value)
+                                        || std::is_same<F, Eigen::Matrix<S, -1, 1>>::value
+                                        || std::is_same<F, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                                        || std::is_same<F, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)
                                     && F::ColsAtCompileTime == 1;
 
 };
@@ -199,7 +201,9 @@ struct is_a_plain_matrix_of_numbers_or_vars<T, std::enable_if_t<stan::is_eigen<s
       ////  PlainObjectBase: it is taken by its own name)
       static constexpr bool value = (std::is_same<S, double>::value || stan::is_var<S>::value)
                                     && (std::is_base_of<Eigen::PlainObjectBase<D>, D>::value
-                                        || std::is_same<D, Eigen::Matrix<S, -1, -1>>::value);
+                                        || std::is_same<D, Eigen::Matrix<S, -1, -1>>::value
+                                        || std::is_same<D, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                                        || std::is_same<D, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value);
 
 };
 template <typename T_y, typename T_loc, typename T_covar>
@@ -291,11 +295,12 @@ stan::math::var_value<ValueOfTheResult> diag_pre_multiply_by_chunks(const T1& m1
 template <typename ValueOfTheResult, typename T1, typename T2>
 stan::math::var_value<ValueOfTheResult> diag_post_multiply_by_chunks(const T1& m1,
                                                                     const T2& m2);
-template <typename ValueOfTheResult, typename T1, typename T2>
-stan::math::var_value<ValueOfTheResult> columns_dot_product_by_chunks(const T1& v1,
-                                                                     const T2& v2);
-template <typename ValueOfTheResult, typename T>
-stan::math::var_value<ValueOfTheResult> columns_dot_self_by_chunks(const T& x);
+//// (cut CDS2 + CDP2: the result's type itself, a var_value or a plain row of vars)
+template <typename Result, typename T1, typename T2>
+Result columns_dot_product_by_chunks(const T1& v1,
+                                     const T2& v2);
+template <typename Result, typename T>
+Result columns_dot_self_by_chunks(const T& x);
 template <typename T>
 stan::math::var determinant_by_chunks(const T& m);
 

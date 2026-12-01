@@ -67,6 +67,12 @@ inline var cbrt(const var& a) {
 template <typename VarMat, require_var_matrix_t<VarMat>* = nullptr>
 inline auto cbrt(const VarMat& a) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut CB1 b, d766ab3d's finding: the elementwise route of a var_value matrix, functions/cbrt.hpp, with stock's
+  ////  var_value arm, adjoint_of_a_var_value, at the overload's top, before Stan's body and its named stop, as
+  ////  rev/fun/inv_cloglog.hpp; what it does not take stops by name below)
+  if (::nico::chunked_functions::var_matrix_runs_by_chunks(a)) {
+    return ::nico::chunked_functions::var_matrix_elementwise_by_chunks<::nico::chunked_functions::cbrt_run_by_chunks>(a);
+  }
   auto nico_body_of_the_call = [&]() {
 #endif
 

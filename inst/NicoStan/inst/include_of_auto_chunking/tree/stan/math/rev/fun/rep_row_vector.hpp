@@ -3,6 +3,7 @@
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rep_row_vector_declared.hpp>
 #endif
 
 #include <stan/math/prim/fun/Eigen.hpp>
@@ -29,6 +30,11 @@ inline auto rep_row_vector(var x, int n) {
   //// (corrected 25 Nov, no fallback, his rules B03 / G04: a var_value row vector's result is itself a whole
   ////  container, so above min(50, chunk_size) it stops with the error naming it)
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut RP1: above min(48, chunk_size - 1), stock's lines below chunk by chunk, the result's values and adjoints in
+  ////  the store of the evaluation made once, functions/rep_row_vector.hpp rep_of_a_var_by_chunks)
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(n))) {
+    return ::nico::chunked_functions::rep_of_a_var_by_chunks<value_type_t<T_ret>>(x, 1L, static_cast<long>(n));
+  }
   ::nico::chunked_functions::stop_when_it_cannot_run_by_chunks_yet(
       "auto-chunking: rep_row_vector of a var_value row vector bigger than min(50, chunk_size) cannot run by chunks "
       "yet", static_cast<long>(n));

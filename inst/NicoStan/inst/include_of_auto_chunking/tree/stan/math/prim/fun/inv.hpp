@@ -61,9 +61,9 @@ inline auto inv(const T& x) {
       return ::nico::chunked_functions::elementwise_by_chunks<::nico::chunked_functions::inv_run_by_chunks>(x);
     }
   }
+  auto nico_body_of_the_call = [&]() {
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("inv", ::nico::chunked_functions::elements_of_an_operand(x));
-  auto nico_body_of_the_call = [&]() {
 #endif
   return apply_scalar_unary<inv_fun, T>::apply(x);
 #ifdef NICOSTAN_AUTO_CHUNKING

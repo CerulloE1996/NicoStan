@@ -34,7 +34,8 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lcdf_by_chunks(const T_y& y,
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_shape>()
                                          + number_column_copied_under_kind_3<T_scale>();
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 2 && columns_of_vars > columns_of_numbers
+                    && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2: y, alpha, sigma)
       operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(alpha, R, kind_of_the_partials), operand_of(sigma, R, kind_of_the_partials)};

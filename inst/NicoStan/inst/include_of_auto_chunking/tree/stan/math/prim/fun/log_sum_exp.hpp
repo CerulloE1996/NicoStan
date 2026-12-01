@@ -169,6 +169,10 @@ inline auto log_sum_exp(const T& x) {
 template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr>
 inline auto log_sum_exp(const T1& a, const T2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF1: pure-constant container call returns Stock's lazy Eigen expression directly, zero heap temp, zero UAF)
+  if constexpr (stan::is_constant_all<T1, T2>::value) {
+    return apply_scalar_binary(a, b, [](const auto& c, const auto& d) { return log_sum_exp(c, d); });
+  } else {
   auto nico_body_of_the_call = [&]() {
   //// (cut SB6 (4) b: apply_scalar_binary makes the whole result, so the larger operand's total is the count)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("log_sum_exp", std::max(::nico::chunked_functions::elements_of_an_operand(a),
@@ -504,6 +508,7 @@ inline auto log_sum_exp(const T1& a, const T2& b) {
       }
     }
     return nico_plain_fb(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
+  }
   }
 #endif
 }

@@ -35,6 +35,139 @@ inline auto digamma_of_beta_lpdf(const E& e) {
 
 }
 
+//// (cut SD11: streaming vari node for beta_lpdf(y_const, alpha_held, beta_scalar) over a pure-numbers held alpha DAG,
+////  Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_beta_lpdf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double beta_val_;
+      stan::math::vari* const beta_vi_;
+      const double d_beta_;
+
+      node_of_streamed_beta_lpdf_alpha(const double value,
+                                       const long alpha_place,
+                                       const long R,
+                                       const long rows_of_a_chunk,
+                                       const double* const y_ptr,
+                                       const double y_scalar,
+                                       const double beta_val,
+                                       stan::math::vari* const beta_vi,
+                                       const double d_beta)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            beta_val_(beta_val),
+            beta_vi_(beta_vi),
+            d_beta_(d_beta) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (beta_vi_ != nullptr) {
+                  beta_vi_->adj_ += seed * d_beta_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double beta_v = beta_val_;
+            const double log_y_sc = y_ptr_ == nullptr ? std::log(y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_v(vals, m);
+                                                   const auto digamma_ab
+                                                       = (alpha_v + beta_v).unaryExpr([](const double x) { return stan::math::digamma(x); });
+                                                   const auto digamma_a
+                                                       = alpha_v.unaryExpr([](const double x) { return stan::math::digamma(x); });
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (y_v.log() + digamma_ab - digamma_a);
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (log_y_sc + digamma_ab - digamma_a);
+                                                   }
+                                             });
+
+      }
+
+};
+
+//// (cut SD13: streaming vari node for beta_lpdf(y_const, alpha_scalar, beta_held) over a pure-numbers held beta DAG,
+////  Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_beta_lpdf_beta final : public stan::math::vari {
+
+public:
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double alpha_val_;
+      stan::math::vari* const alpha_vi_;
+      const double d_alpha_;
+
+      node_of_streamed_beta_lpdf_beta(const double value,
+                                      const long beta_place,
+                                      const long R,
+                                      const long rows_of_a_chunk,
+                                      const double* const y_ptr,
+                                      const double y_scalar,
+                                      const double alpha_val,
+                                      stan::math::vari* const alpha_vi,
+                                      const double d_alpha)
+          : stan::math::vari(value),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            alpha_val_(alpha_val),
+            alpha_vi_(alpha_vi),
+            d_alpha_(d_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (alpha_vi_ != nullptr) {
+                  alpha_vi_->adj_ += seed * d_alpha_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double alpha_v = alpha_val_;
+            const double log1m_y_sc = y_ptr_ == nullptr ? stan::math::log1m(y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(beta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
+                                                   const auto digamma_ab
+                                                       = (alpha_v + beta_v).unaryExpr([](const double x) { return stan::math::digamma(x); });
+                                                   const auto digamma_b
+                                                       = beta_v.unaryExpr([](const double x) { return stan::math::digamma(x); });
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         const auto log1m_y = (-y_v).unaryExpr([](const double x) { return std::log1p(x); });
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (log1m_y + digamma_ab - digamma_b);
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (log1m_y_sc + digamma_ab - digamma_b);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_scale_succ, typename T_scale_fail>
 stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T_y& y,
                                                                          const T_scale_succ& alpha,
@@ -48,6 +181,375 @@ stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T
       stan::math::check_consistent_sizes(function, "Random variable", y, "First shape parameter", alpha,
                                          "Second shape parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(y, alpha, beta));
+      //// (cut SD11: Task 20b O(chunk_size) streaming path for beta_lpdf(y_const, alpha_held, beta_scalar))
+      constexpr bool sd11_y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value && stan::is_constant_all<T_y>::value;
+      constexpr bool sd11_y_is_contig_double
+          = std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr ((sd11_y_is_scalar || sd11_y_is_contig_double)
+                    && !stan::is_constant_all<T_scale_succ>::value && !stan::is_stan_scalar<std::decay_t<T_scale_succ>>::value
+                    && stan::is_stan_scalar<std::decay_t<T_scale_fail>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd11_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd11_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd11_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd11_beta_has_vars = !stan::is_constant_all<T_scale_fail>::value;
+                  const double beta_val = static_cast<double>(stan::math::value_of(beta));
+                  stan::math::vari* const beta_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd11_beta_has_vars) {
+                              return beta.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd11_beta_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), beta_vi);
+                        }
+                  }
+                  const bool beta_ok = beta_val > 0.0 && std::isfinite(beta_val);
+                  constexpr bool sd11_alpha_summand = include_summand<propto, T_scale_succ>::value;
+                  constexpr bool sd11_beta_summand = include_summand<propto, T_scale_fail>::value;
+                  constexpr bool sd11_y_alpha_summand = include_summand<propto, T_y, T_scale_succ>::value;
+                  constexpr bool sd11_y_beta_summand = include_summand<propto, T_y, T_scale_fail>::value;
+                  constexpr bool sd11_alpha_beta_summand = include_summand<propto, T_scale_succ, T_scale_fail>::value;
+                  const double lgamma_beta = (sd11_beta_summand && beta_ok) ? lgamma(beta_val) : 0.0;
+                  const double digamma_beta = (sd11_beta_has_vars && beta_ok) ? digamma(beta_val) : 0.0;
+                  const double log_y_scalar = (sd11_y_is_scalar && y_sc >= 0.0 && y_sc <= 1.0) ? std::log(y_sc) : 0.0;
+                  const double log1m_y_scalar
+                      = (sd11_y_is_scalar && (sd11_y_beta_summand || sd11_beta_has_vars) && y_sc >= 0.0 && y_sc <= 1.0) ? log1m(y_sc) : 0.0;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_lgamma_alpha = 0.0;
+                  double sum_alpha_log_y = 0.0;
+                  double sum_log1m_y = 0.0;
+                  double sum_lgamma_alpha_beta = 0.0;
+                  double sum_digamma_alpha_beta = 0.0;
+                  bool every_row_checks = beta_ok;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_v(vals, m);
+                                                             const bool alpha_ok = ((alpha_v > 0.0) && (alpha_v < inf)).all();
+                                                             if (!alpha_ok && !has_bad_alpha) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!(vals[k] > 0.0 && vals[k] < inf)) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             if constexpr (sd11_y_is_scalar) {
+                                                                   y_ok = (y_sc >= 0.0 && y_sc <= 1.0);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = ((y_v >= 0.0) && (y_v <= 1.0)).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (!(y_ptr[b + k] >= 0.0 && y_ptr[b + k] <= 1.0)) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!alpha_ok || !beta_ok || !y_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if constexpr (sd11_alpha_summand) {
+                                                                   add_the_sum_of_the_chunk(sum_lgamma_alpha,
+                                                                                            alpha_v.unaryExpr([](const double x) { return stan::math::lgamma(x); }),
+                                                                                            m);
+                                                             }
+                                                             if constexpr (sd11_y_is_scalar) {
+                                                                   if constexpr (sd11_y_alpha_summand) {
+                                                                         sum_alpha_log_y += ((alpha_v - 1.0) * log_y_scalar).sum();
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   if constexpr (sd11_y_alpha_summand) {
+                                                                         sum_alpha_log_y += ((alpha_v - 1.0) * y_v.log()).sum();
+                                                                   }
+                                                                   if constexpr (sd11_y_beta_summand || sd11_beta_has_vars) {
+                                                                         sum_log1m_y += (-y_v).unaryExpr([](const double x) { return std::log1p(x); }).sum();
+                                                                   }
+                                                             }
+                                                             if constexpr (sd11_alpha_beta_summand) {
+                                                                   add_the_sum_of_the_chunk(sum_lgamma_alpha_beta,
+                                                                                            (alpha_v + beta_val).unaryExpr([](const double x) { return stan::math::lgamma(x); }),
+                                                                                            m);
+                                                             }
+                                                             if constexpr (sd11_beta_has_vars) {
+                                                                   add_the_sum_of_the_chunk(sum_digamma_alpha_beta,
+                                                                                            (alpha_v + beta_val).unaryExpr([](const double x) { return stan::math::digamma(x); }),
+                                                                                            m);
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_alpha) {
+                                    stan::math::check_positive_finite(function, "First shape parameter", first_bad_alpha);
+                              }
+                              if (!beta_ok) {
+                                    stan::math::check_positive_finite(function, "Second shape parameter", beta_val);
+                              }
+                              if (has_bad_y) {
+                                    stan::math::check_bounded(function, "Random variable", first_bad_y, 0, 1);
+                              }
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        const double total_log1m_y = sd11_y_is_scalar ? (log1m_y_scalar * N_rows) : sum_log1m_y;
+                        double logp = 0.0;
+                        if constexpr (sd11_alpha_summand) {
+                              logp -= sum_lgamma_alpha;
+                        }
+                        if constexpr (sd11_beta_summand) {
+                              logp -= lgamma_beta * N_rows;
+                        }
+                        if constexpr (sd11_y_alpha_summand) {
+                              logp += sum_alpha_log_y;
+                        }
+                        if constexpr (sd11_y_beta_summand) {
+                              logp += (beta_val - 1.0) * total_log1m_y;
+                        }
+                        if constexpr (sd11_alpha_beta_summand) {
+                              logp += sum_lgamma_alpha_beta;
+                        }
+                        double d_beta = 0.0;
+                        if constexpr (sd11_beta_has_vars) {
+                              d_beta = total_log1m_y + sum_digamma_alpha_beta - digamma_beta * N_rows;
+                        }
+                        return stan::math::var(new node_of_streamed_beta_lpdf_alpha(logp,
+                                                                                    held_place,
+                                                                                    R,
+                                                                                    stream_chunk,
+                                                                                    y_ptr,
+                                                                                    y_sc,
+                                                                                    beta_val,
+                                                                                    beta_vi,
+                                                                                    d_beta));
+                  }
+            }
+      } else if constexpr ((sd11_y_is_scalar || sd11_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_scale_succ>>::value
+                           && !stan::is_constant_all<T_scale_fail>::value && !stan::is_stan_scalar<std::decay_t<T_scale_fail>>::value) {
+            //// (cut SD13: Task 20b O(chunk_size) streaming path for beta_lpdf(y_const, alpha_scalar, beta_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd11_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd11_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd11_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd13_alpha_has_vars = !stan::is_constant_all<T_scale_succ>::value;
+                  const double alpha_val = static_cast<double>(stan::math::value_of(alpha));
+                  stan::math::vari* const alpha_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd13_alpha_has_vars) {
+                              return alpha.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd13_alpha_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), alpha_vi);
+                        }
+                  }
+                  const bool alpha_ok = alpha_val > 0.0 && std::isfinite(alpha_val);
+                  constexpr bool sd13_alpha_summand = include_summand<propto, T_scale_succ>::value;
+                  constexpr bool sd13_beta_summand = include_summand<propto, T_scale_fail>::value;
+                  constexpr bool sd13_y_alpha_summand = include_summand<propto, T_y, T_scale_succ>::value;
+                  constexpr bool sd13_y_beta_summand = include_summand<propto, T_y, T_scale_fail>::value;
+                  constexpr bool sd13_alpha_beta_summand = include_summand<propto, T_scale_succ, T_scale_fail>::value;
+                  const double lgamma_alpha = (sd13_alpha_summand && alpha_ok) ? lgamma(alpha_val) : 0.0;
+                  const double digamma_alpha = (sd13_alpha_has_vars && alpha_ok) ? digamma(alpha_val) : 0.0;
+                  const double log_y_scalar
+                      = (sd11_y_is_scalar && (sd13_y_alpha_summand || sd13_alpha_has_vars) && y_sc >= 0.0 && y_sc <= 1.0) ? std::log(y_sc) : 0.0;
+                  const double log1m_y_scalar = (sd11_y_is_scalar && y_sc >= 0.0 && y_sc <= 1.0) ? log1m(y_sc) : 0.0;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_lgamma_beta = 0.0;
+                  double sum_log_y = 0.0;
+                  double sum_beta_log1m_y = 0.0;
+                  double sum_lgamma_alpha_beta = 0.0;
+                  double sum_digamma_alpha_beta = 0.0;
+                  bool every_row_checks = alpha_ok;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
+                                                             const bool beta_ok = ((beta_v > 0.0) && (beta_v < inf)).all();
+                                                             if (!beta_ok && !has_bad_beta) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!(vals[k] > 0.0 && vals[k] < inf)) {
+                                                                               has_bad_beta = true;
+                                                                               first_bad_beta = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             if constexpr (sd11_y_is_scalar) {
+                                                                   y_ok = (y_sc >= 0.0 && y_sc <= 1.0);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = ((y_v >= 0.0) && (y_v <= 1.0)).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (!(y_ptr[b + k] >= 0.0 && y_ptr[b + k] <= 1.0)) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!alpha_ok || !beta_ok || !y_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if constexpr (sd13_beta_summand) {
+                                                                   add_the_sum_of_the_chunk(sum_lgamma_beta,
+                                                                                            beta_v.unaryExpr([](const double x) { return stan::math::lgamma(x); }),
+                                                                                            m);
+                                                             }
+                                                             if constexpr (sd11_y_is_scalar) {
+                                                                   if constexpr (sd13_y_beta_summand) {
+                                                                         sum_beta_log1m_y += ((beta_v - 1.0) * log1m_y_scalar).sum();
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   if constexpr (sd13_y_alpha_summand || sd13_alpha_has_vars) {
+                                                                         sum_log_y += y_v.log().sum();
+                                                                   }
+                                                                   if constexpr (sd13_y_beta_summand) {
+                                                                         const auto log1m_y = (-y_v).unaryExpr([](const double x) { return std::log1p(x); });
+                                                                         sum_beta_log1m_y += ((beta_v - 1.0) * log1m_y).sum();
+                                                                   }
+                                                             }
+                                                             if constexpr (sd13_alpha_beta_summand) {
+                                                                   add_the_sum_of_the_chunk(sum_lgamma_alpha_beta,
+                                                                                            (alpha_val + beta_v).unaryExpr([](const double x) { return stan::math::lgamma(x); }),
+                                                                                            m);
+                                                             }
+                                                             if constexpr (sd13_alpha_has_vars) {
+                                                                   add_the_sum_of_the_chunk(sum_digamma_alpha_beta,
+                                                                                            (alpha_val + beta_v).unaryExpr([](const double x) { return stan::math::digamma(x); }),
+                                                                                            m);
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (!alpha_ok) {
+                                    stan::math::check_positive_finite(function, "First shape parameter", alpha_val);
+                              }
+                              if (has_bad_beta) {
+                                    stan::math::check_positive_finite(function, "Second shape parameter", first_bad_beta);
+                              }
+                              if (has_bad_y) {
+                                    stan::math::check_bounded(function, "Random variable", first_bad_y, 0, 1);
+                              }
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        const double total_log_y = sd11_y_is_scalar ? (log_y_scalar * N_rows) : sum_log_y;
+                        double logp = 0.0;
+                        if constexpr (sd13_alpha_summand) {
+                              logp -= lgamma_alpha * N_rows;
+                        }
+                        if constexpr (sd13_beta_summand) {
+                              logp -= sum_lgamma_beta;
+                        }
+                        if constexpr (sd13_y_alpha_summand) {
+                              logp += (alpha_val - 1.0) * total_log_y;
+                        }
+                        if constexpr (sd13_y_beta_summand) {
+                              logp += sum_beta_log1m_y;
+                        }
+                        if constexpr (sd13_alpha_beta_summand) {
+                              logp += sum_lgamma_alpha_beta;
+                        }
+                        double d_alpha = 0.0;
+                        if constexpr (sd13_alpha_has_vars) {
+                              d_alpha = total_log_y + sum_digamma_alpha_beta - digamma_alpha * N_rows;
+                        }
+                        return stan::math::var(new node_of_streamed_beta_lpdf_beta(logp,
+                                                                                   held_place,
+                                                                                   R,
+                                                                                   stream_chunk,
+                                                                                   y_ptr,
+                                                                                   y_sc,
+                                                                                   alpha_val,
+                                                                                   alpha_vi,
+                                                                                   d_alpha));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale_succ>()
           + bytes_of_a_row_of<T_scale_fail>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
@@ -60,8 +562,12 @@ stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T
       //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_scale_succ>()
                                          + number_column_copied_under_kind_3<T_scale_fail>();
+      //// (kind 0 when columns_of_vars is at most 2: forward already has log_y and log1m_y hot in L1 per chunk, so
+      ////  writing at most 16*R partials avoids re-reading 24*R (y, alpha, beta) and recomputing log, log1p and digamma
+      ////  in reverse; keep kind 3 when all three columns are vars)
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 2 && columns_of_vars > columns_of_numbers
+            && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2: y, alpha, beta)
       operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(alpha, R, kind_of_the_partials), operand_of(beta, R, kind_of_the_partials)};

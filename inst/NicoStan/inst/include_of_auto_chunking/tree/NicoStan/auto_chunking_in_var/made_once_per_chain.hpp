@@ -64,6 +64,7 @@ struct state_of_a_chain {
       //// (the chain's slots log, the object made once of slots_written_by_the_flushed_chunks, held by pointer so each
       ////  add reads it in one load; set at its first use, null again when reset() frees the chain's objects)
       void* c09_slots_object = nullptr;
+      void* c09_outer_nodes_object = nullptr;
       //// (the leaves nuisance_value made in the open loop chunk, the object made once of
       ////  nuisance_values_made_in_the_open_loop_chunk, held the same way: one load a leaf; null again at reset())
       void* c09_made_leaves_object = nullptr;
@@ -79,10 +80,12 @@ struct state_of_a_chain {
       //// (the outer node the open loop chunk appended last, while it has written no slot (n_log 0); else 0: a read of
       ////  it again is one the cold note would drop, so var.hpp's get() and plain() skip the note inline)
       std::uintptr_t c09_last_outer_read = 0;
-      //// (cut W1: the outer nodes the open loop chunk appended while it has written no slot, sixteen places, each node
-      ////  at (p >> 3) & 15; its sixteen numbers are the chain's vector of the workspace made once, fetched and zeroed at
-      ////  every chunk open, before the chunk is marked open, so a read test never sees it null)
+      //// (cut W1: the outer nodes the open loop chunk appended while it has written no slot, 2048 interleaved places,
+      ////  each node at 2*q and its skipped row at 2*q + 1 (same cache line), stamps at 4096 + q, plus a sparse touched
+      ////  list for O(k_touched) clearing; carved once per chain in the workspace, fetched at chunk open before active = 1)
       std::uintptr_t* c09_outer_mirror = nullptr;
+      std::uint16_t* c09_outer_mirror_touched = nullptr;
+      std::uint32_t c09_outer_mirror_n_touched = 0;
       //// (cut LR1: the accumulator that owns the chain's loop state in this evaluation and its entry for a frame slot
       ////  assigned again from the same site (set at its claim, null at its release); the last frame slot assigned with
       ////  no chunk open and the site that assigned it)
@@ -142,6 +145,8 @@ struct state_of_a_chain {
       std::size_t allocated_bytes = 0;
       std::size_t used_bytes = 0;
       std::size_t bytes_asked_before_it_was_allocated = 0;
+      bool counting_blocks_freed_by_reset = false;
+      std::size_t bytes_freed_by_reset = 0;
       bool is_allocated = false;
       bool is_sealed = false;
       //// (the blocks of the library's operator new carved from the workspace, and those dropped with it: when the
@@ -177,7 +182,11 @@ struct state_of_a_chain {
                   objects[place - 1] = nullptr;
             }
             c09_slots_object = nullptr;
+            c09_outer_nodes_object = nullptr;
             c09_made_leaves_object = nullptr;
+            c09_outer_mirror = nullptr;
+            c09_outer_mirror_touched = nullptr;
+            c09_outer_mirror_n_touched = 0;
             if (block_of_the_state_of_the_engine != nullptr && free_the_state_of_the_engine != nullptr) {
                   free_the_state_of_the_engine(block_of_the_state_of_the_engine);
             }

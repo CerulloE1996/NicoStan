@@ -2,6 +2,7 @@
 #define STAN_MATH_PRIM_PROB_PARETO_LPDF_HPP
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <stan/math/prim/fun/scalar_seq_view.hpp>
 #endif
 
@@ -45,6 +46,10 @@ return_type_t<T_y, T_scale, T_shape> pareto_lpdf(const T_y& y,
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_scale, T_shape> {
+  if constexpr (include_summand<propto, T_y, T_scale, T_shape>::value
+                && !stan::is_constant_all<T_y, T_scale, T_shape>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("pareto_lpdf", static_cast<long>(max_size(y, y_min, alpha)));
+  }
 #endif
 
   using T_partials_return = partials_return_t<T_y, T_scale, T_shape>;
@@ -301,6 +306,9 @@ inline return_type_t<T_y, T_scale, T_shape> pareto_lpdf(const T_y& y,
     return pareto_lpdf<false>(y, y_min, alpha);
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_scale, T_shape> {
+  if constexpr (!stan::is_constant_all<T_y, T_scale, T_shape>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("pareto_lpdf", static_cast<long>(max_size(y, y_min, alpha)));
+  }
 #endif
 
   return pareto_lpdf<false>(y, y_min, alpha);

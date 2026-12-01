@@ -259,26 +259,6 @@ struct aov_small_param_collector {
                   return small_var_count <= max_small_vars;
             } else if constexpr (std::is_same<D, std::vector<int>>::value) {
                   return true;
-            } else if constexpr (stan::is_eigen<D>::value) {
-                  using S = typename D::Scalar;
-                  if constexpr ((!std::is_same<S, double>::value && !std::is_same<S, stan::math::var>::value)
-                                || (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) == 0) {
-                        return false;
-                  } else {
-                        const long r = static_cast<long>(p.rows());
-                        const long c = static_cast<long>(p.cols());
-                        if (r <= 0 || c <= 0 || r > max_small_vars || c > max_small_vars) return false;
-                        const long ne = r * c;
-                        if (ne > max_small_vars) return false;
-                        //// (cut AOV1: an operand of min(49, chunk_size) elements or more, its total r c by the rule's own
-                        ////  test, is never a small parameter: each chunk's Stan body would work on it whole, a K x K
-                        ////  and its factor in every chunk; declined, so the call goes on to b03 / its file's named stop)
-                        if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(ne)) return false;
-                        if constexpr (std::is_same<S, stan::math::var>::value) {
-                              small_var_count += ne;
-                        }
-                        return small_var_count <= max_small_vars;
-                  }
             } else if constexpr (every_call_is_a_var_matrix<D>::value) {
                   if constexpr (!std::is_same<typename D::value_type::Scalar, double>::value) {
                         return false;
@@ -292,6 +272,26 @@ struct aov_small_param_collector {
                         //// (cut AOV1: as for an Eigen operand, the rule's own test on its total r c)
                         if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(ne)) return false;
                         small_var_count += ne;
+                        return small_var_count <= max_small_vars;
+                  }
+            } else if constexpr (stan::is_eigen<D>::value) {
+                  if constexpr ((!std::is_same<typename D::Scalar, double>::value
+                                 && !std::is_same<typename D::Scalar, stan::math::var_value<double>>::value)
+                                || (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) == 0) {
+                        return false;
+                  } else {
+                        const long r = static_cast<long>(p.rows());
+                        const long c = static_cast<long>(p.cols());
+                        if (r <= 0 || c <= 0 || r > max_small_vars || c > max_small_vars) return false;
+                        const long ne = r * c;
+                        if (ne > max_small_vars) return false;
+                        //// (cut AOV1: an operand of min(49, chunk_size) elements or more, its total r c by the rule's own
+                        ////  test, is never a small parameter: each chunk's Stan body would work on it whole, a K x K
+                        ////  and its factor in every chunk; declined, so the call goes on to b03 / its file's named stop)
+                        if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(ne)) return false;
+                        if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
+                              small_var_count += ne;
+                        }
                         return small_var_count <= max_small_vars;
                   }
             } else {
@@ -308,18 +308,6 @@ struct aov_small_param_collector {
             if constexpr (!is_array_of_eigen_vec<D>::value) {
                   if constexpr (std::is_same<D, stan::math::var>::value) {
                         dst[idx++] = &p.vi_->adj_;
-                  } else if constexpr (stan::is_eigen<D>::value) {
-                        if constexpr (std::is_same<typename D::Scalar, stan::math::var>::value
-                                      && (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) != 0) {
-                              if (br.active) {
-                                    const long n = br.rows * br.cols;
-                                    for (long i = 0; i < n; i++) dst[idx++] = &br.adjs[i];
-                              } else {
-                                    const long n = static_cast<long>(p.size());
-                                    const stan::math::var* ptr = p.data();
-                                    for (long i = 0; i < n; i++) dst[idx++] = &ptr[i].vi_->adj_;
-                              }
-                        }
                   } else if constexpr (every_call_is_a_var_matrix<D>::value) {
                         if constexpr (std::is_same<typename D::value_type::Scalar, double>::value) {
                               auto& adj_ref = p.adj();
@@ -329,6 +317,18 @@ struct aov_small_param_collector {
                                     for (long row = 0; row < n_rows; row++) {
                                           dst[idx++] = &adj_ref.coeffRef(row, col);
                                     }
+                              }
+                        }
+                  } else if constexpr (stan::is_eigen<D>::value) {
+                        if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value
+                                      && (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) != 0) {
+                              if (br.active) {
+                                    const long n = br.rows * br.cols;
+                                    for (long i = 0; i < n; i++) dst[idx++] = &br.adjs[i];
+                              } else {
+                                    const long n = static_cast<long>(p.size());
+                                    const stan::math::var_value<double>* ptr = p.data();
+                                    for (long i = 0; i < n; i++) dst[idx++] = &ptr[i].vi_->adj_;
                               }
                         }
                   }
@@ -358,30 +358,6 @@ struct aov_small_param_collector {
                   return p;
             } else if constexpr (std::is_same<D, std::vector<int>>::value) {
                   return std::cref(p);
-            } else if constexpr (stan::is_eigen<D>::value
-                                 && (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) == 0) {
-                  //// (an expression param_ok refuses: never run)
-                  return p;
-            } else if constexpr (stan::is_eigen<D>::value) {
-                  using S = typename D::Scalar;
-                  constexpr int R_ct = D::RowsAtCompileTime;
-                  constexpr int C_ct = D::ColsAtCompileTime;
-                  if constexpr (std::is_same<S, stan::math::var>::value) {
-                        if (br.active) {
-                              return make_nested_param_from_bridge<D>(br);
-                        }
-                        //// stan::math::arena_matrix<Eigen::Matrix<stan::math::var, R_ct, C_ct>> m(p.rows(), p.cols());
-                        if (br.vars_room == nullptr && p.size() > 0) {
-                              throw std::domain_error("make_nested_param: the room of the nested vars was never taken");
-                        }
-                        Eigen::Map<Eigen::Matrix<stan::math::var, R_ct, C_ct>> m(br.vars_room, p.rows(), p.cols());
-                        const long n = static_cast<long>(p.size());
-                        const stan::math::var* src = p.data();
-                        for (long i = 0; i < n; i++) new (br.vars_room + i) stan::math::var(src[i].val());
-                        return m;
-                  } else {
-                        return Eigen::Map<const Eigen::Matrix<double, R_ct, C_ct>>(p.data(), p.rows(), p.cols());
-                  }
             } else if constexpr (every_call_is_a_var_matrix<D>::value) {
                   constexpr int R_ct = (D::RowsAtCompileTime == 1) ? 1 : -1;
                   constexpr int C_ct = (D::ColsAtCompileTime == 1) ? 1 : -1;
@@ -401,6 +377,29 @@ struct aov_small_param_collector {
                         }
                   }
                   return m;
+            } else if constexpr (stan::is_eigen<D>::value
+                                 && (static_cast<int>(D::Flags) & static_cast<int>(Eigen::DirectAccessBit)) == 0) {
+                  //// (an expression param_ok refuses: never run)
+                  return p;
+            } else if constexpr (stan::is_eigen<D>::value) {
+                  constexpr int R_ct = D::RowsAtCompileTime;
+                  constexpr int C_ct = D::ColsAtCompileTime;
+                  if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
+                        if (br.active) {
+                              return make_nested_param_from_bridge<D>(br);
+                        }
+                        //// stan::math::arena_matrix<Eigen::Matrix<stan::math::var_value<double>, R_ct, C_ct>> m(p.rows(), p.cols());
+                        if (br.vars_room == nullptr && p.size() > 0) {
+                              throw std::domain_error("make_nested_param: the room of the nested vars was never taken");
+                        }
+                        Eigen::Map<Eigen::Matrix<stan::math::var_value<double>, R_ct, C_ct>> m(br.vars_room, p.rows(), p.cols());
+                        const long n = static_cast<long>(p.size());
+                        const stan::math::var_value<double>* src = p.data();
+                        for (long i = 0; i < n; i++) new (br.vars_room + i) stan::math::var_value<double>(src[i].val());
+                        return m;
+                  } else {
+                        return Eigen::Map<const Eigen::Matrix<double, R_ct, C_ct>>(p.data(), p.rows(), p.cols());
+                  }
             }
       }
 
@@ -410,11 +409,6 @@ struct aov_small_param_collector {
             if constexpr (!is_array_of_eigen_vec<D>::value) {
                   if constexpr (std::is_same<D, stan::math::var>::value) {
                         dst[idx++] += arg.adj();
-                  } else if constexpr (stan::is_eigen<D>::value) {
-                        if constexpr (std::is_same<typename D::Scalar, stan::math::var>::value) {
-                              const long n = static_cast<long>(arg.size());
-                              for (long i = 0; i < n; i++) dst[idx++] += arg.coeff(i).adj();
-                        }
                   } else if constexpr (every_call_is_a_var_matrix<D>::value) {
                         if constexpr (std::is_same<typename D::value_type::Scalar, double>::value) {
                               const long n_rows = static_cast<long>(arg.rows());
@@ -424,6 +418,11 @@ struct aov_small_param_collector {
                                           dst[idx++] += arg.coeff(row, col).adj();
                                     }
                               }
+                        }
+                  } else if constexpr (stan::is_eigen<D>::value) {
+                        if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
+                              const long n = static_cast<long>(arg.size());
+                              for (long i = 0; i < n; i++) dst[idx++] += arg.coeff(i).adj();
                         }
                   }
             }
@@ -665,9 +664,21 @@ inline bool held_aov_elem_arg_ok(const P& p,
       } else if constexpr (stan::is_stan_scalar<D>::value) {
             if constexpr (stan::is_var<D>::value) total_vars += 1;
             return true;
+      } else if constexpr (every_call_is_a_var_matrix<D>::value) {
+            if constexpr (!std::is_same<typename D::value_type::Scalar, double>::value) {
+                  return false;
+            } else {
+                  if (p.vi_ == nullptr) return false;
+                  const long r = static_cast<long>(p.rows());
+                  const long c = static_cast<long>(p.cols());
+                  if (r <= 0 || c <= 0) return false;
+                  if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(r * c)) return false;
+                  total_vars += r * c;
+                  return true;
+            }
       } else if constexpr (stan::is_eigen<D>::value) {
-            using S = typename D::Scalar;
-            if constexpr (!std::is_same<S, double>::value && !std::is_same<S, stan::math::var>::value) {
+            if constexpr (!std::is_same<typename D::Scalar, double>::value
+                          && !std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
                   return false;
             } else {
                   const long r = static_cast<long>(p.rows());
@@ -676,7 +687,7 @@ inline bool held_aov_elem_arg_ok(const P& p,
                   //// (cut AOV1 b: a matrix operand of min(49, chunk_size) elements or more, its total r c, is declined:
                   ////  each observation's pass would make it again with its factor)
                   if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(r * c)) return false;
-                  if constexpr (std::is_same<S, stan::math::var>::value) {
+                  if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
                         if constexpr (is_plain_var_eigen<D>::value && D::RowsAtCompileTime == -1
                                       && D::ColsAtCompileTime == -1) {
                               const auto& st = reinterpret_cast<const ::nico::auto_chunking::var_matrix_storage&>(p);
@@ -792,6 +803,9 @@ struct closing_aov_by_stans_own_body {
                                 arr_data + b_chunk + sub_off, static_cast<std::size_t>(sub_n));
                         return std::cref(view);
                   }
+            } else if constexpr (every_call_is_a_var_matrix<D>::value) {
+                  const auto& param = *static_cast<const D*>(pl.arg_ptrs[j]);
+                  return aov_small_param_collector::make_nested_param(param, pl.bridges[j]);
             } else if constexpr (stan::is_eigen<D>::value) {
                   using S = typename D::Scalar;
                   constexpr int R_ct = D::RowsAtCompileTime;
@@ -987,6 +1001,9 @@ struct aov_backed_var_vari final : public stan::math::vari {
                                 arr_data + row_start, static_cast<std::size_t>(sub_n));
                         return std::cref(view);
                   }
+            } else if constexpr (every_call_is_a_var_matrix<D>::value) {
+                  const auto& param = *static_cast<const D*>(pl.arg_ptrs[j]);
+                  return aov_small_param_collector::make_nested_param(param, pl.bridges[j]);
             } else if constexpr (stan::is_eigen<D>::value) {
                   using S = typename D::Scalar;
                   constexpr int R_ct = D::RowsAtCompileTime;
@@ -1054,10 +1071,20 @@ struct aov_backed_var_vari final : public stan::math::vari {
             } else {
                   //// (cut AV1 a: a small param's seed-1 adjoint of this sub-step added to its sum; run_chain gives a times
                   ////  the sum once, stock's adj * (P_1 + P_2 + ...), as the closing's form)
-                  if constexpr (stan::is_var<D>::value) {
+                  if constexpr (every_call_is_a_var_matrix<D>::value) {
+                        if constexpr (std::is_same<typename D::value_type::Scalar, double>::value) {
+                              const long n_rows = static_cast<long>(arg.rows());
+                              const long n_cols = static_cast<long>(arg.cols());
+                              for (long col = 0; col < n_cols; col++) {
+                                    for (long row = 0; row < n_rows; row++) {
+                                          sums_of_the_small_params[small_idx++] += arg.coeff(row, col).adj();
+                                    }
+                              }
+                        }
+                  } else if constexpr (std::is_same<D, stan::math::var_value<double>>::value) {
                         sums_of_the_small_params[small_idx++] += arg.adj();
                   } else if constexpr (stan::is_eigen<D>::value) {
-                        if constexpr (std::is_same<typename D::Scalar, stan::math::var>::value) {
+                        if constexpr (std::is_same<typename D::Scalar, stan::math::var_value<double>>::value) {
                               for (Eigen::Index q = 0; q < arg.size(); q++) {
                                     sums_of_the_small_params[small_idx++] += arg.coeff(q).adj();
                               }
@@ -1205,7 +1232,7 @@ inline void aov_copy_small_param_for_arena(const P& p,
       using D = std::decay_t<P>;
       if constexpr (is_array_of_eigen_vec<D>::value) {
             out_ptr = static_cast<const void*>(p.data());
-      } else if constexpr (stan::is_stan_scalar<D>::value) {
+      } else if constexpr (stan::is_stan_scalar<D>::value || every_call_is_a_var_matrix<D>::value) {
             void* mem = ac::bytes_on_the_arena(sizeof(D));
             out_ptr = new (mem) D(p);
       } else if constexpr (stan::is_eigen<D>::value) {
@@ -1382,8 +1409,13 @@ inline long held_aov_elem_var_slots(const P& p) {
                   return static_cast<long>(p.size()) * static_cast<long>(p[0].size());
             }
             return 0L;
-      } else if constexpr (std::is_same<D, stan::math::var>::value) {
+      } else if constexpr (std::is_same<D, stan::math::var_value<double>>::value) {
             return 1L;
+      } else if constexpr (every_call_is_a_var_matrix<D>::value) {
+            if constexpr (std::is_same<typename D::value_type::Scalar, double>::value) {
+                  return static_cast<long>(p.size());
+            }
+            return 0L;
       } else if constexpr (stan::is_eigen<D>::value) {
             if constexpr (std::is_same<typename D::Scalar, stan::math::var>::value) {
                   return static_cast<long>(p.size());
@@ -3601,7 +3633,7 @@ inline constexpr bool held_call_has_no_chunked_route() {
           || name == ::nico::chunked_var::call::of_matrix_exp
           || name == ::nico::chunked_var::call::of_matrix_exp_multiply
           || name == ::nico::chunked_var::call::of_scale_matrix_exp_multiply
-          || name == ::nico::chunked_var::call::of_crossprod
+          //// (cut HL2: of_crossprod goes, its own route since CR1, prim/fun/crossprod.hpp, then tcrossprod's)
           || name == ::nico::chunked_var::call::of_hmm_hidden_state_prob;
 }
 //// (cut HL1: the elements of one argument, every container counted, numbers and integers included: an Eigen object's
@@ -3736,7 +3768,8 @@ inline constexpr bool is_held_matrix_linalg_call() {
           || name == ::nico::chunked_var::call::of_qr_thin_Q
           || name == ::nico::chunked_var::call::of_qr_thin_R
           || name == ::nico::chunked_var::call::of_symmetrize_from_lower_tri
-          || name == ::nico::chunked_var::call::of_crossprod
+          //// (cut HL2 b: of_crossprod goes here too, as at :3636: its own route, prim/fun/crossprod.hpp, then
+          ////  tcrossprod's of the Transpose, which this bridge never takes)
           || name == ::nico::chunked_var::call::of_tcrossprod
           || name == ::nico::chunked_var::call::of_csr_matrix_times_vector
           || name == ::nico::chunked_var::call::of_csr_to_dense_matrix

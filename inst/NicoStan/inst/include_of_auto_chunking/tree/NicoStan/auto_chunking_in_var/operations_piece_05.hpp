@@ -1693,9 +1693,9 @@ inline stan::math::vari* vari_of_the_bits(const std::uintptr_t bits) {
             const ::nico::made_once_per_chain::state_of_a_chain& state = ::nico::made_once_per_chain::state_of_this_chain();
             const std::uintptr_t p = reinterpret_cast<std::uintptr_t>(v);
             if (p - state.c09_row_window_lo >= state.c09_row_window_len) {
-                  const std::uintptr_t q = (p >> 3) & 15;
-                  if ((state.c09_chunk_active & 1) != 0 && state.c09_outer_mirror[q] == p) {
-                        state.c09_outer_mirror[32 + q] = state.c09_row_window_lo;
+                  const std::uintptr_t q = static_cast<std::uintptr_t>((static_cast<std::uint64_t>(p >> 3) * 0x9E3779B97F4A7C15ULL) >> 53);
+                  if (state.c09_outer_mirror[2 * q] == p) {
+                        state.c09_outer_mirror[2 * q + 1] = state.c09_row_window_lo;
                   } else {
                         vec_collapse_note_read(static_cast<const void*>(v), nullptr, true);
                   }
@@ -2087,6 +2087,9 @@ __attribute__((noinline)) inline stan::math::var node_recorded_in_the_ring(const
 
       write_the_held_nodes_into_the_ring(state_of_this_thread().recording, true);
       ring_of_the_thread& recorded = ring_of_this_thread();
+      if (recorded.nodes.empty()) {
+            the_vector_of_the_engine_may_grow(recorded.nodes, static_cast<std::size_t>(nodes_of_the_ring), "the nodes of the ring");
+      }
       if (recorded.nodes.empty()) recorded.nodes.resize(nodes_of_the_ring);
       const long q = recorded.next++;
       node_of_the_ring& node = recorded.nodes[place_in_the_ring(q)];
@@ -6203,6 +6206,7 @@ inline long folded_into_a_recurrence(const operand& source,
             const long r = state.recurrences_taken++;
             if (r >= static_cast<long>(state.recurrences.size())) {
                   if (state.completed > 0) state.made_after_the_first += 1;
+                  the_vector_of_the_engine_may_grow(state.recurrences, state.recurrences.size() + 1, "the recurrences of the thread");
                   state.recurrences.emplace_back();
             }
             recurrence_of_an_operation& made = state.recurrences[r];
@@ -6263,6 +6267,8 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
       if ((y.vi_.raw() & bit_of_a_handle) == 0 || !in_turn) {
             if constexpr (is_col || is_row) {
                   if (in_turn && i == 0) {
+                        const int anchor_probe = 0;
+                        vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
                         return vec_collapse_arm_at_row(x, y, 0);
                   }
             }
@@ -6308,6 +6314,8 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
                         }
                         if constexpr (is_col || is_row) {
                               if (in_turn && i == 0 && !::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                                    const int anchor_probe = 0;
+                                    vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
                                     return vec_collapse_arm_at_row(x, y, 0);
                               }
                         }
@@ -6345,6 +6353,8 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
                   }
                   if constexpr (is_col || is_row) {
                         if (in_turn && i == 0 && !::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                              const int anchor_probe = 0;
+                              vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
                               return vec_collapse_arm_at_row(x, y, 0);
                         }
                   }
@@ -6355,17 +6365,13 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
             }
             operation& folded = state.pool[F];
             if constexpr (is_col) {
-                  storage_of(x).nico_hold(
-                      static_cast<std::uintptr_t>(F + 1),
-                      R);
-                  if (!::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
-                        vec_collapse_update_probe_held_op(static_cast<const void*>(&x), F);
-                        vec_collapse_note_owned_by_other_path(static_cast<const void*>(&x), R, F, i == 0);
-                  }
+                  storage_of(x).nico_hold(static_cast<std::uintptr_t>(F + 1), R);
             } else {
-                  reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(x).nico_hold(
-                      static_cast<std::uintptr_t>(F + 1),
-                      R);
+                  reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(x).nico_hold(static_cast<std::uintptr_t>(F + 1), R);
+            }
+            if (!::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                  vec_collapse_update_probe_held_op(static_cast<const void*>(&x), F);
+                  vec_collapse_note_owned_by_other_path(static_cast<const void*>(&x), R, F, i == 0);
             }
             prepare_the_recording_prediction(
                 state,
@@ -6659,6 +6665,36 @@ lean_read_of_a_confirmed_row_slow(state_of_the_thread& state,
       operation& h = state.pool[k];
       if (h.recurrence >= 0) return 0;
       if (!h.shared) h.shared = true;
+      if (state.inside == 0 && !state.reverse_ran && state.open && chunking_is_on()
+          && h.R > 0 && h.R < (1L << 30)) {
+            const off_tls_aux_tables& aux_of_the_read = static_cast<const heap_state_of_the_thread*>(&state)->aux;
+            if (!(aux_of_the_read.c09_held && k >= aux_of_the_read.c09_held_pool_lo
+                  && k < aux_of_the_read.c09_held_pool_hi)) {
+                  const double* fast_vals = nullptr;
+                  long fast_rows = 0;
+                  if (h.reads_the_nuisance_block && h.replay == &replay_of_arena_column_with_adjoints
+                      && h.nuisance_stride == 1 && h.nuisance_values != nullptr) {
+                        fast_vals = h.nuisance_values;
+                        fast_rows = h.R;
+                  } else if (h.reads_the_nuisance_block && h.replay == nullptr && h.nuisance_stride == 1) {
+                        stan::math::internal::nicostan_nuisance_block_t* const blk
+                            = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                        if (blk != nullptr && blk->values != nullptr && blk->size > 0
+                            && h.position < static_cast<std::size_t>(blk->size)) {
+                              const std::size_t avail = static_cast<std::size_t>(blk->size) - h.position;
+                              fast_rows = avail < static_cast<std::size_t>(h.R) ? static_cast<long>(avail) : h.R;
+                              fast_vals = blk->values + h.position;
+                        }
+                  }
+                  if (fast_vals != nullptr && fast_rows > 0) {
+                        fast_kept_read_slot& fslot = state.fast_kept_slots[operation_plus_one & 3];
+                        fslot.op_tag = (static_cast<std::uint32_t>(operation_plus_one) << 2) | 1u;
+                        fslot.rows = static_cast<std::uint32_t>(fast_rows);
+                        fslot.kept_values = fast_vals;
+                        fast_kept_reads_of_this_chain() = state.fast_kept_slots;
+                  }
+            }
+      }
       return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2) | bit_of_a_handle;
 
 }
@@ -6703,6 +6739,21 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         const fast_kept_read_slot& fslot = fslots[operation_plus_one & 3];
                         if (((static_cast<std::uint32_t>(operation_plus_one) << 2) | 1u) == fslot.op_tag
                             && static_cast<unsigned long>(row) < static_cast<unsigned long>(fslot.rows)) {
+                              return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
+                                     | bit_of_a_handle;
+                        }
+                  }
+                  const off_tls_aux_tables& l2_fast = static_cast<const heap_state_of_the_thread*>(&state)->aux;
+                  const std::uintptr_t* const keys_fast = l2_fast.l2_keys;
+                  const long k_fast = static_cast<long>(operation_plus_one) - 1;
+                  if (__builtin_expect(keys_fast != nullptr && !state.reverse_ran && state.open
+                                           && l2_fast.c09_eval_id == state.evaluations
+                                           && !(l2_fast.c09_held && k_fast >= l2_fast.c09_held_pool_lo
+                                                && k_fast < l2_fast.c09_held_pool_hi),
+                                       1)) {
+                        const int e_fast = l2_fast.l2_last;
+                        if (keys_fast[e_fast] == operation_plus_one
+                            && static_cast<unsigned long>(row) < static_cast<unsigned long>(keys_fast[24 + e_fast])) {
                               return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
                                      | bit_of_a_handle;
                         }
@@ -6758,8 +6809,22 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         const long k = static_cast<long>(operation_plus_one) - 1;
                         if (k < 0 || k >= state.taken || !chunking_is_on()) return handle;
                         const operation& h = state.pool[k];
-                        if (!h.reads_the_nuisance_block) return handle;
-                        if (h.replay == &replay_of_arena_column_with_adjoints && h.nuisance_values != nullptr
+                        if (!h.reads_the_nuisance_block) {
+                              if (h.replay == &replay_of_a_read_of_the_parameters && h.operands[0].vars != nullptr
+                                  && h.R > 0 && h.operands[0].stride >= 0
+                                  && !(l2.c09_held && k >= l2.c09_held_pool_lo && k < l2.c09_held_pool_hi)) {
+                                    e = l2.l2_next;
+                                    l2.l2_next = (e + 1) & 7;
+                                    keys[e] = operation_plus_one;
+                                    keys[32 + e] = 2;
+                                    keys[24 + e] = static_cast<std::uintptr_t>(h.R);
+                                    keys[40 + e] = reinterpret_cast<std::uintptr_t>(h.operands[0].vars);
+                                    keys[16 + e] = static_cast<std::uintptr_t>(h.operands[0].stride);
+                                    keys[72 + e] = 0;
+                              } else {
+                                    return handle;
+                              }
+                        } else if (h.replay == &replay_of_arena_column_with_adjoints && h.nuisance_values != nullptr
                             && h.nuisance_gradient != nullptr) {
                               //// (cut L1R: an arena column held with a replay: its rows, each made below the node
                               ////  var_of_a_handle makes at its first touch (piece 05, cut N1'), so only one row, not
@@ -6861,6 +6926,18 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         keys[72 + e] = index_now | irregular;
                   }
                   if (static_cast<unsigned long>(row) < static_cast<unsigned long>(keys[24 + e])) {
+                        if (keys[32 + e] == 2) {
+                              if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) != 0) {
+                                    const stan::math::var_value<double>* const vars_of_the_key
+                                        = reinterpret_cast<const stan::math::var_value<double>*>(keys[40 + e]);
+                                    const std::uintptr_t raw
+                                        = vars_of_the_key[row * static_cast<long>(keys[16 + e])].vi_.raw();
+                                    if ((raw & 3) == 0) {
+                                          return raw;
+                                    }
+                              }
+                              return handle;
+                        }
                         if (keys[32 + e] != 0) {
                               //// (cut L1R: the one node of the row, word for word as var_of_a_handle makes it: its
                               ////  gradient place zeroed first, then the node on Stan's arena, its vari given as a plain
@@ -7434,10 +7511,17 @@ inline void write_an_element_of_a_vector_of_the_model(V& x,
       //// (cut RV2 (a): a row vector of vars written element by element: the column's fill, its target held through the
       ////  row storage (piece_07's row overloads), so a row_vector[N] filled in a loop is chunked as a vector[N] is)
       if constexpr (std::is_same<std::decay_t<V>, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value
-                    && std::is_same<std::decay_t<T>, stan::math::var>::value) {
-            const auto& row_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var, -1, 1, -1, Eigen::RowMajor>&>(x);
+                    && (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value
+                        || std::is_arithmetic<std::decay_t<T>>::value)) {
+            const Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>& row_of_x
+                = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(x);
             if (row_of_x.nico_holds_an_operation() && vec_collapse_is_held_target(x)) {
-                  if (vec_collapse_write_row(x, y, static_cast<long>(i))) return;
+                  if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                        if (vec_collapse_write_row(x, y, static_cast<long>(i))) return;
+                  } else if constexpr (std::is_arithmetic<std::decay_t<T>>::value) {
+                        const stan::math::var_value<double> y_const(static_cast<double>(y));
+                        if (vec_collapse_write_row(x, y_const, static_cast<long>(i))) return;
+                  }
                   //// (as the column's TP1c g: a write the fill declines ends it, by name)
                   if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
                         vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x),
@@ -7448,33 +7532,44 @@ inline void write_an_element_of_a_vector_of_the_model(V& x,
                                                             static_cast<long>(row_of_x.nico_operation()) - 1);
                   }
                   vec_collapse_disarm_clean();
-                  throw std::runtime_error(
-                      "auto-chunking: fused vector-fill loop was interrupted before filling all rows"
+                  throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
                       " (a row vector fill left its order at element "
                       + std::to_string(static_cast<long>(i) + 1) + ")");
             }
-            if (!row_of_x.nico_holds_an_operation() && !row_of_x.nico_waits()) {
-                  const int anchor_probe = 0;
-                  vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
-                  if (rows_are_cut(static_cast<long>(x.size())) && vec_collapse_arm_at_row(x, y, static_cast<long>(i))) {
+            if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                  if ((y.vi_.raw() & bit_of_a_handle) != 0) {
+                        if (written_handle_is_folded(x, y, static_cast<long>(i))) return;
+                  }
+                  if (!row_of_x.nico_holds_an_operation() && !row_of_x.nico_waits()) {
+                        const int anchor_probe = 0;
+                        vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
+                        if (rows_are_cut(static_cast<long>(x.size())) && vec_collapse_arm_at_row(x, y, static_cast<long>(i))) {
+                              return;
+                        }
+                        if ((y.vi_.raw() & bit_of_a_handle) != 0) (void)y.vi_.get();
+                        x.coeffRef(i) = y;
                         return;
                   }
-                  if ((y.vi_.raw() & bit_of_a_handle) != 0) (void)y.vi_.get();
-                  x.coeffRef(i) = y;
+                  write_an_element(x, y, i);
+                  if (!row_of_x.nico_holds_an_operation() && !row_of_x.nico_waits() && i == 0
+                      && rows_are_cut(static_cast<long>(x.size()))) {
+                        const int anchor_probe = 0;
+                        vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
+                        (void)vec_collapse_arm_at_row(x, y, 0);
+                  }
                   return;
             }
-            write_an_element(x, y, i);
-            if (!row_of_x.nico_holds_an_operation() && !row_of_x.nico_waits() && i == 0
-                && rows_are_cut(static_cast<long>(x.size()))) {
-                  const int anchor_probe = 0;
-                  vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
-                  (void)vec_collapse_arm_at_row(x, y, 0);
-            }
-            return;
       }
-      if constexpr (is_a_column_of_var<V>::value && std::is_same<std::decay_t<T>, stan::math::var>::value) {
+      if constexpr (is_a_column_of_var<V>::value
+                    && (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value
+                        || std::is_arithmetic<std::decay_t<T>>::value)) {
             if (storage_of(x).nico_holds_an_operation() && vec_collapse_is_held_target(x)) {
-                  if (vec_collapse_write_row(x, y, static_cast<long>(i))) return;
+                  if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                        if (vec_collapse_write_row(x, y, static_cast<long>(i))) return;
+                  } else if constexpr (std::is_arithmetic<std::decay_t<T>>::value) {
+                        const stan::math::var_value<double> y_const(static_cast<double>(y));
+                        if (vec_collapse_write_row(x, y_const, static_cast<long>(i))) return;
+                  }
                   //// (TP1c g: a write the fill declines (out of its order) ends it. The arm has already given
                   ////  row 0, and each flushed chunk its rows, to the consumer; left here, the fill would be
                   ////  disarmed at the next add with nothing said (piece_07 :4320-4324) and the consumer run
@@ -7489,23 +7584,24 @@ inline void write_an_element_of_a_vector_of_the_model(V& x,
                                                             static_cast<long>(storage_of(x).nico_operation()) - 1);
                   }
                   vec_collapse_disarm_clean();
-                  throw std::runtime_error(
-                      "auto-chunking: fused vector-fill loop was interrupted before filling all rows"
+                  throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
                       " (a vector fill left its order at element "
                       + std::to_string(static_cast<long>(i) + 1) + ")");
             }
-            if ((y.vi_.raw() & bit_of_a_handle) != 0) {
-                  if (written_handle_is_folded(x, y, static_cast<long>(i))) return;
-            }
-            if (!storage_of(x).nico_holds_an_operation() && !storage_of(x).nico_waits()) {
-                  const int anchor_probe = 0;
-                  vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
-                  if (rows_are_cut(static_cast<long>(x.size())) && vec_collapse_arm_at_row(x, y, static_cast<long>(i))) {
+            if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                  if ((y.vi_.raw() & bit_of_a_handle) != 0) {
+                        if (written_handle_is_folded(x, y, static_cast<long>(i))) return;
+                  }
+                  if (!storage_of(x).nico_holds_an_operation() && !storage_of(x).nico_waits()) {
+                        const int anchor_probe = 0;
+                        vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
+                        if (rows_are_cut(static_cast<long>(x.size())) && vec_collapse_arm_at_row(x, y, static_cast<long>(i))) {
+                              return;
+                        }
+                        if ((y.vi_.raw() & bit_of_a_handle) != 0) (void)y.vi_.get();
+                        x.coeffRef(i) = y;
                         return;
                   }
-                  if ((y.vi_.raw() & bit_of_a_handle) != 0) (void)y.vi_.get();
-                  x.coeffRef(i) = y;
-                  return;
             }
       }
       if constexpr (is_a_column_of_var<V>::value
@@ -7648,9 +7744,15 @@ inline bool array_element_is_written(std::vector<stan::math::var_value<double>>&
                         return true;
                   }
             }
-            if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+            if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value
+                          || std::is_arithmetic<std::decay_t<T>>::value) {
                   if (is_a_held_op_array(x) && vec_collapse_is_held_array_target(x)) {
-                        if (vec_collapse_write_array_row(x, value, static_cast<long>(index))) return true;
+                        if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                              if (vec_collapse_write_array_row(x, value, static_cast<long>(index))) return true;
+                        } else if constexpr (std::is_arithmetic<std::decay_t<T>>::value) {
+                              const stan::math::var_value<double> y_const(static_cast<double>(value));
+                              if (vec_collapse_write_array_row(x, y_const, static_cast<long>(index))) return true;
+                        }
                         //// (cut CS1 b: a write the array's fill declines (out of its order) ends it by name here, as
                         ////  TP1c g does for the vector: noted before the seal, the owner test after it, disarmed as the
                         ////  flush's stops are (piece_07 :5485-5502))
@@ -7663,8 +7765,7 @@ inline bool array_element_is_written(std::vector<stan::math::var_value<double>>&
                                                                   static_cast<long>(operation_of_a_held_array(x)) - 1);
                         }
                         vec_collapse_disarm_clean();
-                        throw std::runtime_error(
-                            "auto-chunking: fused vector-fill loop was interrupted before filling all rows"
+                        throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
                             " (an array fill left its order at element "
                             + std::to_string(static_cast<long>(index) + 1) + ")");
                   }

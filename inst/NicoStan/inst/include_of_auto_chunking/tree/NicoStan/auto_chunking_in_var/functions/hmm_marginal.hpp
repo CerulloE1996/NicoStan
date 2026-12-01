@@ -63,9 +63,17 @@ public:
             //// (stock's edge order: edge 0 (log_omegas) whole, edge 1 (Gamma), edge 2 (rho); x.adj() += a * partials)
             if (log_omegas_.has_vars) {
                   const long R = elements_of_log_omegas_;
+                  //// (cut HM1: adjoints in one piece: each chunk one Map add, the same one add an element in the same
+                  ////  order, as DPM1 / DPM2)
+                  const bool in_one_piece = log_omegas_.nodes == nullptr && log_omegas_.adjoints != nullptr;
                   for (long s = 0; s < R; s += elements_of_a_chunk_of_log_omegas_) {
                         const long e = std::min(R, s + elements_of_a_chunk_of_log_omegas_);
-                        for (long k = s; k < e; k++) log_omegas_.add_to_the_adjoint(k, a * partials_of_log_omegas_[k]);
+                        if (in_one_piece) {
+                              Eigen::Map<Eigen::Array<double, -1, 1>>(log_omegas_.adjoints + s, e - s)
+                                  += a * Eigen::Map<const Eigen::Array<double, -1, 1>>(partials_of_log_omegas_ + s, e - s);
+                        } else {
+                              for (long k = s; k < e; k++) log_omegas_.add_to_the_adjoint(k, a * partials_of_log_omegas_[k]);
+                        }
                   }
             }
             if (Gamma_.has_vars) {

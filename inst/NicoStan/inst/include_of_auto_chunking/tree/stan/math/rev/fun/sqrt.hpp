@@ -4,6 +4,7 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/elementwise_function_run_by_chunks_declared.hpp>
 #endif
 
 #include <stan/math/rev/meta.hpp>
@@ -78,6 +79,9 @@ __attribute__((always_inline)) inline stan::math::var sqrt(const stan::math::var
 template <typename T, require_var_matrix_t<T>* = nullptr>
 inline auto sqrt(const T& a) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::var_matrix_runs_by_chunks(a)) {
+    return ::nico::chunked_functions::var_matrix_elementwise_by_chunks<::nico::chunked_functions::sqrt_run_by_chunks>(a);
+  }
   auto nico_body_of_the_call = [&]() {
 #endif
 

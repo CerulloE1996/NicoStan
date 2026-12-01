@@ -27,9 +27,14 @@ stan::math::var dot_self_by_chunks(const T_v& v) {
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(v_o, v, s, c);
-            //// (Stan's own body on the chunk: v_val.squaredNorm())
-            const auto x = values_of_the_chunk(v_o, v, s, c);
-            value += x.matrix().squaredNorm();
+            //// (cut DS1: stock's own body, rev/fun/dot_self.hpp: res_val += v_i.val() * v_i.val() in row order, each value
+            ////  read once where it is; before, the chunk's values copied into a room and summed by squaredNorm(), kept)
+            // const auto x = values_of_the_chunk(v_o, v, s, c);
+            // value += x.matrix().squaredNorm();
+            for (long i = s; i < s + c; i++) {
+                  const double v_i = v_o.value(i);
+                  value += v_i * v_i;
+            }
       }
       return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, o, R, rows_of_a_chunk));
 

@@ -12,6 +12,59 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX1 b: Task 20b streaming node of exponential_lcdf over a pure-numbers held beta, the WB1 form
+////  (weibull_lccdf.hpp): 5 scalar and pointer fields on Stan's arena, nothing of R. Beta's partial, stock's
+////  partials<1> = -rep_deriv * y_val, rep_deriv = -exp_val / (1.0 - exp_val), exp_val = exp(-beta_val * y_val)
+////  (prim/prob/exponential_lcdf.hpp), worked out again in the reverse chunk by chunk in the helper's adjs room)
+class node_of_streamed_exponential_lcdf final : public stan::math::vari {
+
+public:
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_exponential_lcdf(const double value,
+                                        const long beta_place,
+                                        const long R,
+                                        const long rows_of_a_chunk,
+                                        const double* const y_ptr,
+                                        const double y_scalar)
+          : stan::math::vari(value),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(beta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_val_then_adjs(adjs, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr_ + b, m);
+                                                         exp_val_then_adjs = (-beta_val * y_val).exp();
+                                                         exp_val_then_adjs = seed * (-(-exp_val_then_adjs / (1.0 - exp_val_then_adjs)) * y_val);
+                                                   } else {
+                                                         exp_val_then_adjs = (-beta_val * y_scalar_).exp();
+                                                         exp_val_then_adjs = seed * (-(-exp_val_then_adjs / (1.0 - exp_val_then_adjs)) * y_scalar_);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_inv_scale>
 stan::return_type_t<T_y, T_inv_scale> exponential_lcdf_by_chunks(const T_y& y,
                                                                   const T_inv_scale& beta) {
@@ -21,6 +74,86 @@ stan::return_type_t<T_y, T_inv_scale> exponential_lcdf_by_chunks(const T_y& y,
       ////  end)
       stan::math::check_consistent_sizes(function, "Random variable", y, "Inverse scale parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(y, beta));
+      //// (cut EX1 b: Task 20b streaming when beta is a pure-numbers held DAG and y numbers that persist (guard 1); any
+      ////  other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_inv_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex1_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex1_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const exp_buf
+                      = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281651L>>(chunk_cap).data();
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex1_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex1_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double cdf_log = 0.0;
+                  bool a_y_below_0 = false;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_val(vals, c);
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             const bool beta_ok = (beta_val > 0.0).all() && beta_val.isFinite().all();
+                                                             if (!beta_ok && !has_bad_beta) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!(vals[k] > 0.0 && std::isfinite(vals[k]))) {
+                                                                               has_bad_beta = true;
+                                                                               first_bad_beta = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             //// (stock's exp_val = exp(-beta_val * y_val), held apart so its exp stays Eigen's, then
+                                                             ////  sum(log1m(exp_val)), stan::math::log1m on each element as stock's vectorised call)
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_val(exp_buf, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr + b, c);
+                                                                   if (!(y_val >= 0.0).all()) a_y_below_0 = true;
+                                                                   if (a_y_below_0 || has_bad_beta) return;
+                                                                   exp_val = (-beta_val * y_val).exp();
+                                                             } else {
+                                                                   if (!(y_sc >= 0.0)) a_y_below_0 = true;
+                                                                   if (a_y_below_0 || has_bad_beta) return;
+                                                                   exp_val = (-beta_val * y_sc).exp();
+                                                             }
+                                                             add_the_sum_of_the_chunk(cdf_log, exp_val.unaryExpr([](const double x) { return stan::math::log1m(x); }), c);
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y, then beta)
+                        if (a_y_below_0) stan::math::check_nonnegative(function, "Random variable", y);
+                        if (has_bad_beta) stan::math::check_positive_finite(function, "Inverse scale parameter", first_bad_beta);
+                        return stan::math::var(new node_of_streamed_exponential_lcdf(cdf_log, held_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_inv_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the

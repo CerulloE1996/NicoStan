@@ -104,6 +104,10 @@ inline T2 bessel_second_kind(int v, const T2 z) {
 template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr>
 inline auto bessel_second_kind(const T1& a, const T2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF2: numbers alone, no var: stock's own lazy expression, nothing made, as multiply_log ML_UAF1)
+  if constexpr (stan::is_constant_all<T1, T2>::value) {
+    return apply_scalar_binary(a, b, [&](const auto& c, const auto& d) { return bessel_second_kind(c, d); });
+  } else {
   //// (a pair with a column of min(49, chunk_size) rows or more, read by chunks: Stan's own bessel_second_kind chunk
   ////  by chunk, NicoStan/auto_chunking_in_var/functions/bessel_second_kind.hpp; the order only as one int)
   if constexpr (::nico::chunked_functions::is_a_pair_run_by_chunks<T1, T2>()) {
@@ -144,6 +148,7 @@ inline auto bessel_second_kind(const T1& a, const T2& b) {
     using nico_plain_fb = ::nico::chunked_var::plain_result_of_every_call_t<decltype(nico_body_of_the_call())>;
     //// (the std::vector<int> route of tiles of 50 is deleted: its copy is in backup_of_the_tree_file_before_agent_06b__stan__math__prim__fun__bessel_second_kind.txt)
     return nico_plain_fb(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
+  }
   }
 #endif
 }

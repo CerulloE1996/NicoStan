@@ -2,6 +2,8 @@
 //// The bodies of the functions of the fixed-width part 1 that run chunk by chunk, each in its own file, included after
 //// the engine (the last includes of operations.hpp).
 #include <NicoStan/auto_chunking_in_var/functions/fill.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rep_row_vector.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rep_matrix_var_vec.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/from_var_value.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/elementwise_of_var_value_matrices.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/elt_multiply.hpp>

@@ -146,9 +146,9 @@ __attribute__((noinline)) inline stan::math::var_value<double> nico_rvalue_of_a_
   math::check_range("vector[uni] indexing", name, v.size(), idx.n_);
   if (::nico::auto_chunking::element_is_the_engines(v)) {
     //// (cut RD2 (3): while a fill is armed, a read of its own target's row is served by the fill, RD2 (2))
-    stan::math::var_value<double> nico_row_of_the_fill;
-    if (::nico::auto_chunking::vec_collapse_read_a_row_of_its_target(&v, idx.n_ - 1, nico_row_of_the_fill)) {
-      return nico_row_of_the_fill;
+    std::uintptr_t nico_row_raw = 0;
+    if (::nico::auto_chunking::vec_collapse_read_a_row_raw_of_its_target(&v, idx.n_ - 1, nico_row_raw)) {
+      return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_row_raw));
     }
     return ::nico::auto_chunking::element_of_a_held_vector(v, idx.n_ - 1);
   }
@@ -164,6 +164,16 @@ __attribute__((noinline)) inline stan::math::var_value<double> nico_rvalue_of_a_
   }
   return v.coeff(idx.n_ - 1);
 }
+__attribute__((noinline)) inline stan::math::var_value<double> nico_rvalue_of_a_row_vector_of_var_not_lean(const Eigen::Matrix<stan::math::var_value<double>, 1, -1>& v,
+                                                                                                            const char* name,
+                                                                                                            index_uni idx) {
+  math::check_range("vector[uni] indexing", name, v.size(), idx.n_);
+  std::uintptr_t nico_row_raw = 0;
+  if (::nico::auto_chunking::vec_collapse_read_a_row_raw_of_its_target(&v, idx.n_ - 1, nico_row_raw)) {
+    return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_row_raw));
+  }
+  return ::nico::auto_chunking::element_of_a_connected_row(v, idx.n_ - 1);
+}
 #endif
 template <typename Vec, require_vector_t<Vec>* = nullptr,
           require_not_std_vector_t<Vec>* = nullptr>
@@ -173,7 +183,7 @@ __attribute__((always_inline)) inline auto rvalue(
 #ifdef NICOSTAN_AUTO_CHUNKING
   if constexpr (std::is_same<std::decay_t<Vec>,
                              Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value) {
-    const auto* nico_data = reinterpret_cast<const std::uintptr_t*>(&v);
+    const std::uintptr_t* nico_data = reinterpret_cast<const std::uintptr_t*>(&v);
     if ((nico_data[0] & 1) != 0 && nico_data[0] != 1 && idx.n_ >= 1 && idx.n_ <= v.size()) {
       const std::uintptr_t nico_handle
           = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1);
@@ -184,8 +194,7 @@ __attribute__((always_inline)) inline auto rvalue(
     //// (NicoStan v2: an element of Stan's own vector, a plain pointer with no mark: Stan's own read, inline)
     if ((nico_data[0] & 1) == 0 && (nico_data[0] & 6) != 6 && nico_data[0] != 0 && idx.n_ >= 1
         && idx.n_ <= v.size()) {
-      const auto* ptr = reinterpret_cast<const stan::math::var_value<double>*>(
-          nico_data[0] & ~static_cast<std::uintptr_t>(6));
+      const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_data[0] & ~static_cast<std::uintptr_t>(6));
       return stan::math::var_value<double>(ptr[idx.n_ - 1]);
     }
     //// (an element of the nuisance block, not a column array: nuisance_value, its node made at the first read of this
@@ -197,6 +206,26 @@ __attribute__((always_inline)) inline auto rvalue(
     }
     return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
   }
+  if constexpr (std::is_same<std::decay_t<Vec>,
+                             Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value) {
+    const std::uintptr_t* nico_data = reinterpret_cast<const std::uintptr_t*>(&v);
+    if (idx.n_ >= 1 && idx.n_ <= v.size()) {
+      if ((nico_data[0] & 4) != 0 && nico_data[0] != 4) {
+        const std::uintptr_t nico_handle
+            = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1);
+        if (nico_handle != 0) {
+          return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_handle));
+        }
+      } else if ((nico_data[0] & 5) == 0 && nico_data[0] != 0) {
+        const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_data[0] & ~static_cast<std::uintptr_t>(2));
+        return stan::math::var_value<double>(ptr[idx.n_ - 1]);
+      } else if ((nico_data[0] & 1) != 0
+                 && !::nico::auto_chunking::is_col_array_row_pos(nico_data[0] >> 3)) {
+        return ::nico::auto_chunking::nuisance_value((nico_data[0] >> 3) + static_cast<std::size_t>(idx.n_ - 1));
+      }
+    }
+    return nico_rvalue_of_a_row_vector_of_var_not_lean(v, name, idx);
+  }
 #endif
   math::check_range("vector[uni] indexing", name, v.size(), idx.n_);
 #ifdef NICOSTAN_AUTO_CHUNKING
@@ -205,17 +234,6 @@ __attribute__((always_inline)) inline auto rvalue(
     if (::nico::auto_chunking::element_is_the_engines(v)) {
       return ::nico::auto_chunking::element_of_a_held_vector(v, idx.n_ - 1);
     }
-  }
-#endif
-#ifdef NICOSTAN_AUTO_CHUNKING
-  if constexpr (std::is_same<std::decay_t<Vec>,
-                             Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value) {
-    //// (cut RD2 (3) b: as the column's)
-    stan::math::var_value<double> nico_row_of_the_fill;
-    if (::nico::auto_chunking::vec_collapse_read_a_row_of_its_target(&v, idx.n_ - 1, nico_row_of_the_fill)) {
-      return nico_row_of_the_fill;
-    }
-    return ::nico::auto_chunking::element_of_a_connected_row(v, idx.n_ - 1);
   }
 #endif
   return v.coeff(idx.n_ - 1);
@@ -1001,12 +1019,31 @@ __attribute__((always_inline)) inline auto rvalue(
   if constexpr (std::is_same<std::decay_t<Mat>,
                              Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
     const std::uintptr_t nico_bits = *reinterpret_cast<const std::uintptr_t*>(&x);
-    if ((nico_bits & 5) == 0 && nico_bits != 0 && row_idx.n_ >= 1 && row_idx.n_ <= x.rows()
-        && col_idx.n_ >= 1 && col_idx.n_ <= x.cols()) {
-      const auto* ptr = reinterpret_cast<const stan::math::var_value<double>*>(
-          nico_bits & ~static_cast<std::uintptr_t>(2));
-      return stan::math::var_value<double>(
-          ptr[(row_idx.n_ - 1) + (col_idx.n_ - 1) * x.rows()]);
+    if (row_idx.n_ >= 1 && row_idx.n_ <= x.rows() && col_idx.n_ >= 1 && col_idx.n_ <= x.cols()) {
+      if ((nico_bits & 5) == 0 && nico_bits != 0) {
+        const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_bits & ~static_cast<std::uintptr_t>(2));
+        return stan::math::var_value<double>(ptr[(row_idx.n_ - 1) + (col_idx.n_ - 1) * x.rows()]);
+      }
+      const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>& nico_ms
+          = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+      if (nico_ms.nico_in_rows()) {
+        const std::uintptr_t nico_op = nico_ms.nico_operation_of_the_row(row_idx.n_ - 1);
+        if (nico_op != 0) {
+          const std::uintptr_t nico_handle = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_op, col_idx.n_ - 1);
+          if (nico_handle != 0) {
+            return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_handle));
+          }
+        }
+      } else if (nico_ms.nico_in_columns()
+                 && (nico_ms.nico_operation_of_the_column(0) & (std::uintptr_t{1} << 50)) == 0) {
+        const std::uintptr_t nico_op = nico_ms.nico_operation_of_the_column(col_idx.n_ - 1);
+        if (nico_op != 0) {
+          const std::uintptr_t nico_handle = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_op, row_idx.n_ - 1);
+          if (nico_handle != 0) {
+            return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_handle));
+          }
+        }
+      }
     }
   }
 #endif
@@ -1016,15 +1053,15 @@ __attribute__((always_inline)) inline auto rvalue(
 #ifdef NICOSTAN_AUTO_CHUNKING
   if constexpr (std::is_same<std::decay_t<Mat>,
                              Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
-    stan::math::var_value<double> nico_gp_val;
-    if (::nico::auto_chunking::gp_element_is_read(x, row_idx.n_ - 1, col_idx.n_ - 1, nico_gp_val)) {
-      return nico_gp_val;
+    std::uintptr_t nico_gp_raw = 0;
+    if (::nico::auto_chunking::gp_element_raw_is_read(x, row_idx.n_ - 1, col_idx.n_ - 1, nico_gp_raw)) {
+      return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_gp_raw));
     }
     if (::nico::auto_chunking::element_is_the_engines(x)) {
-      stan::math::var_value<double> nico_element;
-      if (::nico::auto_chunking::element_of_a_matrix_held_in_rows(x, row_idx.n_ - 1, col_idx.n_ - 1,
-                                                                   nico_element)) {
-        return nico_element;
+      std::uintptr_t nico_elem_raw = 0;
+      if (::nico::auto_chunking::element_of_a_matrix_held_in_rows_raw(x, row_idx.n_ - 1, col_idx.n_ - 1,
+                                                                       nico_elem_raw)) {
+        return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_elem_raw));
       }
       if (::nico::auto_chunking::can_materialize_simple_written_matrix(x)) {
         (void)x.data();
@@ -1649,9 +1686,9 @@ inline decltype(auto) rvalue(const StdVec& v, const char* name, index_uni idx) {
     }
     if (::nico::auto_chunking::element_is_the_engines(v)) {
       //// (cut RD2 (3) b: as the column vector's)
-      stan::math::var_value<double> nico_row_of_the_fill;
-      if (::nico::auto_chunking::vec_collapse_read_a_row_of_its_target(&v, idx.n_ - 1, nico_row_of_the_fill)) {
-        return nico_row_of_the_fill;
+      std::uintptr_t nico_row_raw = 0;
+      if (::nico::auto_chunking::vec_collapse_read_a_row_raw_of_its_target(&v, idx.n_ - 1, nico_row_raw)) {
+        return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_row_raw));
       }
       return ::nico::auto_chunking::element_of_a_held_vector(v, idx.n_ - 1);
     }
@@ -1688,9 +1725,9 @@ inline decltype(auto) rvalue(StdVec& v, const char* name, index_uni idx) {
     }
     if (::nico::auto_chunking::element_is_the_engines(v)) {
       //// (cut RD2 (3) b: as the column vector's)
-      stan::math::var_value<double> nico_row_of_the_fill;
-      if (::nico::auto_chunking::vec_collapse_read_a_row_of_its_target(&v, idx.n_ - 1, nico_row_of_the_fill)) {
-        return nico_row_of_the_fill;
+      std::uintptr_t nico_row_raw = 0;
+      if (::nico::auto_chunking::vec_collapse_read_a_row_raw_of_its_target(&v, idx.n_ - 1, nico_row_raw)) {
+        return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_row_raw));
       }
       return ::nico::auto_chunking::element_of_a_held_vector(v, idx.n_ - 1);
     }
@@ -1859,10 +1896,32 @@ inline auto rvalue(StdVec&& v, const char* name, const Idx1& idx1,
             ::nico::auto_chunking::never_run_unchunked("rvalue array[min:max] (a range of a column of a 2-D nuisance array inside a chunk, copied whole)",
                                                        static_cast<long>(index_size));
           }
+          if (!::nico::auto_chunking::rows_are_cut(static_cast<long>(index_size))
+              && ::nico::auto_chunking::buffers_go_on_the_arena()
+              && ::nico::auto_chunking::inside_a_chunk() == false) {
+            constexpr long header_numbers
+                = static_cast<long>(::nico::auto_chunking::buffer_of_vars<stan::math::var_value<double>>::header
+                                    / sizeof(double));
+            double* const block = ::nico::auto_chunking::numbers_kept_for_a_read(header_numbers + static_cast<long>(index_size));
+            std::uint64_t* const hdr = reinterpret_cast<std::uint64_t*>(block);
+            hdr[0] = 3;
+            hdr[1] = static_cast<std::uint64_t>(header_numbers + static_cast<long>(index_size)) * sizeof(double);
+            hdr[2] = 0;
+            hdr[3] = 0;
+            stan::math::var_value<double>* const elements
+                = reinterpret_cast<stan::math::var_value<double>*>(block + header_numbers);
+            for (int i = 0; i < index_size; i++) {
+              const stan::math::var_value<double> element_of_the_column
+                  = ::nico::auto_chunking::col_array_element_at(npos, static_cast<Eigen::Index>(first - 1 + i));
+              new (&elements[i]) stan::math::var_value<double>(element_of_the_column);
+            }
+            ::nico::auto_chunking::range_of_an_array<stan::math::var_value<double>> chosen(elements, static_cast<std::size_t>(index_size));
+            return static_cast<std::vector<stan::math::var_value<double>>>(std::move(chosen));
+          }
           stan::math::var_value<double>* const kept_of_v
               = ::nico::auto_chunking::vars_kept_for_a_read(static_cast<long>(index_size));
           for (int i = 0; i < index_size; i++) {
-            const auto element_of_the_column
+            const stan::math::var_value<double> element_of_the_column
                 = ::nico::auto_chunking::col_array_element_at(npos, static_cast<Eigen::Index>(first - 1 + i));
             new (&kept_of_v[i]) stan::math::var_value<double>(element_of_the_column);
           }
@@ -1873,9 +1932,28 @@ inline auto rvalue(StdVec&& v, const char* name, const Idx1& idx1,
         const std::size_t base = npos + static_cast<std::size_t>(first - 1);
         // if (::nico::auto_chunking::rows_are_cut(index_size)) {
         if (held_reads_are_taken) {
-          return ::nico::auto_chunking::make_a_held_op_array(
-              ::nico::auto_chunking::hold_a_read_of_the_nuisance_block(base, index_size),
-              index_size);
+          if (!::nico::auto_chunking::rows_are_cut(static_cast<long>(index_size))
+              && ::nico::auto_chunking::buffers_go_on_the_arena()
+              && ::nico::auto_chunking::inside_a_chunk() == false) {
+            constexpr long header_numbers
+                = static_cast<long>(::nico::auto_chunking::buffer_of_vars<stan::math::var_value<double>>::header
+                                    / sizeof(double));
+            double* const block = ::nico::auto_chunking::numbers_kept_for_a_read(header_numbers + static_cast<long>(index_size));
+            std::uint64_t* const hdr = reinterpret_cast<std::uint64_t*>(block);
+            hdr[0] = 3;
+            hdr[1] = static_cast<std::uint64_t>(header_numbers + static_cast<long>(index_size)) * sizeof(double);
+            hdr[2] = 0;
+            hdr[3] = 0;
+            stan::math::var_value<double>* const elements
+                = reinterpret_cast<stan::math::var_value<double>*>(block + header_numbers);
+            for (int i = 0; i < index_size; i++) {
+              new (&elements[i]) stan::math::var_value<double>(::nico::auto_chunking::nuisance_value(base + static_cast<std::size_t>(i)));
+            }
+            ::nico::auto_chunking::range_of_an_array<stan::math::var_value<double>> chosen(elements, static_cast<std::size_t>(index_size));
+            return static_cast<std::vector<stan::math::var_value<double>>>(std::move(chosen));
+          }
+          return ::nico::auto_chunking::make_a_held_op_array(::nico::auto_chunking::hold_a_read_of_the_nuisance_block(base, index_size),
+                                                             index_size);
         }
         ::nico::auto_chunking::never_run_unchunked("rvalue array[min:max] (a range of a nuisance array inside a chunk, copied whole)",
                                                    static_cast<long>(index_size));
@@ -1914,10 +1992,10 @@ inline auto rvalue(StdVec&& v, const char* name, const Idx1& idx1,
                                 std::vector<stan::math::var_value<double>>>::value
                 && std::is_same<std::decay_t<Idx1>, index_multi>::value) {
     if (::nico::auto_chunking::buffers_go_on_the_arena()
+        && ::nico::auto_chunking::rows_are_cut(static_cast<long>(idx1.ns_.size()))
         && (::nico::auto_chunking::element_is_the_engines(v)
             || ::nico::auto_chunking::is_a_nuisance_array(v)
-            || (::nico::auto_chunking::rows_are_cut(static_cast<long>(idx1.ns_.size()))
-                && ::nico::auto_chunking::buffer_can_wait(static_cast<Eigen::Index>(idx1.ns_.size()))))) {
+            || ::nico::auto_chunking::buffer_can_wait(static_cast<Eigen::Index>(idx1.ns_.size())))) {
       return ::nico::auto_chunking::array_by_an_index(v, idx1.ns_, name);
     }
   }
@@ -1995,16 +2073,48 @@ inline auto rvalue(StdVec&& v, const char* name, const Idx1& idx1,
   if (index_size > 0 && ::nico::auto_chunking::buffers_go_on_the_arena()
       && ::nico::auto_chunking::inside_a_chunk() == false) {
     if constexpr (std::is_same<inner_type, stan::math::var_value<double>>::value) {
-      stan::math::var_value<double>* const kept_of_v
-          = ::nico::auto_chunking::vars_kept_for_a_read(static_cast<long>(index_size));
+      if (::nico::auto_chunking::rows_are_cut(static_cast<long>(index_size))) {
+        stan::math::var_value<double>* const kept_of_v
+            = ::nico::auto_chunking::vars_kept_for_a_read(static_cast<long>(index_size));
+        for (int i = 0; i < index_size; i++) {
+          const int n = rvalue_at(i, idx1);
+          math::check_range("array[..., ...] index", name, v.size(), n);
+          if constexpr (sizeof...(Idxs) == 0
+                        && std::is_same<std::decay_t<StdVec>,
+                                        std::vector<stan::math::var_value<double>>>::value) {
+            new (&kept_of_v[i]) stan::math::var_value<double>(rvalue(v, name, index_uni(n)));
+          } else {
+            new (&kept_of_v[i]) stan::math::var_value<double>(rvalue(v[n - 1], name, idxs...));
+          }
+        }
+        const std::uintptr_t op_of_the_chosen
+            = ::nico::auto_chunking::hold_a_read_of_the_parameters(kept_of_v, index_size, 1);
+        return ::nico::auto_chunking::make_a_held_op_array(op_of_the_chosen, index_size);
+      }
+      constexpr long header_numbers
+          = static_cast<long>(::nico::auto_chunking::buffer_of_vars<stan::math::var_value<double>>::header
+                              / sizeof(double));
+      double* const block = ::nico::auto_chunking::numbers_kept_for_a_read(header_numbers + static_cast<long>(index_size));
+      std::uint64_t* const hdr = reinterpret_cast<std::uint64_t*>(block);
+      hdr[0] = 3;
+      hdr[1] = static_cast<std::uint64_t>(header_numbers + static_cast<long>(index_size)) * sizeof(double);
+      hdr[2] = 0;
+      hdr[3] = 0;
+      stan::math::var_value<double>* const elements
+          = reinterpret_cast<stan::math::var_value<double>*>(block + header_numbers);
       for (int i = 0; i < index_size; i++) {
         const int n = rvalue_at(i, idx1);
         math::check_range("array[..., ...] index", name, v.size(), n);
-        new (&kept_of_v[i]) stan::math::var_value<double>(rvalue(v[n - 1], name, idxs...));
+        if constexpr (sizeof...(Idxs) == 0
+                      && std::is_same<std::decay_t<StdVec>,
+                                      std::vector<stan::math::var_value<double>>>::value) {
+          new (&elements[i]) stan::math::var_value<double>(rvalue(v, name, index_uni(n)));
+        } else {
+          new (&elements[i]) stan::math::var_value<double>(rvalue(v[n - 1], name, idxs...));
+        }
       }
-      const std::uintptr_t op_of_the_chosen
-          = ::nico::auto_chunking::hold_a_read_of_the_parameters(kept_of_v, index_size, 1);
-      return ::nico::auto_chunking::make_a_held_op_array(op_of_the_chosen, index_size);
+      ::nico::auto_chunking::range_of_an_array<stan::math::var_value<double>> chosen(elements, static_cast<std::size_t>(index_size));
+      return static_cast<std::vector<stan::math::var_value<double>>>(std::move(chosen));
     } else if constexpr (std::is_base_of<::nico::auto_chunking::buffer_of_vars<inner_type>,
                                          std::allocator<inner_type>>::value) {
       constexpr long header_numbers

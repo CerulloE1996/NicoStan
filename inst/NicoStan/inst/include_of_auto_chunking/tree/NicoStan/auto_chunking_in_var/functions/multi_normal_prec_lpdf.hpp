@@ -118,32 +118,51 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_prec_lpdf_by_chunks(const 
                                        : std::max(1L, ::nico::auto_chunking::chunk_size_of(R * K) / std::max(1L, K));
       const long columns_of_a_chunk = std::max(1L, ::nico::auto_chunking::chunk_size_of(K * K) / std::max(1L, K));
       //// (Sigma's values (stock's arena_A of trace_quad_form) and its LDLT factor, each held once; the working blocks)
-      double* const Omega_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
-      block_t Omega_val(Omega_numbers, K, K);
+      constexpr bool Omega_is_plain_double_matrix
+          = !Omega_has_vars
+            && (std::is_same<std::decay_t<T_covar>, Eigen::Matrix<double, -1, -1>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value);
+      double* const Omega_numbers_store
+          = Omega_is_plain_double_matrix ? nullptr : ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      const double* const Omega_numbers = [&]() -> const double* {
+            if constexpr (Omega_is_plain_double_matrix) {
+                  return Sigma.data();
+            } else {
+                  return Omega_numbers_store;
+            }
+      }();
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Omega_val(Omega_numbers, K, K);
       held_factor_of_a_left_solve h;
       h.kind = static_cast<int>(factor_of_a_left_solve::ldlt);
       h.K = K;
       h.rows_of_a_chunk = columns_of_a_chunk;
       h.factor = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
-      double* const work_of_the_inverse = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_a_chunk);
+      double* const work_of_the_inverse
+          = Omega_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_a_chunk) : nullptr;
       block_t factor(h.factor, K, K);
-      double* const work_of_trace_quad_form = ::nico::auto_chunking::numbers_of_the_evaluation(2 * K);
       for (long s = 0; s < K; s += columns_of_a_chunk) {
             const long m = std::min(K - s, columns_of_a_chunk);
             for (long c = s; c < s + m; c++) {
                   for (long r = 0; r < K; r++) {
                         if constexpr (Omega_has_vars) {
+                              double v = 0.0;
                               if (Omega_is_held) {
-                                    Omega_val(r, c) = Omega_held.block_values[r + c * K];
+                                    v = Omega_held.block_values[r + c * K];
                               } else {
-                                    Omega_val(r, c) = Sigma.coeff(r, c).val();
+                                    v = Sigma.coeff(r, c).val();
                                     o.nodes[Omega_place + r + c * K] = Sigma.coeff(r, c).vi_;
                               }
+                              Omega_numbers_store[r + c * K] = v;
                               Omega_partials[r + c * K] = 0.0;
+                              factor(r, c) = v;
+                        } else if constexpr (Omega_is_plain_double_matrix) {
+                              factor(r, c) = Omega_numbers[r + c * K];
                         } else {
-                              Omega_val(r, c) = static_cast<double>(Sigma.coeff(r, c));
+                              const double v = static_cast<double>(Sigma.coeff(r, c));
+                              Omega_numbers_store[r + c * K] = v;
+                              factor(r, c) = v;
                         }
-                        factor(r, c) = Omega_val(r, c);
                   }
             }
       }
@@ -217,17 +236,19 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_prec_lpdf_by_chunks(const 
             lp += lp_once.val();
             lp_once.grad();
       }
-      //// (the observations, chunk by chunk: sum_lp_vec += trace_quad_form(Sigma_ref, y_col - mu_col); lp -= 0.5 sum)
+      //// (cut MNP1: exact MN2/MNC2/MSTC1 BLAS3 form — chunk's m diffs in K x m block D, AD = Omega_val * D,
+      ////  sum_lp_vec += D.col(jj).dot(AD.col(jj)), Omega_adjoints -= 0.5 * D * D^T, and when diff_has_vars
+      ////  BD = Omega_val^T * D + AD (two separate .noalias() lines, zero hidden Eigen temporary), zero nested_rev_autodiff)
       if constexpr (include_summand<propto, T_y, T_loc, T_covar_elem>::value) {
-            //// (the chunk's numbers of y - mu and their adjoints: one room of the store each, taken once, reused for every
-            ////  chunk, as categorical_logit_lpmf.hpp:134-135; y and mu are read as the numbers they are, never new vars of
-            ////  y, mu or y - mu: Stan's subtraction y - mu is its value, and its reverse y.adj += g, mu.adj -= g below)
-            double* const diff_values = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_a_chunk);
-            double* const diff_adjoints = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_a_chunk);
             constexpr bool diff_has_vars = y_has_vars || mu_has_vars;
+            const long columns_of_the_blocks = std::max(1L, std::min(R, rows_of_a_chunk));
+            double* const diff_values = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks);
+            double* const ad_values = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks);
+            double* const diff_adjoints
+                = diff_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks) : nullptr;
+            double sum_lp_vec = 0.0;
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long m = std::min(R - s, rows_of_a_chunk);
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
                   for (long jj = 0; jj < m; jj++) {
                         const long i = s + jj;
                         stan::math::vari** const y_nodes = (y_in_the_vars && N_y > 1) ? o.nodes + y_place + i * K : nullptr;
@@ -243,44 +264,43 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_prec_lpdf_by_chunks(const 
                         }
                         if (!this_observation_checks) check_an_observation(i);
                   }
-                  stan::math::var lp_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                        stan::math::var sum_lp_vec = 0.0;
-                        for (long jj = 0; jj < m; jj++) {
-                              //// (observation s + jj's y - mu in place, at a stride of 1; its adjoints into diff_adjoints, nullptr
-                              ////  when neither y nor mu has vars)
-                              sum_lp_vec += trace_quad_form_of_values_held_once_of_numbers(Omega_numbers,
-                                                                                           Omega_adjoints,
-                                                                                           diff_values + jj * K,
-                                                                                           diff_has_vars ? diff_adjoints + jj * K : nullptr,
-                                                                                           1,
-                                                                                           K,
-                                                                                           work_of_trace_quad_form);
-                        }
-                        return -0.5 * sum_lp_vec;
-                  });
-                  lp += lp_chunk.val();
-                  lp_chunk.grad();
-                  //// (Stan's subtraction y - mu in reverse: y.adj += g, mu.adj -= g, g the adjoint of y - mu)
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> D(diff_values, K, m);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> AD(ad_values, K, m);
+                  AD.noalias() = Omega_val * D;
                   for (long jj = 0; jj < m; jj++) {
-                        const long i = s + jj;
-                        for (long k = 0; k < K; k++) {
-                              if constexpr (y_has_vars) {
-                                    if (N_y > 1) {
-                                          y_partials[i * K + k] = diff_adjoints[jj * K + k];
-                                    } else {
-                                          y_partials[k] += diff_adjoints[jj * K + k];
+                        sum_lp_vec += D.col(jj).dot(AD.col(jj));
+                  }
+                  if constexpr (Omega_has_vars) {
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>>(Omega_adjoints, K, K).noalias()
+                            -= 0.5 * D * D.transpose();
+                  }
+                  if constexpr (diff_has_vars) {
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> BD(diff_adjoints, K, m);
+                        BD.noalias() = Omega_val.transpose() * D;
+                        BD.noalias() += AD;
+                        for (long jj = 0; jj < m; jj++) {
+                              const long i = s + jj;
+                              for (long k = 0; k < K; k++) {
+                                    const double g = -0.5 * BD(k, jj);
+                                    if constexpr (y_has_vars) {
+                                          if (N_y > 1) {
+                                                y_partials[i * K + k] = g;
+                                          } else {
+                                                y_partials[k] += g;
+                                          }
                                     }
-                              }
-                              if constexpr (mu_has_vars) {
-                                    if (N_mu > 1) {
-                                          mu_partials[i * K + k] = -diff_adjoints[jj * K + k];
-                                    } else {
-                                          mu_partials[k] -= diff_adjoints[jj * K + k];
+                                    if constexpr (mu_has_vars) {
+                                          if (N_mu > 1) {
+                                                mu_partials[i * K + k] = -g;
+                                          } else {
+                                                mu_partials[k] -= g;
+                                          }
                                     }
                               }
                         }
                   }
             }
+            lp -= 0.5 * sum_lp_vec;
       }
       return value_of_the_nodes(lp, o, rows_of_the_vars, y_block, N_y * K, mu_block, N_mu * K, Omega_held, K * K);
 

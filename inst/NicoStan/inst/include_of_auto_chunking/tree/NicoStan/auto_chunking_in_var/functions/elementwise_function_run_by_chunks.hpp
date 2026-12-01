@@ -409,7 +409,8 @@ struct operand_of_a_var_matrix_pair {
 };
 template <typename X>
 inline operand_of_a_var_matrix_pair operand_of_a_var_matrix_pair_of(const X& x,
-                                                                     const long R) {
+                                                                     const long R,
+                                                                     const bool keep_numbers_in_store) {
 
       using D = std::decay_t<X>;
       operand_of_a_var_matrix_pair o;
@@ -427,7 +428,8 @@ inline operand_of_a_var_matrix_pair operand_of_a_var_matrix_pair_of(const X& x,
             o.column_of_vars = operand_of(x, R, 1);
       } else if constexpr (stan::is_eigen<D>::value) {
             o.is_a_column = true;
-            o.values = ::nico::auto_chunking::numbers_of_the_evaluation(R);
+            o.values = keep_numbers_in_store ? ::nico::auto_chunking::numbers_of_the_evaluation(R)
+                                             : const_cast<double*>(x.data());
       } else if constexpr (stan::is_var<D>::value) {
             o.has_vars = true;
             o.number = x.val();
@@ -450,7 +452,9 @@ inline void fill_the_rows_of_a_var_matrix_pair(operand_of_a_var_matrix_pair& o,
             fill_the_rows_of(o.column_of_vars, x, s, e - s);
       } else if constexpr (stan::is_eigen<D>::value && !stan::is_var_matrix<D>::value) {
             const double* const first = x.data();
-            for (long i = s; i < e; i++) o.values[i] = first[i];
+            if (o.values != first) {
+                  for (long i = s; i < e; i++) o.values[i] = first[i];
+            }
       } else {
             (void)o;
             (void)x;
@@ -547,6 +551,19 @@ struct of_b_of_one_var_divides_the_sum : std::false_type {};
 template <typename Of>
 struct of_b_of_one_var_divides_the_sum<Of, std::void_t<decltype(Of::b_of_one_var_divides_the_sum)>>
     : std::bool_constant<Of::b_of_one_var_divides_the_sum> {};
+struct operator_addition_run_by_chunks;
+struct operator_subtraction_run_by_chunks;
+template <typename Of>
+struct of_reverse_needs_values : std::true_type {};
+template <>
+struct of_reverse_needs_values<operator_addition_run_by_chunks> : std::false_type {};
+template <>
+struct of_reverse_needs_values<operator_subtraction_run_by_chunks> : std::false_type {};
+template <typename Of>
+struct of_is_direct_add : std::false_type {};
+template <>
+struct of_is_direct_add<operator_addition_run_by_chunks> : std::true_type {};
+
 template <typename Of, typename A, typename B>
 stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_elementwise_of_a_pair_by_chunks(const A& a,
                                                                                                          const B& b) {
@@ -565,9 +582,28 @@ stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_element
             cols = b.cols();
       }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, 48);
-      operand_of_a_var_matrix_pair a_o = operand_of_a_var_matrix_pair_of(a, R);
-      operand_of_a_var_matrix_pair b_o = operand_of_a_var_matrix_pair_of(b, R);
+      constexpr bool keep_numbers = of_reverse_needs_values<Of>::value;
+      operand_of_a_var_matrix_pair a_o = operand_of_a_var_matrix_pair_of(a, R, keep_numbers);
+      operand_of_a_var_matrix_pair b_o = operand_of_a_var_matrix_pair_of(b, R, keep_numbers);
       double* const result_values = ac::numbers_of_the_evaluation(R);
+      if constexpr (of_is_direct_add<Of>::value) {
+            const bool a_direct = a_o.is_a_column && a_o.has_vars && !a_o.is_a_column_of_vars && a_o.adjoints != nullptr
+                                  && !b_o.has_vars;
+            const bool b_direct = b_o.is_a_column && b_o.has_vars && !b_o.is_a_column_of_vars && b_o.adjoints != nullptr
+                                  && !a_o.has_vars;
+            if (a_direct || b_direct) {
+                  for (long s = 0; s < R; s += rows_of_a_chunk) {
+                        const long e = std::min(R, s + rows_of_a_chunk);
+                        fill_the_rows_of_a_var_matrix_pair(a_o, a, s, e);
+                        fill_the_rows_of_a_var_matrix_pair(b_o, b, s, e);
+                        for (long i = s; i < e; i++) {
+                              result_values[i] = Of::value(a_o.value(i), b_o.value(i));
+                        }
+                  }
+                  double* const shared_adjoints = a_direct ? a_o.adjoints : b_o.adjoints;
+                  return var_matrix_over_two_stores_of_the_evaluation<M>(result_values, shared_adjoints, rows, cols);
+            }
+      }
       double* const result_adjoints = ac::numbers_of_the_evaluation(R);
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
@@ -601,8 +637,8 @@ stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_element
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long e = std::min(R, s + rows_of_a_chunk);
                   for (long i = s; i < e; i++) {
-                        const double av = a_o.value(i);
-                        const double bv = b_o.value(i);
+                        const double av = of_reverse_needs_values<Of>::value ? a_o.value(i) : 0.0;
+                        const double bv = of_reverse_needs_values<Of>::value ? b_o.value(i) : 0.0;
                         const double r = result_adjoints[i];
                         if constexpr (of_gives_stans_own_pair_adds<Of, void>::value) {
                               //// (cut PR4: both operands hold parameters: the name's own adds of its both-parameters

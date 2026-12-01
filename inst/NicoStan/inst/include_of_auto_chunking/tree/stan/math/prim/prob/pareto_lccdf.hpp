@@ -2,6 +2,7 @@
 #define STAN_MATH_PRIM_PROB_PARETO_LCCDF_HPP
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #endif
 
 #include <stan/math/prim/meta.hpp>
@@ -47,6 +48,9 @@ return_type_t<T_y, T_scale, T_shape> pareto_lccdf(const T_y& y,
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_scale, T_shape> {
+  if constexpr (!stan::is_constant_all<T_y, T_scale, T_shape>::value) {
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("pareto_lccdf", static_cast<long>(max_size(y, y_min, alpha)));
+  }
 #endif
 
   using T_partials_return = partials_return_t<T_y, T_scale, T_shape>;

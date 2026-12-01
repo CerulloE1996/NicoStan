@@ -95,6 +95,24 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lcdf_by_chunks(const
       //// (each row's phi_mu = phi / (phi + mu), made by Stan's own + and / on the row's vars, stock
       ////  neg_binomial_2_lcdf.hpp :50-55)
       stan::math::var* const y_vars_of_a_chunk = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
+      //// (cut NB2L1: stock's beta_lcdf makes digamma_alpha(size(alpha)), digamma_beta(size(beta)) and
+      ////  digamma_sum(max_size(alpha, beta)), with alpha = phi and beta = n + 1: so with phi one number its digamma is made
+      ////  once, with n one number digamma(n + 1) once, and with both one number digamma(phi + n + 1) once, before its row
+      ////  loop; a vector operand's are made a row each, as below)
+      constexpr bool phi_is_one_number = !stan::is_vector<T_precision>::value;
+      constexpr bool n_is_one_number = !stan::is_vector<T_n>::value;
+      double digamma_of_the_one_alpha = 0.0;
+      double digamma_of_the_one_beta = 0.0;
+      double digamma_of_the_one_sum = 0.0;
+      if constexpr (phi_has_vars) {
+            if (R > 0) {
+                  if constexpr (phi_is_one_number) digamma_of_the_one_alpha = stan::math::digamma(phi_o.value(0));
+                  if constexpr (n_is_one_number) digamma_of_the_one_beta = stan::math::digamma(n_vec[0] + 1.0);
+                  if constexpr (phi_is_one_number && n_is_one_number) {
+                        digamma_of_the_one_sum = stan::math::digamma(phi_o.value(0) + (n_vec[0] + 1.0));
+                  }
+            }
+      }
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
             //// (ONE nested tape a chunk: each row's phi_mu by Stan's own arithmetic on the row's vars, the only autodiff;
@@ -123,11 +141,17 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lcdf_by_chunks(const
                   if constexpr (phi_has_vars) {
                         double g1 = 0;
                         double g2 = 0;
-                        stan::math::grad_reg_inc_beta(g1, g2, alpha_dbl, beta_dbl, y_dbl,
-                                                      static_cast<double>(stan::math::digamma(alpha_dbl)),
-                                                      static_cast<double>(stan::math::digamma(beta_dbl)),
-                                                      static_cast<double>(stan::math::digamma(alpha_dbl + beta_dbl)),
-                                                      betafunc_dbl);
+                        //// (cut NB2L1: stock's digamma_alpha[n], digamma_beta[n], digamma_sum[n], made once for a one-number
+                        ////  operand above, a row each for a vector)
+                        const double digamma_alpha_n
+                            = phi_is_one_number ? digamma_of_the_one_alpha : static_cast<double>(stan::math::digamma(alpha_dbl));
+                        const double digamma_beta_n
+                            = n_is_one_number ? digamma_of_the_one_beta : static_cast<double>(stan::math::digamma(beta_dbl));
+                        const double digamma_sum_n = (phi_is_one_number && n_is_one_number)
+                                                         ? digamma_of_the_one_sum
+                                                         : static_cast<double>(stan::math::digamma(alpha_dbl + beta_dbl));
+                        stan::math::grad_reg_inc_beta(g1, g2, alpha_dbl, beta_dbl, y_dbl, digamma_alpha_n, digamma_beta_n,
+                                                      digamma_sum_n, betafunc_dbl);
                         phi_vars_of_a_chunk[i - s].adj() += g1 * inv_Pn;
                   }
             }

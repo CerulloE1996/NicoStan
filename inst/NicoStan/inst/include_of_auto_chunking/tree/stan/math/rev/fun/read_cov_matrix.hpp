@@ -11,6 +11,7 @@
 #ifdef NICOSTAN_AUTO_CHUNKING
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_3.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/declarations_of_open_rows_batch_0.hpp>
 #endif
 
 namespace stan {
@@ -33,6 +34,14 @@ template <typename T_CPCs, typename T_sds,
           require_all_var_vector_t<T_CPCs, T_sds>* = nullptr>
 var_value<Eigen::Matrix<double, -1, -1>> read_cov_matrix(const T_CPCs& CPCs, const T_sds& sds,
                                            scalar_type_t<T_CPCs>& log_prob) {
+#ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<scalar_type_t<T_CPCs>>, stan::math::var_value<double>>::value) {
+    const long K = static_cast<long>(sds.rows());
+    if (::nico::chunked_functions::read_of_a_correlation_runs_by_chunks(CPCs, &sds, K)) {
+      return ::nico::chunked_functions::read_of_a_correlation_as_var_matrix_by_chunks<var_value<Eigen::Matrix<double, -1, -1>>>(CPCs, &sds, K, true, &log_prob);
+    }
+  }
+#endif
   return multiply_lower_tri_self_transpose(read_cov_L(CPCs, sds, log_prob));
 }
 
@@ -57,6 +66,10 @@ inline var_value<Eigen::Matrix<double, -1, -1>> read_cov_matrix(const T_CPCs& CP
   //// (corrected 25 Nov, no fallback, his rules B03 / G04: the K x K var_value result is itself a whole container,
   ////  so above min(50, chunk_size) elements it stops with the error naming it)
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if (::nico::chunked_functions::read_of_a_correlation_runs_by_chunks(CPCs, &sds, static_cast<long>(K))) {
+    return ::nico::chunked_functions::read_of_a_correlation_as_var_matrix_by_chunks<var_value<Eigen::Matrix<double, -1, -1>>>(CPCs, &sds, static_cast<long>(K), true,
+                                                                                                                              static_cast<stan::math::var_value<double>*>(nullptr));
+  }
   ::nico::chunked_functions::stop_when_it_cannot_run_by_chunks_yet(
       "auto-chunking: read_cov_matrix into a var_value matrix bigger than min(50, chunk_size) cannot run by chunks "
       "yet", static_cast<long>(K) * static_cast<long>(K));

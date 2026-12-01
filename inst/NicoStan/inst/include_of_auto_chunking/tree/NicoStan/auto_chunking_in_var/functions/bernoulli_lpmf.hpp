@@ -9,6 +9,51 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD5: streaming vari node for bernoulli_lpmf(n, theta_held) over a pure-numbers held theta DAG,
+////  Task 20b: 5 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_bernoulli_lpmf final : public stan::math::vari {
+
+public:
+      const long theta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+
+      node_of_streamed_bernoulli_lpmf(const double value,
+                                      const long theta_place,
+                                      const long R,
+                                      const long rows_of_a_chunk,
+                                      const int* const n_ptr,
+                                      const int n_scalar)
+          : stan::math::vari(value),
+            theta_place_(theta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(theta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const int n_i = n_ptr_ != nullptr ? n_ptr_[b + k] : n_scalar_;
+                                                         adjs[k] = seed * (n_i == 1 ? stan::math::inv(vals[k]) : stan::math::inv(vals[k] - 1.0));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_n, typename T_prob>
 stan::return_type_t<T_prob> bernoulli_lpmf_by_chunks(const T_n& n,
                                                      const T_prob& theta) {
@@ -20,6 +65,73 @@ stan::return_type_t<T_prob> bernoulli_lpmf_by_chunks(const T_n& n,
       static constexpr const char* function = "bernoulli_lpmf";
       stan::math::check_consistent_sizes(function, "Random variable", n, "Probability parameter", theta);
       const long R = static_cast<long>(stan::math::max_size(n, theta));
+      //// (cut SD5: Task 20b O(chunk_size) streaming path for bernoulli_lpmf(n, theta_held))
+      if constexpr (!stan::is_constant_all<T_prob>::value && !stan::is_stan_scalar<std::decay_t<T_prob>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool sd5_n_is_scalar = std::is_integral<std::decay_t<T_n>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (sd5_n_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n);
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(theta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (sd5_n_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (sd5_n_is_scalar) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  double logp = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_theta = false;
+                  double first_bad_theta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const int n_int = sd5_n_is_scalar ? n_sc : n_ptr[b + k];
+                                                                   const double theta_dbl = vals[k];
+                                                                   if (!(theta_dbl >= 0.0 && theta_dbl <= 1.0) && !has_bad_theta) {
+                                                                         has_bad_theta = true;
+                                                                         first_bad_theta = theta_dbl;
+                                                                   }
+                                                                   if (!(n_int >= 0 && n_int <= 1 && theta_dbl >= 0.0 && theta_dbl <= 1.0)) {
+                                                                         every_row_checks = false;
+                                                                         continue;
+                                                                   }
+                                                                   if (n_int == 1) {
+                                                                         logp += log(theta_dbl);
+                                                                   } else {
+                                                                         logp += log1m(theta_dbl);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              stan::math::check_bounded(function, "n", n, 0, 1);
+                              if (has_bad_theta) {
+                                    stan::math::check_bounded(function, "Probability parameter", first_bad_theta, 0.0, 1.0);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_prob>::value) {
+                              return 0.0;
+                        }
+                        return stan::math::var(new node_of_streamed_bernoulli_lpmf(logp, held_place, R, stream_chunk, n_ptr, n_sc));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_prob>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (the partials of a column kept in the store of the evaluation (kind 0) while its R of them fit in one chunk's

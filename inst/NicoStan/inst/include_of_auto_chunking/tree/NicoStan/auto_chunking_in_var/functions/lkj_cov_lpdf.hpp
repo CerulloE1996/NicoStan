@@ -252,21 +252,32 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
             stan::math::var* const d = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(K));
             //// (y's block of K x columns_of_a_chunk vars: one room of the store, taken once, reused for every block)
             double* const room_of_Y = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_a_chunk);
+            //// (cut LKC1: d's K values once, Stan's own 1.0 / sqrt on the numbers (the values Stan's autodiff gives), and
+            ////  the K sums of d's adjoints across the blocks; each block takes d as leaves of those values, and Stan's own
+            ////  d = 1 / sqrt(diagonal) runs once after the blocks, seeded with the sums. Before, the K diagonal nodes and
+            ////  the K d's were made again in every block, kept below)
+            double* const d_values = ::nico::auto_chunking::numbers_of_the_evaluation(K);
+            double* const sums_of_the_adjoints_of_d = ::nico::auto_chunking::numbers_of_the_evaluation(K);
+            for (long i = 0; i < K; i++) {
+                  d_values[i] = 1.0 / stan::math::sqrt(values[i + i * K]);
+                  sums_of_the_adjoints_of_d[i] = 0.0;
+            }
             for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                   const long m = std::min(K - c0, columns_of_a_chunk);
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
                   const stan::math::nested_rev_autodiff nested;
                   //// (y's block through its operand, so a held y is read in its store, design (B))
                   auto Y = p103::own_block_of_the_chunk<stan::math::var>(y, y_o, 0, c0, K, m, room_of_Y);
-                  for (long i = 0; i < K; i++) new (diagonal + i) stan::math::var(values[i + i * K]);
+                  // for (long i = 0; i < K; i++) new (diagonal + i) stan::math::var(values[i + i * K]);
                   //// (the seed form of gp_matern32_cov.hpp :400-428: each element of D y D by Stan's own two products, its
                   ////  node's adjoint seeded with that element's adjoint of corr, then the nested tape's own reverse sweep;
                   ////  two nodes an element, as stock's autodiff of D y D, no sum and no multiply by the adjoint)
                   {
                         ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-                        for (long i = 0; i < K; i++) {
-                              new (d + i) stan::math::var(1.0 / stan::math::sqrt(diagonal[i]));
-                        }
+                        // for (long i = 0; i < K; i++) {
+                        //       new (d + i) stan::math::var(1.0 / stan::math::sqrt(diagonal[i]));
+                        // }
+                        for (long i = 0; i < K; i++) new (d + i) stan::math::var(d_values[i]);
                         for (long j = 0; j < m; j++) {
                               for (long i = 0; i < K; i++) {
                                     const stan::math::var element = (d[i] * Y.coeff(i, j)) * d[c0 + j];
@@ -276,6 +287,22 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
                   }
                   stan::math::grad();
                   p103::add_the_adjoints_of_the_block(Y, y_o, K, 0, c0);
+                  // for (long i = 0; i < K; i++) y_o.partials[i + i * K] += diagonal[i].adj();
+                  for (long i = 0; i < K; i++) sums_of_the_adjoints_of_d[i] += d[i].adj();
+            }
+            //// (cut LKC1: Stan's own d = 1 / sqrt(diagonal) once, each d's adjoint seeded with its sum over the blocks)
+            {
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  for (long i = 0; i < K; i++) new (diagonal + i) stan::math::var(values[i + i * K]);
+                  {
+                        ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                        for (long i = 0; i < K; i++) {
+                              new (d + i) stan::math::var(1.0 / stan::math::sqrt(diagonal[i]));
+                              d[i].vi_->adj_ += sums_of_the_adjoints_of_d[i];
+                        }
+                  }
+                  stan::math::grad();
                   for (long i = 0; i < K; i++) y_o.partials[i + i * K] += diagonal[i].adj();
             }
       }

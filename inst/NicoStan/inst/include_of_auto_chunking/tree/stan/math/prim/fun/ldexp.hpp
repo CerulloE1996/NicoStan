@@ -82,6 +82,10 @@ template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr,
               T1, T2>* = nullptr>
 inline auto ldexp(const T1& a, const T2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF3: pure-constant container call returns Stock's lazy Eigen expression directly, zero heap temp, zero UAF)
+  if constexpr (stan::is_constant_all<T1, T2>::value) {
+    return apply_scalar_binary(a, b, [](const auto& c, const auto& d) { return ldexp(c, d); });
+  } else {
   //// (a pair with a column of more than min(50, chunk_size) rows, read by chunks, the int as one int: Stan's own
   ////  ldexp chunk by chunk, NicoStan/auto_chunking_in_var/functions/ldexp.hpp)
   if constexpr (::nico::chunked_functions::is_a_pair_run_by_chunks<T1, T2>()) {
@@ -263,6 +267,7 @@ inline auto ldexp(const T1& a, const T2& b) {
       }
     }
     return nico_plain_fb(::nico::chunked_var::stans_own_body(nico_body_of_the_call));
+  }
   }
 #endif
 }

@@ -120,6 +120,17 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(cons
       if constexpr (phi_has_vars) {
             if (!phi_o.is_a_column) digamma_phi_of_a_scalar = stan::math::digamma(phi_o.value(0));
       }
+      //// (cut NB2C1: a one-number n's digamma(n + 1) once, as stock's digammaN_vec sized to n; digamma(n + phi + 1)
+      ////  once when phi is one number too, as its digammaSum_vec sized to max_size(n, alpha); prim/prob/
+      ////  neg_binomial_lccdf.hpp :56-77)
+      constexpr bool n_is_one_number = !stan::is_vector<std::decay_t<T_n>>::value;
+      double digamma_n_of_a_scalar = 0.0;
+      double digamma_sum_of_scalars = 0.0;
+      if constexpr (phi_has_vars && n_is_one_number) {
+            const double n_dbl = n_vec[0];
+            digamma_n_of_a_scalar = stan::math::digamma(n_dbl + 1);
+            if (!phi_o.is_a_column) digamma_sum_of_scalars = stan::math::digamma(n_dbl + phi_o.value(0) + 1);
+      }
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
             //// (the chunk's first count equal to the largest int, if any: the elements before it run, then minus infinity
@@ -164,8 +175,12 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(cons
                                                             phi_o.is_a_column
                                                                 ? static_cast<double>(stan::math::digamma(alpha_dbl))
                                                                 : digamma_phi_of_a_scalar,
-                                                            static_cast<double>(stan::math::digamma(n_dbl + 1)),
-                                                            static_cast<double>(stan::math::digamma(n_dbl + alpha_dbl + 1)),
+                                                            n_is_one_number
+                                                                ? digamma_n_of_a_scalar
+                                                                : static_cast<double>(stan::math::digamma(n_dbl + 1)),
+                                                            n_is_one_number && !phi_o.is_a_column
+                                                                ? digamma_sum_of_scalars
+                                                                : static_cast<double>(stan::math::digamma(n_dbl + alpha_dbl + 1)),
                                                             beta_func);
                               phi_vars_of_a_chunk[i - s].adj() -= g1 / Pi;
                         }

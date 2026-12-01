@@ -519,9 +519,11 @@ mdivide_left_tri(const T1 &A, const T2 &b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (agent 052, 25 Nov: Lower, a plain matrix of vars and a plain column of vars: block forward substitution at the
   ////  calculator's chunk length, functions/mdivide_left_tri.hpp)
+  //// (cut MLT4: also B a plain matrix of vars, its columns one after the other)
   if constexpr (TriView == Eigen::Lower
-                && std::is_same<std::decay_t<T1>, Eigen::Matrix<var, -1, -1>>::value
-                && std::is_same<std::decay_t<T2>, Eigen::Matrix<var, -1, 1>>::value) {
+                && std::is_same<std::decay_t<T1>, Eigen::Matrix<stan::math::var, -1, -1>>::value
+                && (std::is_same<std::decay_t<T2>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Matrix<stan::math::var, -1, -1>>::value)) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > b.size() ? A.size() : b.size()))) {
       return ::nico::chunked_functions::mdivide_left_tri_low_by_chunks<
           Eigen::Matrix<var, T1::RowsAtCompileTime, T2::ColsAtCompileTime>>(A, b);
@@ -559,6 +561,18 @@ mdivide_left_tri(const T1 &A, const T2 &b) {
     return {0, b.cols()};
   }
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut MLT3: Lower, a matrix of numbers, plain or stanc's data Map, and a plain column of vars: the vv column's route
+  ////  above, functions/mdivide_left_tri.hpp; A is read in the forward only, and no adjoint goes to numbers)
+  if constexpr (TriView == Eigen::Lower
+                && (std::is_same<std::decay_t<T1>, Eigen::Matrix<double, -1, -1>>::value
+                    || std::is_same<std::decay_t<T1>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value)
+                && (std::is_same<std::decay_t<T2>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Matrix<stan::math::var, -1, -1>>::value)) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > b.size() ? A.size() : b.size()))) {
+      return ::nico::chunked_functions::mdivide_left_tri_low_by_chunks<
+          Eigen::Matrix<var, T1::RowsAtCompileTime, T2::ColsAtCompileTime>>(A, b);
+    }
+  }
   if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > b.size() ? A.size() : b.size()))) {
     throw std::domain_error(
         "auto-chunking: mdivide_left_tri of min(49, chunk_size) elements or more cannot run by chunks yet");
@@ -596,7 +610,9 @@ mdivide_left_tri(const T1 &A, const T2 &b) {
   if constexpr (TriView == Eigen::Lower
                 && std::is_same<std::decay_t<T1>, Eigen::Matrix<var, -1, -1>>::value
                 && (std::is_same<std::decay_t<T2>, Eigen::Matrix<double, -1, 1>>::value
-                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value)) {
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Matrix<double, -1, -1>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value)) {
     if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > b.size() ? A.size() : b.size()))) {
       return ::nico::chunked_functions::mdivide_left_tri_low_by_chunks<
           Eigen::Matrix<var, T1::RowsAtCompileTime, T2::ColsAtCompileTime>>(A, b);
@@ -657,6 +673,13 @@ inline auto mdivide_left_tri(const T1 &A, const T2 &B) {
   check_square("mdivide_left_tri", "A", A);
   check_multiplicable("mdivide_left_tri", "A", A, "B", B);
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut MLT5: Lower, any of its operands (a var_value, a plain matrix of numbers or of vars): the route of the plain
+  ////  overloads above, functions/mdivide_left_tri.hpp, its result a var_value over x's two stores)
+  if constexpr (TriView == Eigen::Lower) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > B.size() ? A.size() : B.size()))) {
+      return ::nico::chunked_functions::mdivide_left_tri_low_by_chunks<ret_type>(A, B);
+    }
+  }
   if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > B.size() ? A.size() : B.size()))) {
     throw std::domain_error(
         "auto-chunking: mdivide_left_tri of min(49, chunk_size) elements or more cannot run by chunks yet");

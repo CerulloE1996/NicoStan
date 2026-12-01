@@ -151,8 +151,9 @@ inline auto mdivide_left(const T1& A, const T2& B) {
   if constexpr (is_eigen<std::decay_t<T1>>::value
                 && (std::is_same<std::decay_t<T2>, Eigen::Matrix<var, -1, 1>>::value
                     || std::is_same<std::decay_t<T2>, Eigen::Matrix<double, -1, 1>>::value
-                    //// (cut MG1: stanc's data column, read in place as a plain one)
-                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value)) {
+                    //// (cut MG1: stanc's data column, read in place as a plain one; MG1 b: the const Map too)
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                    || std::is_same<std::decay_t<T2>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
     if constexpr ((std::is_same<typename std::decay_t<T1>::Scalar, var>::value
                    || (std::is_same<typename std::decay_t<T1>::Scalar, double>::value
                        && std::is_same<std::decay_t<T2>, Eigen::Matrix<var, -1, 1>>::value))
@@ -161,6 +162,24 @@ inline auto mdivide_left(const T1& A, const T2& B) {
           && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > B.size() ? A.size() : B.size()))
           && ::nico::chunked_functions::rows_are_read_by_chunks(B)) {
         return ::nico::chunked_functions::mdivide_left_by_chunks<Eigen::Matrix<var, -1, 1>>(A, B);
+      }
+    }
+  }
+  //// (cut MDL1: a var_value operand (A a var_value, plain or Map of a matrix of numbers; B a var_value, plain or Map of a
+  ////  column of numbers), B one column: the column route above through the Householder QR held once, its result a
+  ////  var_value over the solve's two stores, stock's ret_type; stock's check_square and check_multiplicable inside it)
+  if constexpr (is_var_matrix<T1>::value || is_var_matrix<T2>::value) {
+    //// (cut MDL1 b, 849593e4's catch on MSV1: the const Map too)
+    constexpr bool nico_A_is_read_in_place = std::is_same<std::decay_t<T1>, plain_type_t<std::decay_t<T1>>>::value
+                                             || std::is_same<std::decay_t<T1>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                                             || std::is_same<std::decay_t<T1>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value;
+    constexpr bool nico_B_is_read_in_place = std::is_same<std::decay_t<T2>, plain_type_t<std::decay_t<T2>>>::value
+                                             || std::is_same<std::decay_t<T2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                                             || std::is_same<std::decay_t<T2>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value;
+    if constexpr (nico_A_is_read_in_place && nico_B_is_read_in_place) {
+      if (A.size() > 0 && B.cols() == 1
+          && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(A.size() > B.size() ? A.size() : B.size()))) {
+        return ::nico::chunked_functions::mdivide_left_by_chunks<var_value<plain_type_t<decltype(value_of(A) * value_of(B))>>>(A, B);
       }
     }
   }

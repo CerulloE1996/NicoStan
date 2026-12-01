@@ -53,7 +53,13 @@ return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf(
   //// (chunk by chunk in its own file, functions/multi_student_t_lpdf.hpp: observations more than
   ////  min(50, chunk_size); y, mu and Sigma plain buffers, nu one number or one var)
   if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands_and_one_nu<T_y, T_dof, T_loc,
-                                                                                         T_scale>::value) {
+                                                                                         T_scale>::value
+                || (::nico::chunked_functions::is_plain_cutpoints<T_y>::value
+                    && ::nico::chunked_functions::is_plain_cutpoints<T_loc>::value
+                    && ::nico::chunked_functions::is_a_plain_matrix_of_numbers_or_vars<T_scale>::value
+                    && (std::is_arithmetic<std::decay_t<T_dof>>::value
+                        || std::is_same<std::decay_t<T_dof>, stan::math::var>::value)
+                    && !stan::is_constant_all<T_y, T_dof, T_loc, T_scale>::value)) {
     //// (Rule 0's size test on the call's total element count, y's, mu's and the K x K matrix's elements together,
     ////  never the number of observations alone; agent 1's test on max_size_mvt(y, mu) kept as a comment)
     // if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))
@@ -188,7 +194,13 @@ inline return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf(
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (the call without propto, Stan's propto false: chunk by chunk as above, before the engine's route)
   if constexpr (::nico::chunked_functions::takes_plain_multivariate_operands_and_one_nu<T_y, T_dof, T_loc,
-                                                                                         T_scale>::value) {
+                                                                                         T_scale>::value
+                || (::nico::chunked_functions::is_plain_cutpoints<T_y>::value
+                    && ::nico::chunked_functions::is_plain_cutpoints<T_loc>::value
+                    && ::nico::chunked_functions::is_a_plain_matrix_of_numbers_or_vars<T_scale>::value
+                    && (std::is_arithmetic<std::decay_t<T_dof>>::value
+                        || std::is_same<std::decay_t<T_dof>, stan::math::var>::value)
+                    && !stan::is_constant_all<T_y, T_dof, T_loc, T_scale>::value)) {
     //// (Rule 0's size test on the call's total element count, y's, mu's and the K x K matrix's elements together,
     ////  never the number of observations alone; agent 1's test on max_size_mvt(y, mu) kept as a comment)
     // if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size_mvt(y, mu)))

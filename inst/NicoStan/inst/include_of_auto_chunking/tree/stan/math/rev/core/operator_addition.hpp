@@ -168,13 +168,13 @@ inline auto add(VarMat1&& a, VarMat2&& b) {
           ::nico::chunked_functions::operator_addition_run_by_chunks>("add", a, b);
     }
   }
+  auto nico_body_of_the_call = [&]() {
   //// (the stop outside the pair-only test, FIX B: a var_value matrix reaches Stan's own body too)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add",
                                                                 ::nico::chunked_functions::elements_of_an_operand(a)
                                                                         > ::nico::chunked_functions::elements_of_an_operand(b)
                                                                     ? ::nico::chunked_functions::elements_of_an_operand(a)
                                                                     : ::nico::chunked_functions::elements_of_an_operand(b));
-  auto nico_body_of_the_call = [&]() {
 #endif
 
   check_matching_dims("add", "a", a, "b", b);
@@ -252,12 +252,12 @@ inline auto add(VarMat&& a, const Arith& b) {
           ::nico::chunked_functions::operator_addition_run_by_chunks>("add", a, b);
     }
   }
+  auto nico_body_of_the_call = [&]() {
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add",
                                                                 ::nico::chunked_functions::elements_of_an_operand(a)
                                                                         > ::nico::chunked_functions::elements_of_an_operand(b)
                                                                     ? ::nico::chunked_functions::elements_of_an_operand(a)
                                                                     : ::nico::chunked_functions::elements_of_an_operand(b));
-  auto nico_body_of_the_call = [&]() {
 #endif
 
   if (is_eigen<Arith>::value) {
@@ -326,12 +326,12 @@ inline auto add(const Arith& a, VarMat&& b) {
           ::nico::chunked_functions::operator_addition_run_by_chunks>("add", a, b);
     }
   }
+  auto nico_body_of_the_call = [&]() {
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add",
                                                                 ::nico::chunked_functions::elements_of_an_operand(a)
                                                                         > ::nico::chunked_functions::elements_of_an_operand(b)
                                                                     ? ::nico::chunked_functions::elements_of_an_operand(a)
                                                                     : ::nico::chunked_functions::elements_of_an_operand(b));
-  auto nico_body_of_the_call = [&]() {
 #endif
 
   return add(std::forward<VarMat>(b), a);
@@ -377,8 +377,8 @@ inline auto add(const Var& a, const EigMat& b) {
       return ::nico::chunked_functions::operator_addition_by_chunks(a, b);
     }
   }
-  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(b));
   auto nico_body_of_the_call = [&]() {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(b));
 #endif
 
   using ret_type = return_var_matrix_t<EigMat>;
@@ -427,8 +427,8 @@ inline auto add(const EigMat& a, const Var& b) {
       return ::nico::chunked_functions::operator_addition_by_chunks(a, b);
     }
   }
-  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(a));
   auto nico_body_of_the_call = [&]() {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(a));
 #endif
 
   return add(b, a);
@@ -475,8 +475,8 @@ inline auto add(const Var& a, VarMat&& b) {
       return ::nico::chunked_functions::operator_addition_by_chunks(a, b);
     }
   }
-  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(b));
   auto nico_body_of_the_call = [&]() {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(b));
 #endif
 
   using ret_type = return_var_matrix_t<VarMat>;
@@ -535,8 +535,8 @@ inline auto add(VarMat&& a, const Var& b) {
       return ::nico::chunked_functions::operator_addition_by_chunks(a, b);
     }
   }
-  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(a));
   auto nico_body_of_the_call = [&]() {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("add", ::nico::chunked_functions::elements_of_an_operand(a));
 #endif
 
   return add(b, std::forward<VarMat>(a));

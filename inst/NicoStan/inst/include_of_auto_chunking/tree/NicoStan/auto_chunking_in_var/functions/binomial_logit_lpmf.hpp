@@ -11,6 +11,71 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD2: streaming vari node for binomial_logit_lpmf over a pure-numbers held alpha DAG, Task 20b:
+////  7 scalar/pointer fields on Stan's arena, O(chunk_size) chain scratch 2811281630L, zero O(R) stores)
+class node_of_streamed_binomial_logit_lpmf final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const int* const N_ptr_;
+      const int N_scalar_;
+
+      node_of_streamed_binomial_logit_lpmf(const double value,
+                                           const long alpha_place,
+                                           const long R,
+                                           const long rows_of_a_chunk,
+                                           const int* const n_ptr,
+                                           const int n_scalar,
+                                           const int* const N_ptr,
+                                           const int N_scalar)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            N_ptr_(N_ptr),
+            N_scalar_(N_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_val(vals, m);
+                                                   const auto p_val = alpha_val.unaryExpr([](const double x) { return stan::math::log_inv_logit(x); }).exp();
+                                                   if (n_ptr_ != nullptr && N_ptr_ != nullptr) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>()
+                                                                       - Eigen::Map<const Eigen::Array<int, -1, 1>>(N_ptr_ + b, m).template cast<double>() * p_val);
+                                                   } else if (n_ptr_ != nullptr) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>()
+                                                                       - static_cast<double>(N_scalar_) * p_val);
+                                                   } else if (N_ptr_ != nullptr) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (static_cast<double>(n_scalar_)
+                                                                       - Eigen::Map<const Eigen::Array<int, -1, 1>>(N_ptr_ + b, m).template cast<double>() * p_val);
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (static_cast<double>(n_scalar_) - static_cast<double>(N_scalar_) * p_val);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_n, typename T_N, typename T_prob>
 stan::return_type_t<T_prob> binomial_logit_lpmf_by_chunks(const T_n& n,
                                                           const T_N& N,
@@ -25,19 +90,146 @@ stan::return_type_t<T_prob> binomial_logit_lpmf_by_chunks(const T_n& n,
       stan::math::check_consistent_sizes(function, "Successes variable", n, "Population size parameter", N,
                                          "Probability parameter", alpha);
       const long R = static_cast<long>(stan::math::max_size(n, N, alpha));
+      //// (cut SD2: Task 20b O(chunk_size) streaming path when alpha is a pure-numbers held DAG and n, N persist)
+      if constexpr (!stan::is_constant_all<T_prob>::value && !stan::is_stan_scalar<std::decay_t<T_prob>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)
+                    && (std::is_integral<std::decay_t<T_N>>::value || std::is_same<std::decay_t<T_N>, std::vector<int>>::value)) {
+            constexpr bool sd2_n_is_int = std::is_integral<std::decay_t<T_n>>::value;
+            constexpr bool sd2_N_is_int = std::is_integral<std::decay_t<T_N>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (sd2_n_is_int) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n);
+                  }
+            }();
+            const bool N_persists = [&]() -> bool {
+                  if constexpr (sd2_N_is_int) {
+                        return true;
+                  } else {
+                        return static_cast<long>(N.size()) == R && !::nico::auto_chunking::is_on_the_stack(&N);
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && N_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281630L>>(2 * chunk_cap).data();
+                  double* const log_il_buf = work;
+                  double* const log1m_il_buf = work + chunk_cap;
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (sd2_n_is_int) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (sd2_n_is_int) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  const int* const N_ptr = [&]() -> const int* {
+                        if constexpr (sd2_N_is_int) {
+                              return nullptr;
+                        } else {
+                              return N.data();
+                        }
+                  }();
+                  const int N_sc = [&]() -> int {
+                        if constexpr (sd2_N_is_int) {
+                              return static_cast<int>(N);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  constexpr bool sd2_coeff_summand = include_summand<propto, T_n, T_N>::value;
+                  double sum_of_the_alpha_terms = 0.0;
+                  double sum_of_the_coefficients = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_val(vals, m);
+                                                             const auto n_val = [&]() {
+                                                                   if constexpr (sd2_n_is_int) {
+                                                                         return static_cast<double>(n_sc);
+                                                                   } else {
+                                                                         return Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr + b, m).template cast<double>();
+                                                                   }
+                                                             }();
+                                                             const auto N_val = [&]() {
+                                                                   if constexpr (sd2_N_is_int) {
+                                                                         return static_cast<double>(N_sc);
+                                                                   } else {
+                                                                         return Eigen::Map<const Eigen::Array<int, -1, 1>>(N_ptr + b, m).template cast<double>();
+                                                                   }
+                                                             }();
+                                                             const bool alpha_ok = alpha_val.isFinite().all();
+                                                             if (!alpha_ok && !has_bad_alpha) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             const bool this_chunk_checks = every_one_of(n_val >= 0.0)
+                                                                                            && every_one_of(N_val - n_val >= 0.0)
+                                                                                            && every_one_of(N_val >= 0.0)
+                                                                                            && alpha_ok;
+                                                             every_row_checks = every_row_checks && this_chunk_checks;
+                                                             if (!this_chunk_checks) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> log_il(log_il_buf, m);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> log1m_il(log1m_il_buf, m);
+                                                             log_il = alpha_val.unaryExpr([](const double x) { return stan::math::log_inv_logit(x); });
+                                                             log1m_il = alpha_val.unaryExpr([](const double x) { return stan::math::log1m_inv_logit(x); });
+                                                             add_the_sum_of_the_chunk(sum_of_the_alpha_terms,
+                                                                                      n_val * log_il + (N_val - n_val) * log1m_il,
+                                                                                      m);
+                                                             if constexpr (sd2_coeff_summand && !(sd2_n_is_int && sd2_N_is_int)) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         const int n_i = sd2_n_is_int ? n_sc : n_ptr[b + k];
+                                                                         const int N_i = sd2_N_is_int ? N_sc : N_ptr[b + k];
+                                                                         sum_of_the_coefficients += binomial_coefficient_log(N_i, n_i);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              stan::math::check_bounded(function, "Successes variable", n, 0, N);
+                              stan::math::check_nonnegative(function, "Population size parameter", N);
+                              if (has_bad_alpha) {
+                                    stan::math::check_finite(function, "Probability parameter", first_bad_alpha);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_prob>::value) {
+                              return 0.0;
+                        }
+                        double logp = sum_of_the_alpha_terms;
+                        if constexpr (sd2_coeff_summand) {
+                              if constexpr (sd2_n_is_int && sd2_N_is_int) {
+                                    sum_of_the_coefficients = binomial_coefficient_log(N_sc, n_sc);
+                              }
+                              logp += sum_of_the_coefficients * static_cast<size_t>(R) / static_cast<size_t>(stan::math::max_size(n, N));
+                        }
+                        return stan::math::var(new node_of_streamed_binomial_logit_lpmf(logp, held_place, R, stream_chunk, n_ptr, n_sc, N_ptr, N_sc));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_N>()
           + bytes_of_a_row_of<T_prob>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (kind 3 for the column of vars when the partials room of N would exceed a chunk: the reverse works the
-      ////  chunk's partials out again from the values and nothing N-sized is written; as neg_binomial_2_lpmf.hpp :30-41,
-      ////  the integer data not counted)
-      constexpr int columns_of_vars
-          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_prob>>::value && !stan::is_constant_all<T_prob>::value);
-      constexpr int columns_of_numbers
-          = static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_prob>>::value && stan::is_constant_all<T_prob>::value);
-      const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
-                ? 3 : 0;
+      //// (kind 0 for the one parameter column alpha: forward already computes log_inv_logit_alpha in L1 per chunk,
+      ////  so computing n_val - N_val * exp_of(log_inv_logit_alpha) once into alpha_o.partials (8*R bytes in the store
+      ////  of the evaluation made once) avoids recomputing log_inv_logit and exp in reverse and halves reverse reads
+      ////  from 16*R (n, N, alpha) to 8*R (partials))
+      const int kind_of_the_partials = 0;
       //// (operand 0: alpha; n and N are integer data, read in place)
       operand_run_by_chunks o[1] = {operand_of(alpha, R, kind_of_the_partials)};
       operand_run_by_chunks& alpha_o = o[0];
@@ -141,16 +333,17 @@ stan::return_type_t<T_prob> binomial_logit_lpmf_by_chunks(const T_n& n,
                             alpha_val.unaryExpr([](const double x) { return stan::math::log1m_inv_logit(x); }), m);
                   }
             }();
-            //// (cut SQ1d: stock's sum (:71-72) is of int n, N times double arrays, Stan's ScalarBinaryOpTraits<int, double>,
-            ////  which has no packets, so one sequential redux through every chunk: each term in turn into the total)
-            // sum_of_the_alpha_terms
-            //     += sum_of_the_chunk(n_val * log_inv_logit_alpha + (N_val - n_val) * log1m_inv_logit_alpha, m);
-            const auto the_alpha_terms = n_val * log_inv_logit_alpha + (N_val - n_val) * log1m_inv_logit_alpha;
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(the_alpha_terms)>>::value) {
-                  sum_of_the_alpha_terms += the_alpha_terms * static_cast<double>(m);
-            } else {
-                  for (long i = 0; i < m; i++) sum_of_the_alpha_terms += the_alpha_terms.coeff(i);
-            }
+            //// (cut SQ1d: stock's sum (:71-72) via add_the_sum_of_the_chunk, packetized where Eigen allows, exact
+            ////  element order otherwise; manual loop kept commented)
+            // const auto the_alpha_terms = n_val * log_inv_logit_alpha + (N_val - n_val) * log1m_inv_logit_alpha;
+            // if constexpr (std::is_arithmetic<std::decay_t<decltype(the_alpha_terms)>>::value) {
+            //       sum_of_the_alpha_terms += the_alpha_terms * static_cast<double>(m);
+            // } else {
+            //       for (long i = 0; i < m; i++) sum_of_the_alpha_terms += the_alpha_terms.coeff(i);
+            // }
+            add_the_sum_of_the_chunk(sum_of_the_alpha_terms,
+                                     n_val * log_inv_logit_alpha + (N_val - n_val) * log1m_inv_logit_alpha,
+                                     m);
             if constexpr (coefficient_summand) {
                   if (!n_N_are_numbers) {
                         for (long i = s; i < s + m; i++) {

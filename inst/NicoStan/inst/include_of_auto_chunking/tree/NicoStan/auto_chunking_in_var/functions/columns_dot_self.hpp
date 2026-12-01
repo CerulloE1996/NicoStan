@@ -49,8 +49,9 @@ public:
 
 };
 
-template <typename ValueOfTheResult, typename T>
-stan::math::var_value<ValueOfTheResult> columns_dot_self_by_chunks(const T& x) {
+//// (cut CDS2: the result's type itself, a var_value as before or a plain row of vars held over the same two stores)
+template <typename Result, typename T>
+Result columns_dot_self_by_chunks(const T& x) {
 
       namespace ac = ::nico::auto_chunking;
       const long R = static_cast<long>(x.rows());
@@ -80,8 +81,18 @@ stan::math::var_value<ValueOfTheResult> columns_dot_self_by_chunks(const T& x) {
             }
       }
       (void)(new node_of_columns_dot_self_run_by_chunks(x_o, result_adjoints, elements_of_a_chunk));
-      return stan::math::var_value<ValueOfTheResult>(new stan::math::vari_value<ValueOfTheResult>(
-          Eigen::Map<ValueOfTheResult>(result_values, 1, C), Eigen::Map<ValueOfTheResult>(result_adjoints, 1, C)));
+      if constexpr (stan::is_var_matrix<Result>::value) {
+            const Eigen::Map<typename Result::value_type> values_of_the_result(result_values, 1, C);
+            const Eigen::Map<typename Result::value_type> adjoints_of_the_result(result_adjoints, 1, C);
+            return Result(new stan::math::vari_value<typename Result::value_type>(values_of_the_result,
+                                                                                 adjoints_of_the_result));
+      } else {
+            //// (a row as hold_the_result_over_two_stores holds one: the column held over the stores, then its transpose)
+            ac::var_vector column;
+            ac::storage_of(column).nico_hold(ac::hold_an_arena_column_with_adjoints(result_values, result_adjoints, C, 1), C);
+            Result result = stan::math::transpose(column);
+            return result;
+      }
 
 }
 //// (the overload of a plain Eigen matrix of vars, stock rev/fun/columns_dot_self.hpp:35-45: the result is a row of C

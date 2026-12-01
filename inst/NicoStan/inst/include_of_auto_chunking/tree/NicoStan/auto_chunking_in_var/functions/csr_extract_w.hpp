@@ -96,24 +96,32 @@ Result csr_extract_w_of_a_dense_matrix_by_chunks(const DenseOfVars& A) {
                   if (!(std::abs(o.value(k)) <= 0.0)) kept++;
             }
       }
-      //// (the rearrangement's three stores of the evaluation, values, adjoints and places
-      ////  (rearrangement_run_by_chunks.hpp:271-274), taken at A's elements, the most kept can be, on EVERY evaluation, the
-      ////  sizing ones included: kept depends on A's values (an element exactly 0 is not kept, and the starting values of
-      ////  the layout runner make 1 in 5 of a bounded matrix exactly 0), so blocks sized at the starting state were too
-      ////  small for an iteration with no zeros, and take() refused the block after the seal. The region is taken once,
-      ////  given back, the part kept leaves unused taken first, then the rearrangement fills the rest, so the store's
-      ////  cursor ends at the same place whatever kept is)
+      //// (cut CW2, d766ab3d design PASS: carve the three stores of the evaluation — values, adjoints, places —
+      ////  unconditionally at fixed elements = rows * cols on EVERY evaluation, sizing and sampling alike, even when
+      ////  kept == 0. Previously, calling give_back + rearrangement_by_chunks(kept, ...) made three separate
+      ////  numbers_of_the_evaluation(kept) big_requests whose size varied with the number of non-zeros kept (e.g.
+      ////  23904 at init vs 29880 during sampling), tripping seal(). Fixed-size elements carves keep the exact same
+      ////  3 big_requests slots and sizes on every evaluation, and only [0, kept) is filled and exposed to the result.)
       namespace ac = ::nico::auto_chunking;
-      const long the_most_of_one_store = (elements + 7) / 8 * 8;
-      double* const region_of_the_three_stores = ac::numbers_of_the_evaluation(3 * the_most_of_one_store);
-      ac::give_back_the_last_numbers_of_the_evaluation(region_of_the_three_stores, 3 * the_most_of_one_store);
-      const long the_part_kept_leaves_unused = 3 * the_most_of_one_store - 3 * ((kept + 7) / 8 * 8);
-      if (the_part_kept_leaves_unused > 0) {
-            (void)ac::numbers_of_the_evaluation(the_part_kept_leaves_unused);
-      }
+      static_assert(sizeof(double*) == sizeof(double), "a place fits in one number");
+      double* const values = ac::numbers_of_the_evaluation(elements);
+      double* const adjoints = ac::numbers_of_the_evaluation(elements);
+      double** const places = reinterpret_cast<double**>(ac::numbers_of_the_evaluation(elements));
       if (kept == 0) return Result();
       const index_of_the_kept_elements_of_a_dense_matrix index_of{o, rows, cols, 0, 0};
-      return rearrangement_by_chunks<Result>(kept, 1, true, index_of);
+      const long chunk_n = rows_of_a_chunk_by_the_calculator(kept, 24);
+      for (long s = 0; s < kept; s += chunk_n) {
+            const long e = std::min(kept, s + chunk_n);
+            for (long k = s; k < e; k++) {
+                  long j = 0;
+                  const operand_of_a_rearrangement& op = index_of(k, j);
+                  values[k] = op.value(j);
+                  adjoints[k] = 0.0;
+                  places[k] = op.place_of_the_adjoint(j);
+            }
+      }
+      (void)(new node_of_a_rearrangement_run_by_chunks(places, adjoints, kept, chunk_n));
+      return result_held_over_the_two_stores<Result>(values, adjoints, kept, 1);
 
 }
 

@@ -11,6 +11,84 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX11: Task 20b streaming node of exp_mod_normal_lcdf over a pure-numbers held mu, sigma and lambda numbers,
+////  the WB1 form (weibull_lccdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Mu's partial, stock's
+////  partials<1> = -(deriv_1 - deriv_2 + deriv_3) / cdf_n (prim/prob/exp_mod_normal_lcdf.hpp), worked out again in the
+////  reverse chunk by chunk, its terms in the chain's scratch of the forward (tag 2811281663L, the same size, so the
+////  same block))
+class node_of_streamed_exp_mod_normal_lcdf final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double sigma_value_;
+      const double lambda_value_;
+
+      node_of_streamed_exp_mod_normal_lcdf(const double value,
+                                           const long mu_place,
+                                           const long R,
+                                           const long rows_of_a_chunk,
+                                           const double* const y_ptr,
+                                           const double y_scalar,
+                                           const double sigma_value,
+                                           const double lambda_value)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            sigma_value_(sigma_value),
+            lambda_value_(lambda_value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double lambda_dbl = lambda_value_;
+            const double inv_sigma = stan::math::inv(sigma_value_);
+            const double v = lambda_value_ * sigma_value_;
+            const long chunk_cap = std::min(R_, rows_of_a_chunk_);
+            double* const ex11_buf
+                = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281663L>>(6 * chunk_cap).data();
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> diff(ex11_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff(ex11_buf + chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff_diff(ex11_buf + 2 * chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> erf_calc(ex11_buf + 3 * chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_term(ex11_buf + 4 * chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> cdf_n(ex11_buf + 5 * chunk_cap, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         diff = Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr_ + b, m) - mu_val;
+                                                   } else {
+                                                         diff = y_scalar_ - mu_val;
+                                                   }
+                                                   scaled_diff = diff * stan::math::INV_SQRT_TWO * inv_sigma;
+                                                   scaled_diff_diff = scaled_diff - v * stan::math::INV_SQRT_TWO;
+                                                   erf_calc = scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                                   erf_calc = 0.5 * (1 + erf_calc);
+                                                   exp_term = (0.5 * (v * v) - lambda_dbl * diff).exp();
+                                                   cdf_n = scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                                   cdf_n = 0.5 + 0.5 * cdf_n - exp_term * erf_calc;
+                                                   //// (stock's -(deriv_1 - deriv_2 + deriv_3) / cdf_n)
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                       = seed * (-((lambda_dbl * exp_term * erf_calc - stan::math::INV_SQRT_TWO_PI * exp_term * (-scaled_diff_diff.square()).exp() * inv_sigma + stan::math::INV_SQRT_TWO_PI * (-scaled_diff.square()).exp() * inv_sigma) / cdf_n));
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_loc, typename T_scale, typename T_inv_scale>
 stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lcdf_by_chunks(const T_y& y,
                                                                                     const T_loc& mu,
@@ -29,6 +107,115 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lcdf_by_chu
       stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu, "Scale parameter",
                                          sigma, "Inv_scale paramter", lambda);
       const long R = static_cast<long>(stan::math::max_size(y, mu, sigma, lambda));
+      //// (cut EX11: Task 20b streaming when mu is a pure-numbers held DAG, sigma and lambda numbers in bounds and y numbers
+      ////  that persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_loc>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_scale>>::value && std::is_arithmetic<std::decay_t<T_inv_scale>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex11_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const double sigma_dbl = static_cast<double>(sigma);
+            const double lambda_dbl = static_cast<double>(lambda);
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex11_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && std::isfinite(sigma_dbl) && sigma_dbl > 0.0 && std::isfinite(lambda_dbl) && lambda_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  //// (six chunks of doubles: diff, scaled_diff, scaled_diff_diff, erf_calc, exp_term, cdf_n, each held apart as
+                  ////  stock's to_ref)
+                  double* const ex11_buf
+                      = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281663L>>(6 * chunk_cap).data();
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex11_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex11_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  //// (stock's inv_sigma = inv(sigma_val), v = lambda_val * sigma_val)
+                  const double inv_sigma = stan::math::inv(sigma_dbl);
+                  const double v = lambda_dbl * sigma_dbl;
+                  double cdf_log = 0.0;
+                  bool a_y_of_nan = false;
+                  bool an_infinite_y = false;
+                  double first_infinite_y = 0.0;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_val(vals, c);
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_mu && !mu_val.isFinite().all()) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
+                                                                               has_bad_mu = true;
+                                                                               first_bad_mu = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             //// (stock: the first infinite y, in row order, returns its build after the checks)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   if (std::isnan(y_dbl)) a_y_of_nan = true;
+                                                                   if (std::isinf(y_dbl) && !an_infinite_y) {
+                                                                         an_infinite_y = true;
+                                                                         first_infinite_y = y_dbl;
+                                                                   }
+                                                             }
+                                                             if (a_y_of_nan || has_bad_mu || an_infinite_y) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> diff(ex11_buf, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff(ex11_buf + chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff_diff(ex11_buf + 2 * chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> erf_calc(ex11_buf + 3 * chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_term(ex11_buf + 4 * chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> cdf_n(ex11_buf + 5 * chunk_cap, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   diff = Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr + b, c) - mu_val;
+                                                             } else {
+                                                                   diff = y_sc - mu_val;
+                                                             }
+                                                             //// (stock's body: scaled_diff, scaled_diff_diff, erf_calc, exp_term, cdf_n, sum(log(cdf_n)))
+                                                             scaled_diff = diff * stan::math::INV_SQRT_TWO * inv_sigma;
+                                                             scaled_diff_diff = scaled_diff - v * stan::math::INV_SQRT_TWO;
+                                                             erf_calc = scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                                             erf_calc = 0.5 * (1 + erf_calc);
+                                                             exp_term = (0.5 * (v * v) - lambda_dbl * diff).exp();
+                                                             cdf_n = scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                                             cdf_n = 0.5 + 0.5 * cdf_n - exp_term * erf_calc;
+                                                             add_the_sum_of_the_chunk(cdf_log, cdf_n.log(), c);
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y, then mu, then sigma and lambda (already in bounds here))
+                        if (a_y_of_nan) stan::math::check_not_nan(function, "Random variable", y);
+                        if (has_bad_mu) stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                        //// (stock: ops_partials.build(y < 0 ? negative_infinity() : 0), every partial 0)
+                        if (an_infinite_y) return stan::math::var(first_infinite_y < 0 ? stan::math::NEGATIVE_INFTY : 0.0);
+                        return stan::math::var(new node_of_streamed_exp_mod_normal_lcdf(cdf_log, held_place, R, stream_chunk, y_ptr, y_sc, sigma_dbl,
+                                                                                       lambda_dbl));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
           + bytes_of_a_row_of<T_scale>() + bytes_of_a_row_of<T_inv_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
@@ -43,7 +230,8 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lcdf_by_chu
             + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_scale>>::value && stan::is_constant_all<T_scale>::value)
             + static_cast<int>(!stan::is_stan_scalar<std::decay_t<T_inv_scale>>::value && stan::is_constant_all<T_inv_scale>::value);
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 2 && columns_of_vars > columns_of_numbers
+                    && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2, 3: y, mu, sigma, lambda)
       operand_run_by_chunks o[4] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(sigma, R, kind_of_the_partials), operand_of(lambda, R, kind_of_the_partials)};

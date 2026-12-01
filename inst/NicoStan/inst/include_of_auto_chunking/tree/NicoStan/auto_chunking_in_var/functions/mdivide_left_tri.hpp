@@ -10,6 +10,7 @@
 #include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/mdivide_left_tri_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/solve_of_a_column_through_a_factor_held_once.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/rearrangement_run_by_chunks.hpp>
 #include <algorithm>
 
 namespace nico {
@@ -26,6 +27,8 @@ public:
       double* adj_b_;
       const long K_;
       const long rows_of_a_chunk_;
+      //// (cut MLT4: the columns of B, 1 for a column)
+      const long columns_;
 
       node_of_mdivide_left_tri_low_run_by_chunks(const matrix_operand_run_by_chunks& a,
                                                  const matrix_operand_run_by_chunks& b,
@@ -34,7 +37,8 @@ public:
                                                  const double* x_adjoints,
                                                  double* adj_b,
                                                  const long K,
-                                                 const long rows_of_a_chunk)
+                                                 const long rows_of_a_chunk,
+                                                 const long columns)
           : stan::math::vari(0.0),
             a_(a),
             b_(b),
@@ -43,7 +47,8 @@ public:
             x_adjoints_(x_adjoints),
             adj_b_(adj_b),
             K_(K),
-            rows_of_a_chunk_(rows_of_a_chunk) {}
+            rows_of_a_chunk_(rows_of_a_chunk),
+            columns_(columns) {}
 
       void chain() final {
 
@@ -52,29 +57,43 @@ public:
             using const_col_t = Eigen::Map<const Eigen::Matrix<double, -1, 1>>;
             const long K = K_;
             //// (adjB = A^T^{-1} adjX: blocks from the last; block [s, e): y = adjX[s:e] - A[e:K, s:e]^T adjB[e:K],
-            ////  then Eigen's own solve of the block's transposed lower triangle)
+            ////  then Eigen's own solve of the block's transposed lower triangle; cut MLT4: each column c of B on its own
+            ////  piece, adjB(:, c) at adj_b_ + c K)
             const long n_blocks = (K + rows_of_a_chunk_ - 1) / rows_of_a_chunk_;
-            for (long q = n_blocks - 1; q >= 0; q--) {
-                  const long s = q * rows_of_a_chunk_;
-                  const long m = std::min(K - s, rows_of_a_chunk_);
-                  const long e = s + m;
-                  col_t y(adj_b_ + s, m);
-                  for (long i = 0; i < m; i++) y(i) = x_adjoints_[s + i];
-                  if (e < K) {
-                        map_t below(a_values_ + e + s * K, K - e, m, Eigen::OuterStride<>(K));
-                        y.noalias() -= below.transpose() * const_col_t(adj_b_ + e, K - e);
+            for (long c = 0; c < columns_; c++) {
+                  double* const adj_b_of_c = adj_b_ + c * K;
+                  const double* const x_adjoints_of_c = x_adjoints_ + c * K;
+                  for (long q = n_blocks - 1; q >= 0; q--) {
+                        const long s = q * rows_of_a_chunk_;
+                        const long m = std::min(K - s, rows_of_a_chunk_);
+                        const long e = s + m;
+                        col_t y(adj_b_of_c + s, m);
+                        for (long i = 0; i < m; i++) y(i) = x_adjoints_of_c[s + i];
+                        if (e < K) {
+                              map_t below(a_values_ + e + s * K, K - e, m, Eigen::OuterStride<>(K));
+                              y.noalias() -= below.transpose() * const_col_t(adj_b_of_c + e, K - e);
+                        }
+                        map_t diag(a_values_ + s + s * K, m, m, Eigen::OuterStride<>(K));
+                        diag.transpose().triangularView<Eigen::Upper>().solveInPlace(y);
                   }
-                  map_t diag(a_values_ + s + s * K, m, m, Eigen::OuterStride<>(K));
-                  diag.transpose().triangularView<Eigen::Upper>().solveInPlace(y);
             }
             //// (b's adjoints += adjB, by chunks; A's adjoints -= adjB x^T on the lower triangle, column by column)
-            for (long s = 0; s < K; s += rows_of_a_chunk_) {
-                  const long e = std::min(K, s + rows_of_a_chunk_);
+            const long elements_of_b = K * columns_;
+            for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                  const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
                   for (long i = s; i < e; i++) b_.add_to_the_adjoint(i, adj_b_[i]);
             }
-            for (long j = 0; j < K; j++) {
-                  const double x_j = x_values_[j];
-                  for (long i = j; i < K; i++) a_.add_to_the_adjoint(i + j * K, -adj_b_[i] * x_j);
+            //// (cut MLT3 b: only when A has vars; stock's dv vari has no adjoint of A. Cut MLT4: element (i, q) of
+            ////  adjB x^T is the sum over B's columns c of adjB(i, c) x(q, c); one column gives the line of before,
+            ////  kept: a_.add_to_the_adjoint(i + j K, -adj_b_[i] x_j))
+            if (a_.has_vars) {
+                  for (long j = 0; j < K; j++) {
+                        for (long i = j; i < K; i++) {
+                              double product = 0.0;
+                              for (long c = 0; c < columns_; c++) product += adj_b_[i + c * K] * x_values_[j + c * K];
+                              a_.add_to_the_adjoint(i + j * K, -product);
+                        }
+                  }
             }
 
       }
@@ -93,9 +112,11 @@ inline Result mdivide_left_tri_low_by_chunks(const TA& A,
       matrix_operand_run_by_chunks a_o = matrix_operand_of(A);
       matrix_operand_run_by_chunks b_o = matrix_operand_of(b);
       //// (the values of A, column-major, and of x; x's adjoints; adjB of the reverse: the store of the evaluation)
+      //// (cut MLT4: B's m columns, 1 for a column; x and its adjoints K m, column c at c K)
+      const long columns = static_cast<long>(b.cols());
       double* const a_values = ac::numbers_of_the_evaluation(K * K);
-      double* const x_values = ac::numbers_of_the_evaluation(K);
-      double* const x_adjoints = ac::numbers_of_the_evaluation(K);
+      double* const x_values = ac::numbers_of_the_evaluation(K * columns);
+      double* const x_adjoints = ac::numbers_of_the_evaluation(K * columns);
       //// (cut ML1: adjB is solved in place in x's adjoint store, which nothing reads after this node starts: the node is
       ////  made before the result is handed back)
       double* const adj_b = x_adjoints;
@@ -104,33 +125,49 @@ inline Result mdivide_left_tri_low_by_chunks(const TA& A,
             fill_the_elements_of(a_o, A, s, n);
             for (long k = s; k < s + n; k++) a_values[k] = a_o.value(k);
       }
-      for (long s = 0; s < K; s += rows_of_a_chunk) {
-            const long n = std::min(K - s, rows_of_a_chunk);
+      for (long s = 0; s < K * columns; s += rows_of_a_chunk) {
+            const long n = std::min(K * columns - s, rows_of_a_chunk);
             fill_the_elements_of(b_o, b, s, n);
             for (long k = s; k < s + n; k++) {
                   x_values[k] = b_o.value(k);
                   x_adjoints[k] = 0.0;
             }
       }
-      //// (x = A^{-1} b, Lower: block [s, e): Eigen's own lower solve of the block, then x[e:K] -= A[e:K, s:e] x[s:e])
-      for (long s = 0; s < K; s += rows_of_a_chunk) {
-            const long m = std::min(K - s, rows_of_a_chunk);
-            const long e = s + m;
-            col_t x_blk(x_values + s, m);
-            map_t diag(a_values + s + s * K, m, m, Eigen::OuterStride<>(K));
-            diag.triangularView<Eigen::Lower>().solveInPlace(x_blk);
-            if (e < K) {
-                  map_t below(a_values + e + s * K, K - e, m, Eigen::OuterStride<>(K));
-                  col_t(x_values + e, K - e).noalias() -= below * x_blk;
+      //// (x = A^{-1} b, Lower: block [s, e): Eigen's own lower solve of the block, then x[e:K] -= A[e:K, s:e] x[s:e];
+      ////  cut MLT4: each column of B on its own piece)
+      for (long c = 0; c < columns; c++) {
+            double* const x_of_c = x_values + c * K;
+            for (long s = 0; s < K; s += rows_of_a_chunk) {
+                  const long m = std::min(K - s, rows_of_a_chunk);
+                  const long e = s + m;
+                  col_t x_blk(x_of_c + s, m);
+                  map_t diag(a_values + s + s * K, m, m, Eigen::OuterStride<>(K));
+                  diag.triangularView<Eigen::Lower>().solveInPlace(x_blk);
+                  if (e < K) {
+                        map_t below(a_values + e + s * K, K - e, m, Eigen::OuterStride<>(K));
+                        col_t(x_of_c + e, K - e).noalias() -= below * x_blk;
+                  }
             }
       }
       (void)(new node_of_mdivide_left_tri_low_run_by_chunks(a_o, b_o, a_values, x_values, x_adjoints, adj_b, K,
-                                                            rows_of_a_chunk));
+                                                            rows_of_a_chunk, columns));
       //// (the result holds no rows of its own: a handle onto the engine's operation over its values and adjoints, as
-      ////  functions/elementwise_function_run_by_chunks.hpp returns its result)
-      Result result;
-      ac::storage_of(result).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, K, 1), K);
-      return result;
+      ////  functions/elementwise_function_run_by_chunks.hpp returns its result; cut MLT4: a matrix held over the two
+      ////  stores, as tcrossprod's result)
+      //// (cut MLT5: a var_value result, made over x's two stores as var_matrix_over_two_stores_of_the_evaluation makes
+      ////  one, functions/elementwise_function_run_by_chunks.hpp: a view, nothing copied)
+      if constexpr (stan::is_var_matrix<Result>::value) {
+            const Eigen::Map<typename Result::value_type> values_of_the_result(x_values, K, columns);
+            const Eigen::Map<typename Result::value_type> adjoints_of_the_result(x_adjoints, K, columns);
+            return Result(new stan::math::vari_value<typename Result::value_type>(values_of_the_result,
+                                                                                 adjoints_of_the_result));
+      } else if constexpr (Result::ColsAtCompileTime == 1) {
+            Result result;
+            ac::storage_of(result).nico_hold(ac::hold_an_arena_column_with_adjoints(x_values, x_adjoints, K, 1), K);
+            return result;
+      } else {
+            return result_held_over_the_two_stores<Result>(x_values, x_adjoints, K, columns);
+      }
 
 }
 
@@ -181,11 +218,21 @@ public:
             }
             //// (stock: arena_A.adj() -= (adjB * res.val().transpose()).triangularView<Lower>())
             if (a_adjoints_ != nullptr) {
+                  //// (cut MLT2: x(q, j) read once through its node, not once for every i; the lower part of column q of
+                  ////  A's adjoints updated as a contiguous run over i, as stock's one product; before, kept:)
+                  // for (long q = 0; q < K; q++) {
+                  //       for (long i = q; i < K; i++) {
+                  //             double s = 0.0;
+                  //             for (long j = 0; j < m_; j++) s += work_[j * K + i] * x_vars_[j * K + q].val();
+                  //             a_adjoints_[i + q * K] -= s;
+                  //       }
+                  // }
                   for (long q = 0; q < K; q++) {
-                        for (long i = q; i < K; i++) {
-                              double s = 0.0;
-                              for (long j = 0; j < m_; j++) s += work_[j * K + i] * x_vars_[j * K + q].val();
-                              a_adjoints_[i + q * K] -= s;
+                        double* const a_col = a_adjoints_ + q * K;
+                        for (long j = 0; j < m_; j++) {
+                              const double x_qj = x_vars_[j * K + q].val();
+                              const double* const adj_b_col = work_ + j * K;
+                              for (long i = q; i < K; i++) a_col[i] -= adj_b_col[i] * x_qj;
                         }
                   }
             }
@@ -282,11 +329,21 @@ public:
             }
             //// (stock: arena_A.adj() -= (adjB * res.val().transpose()).triangularView<Lower>())
             if (a_adjoints_ != nullptr) {
+                  //// (cut MLT2: x(q, j) read once through its node, not once for every i; the lower part of column q of
+                  ////  A's adjoints updated as a contiguous run over i, as stock's one product; before, kept:)
+                  // for (long q = 0; q < K; q++) {
+                  //       for (long i = q; i < K; i++) {
+                  //             double s = 0.0;
+                  //             for (long j = 0; j < m_; j++) s += work_[j * K + i] * x_vars_[j * K + q].val();
+                  //             a_adjoints_[i + q * K] -= s;
+                  //       }
+                  // }
                   for (long q = 0; q < K; q++) {
-                        for (long i = q; i < K; i++) {
-                              double s = 0.0;
-                              for (long j = 0; j < m_; j++) s += work_[j * K + i] * x_vars_[j * K + q].val();
-                              a_adjoints_[i + q * K] -= s;
+                        double* const a_col = a_adjoints_ + q * K;
+                        for (long j = 0; j < m_; j++) {
+                              const double x_qj = x_vars_[j * K + q].val();
+                              const double* const adj_b_col = work_ + j * K;
+                              for (long i = q; i < K; i++) a_col[i] -= adj_b_col[i] * x_qj;
                         }
                   }
             }

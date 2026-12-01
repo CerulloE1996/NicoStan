@@ -8,6 +8,7 @@
 #include <stan/math/rev/core/grad.hpp>
 #include <stan/math/rev/core/nested_rev_autodiff.hpp>
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 #include <cmath>
 #include <limits>
@@ -485,7 +486,7 @@ inline bool rows_are_read_by_chunks(const T& x) {
       if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
             namespace ac = ::nico::auto_chunking;
             const auto& s = ac::storage_of(const_cast<D&>(x));
-            if (s.nico_is_a_nuisance()) return true;
+            if (s.nico_is_a_nuisance()) return !ac::is_col_array_row_pos(s.nico_nuisance_position());
             if (s.nico_waits()) return false;
             if (s.nico_holds_an_operation()) {
                   const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(s.nico_operation()) - 1];
@@ -494,7 +495,7 @@ inline bool rows_are_read_by_chunks(const T& x) {
                   return (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
                          || is_a_read_of_the_parameters(op) || op.replay_at_rows != nullptr;
             }
-            return true;
+            return !ac::vec_collapse_has_probe_for(x.data(), static_cast<long>(x.size()));
       } else if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
             //// (cut OP1: a row of vars, Eigen's row storage of NicoStan read as rearrangement_run_by_chunks.hpp reads it,
             ////  through the same tests as a column; a nuisance row that is a row of an array of columns is not one
@@ -508,13 +509,13 @@ inline bool rows_are_read_by_chunks(const T& x) {
                   return (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
                          || is_a_read_of_the_parameters(op) || op.replay_at_rows != nullptr;
             }
-            return true;
+            return !ac::vec_collapse_has_probe_for(x.data(), static_cast<long>(x.size()));
       } else if constexpr (std::is_same<D, std::vector<stan::math::var>>::value) {
             //// (a std::vector of vars the engine holds is read chunk by chunk where it is held, as a held column above,
             ////  never made whole: a read of the nuisance block at stride 1, or an operation the same test passes; the
             ////  strided read of the nuisance block is left to the named stop of Stan's body)
             namespace ac = ::nico::auto_chunking;
-            if (!ac::is_a_held_array(x)) return true;
+            if (!ac::is_a_held_array(x)) return !ac::vec_collapse_has_probe_for(x.data(), static_cast<long>(x.size()));
             if (ac::is_a_nuisance_array(x)) return (ac::nuisance_position_of_array(x) & (std::size_t{1} << 60)) == 0;
             if (!ac::is_a_held_op_array(x)) return false;
             const ac::operation& op
@@ -543,6 +544,436 @@ inline double number_of(const T& x) {
 ////  chunk's adjoints, and the scope's own grad() (its nested part of the stack only; rev/core/grad.hpp starts at
 ////  end - nested_size()) adds through Stan's own reverse of the call into the operation's own operands; the scope is
 ////  recovered at once. No set_zero_all_adjoints; nothing added into the held operation's own adjoints.)
+//// (cut T20: run a held operand's pure-numbers chunked kernels directly on connected_blocks instead of
+////  replaying Stan's whole nested scope when every op in its DAG has forward and reverse on numbers)
+inline bool collect_pure_numbers_held_dag(const ::nico::auto_chunking::state_of_the_thread& th,
+                                          const long op_id,
+                                          const long expected_R,
+                                          long* const dag,
+                                          int& dag_n,
+                                          const int max_dag) {
+
+      namespace ac = ::nico::auto_chunking;
+      for (int i = 0; i < dag_n; i++) {
+            if (dag[i] == op_id) return true;
+      }
+      if (op_id < 0 || op_id >= th.taken) return false;
+      const ac::operation& op = th.pool[op_id];
+      if (op.R != expected_R || op.scans || op.folds || op.selects_one_row || op.one_piece
+          || op.concatenates || op.multi_sources != 0 || op.once
+          || op.forward == nullptr || op.reverse == nullptr) {
+            return false;
+      }
+      if (op.gathers) {
+            if (op.source_rows_of == nullptr || op.source < 0 || op.source >= op.n_operands
+                || op.operands[op.source].kind == ac::held_operation) {
+                  return false;
+            }
+      }
+      for (int j = 0; j < op.n_operands; j++) {
+            const ac::operand& o = op.operands[j];
+            if (o.positions != nullptr) return false;
+            if (o.kind == ac::held_operation) {
+                  if (!collect_pure_numbers_held_dag(th, o.operation, expected_R, dag, dag_n, max_dag)) {
+                        return false;
+                  }
+            } else if (o.kind != ac::cut_numbers && o.kind != ac::cut_numbers_with_adjoints
+                       && o.kind != ac::small_numbers && o.kind != ac::cut_integers
+                       && o.kind != ac::small_integers && o.kind != ac::cut_vars
+                       && o.kind != ac::small_vars && o.kind != ac::one_number
+                       && o.kind != ac::one_integer && o.kind != ac::one_var) {
+                  return false;
+            }
+      }
+      if (dag_n >= max_dag) return false;
+      dag[dag_n++] = op_id;
+      return true;
+
+}
+inline void note_outer_ptr_if_chunk_open(const ::nico::made_once_per_chain::state_of_a_chain& state,
+                                         const void* const vi) {
+
+      if (vi == nullptr) return;
+      const std::uintptr_t p_bits = reinterpret_cast<std::uintptr_t>(vi);
+      if (p_bits - state.c09_row_window_lo >= state.c09_row_window_len) {
+            const std::uintptr_t q
+                = static_cast<std::uintptr_t>((static_cast<std::uint64_t>(p_bits >> 3) * 0x9E3779B97F4A7C15ULL) >> 53);
+            if (state.c09_outer_mirror != nullptr && state.c09_outer_mirror[2 * q] == p_bits) {
+                  state.c09_outer_mirror[2 * q + 1] = state.c09_row_window_lo;
+            } else {
+                  ::nico::auto_chunking::vec_collapse_note_read(vi, nullptr, true);
+            }
+      }
+
+}
+inline bool run_pure_numbers_held_forward(const long place,
+                                          const long rows,
+                                          double* const values) {
+
+      namespace ac = ::nico::auto_chunking;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281624L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
+      const bool chunk_open = ::nico::made_once_per_chain::this_thread_has_a_chain()
+                              && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
+      if (chunk_open) {
+            const ::nico::made_once_per_chain::state_of_a_chain& state
+                = ::nico::made_once_per_chain::state_of_this_chain();
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        const ac::operand& o = dop.operands[j];
+                        if (o.kind == ac::one_var && o.node != nullptr) {
+                              note_outer_ptr_if_chunk_open(state, o.node);
+                        } else if (o.kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
+                        }
+                  }
+            }
+      }
+      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = false;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root = th.pool[place];
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  if (chunk_open) {
+                        for (int j = 0; j < dop.n_operands; j++) {
+                              const ac::operand& o = dop.operands[j];
+                              if ((o.kind == ac::cut_vars || o.kind == ac::small_vars) && o.vars != nullptr) {
+                                    if (dop.gathers && j == dop.source) {
+                                          const long* const sr_list = dop.rows_of_the_source;
+                                          const long sr_first = dop.first_of_the_source;
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = sr_list != nullptr ? sr_list[i] : sr_first + i;
+                                                if (sr >= 0 && sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    } else {
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = b + i;
+                                                if (sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    }
+                              }
+                        }
+                  }
+                  dop.forward(dop, b, n);
+            }
+            std::memcpy(values + b, root.values.data(), static_cast<std::size_t>(n) * sizeof(double));
+      });
+      return true;
+
+}
+inline bool run_pure_numbers_held_reverse(const long place,
+                                          const long rows,
+                                          const double* const adjoints) {
+
+      namespace ac = ::nico::auto_chunking;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281625L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
+      if (__builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        if (dop.operands[j].kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                              break;
+                        }
+                  }
+            }
+      }
+      const long chunk_n = rows_of_a_chunk_by_the_calculator(rows, 0);
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = true;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root = th.pool[place];
+      const bool single_index_gather
+          = dag_n == 1 && root.gathers && root.name == static_cast<int>(::nico::chunked_var::call::of_an_index);
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  if (!single_index_gather) dop.forward(dop, b, n);
+                  std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  dop.written = true;
+            }
+            std::memcpy(root.adjoints.data(), adjoints + b, static_cast<std::size_t>(n) * sizeof(double));
+            for (int di = dag_n; di-- > 0;) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.reverse(dop, b, n);
+            }
+      });
+      return true;
+
+}
+//// (cut T20b: general O(chunk_size) streaming for any scalar density consuming a held pure-numbers DAG,
+////  avoiding O(N) replay_values / replay_adjoints / partials stores while staying 100% c09/abort/adj safe)
+template <typename T>
+inline bool can_stream_pure_numbers_held_operand(const T& x,
+                                                 const long rows,
+                                                 long& out_place) {
+
+      using D = std::decay_t<T>;
+      if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+            namespace ac = ::nico::auto_chunking;
+            const auto& s = ac::storage_of(const_cast<D&>(x));
+            if (!s.nico_holds_an_operation()) return false;
+            const long place = static_cast<long>(s.nico_operation()) - 1;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (place < 0 || place >= th.taken) return false;
+            const ac::operation& op = th.pool[place];
+            if ((op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
+                || is_a_read_of_the_parameters(op)) {
+                  return false;
+            }
+            long* const dag
+                = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281624L>>(32).data();
+            int dag_n = 0;
+            if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
+            out_place = place;
+            return true;
+      }
+      return false;
+
+}
+template <typename ChunkFn>
+inline bool stream_pure_numbers_held_forward(const long place,
+                                             const long rows,
+                                             const long chunk_n,
+                                             ChunkFn&& on_chunk) {
+
+      namespace ac = ::nico::auto_chunking;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281624L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
+      const bool chunk_open = ::nico::made_once_per_chain::this_thread_has_a_chain()
+                              && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
+      if (chunk_open) {
+            ac::off_tls_aux().c09_replay_record_in_the_open_chunk = true;
+            const ::nico::made_once_per_chain::state_of_a_chain& state
+                = ::nico::made_once_per_chain::state_of_this_chain();
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        const ac::operand& o = dop.operands[j];
+                        if (o.kind == ac::one_var && o.node != nullptr) {
+                              note_outer_ptr_if_chunk_open(state, o.node);
+                        } else if (o.kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
+                        }
+                  }
+            }
+      }
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = false;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root = th.pool[place];
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  if (chunk_open) {
+                        for (int j = 0; j < dop.n_operands; j++) {
+                              const ac::operand& o = dop.operands[j];
+                              if ((o.kind == ac::cut_vars || o.kind == ac::small_vars) && o.vars != nullptr) {
+                                    if (dop.gathers && j == dop.source) {
+                                          const long* const sr_list = dop.rows_of_the_source;
+                                          const long sr_first = dop.first_of_the_source;
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = sr_list != nullptr ? sr_list[i] : sr_first + i;
+                                                if (sr >= 0 && sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    } else {
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = b + i;
+                                                if (sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    }
+                              }
+                        }
+                  }
+                  dop.forward(dop, b, n);
+            }
+            on_chunk(b, n, static_cast<const double*>(root.values.data()));
+      });
+      return true;
+
+}
+template <typename ChunkFn>
+inline bool stream_pure_numbers_held_reverse(const long place,
+                                             const long rows,
+                                             const long chunk_n,
+                                             ChunkFn&& on_chunk) {
+
+      namespace ac = ::nico::auto_chunking;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return true;
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281625L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
+      if (__builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        if (dop.operands[j].kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                              break;
+                        }
+                  }
+            }
+      }
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = true;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root = th.pool[place];
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  dop.forward(dop, b, n);
+                  std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  dop.written = true;
+            }
+            on_chunk(b, n, static_cast<const double*>(root.values.data()), root.adjoints.data());
+            for (int di = dag_n; di-- > 0;) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.reverse(dop, b, n);
+            }
+      });
+      return true;
+
+}
 class node_that_replays_a_held_operand final : public stan::math::vari {
 
 public:
@@ -562,19 +993,21 @@ public:
             //// (cut BC2 a: in a seeded slot pass the replay is not run again; its adjoints hold the real reverse's adds)
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == ac::state_of_this_thread().evaluations, 0)) return;
             if (rows_ <= 0) return;
-            ac::for_each_chunk_of(rows_, rows_of_a_chunk_by_the_calculator(rows_, 0), [&](const long s, const long n) {
-                  ac::operation& held = ac::state_of_this_thread().pool[operation_];
-                  long* const elements = ac::rows_kept_for_a_read(n);
-                  for (long i = 0; i < n; i++) elements[i] = s + i;
-                  const stan::math::nested_rev_autodiff nested;
-                  const stan::math::var* const part = held.replay_at_rows(held, elements, n);
-                  if (part == nullptr) {
-                        throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be replayed at its "
-                                                "elements in the reverse (replay_at_rows gave none)");
-                  }
-                  for (long i = 0; i < n; i++) part[i].vi_->adj_ += adjoints_[s + i];
-                  stan::math::grad();
-            });
+            if (!run_pure_numbers_held_reverse(operation_, rows_, adjoints_)) {
+                  ac::for_each_chunk_of(rows_, rows_of_a_chunk_by_the_calculator(rows_, 0), [&](const long s, const long n) {
+                        ac::operation& held = ac::state_of_this_thread().pool[operation_];
+                        long* const elements = ac::rows_kept_for_a_read(n);
+                        for (long i = 0; i < n; i++) elements[i] = s + i;
+                        const stan::math::nested_rev_autodiff nested;
+                        const stan::math::var* const part = held.replay_at_rows(held, elements, n);
+                        if (part == nullptr) {
+                              throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be replayed at its "
+                                                      "elements in the reverse (replay_at_rows gave none)");
+                        }
+                        for (long i = 0; i < n; i++) part[i].vi_->adj_ += adjoints_[s + i];
+                        stan::math::grad();
+                  });
+            }
             //// (cut G11z: its readers sit above it on the stack and have all added by now; taken
             ////  back to zero so a later reverse over the same window (a loop chunk's next seeded pass) starts clean)
             std::fill(adjoints_, adjoints_ + rows_, 0.0);
@@ -604,6 +1037,25 @@ inline operand_run_by_chunks operand_of(const T& x,
       } else {
             o.is_a_column = true;
             o.has_vars = stan::is_var<stan::scalar_type_t<D>>::value;
+            //// (cut VV1: a var_value: its values and adjoints read in place as a block at stride 1, as source_of_a_gather
+            ////  reads one; rows_of_the_read 0, so nothing of it is zeroed, its adjoints are added into)
+            if constexpr (stan::is_var_matrix<D>::value) {
+                  namespace ac = ::nico::auto_chunking;
+                  //// (cut BC1: its adjoints written in place; one made before the open loop chunk is outer and not in the
+                  ////  chunk's reads, so it is flagged as a column of the block is, as source_of_a_gather does)
+                  if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                      && (ac::c09_chunk_active_of_this_chain() & 1) != 0 && stan::math::ChainableStack::instance_ != nullptr
+                      && !stan::math::ChainableStack::instance_->memalloc_.c09_in_window(ac::off_tls_aux().c09_mem_cp, static_cast<const void*>(x.vi_->adj_.data()))) {
+                        ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
+                  }
+                  o.has_vars = true;
+                  o.reads_the_block = true;
+                  o.block_values = x.vi_->val_.data();
+                  o.block_gradient = x.vi_->adj_.data();
+                  o.stride = 1;
+                  if (kind_of_the_partial == 0) o.partials = ac::numbers_of_the_evaluation(rows);
+                  return o;
+            }
             if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, -1, 1>>::value
                           || std::is_same<D, Eigen::Matrix<stan::math::var, 1, -1>>::value
                           || std::is_same<D, std::vector<stan::math::var>>::value) {
@@ -617,6 +1069,9 @@ inline operand_run_by_chunks operand_of(const T& x,
                         const auto& s = ac::storage_of(const_cast<D&>(x));
                         is_a_nuisance = s.nico_is_a_nuisance();
                         if (is_a_nuisance) position = s.nico_nuisance_position();
+                        if (is_a_nuisance && ac::is_col_array_row_pos(position)) {
+                              ac::never_run_unchunked("operand_of a held column that no chunked reader reads", rows);
+                        }
                         if (!is_a_nuisance && s.nico_holds_an_operation()) number = s.nico_operation();
                   } else if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
                         //// (cut OP1: a held row, read where it is held as a held column is; one no chunked reader reads
@@ -691,20 +1146,22 @@ inline operand_run_by_chunks operand_of(const T& x,
                               if (kind_of_the_partial == 0) o.partials = ac::numbers_of_the_evaluation(rows);
                               double* const values = o.replay_values;
                               const long place = o.replayed_operation;
-                              ac::for_each_chunk_of(rows, rows_of_a_chunk_by_the_calculator(rows, 0),
-                                                    [&](const long b, const long n) {
-                                    //// (taken again for every chunk, never held across a replay; #2's note 03:2x)
-                                    ac::operation& held = ac::state_of_this_thread().pool[place];
-                                    long* const elements = ac::rows_kept_for_a_read(n);
-                                    for (long i = 0; i < n; i++) elements[i] = b + i;
-                                    const stan::math::nested_rev_autodiff nested;
-                                    const stan::math::var* const part = held.replay_at_rows(held, elements, n);
-                                    if (part == nullptr) {
-                                          throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be "
-                                                                  "replayed at its elements (replay_at_rows gave none)");
-                                    }
-                                    for (long i = 0; i < n; i++) values[b + i] = part[i].val();
-                              });
+                              if (!run_pure_numbers_held_forward(place, rows, values)) {
+                                    ac::for_each_chunk_of(rows, rows_of_a_chunk_by_the_calculator(rows, 0),
+                                                          [&](const long b, const long n) {
+                                          //// (taken again for every chunk, never held across a replay; #2's note 03:2x)
+                                          ac::operation& held = ac::state_of_this_thread().pool[place];
+                                          long* const elements = ac::rows_kept_for_a_read(n);
+                                          for (long i = 0; i < n; i++) elements[i] = b + i;
+                                          const stan::math::nested_rev_autodiff nested;
+                                          const stan::math::var* const part = held.replay_at_rows(held, elements, n);
+                                          if (part == nullptr) {
+                                                throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be "
+                                                                        "replayed at its elements (replay_at_rows gave none)");
+                                          }
+                                          for (long i = 0; i < n; i++) values[b + i] = part[i].val();
+                                    });
+                              }
                               new node_that_replays_a_held_operand(o.replayed_operation, rows, o.replay_adjoints);
                               return o;
                         }
@@ -796,7 +1253,8 @@ inline void fill_the_rows_of(operand_run_by_chunks& o,
                         for (long i = s; i < s + n; i++) o.numbers[i] = first[i];
                   }
             }
-            if constexpr (stan::is_var<stan::scalar_type_t<D>>::value) {
+            //// (cut VV1: a var_value is read in place as a block, never through nodes)
+            if constexpr (stan::is_var<stan::scalar_type_t<D>>::value && !stan::is_var_matrix<D>::value) {
                   if (o.reads_the_block || o.vars != nullptr || o.replayed_operation >= 0 || o.of_operand != nullptr) return;
                   const auto* const first = x.data();
                   for (long i = s; i < s + n; i++) o.nodes[i] = first[i].vi_;
@@ -1755,6 +2213,7 @@ public:
                                        const long n,
                                        const long step) {
 
+                  if (!o.has_vars) return;
                   if (o.of_operand == nullptr && o.replayed_operation >= 0) {
                         double* const adds = o.replay_adjoints;
                         for (long i = 0; i < n; i++) adds[i] += a[i * step];
@@ -1924,15 +2383,51 @@ inline bool read_a_matrix_held_in_columns_or_rows(matrix_operand_run_by_chunks& 
                   return true;
             }
       }
-      //// (loop 2: each line's operand, its replay node if it has one, and its values into the store)
+      //// (loop 2: each line's operand, its replay node if it has one, and its values into the store; when held in
+      ////  columns, a replayed column writes straight into values + l * R and its replay node reads adjoints + l * R
+      ////  directly, avoiding per-column replay_values and replay_adjoints copies)
       constexpr long numbers_of_a_line = static_cast<long>((sizeof(operand_run_by_chunks) + sizeof(double) - 1) / sizeof(double));
       operand_run_by_chunks* const line_operands
           = reinterpret_cast<operand_run_by_chunks*>(ac::numbers_of_the_evaluation(lines * numbers_of_a_line));
       double* const values = ac::numbers_of_the_evaluation(R * C);
       double* const adjoints = ac::numbers_of_the_evaluation(R * C);
+      bool any_line_needs_give_node = false;
       for (long l = 0; l < lines; l++) {
             const std::uintptr_t h = in_columns ? st.nico_operation_of_the_column(l) : st.nico_operation_of_the_row(l);
             ac::operation_is_shared(h);
+            if (in_columns && h != 0) {
+                  const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(h) - 1];
+                  if (op.forward != &forward_of_an_elementwise_of_an_operand
+                      && !is_a_read_of_the_parameters(op)
+                      && !(op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
+                      && op.replay_at_rows != nullptr) {
+                        const long place = static_cast<long>(h) - 1;
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (ac::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              ac::off_tls_aux().c09_replay_record_in_the_open_chunk = true;
+                        }
+                        double* const col_values = values + l * R;
+                        double* const col_adjoints = adjoints + l * R;
+                        std::fill(col_adjoints, col_adjoints + R, 0.0);
+                        ac::for_each_chunk_of(R, rows_of_a_chunk_by_the_calculator(R, 0),
+                                              [&](const long b, const long n) {
+                              ac::operation& held = ac::state_of_this_thread().pool[place];
+                              long* const elements = ac::rows_kept_for_a_read(n);
+                              for (long i = 0; i < n; i++) elements[i] = b + i;
+                              const stan::math::nested_rev_autodiff nested;
+                              const stan::math::var* const part = held.replay_at_rows(held, elements, n);
+                              if (part == nullptr) {
+                                    throw std::domain_error("auto-chunking (B03/G04): a held operand cannot be "
+                                                            "replayed at its elements (replay_at_rows gave none)");
+                              }
+                              for (long i = 0; i < n; i++) col_values[b + i] = part[i].val();
+                        });
+                        new node_that_replays_a_held_operand(place, R, col_adjoints);
+                        new (line_operands + l) operand_run_by_chunks();
+                        continue;
+                  }
+            }
+            any_line_needs_give_node = true;
             ac::var_vector line;
             ac::storage_of(line).nico_hold(h, length);
             //// (kind 1: the reader reads each line's value() and adds to its adjoint, never its partials, so no
@@ -1969,10 +2464,13 @@ inline bool read_a_matrix_held_in_columns_or_rows(matrix_operand_run_by_chunks& 
                   }
             }
       }
-      (void)(new node_that_gives_a_held_matrix_its_adjoints(line_operands, adjoints, R, C, in_columns));
+      if (any_line_needs_give_node) {
+            (void)(new node_that_gives_a_held_matrix_its_adjoints(line_operands, adjoints, R, C, in_columns));
+      }
       o.values = values;
       o.adjoints = adjoints;
       o.nodes = nullptr;
+      o.values_in_the_store = true;
       o.held_in_columns_or_rows = true;
       return true;
 

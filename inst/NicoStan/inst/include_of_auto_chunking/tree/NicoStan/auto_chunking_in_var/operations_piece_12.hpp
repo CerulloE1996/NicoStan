@@ -2132,6 +2132,262 @@ inline auto matrix_reduction_taken(const M& x,
 }
 
 //// -------------------------------------------------------------------------------------
+//// Packed (value, 1-based index) sort for sort_indices_asc / sort_indices_desc: L2-resident chunked std::sort +
+//// streaming loser-tree k-way merge using chain workspace (exact stock < / > comparator, zero heap, zero stack arrays)
+struct value_and_index_for_sort {
+
+      double value;
+      int index;
+
+};
+static_assert(sizeof(value_and_index_for_sort) == 2 * sizeof(double)
+                  && alignof(value_and_index_for_sort) <= alignof(double)
+                  && std::is_trivially_copyable<value_and_index_for_sort>::value,
+              "value_and_index_for_sort fits in two numbers");
+struct run_state_for_sort_merge {
+
+      double value;
+      int index;
+      const value_and_index_for_sort* cur;
+      const value_and_index_for_sort* end;
+
+};
+static_assert(sizeof(run_state_for_sort_merge) == 4 * sizeof(double)
+                  && alignof(run_state_for_sort_merge) <= alignof(double)
+                  && std::is_trivially_copyable<run_state_for_sort_merge>::value,
+              "run_state_for_sort_merge fits in four numbers");
+static_assert(sizeof(long) == sizeof(double) && sizeof(int) * 2 == sizeof(double),
+              "sort_indices merge state sizes match double slots");
+struct sort_indices_scratch_of_the_chain {
+
+      ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> pairs;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> merge_pairs;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> merge_state;
+      sort_indices_scratch_of_the_chain() {
+            pairs.name_of_the_store = "the pairs of sort_indices";
+            merge_pairs.name_of_the_store = "the merge pairs of sort_indices";
+            merge_state.name_of_the_store = "the merge state of sort_indices";
+      }
+
+};
+struct the_sort_indices_scratch_of_the_chain {};
+template <bool ascending>
+inline bool sort_merge_run_better(const run_state_for_sort_merge& a,
+                                  const run_state_for_sort_merge& b) noexcept {
+
+      if (a.cur == a.end) {
+            return false;
+      }
+      if (b.cur == b.end) {
+            return true;
+      }
+      if constexpr (ascending) {
+            return a.value < b.value;
+      } else {
+            return a.value > b.value;
+      }
+
+}
+template <bool ascending, typename Emit>
+inline void merge_runs_with_loser_tree(const value_and_index_for_sort* const src,
+                                       const long* const run_bounds,
+                                       const long n_runs,
+                                       run_state_for_sort_merge* const runs,
+                                       int* const tree,
+                                       const Emit& emit) {
+
+      int P = 1;
+      while (P < static_cast<int>(n_runs)) {
+            P <<= 1;
+      }
+      long total = 0;
+      for (int r = 0; r < P; r++) {
+            if (r < static_cast<int>(n_runs)) {
+                  const long lo = run_bounds[r];
+                  const long hi = run_bounds[r + 1];
+                  runs[r].cur = src + lo;
+                  runs[r].end = src + hi;
+                  if (lo < hi) {
+                        runs[r].value = src[lo].value;
+                        runs[r].index = src[lo].index;
+                        total += hi - lo;
+                  } else {
+                        runs[r].value = 0.0;
+                        runs[r].index = 0;
+                  }
+            } else {
+                  runs[r].cur = nullptr;
+                  runs[r].end = nullptr;
+                  runs[r].value = 0.0;
+                  runs[r].index = 0;
+            }
+            tree[r] = -1;
+      }
+      if (total <= 0) {
+            return;
+      }
+      for (int r = 0; r < P; r++) {
+            int winner = r;
+            for (int node = (P + r) >> 1; node >= 1; node >>= 1) {
+                  if (tree[node] < 0) {
+                        tree[node] = winner;
+                        winner = -1;
+                        break;
+                  }
+                  if (!sort_merge_run_better<ascending>(runs[winner], runs[tree[node]])) {
+                        const int tmp = winner;
+                        winner = tree[node];
+                        tree[node] = tmp;
+                  }
+            }
+            if (winner >= 0) {
+                  tree[0] = winner;
+            }
+      }
+      for (long step = 0; step < total; step++) {
+            const int w = tree[0];
+            run_state_for_sort_merge& rw = runs[w];
+            emit(rw.value, rw.index);
+            rw.cur = rw.cur + 1;
+            if (rw.cur != rw.end) {
+                  rw.value = rw.cur->value;
+                  rw.index = rw.cur->index;
+            }
+            int winner = w;
+            for (int node = (P + w) >> 1; node >= 1; node >>= 1) {
+                  const int opp = tree[node];
+                  if (!sort_merge_run_better<ascending>(runs[winner], runs[opp])) {
+                        tree[node] = winner;
+                        winner = opp;
+                  }
+            }
+            tree[0] = winner;
+      }
+
+}
+template <bool ascending>
+inline void sort_indices_of_values(const double* const vals,
+                                   const long R,
+                                   int* const idxs) {
+
+      if (R <= 0) {
+            return;
+      }
+      if (R == 1) {
+            idxs[0] = 1;
+            return;
+      }
+      sort_indices_scratch_of_the_chain& sc = ::nico::made_once_per_chain::object_made_once<
+          sort_indices_scratch_of_the_chain,
+          the_sort_indices_scratch_of_the_chain>();
+      if (static_cast<long>(sc.pairs.size()) < 2 * R) {
+            sc.pairs.setZero(2 * R);
+      }
+      value_and_index_for_sort* const pairs = reinterpret_cast<value_and_index_for_sort*>(sc.pairs.data());
+      constexpr long block = 8192L;
+      constexpr long max_fan = 64L;
+      if (R <= block) {
+            for (long i = 0; i < R; i++) {
+                  pairs[i].value = vals[i];
+                  pairs[i].index = static_cast<int>(i + 1);
+            }
+            std::sort(pairs, pairs + R, [](const value_and_index_for_sort& a, const value_and_index_for_sort& b) {
+                  if constexpr (ascending) {
+                        return a.value < b.value;
+                  } else {
+                        return a.value > b.value;
+                  }
+            });
+            for (long i = 0; i < R; i++) {
+                  idxs[i] = pairs[i].index;
+            }
+            return;
+      }
+      const long n_runs = (R + block - 1) / block;
+      const long state_doubles = 4 * max_fan + (max_fan + 1) / 2 + 2 * (n_runs + 1);
+      if (static_cast<long>(sc.merge_state.size()) < state_doubles) {
+            sc.merge_state.setZero(state_doubles);
+      }
+      double* const st_ptr = sc.merge_state.data();
+      run_state_for_sort_merge* const runs = reinterpret_cast<run_state_for_sort_merge*>(st_ptr);
+      int* const tree = reinterpret_cast<int*>(st_ptr + 4 * max_fan);
+      long* cur_bounds = reinterpret_cast<long*>(st_ptr + 4 * max_fan + (max_fan + 1) / 2);
+      long* next_bounds = cur_bounds + (n_runs + 1);
+      for (long b = 0; b < n_runs; b++) {
+            const long lo = b * block;
+            const long hi = std::min(lo + block, R);
+            cur_bounds[b] = lo;
+            for (long i = lo; i < hi; i++) {
+                  pairs[i].value = vals[i];
+                  pairs[i].index = static_cast<int>(i + 1);
+            }
+            std::sort(pairs + lo, pairs + hi, [](const value_and_index_for_sort& a, const value_and_index_for_sort& b) {
+                  if constexpr (ascending) {
+                        return a.value < b.value;
+                  } else {
+                        return a.value > b.value;
+                  }
+            });
+      }
+      cur_bounds[n_runs] = R;
+      value_and_index_for_sort* src = pairs;
+      value_and_index_for_sort* dst = nullptr;
+      long cur_runs = n_runs;
+      if (cur_runs > max_fan) {
+            if (static_cast<long>(sc.merge_pairs.size()) < 2 * R) {
+                  sc.merge_pairs.setZero(2 * R);
+            }
+            dst = reinterpret_cast<value_and_index_for_sort*>(sc.merge_pairs.data());
+            while (cur_runs > max_fan) {
+                  long new_runs = 0;
+                  next_bounds[0] = 0;
+                  for (long g = 0; g < cur_runs; g += max_fan) {
+                        const long g_runs = std::min(max_fan, cur_runs - g);
+                        const long out_lo = cur_bounds[g];
+                        const long out_hi = cur_bounds[g + g_runs];
+                        if (g_runs == 1) {
+                              std::memcpy(dst + out_lo,
+                                          src + out_lo,
+                                          static_cast<std::size_t>(out_hi - out_lo) * sizeof(value_and_index_for_sort));
+                        } else {
+                              long out_pos = out_lo;
+                              merge_runs_with_loser_tree<ascending>(src,
+                                                                    cur_bounds + g,
+                                                                    g_runs,
+                                                                    runs,
+                                                                    tree,
+                                                                    [dst, &out_pos](const double val, const int idx) {
+                                                                          dst[out_pos].value = val;
+                                                                          dst[out_pos].index = idx;
+                                                                          out_pos = out_pos + 1;
+                                                                    });
+                        }
+                        new_runs = new_runs + 1;
+                        next_bounds[new_runs] = out_hi;
+                  }
+                  value_and_index_for_sort* const tmp_buf = src;
+                  src = dst;
+                  dst = tmp_buf;
+                  long* const tmp_b = cur_bounds;
+                  cur_bounds = next_bounds;
+                  next_bounds = tmp_b;
+                  cur_runs = new_runs;
+            }
+      }
+      long out_pos = 0;
+      merge_runs_with_loser_tree<ascending>(src,
+                                            cur_bounds,
+                                            cur_runs,
+                                            runs,
+                                            tree,
+                                            [idxs, &out_pos](const double, const int idx) {
+                                                  idxs[out_pos] = idx;
+                                                  out_pos = out_pos + 1;
+                                            });
+
+}
+
+//// -------------------------------------------------------------------------------------
 //// A call is taken by its route; else, with an operand of min(49, chunk_size) elements or more, it stops naming
 //// the call (G04), never Stan's whole body on it (B03): one place for every function file
 template <typename Plain, ::nico::chunked_var::call name, typename... P>
@@ -2894,18 +3150,9 @@ inline result_of_every_call_taken<Plain, name> every_call_taken(const F& f,
                               double* const numbers
                                   = ac::numbers_of_the_evaluation(4 + (R + 1) / 2);
                               int* const idxs = reinterpret_cast<int*>(numbers + 4);
-                              const int r_int = static_cast<int>(R);
-                              for (int ii = 0; ii < r_int; ii++) idxs[ii] = ii + 1;
-                              std::sort(idxs, idxs + r_int, [vals_ptr](const int a, const int b) {
-                                    if constexpr (name != ::nico::chunked_var::call::of_sort_indices_desc) {
-                                          return vals_ptr[a - 1] < vals_ptr[b - 1];
-                                    } else {
-                                          return vals_ptr[a - 1] > vals_ptr[b - 1];
-                                    }
-                              });
+                              sort_indices_of_values<name != ::nico::chunked_var::call::of_sort_indices_desc>(vals_ptr, R, idxs);
                               report_call_path(false, false);
-                              return *new (numbers) ac::range_of_an_array<int>(
-                                  idxs, static_cast<std::size_t>(R));
+                              return *new (numbers) ac::range_of_an_array<int>(idxs, static_cast<std::size_t>(R));
                         }
                   }
             }
@@ -3190,15 +3437,7 @@ inline result_of_every_call_taken<Plain, name> every_call_taken(const F& f,
             const double* v = cws.values_of_every_row_of_a_held_vector.data();
             double* const numbers = ac::numbers_of_the_evaluation(4 + (R + 1) / 2);
             int* const idxs = reinterpret_cast<int*>(numbers + 4);
-            const int r_int = static_cast<int>(R);
-            for (int ii = 0; ii < r_int; ii++) idxs[ii] = ii + 1;
-            std::sort(idxs, idxs + r_int, [v](const int a, const int b) {
-                  if constexpr (name != ::nico::chunked_var::call::of_sort_indices_desc) {
-                        return v[a - 1] < v[b - 1];
-                  } else {
-                        return v[a - 1] > v[b - 1];
-                  }
-            });
+            sort_indices_of_values<name != ::nico::chunked_var::call::of_sort_indices_desc>(v, R, idxs);
             return *new (numbers) ac::range_of_an_array<int>(idxs, static_cast<std::size_t>(R));
       } else {
             op.replay = &ac::replay_the_call_whole<Plain, F, P...>;
@@ -3951,6 +4190,7 @@ inline bool keep_the_first_rows_of_the_chunks(const long R,
       for (const first_rows_of_the_chunks_of_a_length& list : first_rows_of_the_chunks) {
             if (list.R == R) return false;
       }
+      the_vector_of_the_engine_may_grow(first_rows_of_the_chunks, first_rows_of_the_chunks.size() + 1, "the first rows of the chunks");
       first_rows_of_the_chunks_of_a_length list;
       list.R = R;
       list.first_rows.assign(first_rows, first_rows + count);

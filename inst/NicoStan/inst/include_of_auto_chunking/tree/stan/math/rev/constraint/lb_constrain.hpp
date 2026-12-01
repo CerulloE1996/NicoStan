@@ -142,12 +142,40 @@ inline auto lb_constrain(const T& x, const L& lb) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (a column of vars with one finite lower bound of numbers: Stan's own lb_constrain chunk by chunk,
   ////  functions/lb_constrain.hpp, no lp)
-  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)
                 && std::is_arithmetic<std::decay_t<L>>::value) {
     if (static_cast<double>(lb) != NEGATIVE_INFTY
         && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
         && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
       return ::nico::chunked_functions::lb_constrain_by_chunks<false>(static_cast<double>(lb), x, nullptr);
+    }
+  }
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, -1>>::value
+                && std::is_arithmetic<std::decay_t<L>>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x);
+    if (static_cast<double>(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::lb_constrain_by_chunks<false>(static_cast<double>(lb), x, nullptr);
+    }
+  }
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)
+                && std::is_same<std::decay_t<L>, stan::math::var>::value) {
+    if (stan::math::value_of(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      return ::nico::chunked_functions::lb_constrain_with_var_lb_by_chunks<false>(lb, x, nullptr);
+    }
+  }
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value
+                && std::is_same<std::decay_t<L>, stan::math::var>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x);
+    if (stan::math::value_of(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::lb_constrain_with_var_lb_by_chunks<false>(lb, x, nullptr);
     }
   }
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
@@ -206,12 +234,40 @@ inline auto lb_constrain(const T& x, const L& lb, return_type_t<T, L>& lp) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   //// (a column of vars with one finite lower bound of numbers: Stan's own lb_constrain chunk by chunk,
   ////  functions/lb_constrain.hpp, its Jacobian terms sum(x) added into lp)
-  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)
                 && std::is_arithmetic<std::decay_t<L>>::value) {
     if (static_cast<double>(lb) != NEGATIVE_INFTY
         && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
         && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
       return ::nico::chunked_functions::lb_constrain_by_chunks<true>(static_cast<double>(lb), x, &lp);
+    }
+  }
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, -1>>::value
+                && std::is_arithmetic<std::decay_t<L>>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x);
+    if (static_cast<double>(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::lb_constrain_by_chunks<true>(static_cast<double>(lb), x, &lp);
+    }
+  }
+  if constexpr ((std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                 || std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value)
+                && std::is_same<std::decay_t<L>, stan::math::var>::value) {
+    if (stan::math::value_of(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      return ::nico::chunked_functions::lb_constrain_with_var_lb_by_chunks<true>(lb, x, &lp);
+    }
+  }
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value
+                && std::is_same<std::decay_t<L>, stan::math::var>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<var_value<double>, -1, -1, -1, 0>&>(x);
+    if (stan::math::value_of(lb) != NEGATIVE_INFTY
+        && ::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::lb_constrain_with_var_lb_by_chunks<true>(lb, x, &lp);
     }
   }
   //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
@@ -271,6 +327,16 @@ template <typename T, typename L, require_all_matrix_t<T, L>* = nullptr,
           require_any_st_var<T, L>* = nullptr>
 inline auto lb_constrain(const T& x, const L& lb) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+                && std::is_same<value_type_t<L>, double>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      check_matching_dims("lb_constrain", "x", x, "lb", lb);
+      return ::nico::chunked_functions::elementwise_constrain_by_chunks<false>(::nico::chunked_functions::lb_constrain_with_bounds_by_rows_run_by_chunks<L>{lb},
+                                                                               x,
+                                                                               nullptr);
+    }
+  }
   //// (no chunked route for a matrix of bounds yet: Stan's own whole body never runs above min(50, chunk_size))
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lb_constrain", static_cast<long>(x.size()));
 #endif
@@ -339,6 +405,16 @@ template <typename T, typename L, require_all_matrix_t<T, L>* = nullptr,
           require_any_st_var<T, L>* = nullptr>
 inline auto lb_constrain(const T& x, const L& lb, return_type_t<T, L>& lp) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<var, -1, 1>>::value
+                && std::is_same<value_type_t<L>, double>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      check_matching_dims("lb_constrain", "x", x, "lb", lb);
+      return ::nico::chunked_functions::elementwise_constrain_by_chunks<true>(::nico::chunked_functions::lb_constrain_with_bounds_by_rows_run_by_chunks<L>{lb},
+                                                                              x,
+                                                                              &lp);
+    }
+  }
   //// (no chunked route for a matrix of bounds yet: Stan's own whole body never runs above min(50, chunk_size))
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("lb_constrain", static_cast<long>(x.size()));
 #endif

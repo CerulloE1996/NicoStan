@@ -41,8 +41,12 @@ stan::return_type_t<T_y, T_loc, T_scale> normal_lcdf_by_chunks(const T_y& y,
       //// (cut KD1: only the columns of numbers kind 3 copies; stanc's data column is read in place)
       constexpr int columns_of_numbers = number_column_copied_under_kind_3<T_y>() + number_column_copied_under_kind_3<T_loc>()
                                          + number_column_copied_under_kind_3<T_scale>();
+      //// (kind 0 when columns_of_vars is 1: forward already has scaled_diff and x2 in registers, so writing 8*R
+      ////  partials avoids re-reading y, mu, sigma and recomputing piecewise dncdf_log in reverse; keep kind 3 when two
+      ////  or more columns of vars would need 16*R or 24*R partial storage)
       const int kind_of_the_partials
-          = columns_of_vars > columns_of_numbers && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
+          = columns_of_vars > 1 && columns_of_vars > columns_of_numbers
+            && R * static_cast<long>(sizeof(double)) > rows_of_a_chunk * bytes_of_a_row
                 ? 3 : 0;
       //// (operands 0, 1, 2: y, mu, sigma)
       operand_run_by_chunks o[3] = {operand_of(y, R, kind_of_the_partials), operand_of(mu, R, kind_of_the_partials), operand_of(sigma, R, kind_of_the_partials)};
@@ -78,14 +82,36 @@ stan::return_type_t<T_y, T_loc, T_scale> normal_lcdf_by_chunks(const T_y& y,
             fill_the_rows_of(y_o, y, s, n);
             fill_the_rows_of(mu_o, mu, s, n);
             fill_the_rows_of(sigma_o, sigma, s, n);
+            const double* const y_chunk_ptr = [&]() -> const double* {
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_y>>::value) {
+                        return nullptr;
+                  } else {
+                        return y_o.is_a_column ? values_of_the_chunk(y_o, y, s, n).data() : nullptr;
+                  }
+            }();
+            const double* const mu_chunk_ptr = [&]() -> const double* {
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_loc>>::value) {
+                        return nullptr;
+                  } else {
+                        return mu_o.is_a_column ? values_of_the_chunk(mu_o, mu, s, n).data() : nullptr;
+                  }
+            }();
+            const double* const sigma_chunk_ptr = [&]() -> const double* {
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_scale>>::value) {
+                        return nullptr;
+                  } else {
+                        return sigma_o.is_a_column ? values_of_the_chunk(sigma_o, sigma, s, n).data() : nullptr;
+                  }
+            }();
             //// (cut FWP1: the one column's place in the block's gradient, its rows of the chunk zeroed where first written)
             double* const gradient_of_the_column = column_added_in_the_forward != nullptr ? column_added_in_the_forward->block_gradient : nullptr;
             //// (cut FWP1-FW: the rows assigned where first written in the gradient, else zeroed by the same call and added)
             const bool the_rows_are_assigned = gradient_of_the_column != nullptr && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(stan::math::internal::nicostan_nuisance_block_of_this_chain(), gradient_of_the_column + s, n);
             for (long i = s; i < s + n; i++) {
-                  const double y_dbl = y_o.value(i);
-                  const double mu_dbl = mu_o.value(i);
-                  const double sigma_dbl = sigma_o.value(i);
+                  const long j = i - s;
+                  const double y_dbl = y_chunk_ptr != nullptr ? y_chunk_ptr[j] : y_o.number;
+                  const double mu_dbl = mu_chunk_ptr != nullptr ? mu_chunk_ptr[j] : mu_o.number;
+                  const double sigma_dbl = sigma_chunk_ptr != nullptr ? sigma_chunk_ptr[j] : sigma_o.number;
                   //// (Stan's checks: y not NaN, mu finite, sigma positive)
                   every_row_checks = every_row_checks && !std::isnan(y_dbl) && std::isfinite(mu_dbl) && sigma_dbl > 0;
                   //// (Stan's row: scaled_diff and the row's term of cdf_log by its four ranges)

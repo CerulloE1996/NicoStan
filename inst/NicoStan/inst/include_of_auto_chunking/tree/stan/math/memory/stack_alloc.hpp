@@ -393,11 +393,14 @@ class stack_alloc {
     //// (cut BS2 b: the big requests' cursor of the numbers of the evaluation)
     int numbers_big_current = 0;
   };
-  inline c09_checkpoint c09_save() const noexcept {
-    c09_checkpoint cp;
+  __attribute__((always_inline)) inline void c09_arena_save_into(c09_checkpoint& cp) const noexcept {
     cp.cur_block = cur_block_;
     cp.next_loc = next_loc_;
     cp.cur_block_end = cur_block_end_;
+  }
+  inline c09_checkpoint c09_save() const noexcept {
+    c09_checkpoint cp;
+    c09_arena_save_into(cp);
     ::nico::auto_chunking::the_place_of_the_numbers_now(cp.numbers_evaluation, cp.numbers_current, cp.numbers_used,
                                                         cp.numbers_big_current);
     return cp;
@@ -445,36 +448,47 @@ class stack_alloc {
       return total;
     }(this, cp);
   }
-  inline bool c09_in_window(
-      const c09_checkpoint& cp,
-      const void* ptr) const noexcept {
+  __attribute__((always_inline)) inline bool c09_above_cur_top(const void* const ptr) const noexcept {
+    const char* const p = static_cast<const char*>(ptr);
+    return p >= next_loc_ && p < cur_block_end_;
+  }
+  __attribute__((always_inline)) inline bool c09_arena_in_window(const c09_checkpoint& cp,
+                                                                 const void* ptr) const noexcept {
     if (ptr == nullptr) {
       return false;
     }
-    //// (cut NW1: where the arena says no, the numbers of the evaluation carved since the place kept)
-    if (cur_block_ < cp.cur_block || cp.cur_block >= blocks_.size()) {
-      return ::nico::auto_chunking::lies_in_the_numbers_since(cp.numbers_evaluation, cp.numbers_current,
-                                                              cp.numbers_used, cp.numbers_big_current, ptr);
-    }
     const char* const p = static_cast<const char*>(ptr);
     if (cur_block_ == cp.cur_block) {
-      if (p >= cp.next_loc && p < next_loc_) {
-        return true;
-      }
-      return ::nico::auto_chunking::lies_in_the_numbers_since(cp.numbers_evaluation, cp.numbers_current,
-                                                              cp.numbers_used, cp.numbers_big_current, ptr);
+      return p >= cp.next_loc && p < next_loc_;
     }
-    if (p >= cp.next_loc && p < blocks_[cp.cur_block] + sizes_[cp.cur_block]) {
-      return true;
-    }
-    for (std::size_t blk = cp.cur_block + 1; blk < cur_block_; blk++) {
-      if (p >= blocks_[blk] && p < blocks_[blk] + sizes_[blk]) {
-        return true;
-      }
+    if (cur_block_ < cp.cur_block || cp.cur_block >= blocks_.size()) {
+      return false;
     }
     if (p >= blocks_[cur_block_] && p < next_loc_) {
       return true;
     }
+    return [](const stack_alloc* const self, const c09_checkpoint& c, const char* const q)
+               __attribute__((noinline, cold)) -> bool {
+      if (q >= c.next_loc && q < self->blocks_[c.cur_block] + self->sizes_[c.cur_block]) {
+        return true;
+      }
+      for (std::size_t blk = c.cur_block + 1; blk < self->cur_block_; blk++) {
+        if (q >= self->blocks_[blk] && q < self->blocks_[blk] + self->sizes_[blk]) {
+          return true;
+        }
+      }
+      return false;
+    }(this, cp, p);
+  }
+  inline bool c09_in_window(const c09_checkpoint& cp,
+                            const void* ptr) const noexcept {
+    if (ptr == nullptr) {
+      return false;
+    }
+    if (c09_arena_in_window(cp, ptr)) {
+      return true;
+    }
+    //// (cut NW1: where the arena says no, the numbers of the evaluation carved since the place kept)
     return ::nico::auto_chunking::lies_in_the_numbers_since(cp.numbers_evaluation, cp.numbers_current,
                                                             cp.numbers_used, cp.numbers_big_current, ptr);
   }

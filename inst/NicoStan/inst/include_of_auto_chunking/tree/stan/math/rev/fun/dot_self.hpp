@@ -109,6 +109,14 @@ inline var dot_self(const T& v) {
 template <typename T, require_var_matrix_t<T>* = nullptr>
 inline var dot_self(const T& v) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut VV1: a var_value of a column or a row, at the overload's top before Stan's body and its named stop:
+  ////  functions/dot_self.hpp, its values and adjoints read in place by the helper's operand_of)
+  if constexpr (std::is_same<std::decay_t<T>, var_value<Eigen::Matrix<double, -1, 1>>>::value
+                || std::is_same<std::decay_t<T>, var_value<Eigen::Matrix<double, 1, -1>>>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v.size()))) {
+      return ::nico::chunked_functions::dot_self_by_chunks(v);
+    }
+  }
   auto nico_body_of_the_call = [&]() -> stan::math::var {
   //// (no chunked route takes a var_value: Stan's own whole body never runs above min(50, chunk_size) elements)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("dot_self", ::nico::chunked_functions::elements_of_an_operand(v));

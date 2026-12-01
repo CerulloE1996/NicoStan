@@ -97,6 +97,109 @@ inline operand_run_by_chunks operand_of_the_cutpoints(const T_cut& c,
       return o;
 
 }
+//// (cut OL3: streaming vari node for ordered_logistic_lpmf over a pure-numbers held lambda DAG, Task 20b:
+////  holds only 10 scalar/pointer fields on Stan's arena, reuses O(chunk_size) chain scratch 2811281626L,
+////  zero O(N) replay_values / replay_adjoints / partials stores)
+class node_of_streamed_ordered_logistic_lpmf final : public stan::math::vari {
+
+public:
+      const long lambda_place_;
+      const long N_;
+      const long rows_of_a_chunk_;
+      const int* const y_ptr_;
+      const int y_scalar_;
+      const long K_;
+      const double* const cut_vals_;
+      const operand_run_by_chunks* const cut_o_;
+
+      node_of_streamed_ordered_logistic_lpmf(const double value,
+                                             const long lambda_place,
+                                             const long N,
+                                             const long rows_of_a_chunk,
+                                             const int* const y_ptr,
+                                             const int y_scalar,
+                                             const long K,
+                                             const double* const cut_vals,
+                                             const operand_run_by_chunks* const cut_o)
+          : stan::math::vari(value),
+            lambda_place_(lambda_place),
+            N_(N),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            K_(K),
+            cut_vals_(cut_vals),
+            cut_o_(cut_o) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            if (adj_ == 0.0) return;
+            if (cut_o_ != nullptr && cut_o_->reads_the_block
+                && __builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
+                  ac::off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+            }
+            if (cut_o_ != nullptr) {
+                  for (long k = 0; k < K_ - 1; k++) cut_o_->partials[k] = 0.0;
+            }
+            const long chunk_cap = std::min(N_, rows_of_a_chunk_);
+            double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281626L>>(9 * chunk_cap).data();
+            double* const cuts_y1_buf = work;
+            double* const cuts_y2_buf = work + chunk_cap;
+            double* const cut1_buf = work + 2 * chunk_cap;
+            double* const cut2_buf = work + 3 * chunk_cap;
+            double* const exp_m_cut1_buf = work + 4 * chunk_cap;
+            double* const exp_m_cut2_buf = work + 5 * chunk_cap;
+            double* const exp_cuts_diff_buf = work + 6 * chunk_cap;
+            double* const d1_buf = work + 7 * chunk_cap;
+            double* const d2_buf = work + 8 * chunk_cap;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(lambda_place_,
+                                             N_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const long y_i = y_ptr_ != nullptr ? static_cast<long>(y_ptr_[b + k]) : static_cast<long>(y_scalar_);
+                                                         cuts_y1_buf[k] = y_i != K_ ? cut_vals_[y_i - 1] : INFINITY;
+                                                         cuts_y2_buf[k] = y_i != 1 ? cut_vals_[y_i - 2] : -INFINITY;
+                                                   }
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> lam(vals, m);
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y1(cuts_y1_buf, m);
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y2(cuts_y2_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> cut2(cut2_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> cut1(cut1_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_cut1(exp_m_cut1_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_cut2(exp_m_cut2_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_cuts_diff(exp_cuts_diff_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> d1(d1_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> d2(d2_buf, m);
+                                                   cut2 = lam - cuts_y2;
+                                                   cut1 = lam - cuts_y1;
+                                                   exp_m_cut1 = (-cut1).exp();
+                                                   exp_m_cut2 = (-cut2).exp();
+                                                   exp_cuts_diff = (cuts_y2 - cuts_y1).exp();
+                                                   d1 = (cut2 > 0.0).select(exp_m_cut2 / (1.0 + exp_m_cut2), 1.0 / (1.0 + cut2.exp())) - exp_cuts_diff / (exp_cuts_diff - 1.0);
+                                                   d2 = 1.0 / (1.0 - exp_cuts_diff) - (cut1 > 0.0).select(exp_m_cut1 / (1.0 + exp_m_cut1), 1.0 / (1.0 + cut1.exp()));
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (d1 - d2);
+                                                   if (cut_o_ != nullptr) {
+                                                         for (long k = 0; k < m; k++) {
+                                                               const long y_i = y_ptr_ != nullptr ? static_cast<long>(y_ptr_[b + k]) : static_cast<long>(y_scalar_);
+                                                               if (y_i != K_) cut_o_->partials[y_i - 1] += d2_buf[k];
+                                                               if (y_i != 1) cut_o_->partials[y_i - 2] -= d1_buf[k];
+                                                         }
+                                                   }
+                                             });
+            if (cut_o_ != nullptr) {
+                  for (long k = 0; k < K_ - 1; k++) {
+                        cut_o_->add_to_the_adjoint(k, seed * cut_o_->partials[k]);
+                  }
+            }
+
+      }
+
+};
 
 template <bool propto, typename T_y, typename T_loc, typename T_cut>
 stan::return_type_t<T_loc, T_cut> ordered_logistic_lpmf_by_chunks(const T_y& y,
@@ -117,6 +220,140 @@ stan::return_type_t<T_loc, T_cut> ordered_logistic_lpmf_by_chunks(const T_y& y,
       const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(N);
       constexpr bool lambda_has_vars = !stan::is_constant_all<T_loc>::value;
       constexpr bool cut_has_vars = !stan::is_constant_all<T_cut>::value;
+      //// (cut OL3: stream pure-numbers held lambda DAG chunk-by-chunk with O(chunk_size) scratch and zero O(N)
+      ////  replay_values / replay_adjoints / partials stores whenever C_l == 1 and y outlives forward until chain())
+      if constexpr (lambda_has_vars) {
+            namespace ac = ::nico::auto_chunking;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                        return true;
+                  } else if constexpr (std::is_same<std::decay_t<T_y>, std::vector<int>>::value) {
+                        return static_cast<long>(y.size()) == N && !ac::is_on_the_stack(&y);
+                  } else {
+                        return false;
+                  }
+            }();
+            long lambda_place = -1;
+            if (N > 0 && C_l == 1 && y_persists && can_stream_pure_numbers_held_operand(lambda, N, lambda_place)) {
+                  const long K = static_cast<long>(c_vec[0].size()) + 1;
+                  operand_run_by_chunks cut_o = operand_of_the_cutpoints(c, 1, K);
+                  double* const cut_vals = K > 1 ? ac::numbers_of_the_evaluation(K - 1) : nullptr;
+                  for (long k = 0; k < K - 1; k++) {
+                        if constexpr (cut_has_vars) {
+                              cut_vals[k] = cut_o.value(k);
+                        } else {
+                              cut_vals[k] = static_cast<double>(c_vec[0].coeff(k));
+                        }
+                  }
+                  bool c_ok = true;
+                  for (long k = 1; k < K - 1; k++) c_ok = c_ok && cut_vals[k] > cut_vals[k - 1];
+                  if (K > 1) {
+                        if (K > 2) c_ok = c_ok && std::isfinite(cut_vals[K - 2]);
+                        c_ok = c_ok && std::isfinite(cut_vals[0]);
+                  }
+                  const int* y_ptr = nullptr;
+                  int y_scalar = 0;
+                  if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                        y_scalar = static_cast<int>(y);
+                  } else {
+                        y_ptr = y_seq.data();
+                  }
+                  const long chunk_cap = std::min(N, rows_of_a_chunk);
+                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281626L>>(9 * chunk_cap).data();
+                  double* const cuts_y1_buf = work;
+                  double* const cuts_y2_buf = work + chunk_cap;
+                  double* const cut1_buf = work + 2 * chunk_cap;
+                  double* const cut2_buf = work + 3 * chunk_cap;
+                  bool lambda_ok = true;
+                  double first_bad_lambda = 0.0;
+                  bool y_ok = true;
+                  double logp = 0.0;
+                  stream_pure_numbers_held_forward(lambda_place,
+                                                   N,
+                                                   rows_of_a_chunk,
+                                                   [&](const long b, const long m, const double* const vals) {
+                                                         for (long k = 0; k < m; k++) {
+                                                               if (!std::isfinite(vals[k])) {
+                                                                     if (lambda_ok) first_bad_lambda = vals[k];
+                                                                     lambda_ok = false;
+                                                               }
+                                                         }
+                                                         if (!lambda_ok) return;
+                                                         if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                                                               if (y_scalar < 1 || y_scalar > K) y_ok = false;
+                                                         } else {
+                                                               for (long k = 0; k < m; k++) {
+                                                                     const int y_i = y_ptr[b + k];
+                                                                     if (y_i < 1 || y_i > K) y_ok = false;
+                                                               }
+                                                         }
+                                                         if (!y_ok || !c_ok) return;
+                                                         if constexpr (!include_summand<propto, T_loc, T_cut>::value) return;
+                                                         for (long k = 0; k < m; k++) {
+                                                               const long y_i = y_ptr != nullptr ? static_cast<long>(y_ptr[b + k]) : static_cast<long>(y_scalar);
+                                                               cuts_y1_buf[k] = y_i != K ? cut_vals[y_i - 1] : INFINITY;
+                                                               cuts_y2_buf[k] = y_i != 1 ? cut_vals[y_i - 2] : -INFINITY;
+                                                         }
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> lam(vals, m);
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y1(cuts_y1_buf, m);
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y2(cuts_y2_buf, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>> cut2(cut2_buf, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>> cut1(cut1_buf, m);
+                                                         cut2 = lam - cuts_y2;
+                                                         cut1 = lam - cuts_y1;
+                                                         const auto m_log_1p_exp_cut1 = (cut1 > 0.0).select(-cut1, 0.0) - (-cut1.abs()).exp().log1p();
+                                                         const auto m_log_1p_exp_m_cut2 = (cut2 <= 0.0).select(cut2, 0.0) - (-cut2.abs()).exp().log1p();
+                                                         if constexpr (stan::is_vector<T_y>::value) {
+                                                               const Eigen::Map<const Eigen::Array<stan::value_type_t<T_y>, -1, 1>> y_chunk(y_ptr + b, m);
+                                                               const auto log1m_exp_cuts_diff
+                                                                   = (cut1 - cut2).unaryExpr([](const double v) { return stan::math::log1m_exp(v); });
+                                                               logp += (y_chunk == 1)
+                                                                           .select(m_log_1p_exp_cut1,
+                                                                                   (y_chunk == static_cast<stan::value_type_t<T_y>>(K))
+                                                                                       .select(m_log_1p_exp_m_cut2,
+                                                                                               m_log_1p_exp_m_cut2 + log1m_exp_cuts_diff + m_log_1p_exp_cut1))
+                                                                           .sum();
+                                                         } else {
+                                                               if (y_scalar == 1) {
+                                                                     logp += m_log_1p_exp_cut1.sum();
+                                                               } else if (y_scalar == K) {
+                                                                     logp += m_log_1p_exp_m_cut2.sum();
+                                                               } else {
+                                                                     const auto log1m_exp_cuts_diff
+                                                                         = (cut1 - cut2).unaryExpr([](const double v) { return stan::math::log1m_exp(v); });
+                                                                     logp += (m_log_1p_exp_m_cut2 + log1m_exp_cuts_diff + m_log_1p_exp_cut1).sum();
+                                                               }
+                                                         }
+                                                   });
+                  if (!lambda_ok) {
+                        stan::math::check_finite(function, "Location parameter", first_bad_lambda);
+                  }
+                  if (!y_ok) {
+                        stan::math::check_bounded(function, "Random variable", y, 1, K);
+                  }
+                  if (!c_ok) {
+                        stan::math::check_ordered(function, "Cut-points", stan::math::value_of(c_vec[0]));
+                        if (K > 1) {
+                              if (K > 2) stan::math::check_finite(function, "Final cut-point", cut_vals[K - 2]);
+                              stan::math::check_finite(function, "First cut-point", cut_vals[0]);
+                        }
+                  }
+                  if constexpr (!include_summand<propto, T_loc, T_cut>::value) {
+                        return stan::math::var(0.0);
+                  }
+                  const operand_run_by_chunks* const cut_rec
+                      = cut_has_vars ? &a_record_in_the_store_of_the_evaluation(cut_o) : nullptr;
+                  return stan::math::var(new node_of_streamed_ordered_logistic_lpmf(logp,
+                                                                                    lambda_place,
+                                                                                    N,
+                                                                                    rows_of_a_chunk,
+                                                                                    y_ptr,
+                                                                                    y_scalar,
+                                                                                    K,
+                                                                                    cut_vals,
+                                                                                    cut_rec));
+            }
+      }
       //// (operand 0: lambda, N rows)
       operand_run_by_chunks lambda_o = operand_of(lambda, N);
       //// (the first pass: lambda's rows filled and Stan's check of them, finite)
@@ -165,42 +402,83 @@ stan::return_type_t<T_loc, T_cut> ordered_logistic_lpmf_by_chunks(const T_y& y,
       if (!include_summand<propto, T_loc, T_cut>::value) {
             return stan::math::var(0.0);
       }
-      //// (the second pass: Stan's rows)
+      //// (cut OL2: exact Stock prim/prob/ordered_logistic_lpmf.hpp:144-202 Eigen Array body run chunk-by-chunk
+      ////  in fixed chunk-length buffers carved once from the store of the evaluation before the chunk loop)
+      namespace ac = ::nico::auto_chunking;
+      const long chunk_cap = std::min(N, rows_of_a_chunk);
+      double* const cuts_y1_buf = ac::numbers_of_the_evaluation(chunk_cap);
+      double* const cuts_y2_buf = ac::numbers_of_the_evaluation(chunk_cap);
+      double* const cut1_buf = ac::numbers_of_the_evaluation(chunk_cap);
+      double* const cut2_buf = ac::numbers_of_the_evaluation(chunk_cap);
+      double* const exp_m_cut1_buf = (lambda_has_vars || cut_has_vars) ? ac::numbers_of_the_evaluation(chunk_cap) : nullptr;
+      double* const exp_m_cut2_buf = (lambda_has_vars || cut_has_vars) ? ac::numbers_of_the_evaluation(chunk_cap) : nullptr;
+      double* const exp_cuts_diff_buf = (lambda_has_vars || cut_has_vars) ? ac::numbers_of_the_evaluation(chunk_cap) : nullptr;
+      double* const d1_buf = (lambda_has_vars || cut_has_vars) ? ac::numbers_of_the_evaluation(chunk_cap) : nullptr;
+      double* const d2_buf = (lambda_has_vars || cut_has_vars) ? ac::numbers_of_the_evaluation(chunk_cap) : nullptr;
       double logp = 0.0;
       for (long s = 0; s < N; s += rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
-            for (long i = s; i < e; i++) {
+            const long m = e - s;
+            for (long k = 0; k < m; k++) {
+                  const long i = s + k;
                   const long y_i = y_seq[i];
                   const long j = C_l > 1 ? i : 0;
-                  const double cuts_y1 = y_i != K ? cut_of(j, y_i - 1) : INFINITY;
-                  const double cuts_y2 = y_i != 1 ? cut_of(j, y_i - 2) : -INFINITY;
-                  const double lambda_i = lambda_o.value(i);
-                  const double cut2 = lambda_i - cuts_y2;
-                  const double cut1 = lambda_i - cuts_y1;
-                  const double m_log_1p_exp_cut1 = (cut1 > 0.0 ? -cut1 : 0.0) - std::log1p(std::exp(-std::fabs(cut1)));
-                  const double m_log_1p_exp_m_cut2
-                      = (cut2 <= 0.0 ? cut2 : 0.0) - std::log1p(std::exp(-std::fabs(cut2)));
-                  if (y_i == 1) {
-                        logp += m_log_1p_exp_cut1;
-                  } else if (y_i == K) {
-                        logp += m_log_1p_exp_m_cut2;
+                  cuts_y1_buf[k] = y_i != K ? cut_of(j, y_i - 1) : INFINITY;
+                  cuts_y2_buf[k] = y_i != 1 ? cut_of(j, y_i - 2) : -INFINITY;
+            }
+            const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, m);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y1(cuts_y1_buf, m);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> cuts_y2(cuts_y2_buf, m);
+            Eigen::Map<Eigen::Array<double, -1, 1>> cut2(cut2_buf, m);
+            Eigen::Map<Eigen::Array<double, -1, 1>> cut1(cut1_buf, m);
+            cut2 = lambda_val - cuts_y2;
+            cut1 = lambda_val - cuts_y1;
+            const auto m_log_1p_exp_cut1 = (cut1 > 0.0).select(-cut1, 0.0) - (-cut1.abs()).exp().log1p();
+            const auto m_log_1p_exp_m_cut2 = (cut2 <= 0.0).select(cut2, 0.0) - (-cut2.abs()).exp().log1p();
+            if constexpr (stan::is_vector<T_y>::value) {
+                  const Eigen::Map<const Eigen::Array<stan::value_type_t<T_y>, -1, 1>> y_chunk(y_seq.data() + s, m);
+                  const auto log1m_exp_cuts_diff
+                      = (cut1 - cut2).unaryExpr([](const double v) { return stan::math::log1m_exp(v); });
+                  logp += (y_chunk == 1)
+                              .select(m_log_1p_exp_cut1,
+                                      (y_chunk == static_cast<stan::value_type_t<T_y>>(K))
+                                          .select(m_log_1p_exp_m_cut2,
+                                                  m_log_1p_exp_m_cut2 + log1m_exp_cuts_diff + m_log_1p_exp_cut1))
+                              .sum();
+            } else {
+                  if (y_seq[0] == 1) {
+                        logp += m_log_1p_exp_cut1.sum();
+                  } else if (y_seq[0] == K) {
+                        logp += m_log_1p_exp_m_cut2.sum();
                   } else {
-                        logp += m_log_1p_exp_m_cut2 + stan::math::log1m_exp(cut1 - cut2) + m_log_1p_exp_cut1;
+                        const auto log1m_exp_cuts_diff
+                            = (cut1 - cut2).unaryExpr([](const double v) { return stan::math::log1m_exp(v); });
+                        logp += (m_log_1p_exp_m_cut2 + log1m_exp_cuts_diff + m_log_1p_exp_cut1).sum();
                   }
-                  if constexpr (lambda_has_vars || cut_has_vars) {
-                        const double exp_m_cut1 = std::exp(-cut1);
-                        const double exp_m_cut2 = std::exp(-cut2);
-                        const double exp_cuts_diff = std::exp(cuts_y2 - cuts_y1);
-                        const double d1 = (cut2 > 0 ? exp_m_cut2 / (1 + exp_m_cut2) : 1 / (1 + std::exp(cut2)))
-                                          - exp_cuts_diff / (exp_cuts_diff - 1);
-                        const double d2 = 1 / (1 - exp_cuts_diff)
-                                          - (cut1 > 0 ? exp_m_cut1 / (1 + exp_m_cut1) : 1 / (1 + std::exp(cut1)));
-                        if constexpr (lambda_has_vars) {
-                              lambda_o.take_the_partial(i, d1 - d2);
-                        }
-                        if constexpr (cut_has_vars) {
-                              if (y_i != K) cut_o.partials[j * (K - 1) + y_i - 1] += d2;
-                              if (y_i != 1) cut_o.partials[j * (K - 1) + y_i - 2] -= d1;
+            }
+            if constexpr (lambda_has_vars || cut_has_vars) {
+                  Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_cut1(exp_m_cut1_buf, m);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_cut2(exp_m_cut2_buf, m);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> exp_cuts_diff(exp_cuts_diff_buf, m);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> d1(d1_buf, m);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> d2(d2_buf, m);
+                  exp_m_cut1 = (-cut1).exp();
+                  exp_m_cut2 = (-cut2).exp();
+                  exp_cuts_diff = (cuts_y2 - cuts_y1).exp();
+                  d1 = (cut2 > 0.0).select(exp_m_cut2 / (1.0 + exp_m_cut2), 1.0 / (1.0 + cut2.exp()))
+                       - exp_cuts_diff / (exp_cuts_diff - 1.0);
+                  d2 = 1.0 / (1.0 - exp_cuts_diff)
+                       - (cut1 > 0.0).select(exp_m_cut1 / (1.0 + exp_m_cut1), 1.0 / (1.0 + cut1.exp()));
+                  if constexpr (lambda_has_vars) {
+                        take_the_partials_of_the_chunk(lambda_o, s, m, d1 - d2);
+                  }
+                  if constexpr (cut_has_vars) {
+                        for (long k = 0; k < m; k++) {
+                              const long i = s + k;
+                              const long y_i = y_seq[i];
+                              const long j = C_l > 1 ? i : 0;
+                              if (y_i != K) cut_o.partials[j * (K - 1) + y_i - 1] += d2_buf[k];
+                              if (y_i != 1) cut_o.partials[j * (K - 1) + y_i - 2] -= d1_buf[k];
                         }
                   }
             }

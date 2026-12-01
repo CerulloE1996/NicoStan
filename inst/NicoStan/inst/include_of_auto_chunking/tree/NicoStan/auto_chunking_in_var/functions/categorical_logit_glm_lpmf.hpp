@@ -114,8 +114,20 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
                   if constexpr (alpha_has_vars) {
                         counts_of_the_classes[y_i] += 1;
                   }
-                  if constexpr (beta_has_vars) {
-                        for (long k = 0; k < K; k++) sums_of_x_of_beta[k + y_i * K] += x_values[s + i + k * R];
+                  //// (cut CG1: moved below, k outside and i inside; before, kept:)
+                  // if constexpr (beta_has_vars) {
+                  //       for (long k = 0; k < K; k++) sums_of_x_of_beta[k + y_i * K] += x_values[s + i + k * R];
+                  // }
+            }
+            //// (cut CG1: stock's beta_derivative.col(y_i - 1) += x_val.row(i), column by column: each column's run of the
+            ////  chunk's rows read in place, the terms of every (k, class) sum added in the same order of i as before)
+            if constexpr (beta_has_vars) {
+                  for (long k = 0; k < K; k++) {
+                        const double* const x_column = x_values + s + k * R;
+                        double* const sums_of_column_k = sums_of_x_of_beta + k;
+                        for (long i = 0; i < n; i++) {
+                              sums_of_column_k[(static_cast<long>(y_seq[s + i]) - 1) * K] += x_column[i];
+                        }
                   }
             }
             if constexpr (alpha_has_vars || beta_has_vars) {

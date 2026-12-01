@@ -167,6 +167,7 @@ inline void give_the_kept_values(const operation& reader,
       operation& h = state_of_this_thread().pool[o.operation];
       h.kept_values_were_read = true;
       h.evaluation_its_kept_values_were_last_read = state_of_this_thread().evaluations;
+      the_vector_of_the_engine_may_grow(state_of_this_thread().given_kept_values, state_of_this_thread().given_kept_values.size() + 1, "the given kept values of the thread");
       state_of_this_thread().given_kept_values.emplace_back(&o, o);
       o.kind = rows_are_cut(h.R) ? cut_numbers : small_numbers;
       o.operation = -1;
@@ -209,12 +210,14 @@ inline void keep_the_values_of(operation& h,
             } else {
                   forget_the_kept_steps_at(h.kept_values);
             }
+            the_vector_of_the_engine_may_grow(state_of_this_thread().shared_temps->kept_op_ids, state_of_this_thread().shared_temps->kept_op_ids.size() + 1, "the kept operation ids of the thread");
             state_of_this_thread().shared_temps->kept_op_ids.push_back(number);
             h.row_is_kept = nullptr;
             state_of_this_thread().reported_numbers_kept += h.R;
             ++state_of_this_thread().reported_operations_that_kept;
       }
       h.keeps_its_values = true;
+      the_vector_of_the_engine_may_grow(state_of_this_thread().keepers, state_of_this_thread().keepers.size() + 1, "the value keepers of the thread");
       state_of_this_thread().keepers.push_back(number);
 
 }
@@ -502,6 +505,7 @@ inline double run_the_closing(const long k,
                   q_buf.clear();
                   if (static_cast<std::size_t>(root_k) >= mk.size()) return;
                   mk[root_k] = 1; // bit 0: visited non-gathered; bit 1: visited gathered
+                  the_vector_of_the_engine_may_grow(q_buf, q_buf.size() + 1, "the connected operations");
                   q_buf.push_back(root_k << 1);
                   for (std::size_t q_head = 0; q_head < q_buf.size(); q_head++) {
                         const long packed = q_buf[q_head];
@@ -522,6 +526,7 @@ inline double run_the_closing(const long k,
                                           if (aux.gs_entries[e].scan_op == o.operation) { found_e = true; break; }
                                     }
                                     if (!found_e) {
+                                          the_vector_of_the_engine_may_grow(aux.gs_entries, aux.gs_entries.size() + 1, "the gathered scan entries");
                                           aux.gs_entries.push_back(
                                               off_tls_aux_tables::gathered_scan_entry{o.operation, nullptr});
                                     }
@@ -530,6 +535,7 @@ inline double run_the_closing(const long k,
                                           if (aux.gs_restores[r].slot == &o) { dup_slot = true; break; }
                                     }
                                     if (!dup_slot) {
+                                          the_vector_of_the_engine_may_grow(aux.gs_restores, aux.gs_restores.size() + 1, "the gathered scan restores");
                                           aux.gs_restores.push_back(
                                               off_tls_aux_tables::gathered_scan_restore{&o, o, x.concatenates});
                                     }
@@ -538,6 +544,7 @@ inline double run_the_closing(const long k,
                               const char bit = edge_gath ? 2 : 1;
                               if (static_cast<std::size_t>(o.operation) < mk.size() && (mk[o.operation] & bit) == 0) {
                                     mk[o.operation] = static_cast<char>(mk[o.operation] | bit);
+                                    the_vector_of_the_engine_may_grow(q_buf, q_buf.size() + 1, "the connected operations");
                                     q_buf.push_back((o.operation << 1) | (edge_gath ? 1L : 0L));
                               }
                         }
@@ -673,6 +680,9 @@ inline double run_the_closing(const long k,
           && st.inside == 1;
       std::vector<char>& marked = st.marked;
       std::vector<int>& rel_id = st.rel_id;
+      if (signs && rel_id.size() < marked.size()) {
+            the_vector_of_the_engine_may_grow(rel_id, marked.size(), "the relative ids of the operations");
+      }
       if (signs && rel_id.size() < marked.size()) rel_id.resize(marked.size(), 0);
       std::vector<long>& connected = st.connected;
       connected.clear();
@@ -719,6 +729,7 @@ inline double run_the_closing(const long k,
                         } else {
                               marked[o.operation] = 1;
                               if (signs) rel_id[o.operation] = static_cast<int>(connected.size() + 2);
+                              the_vector_of_the_engine_may_grow(connected, connected.size() + 1, "the connected operations");
                               connected.push_back(o.operation);
                               //// (cut PR1 b: an operation taken before the chunk that this closing reverses in a loop
                               ////  chunk's probe pass has its written state from earlier chunks, which the undo cannot
@@ -871,6 +882,7 @@ inline double run_the_closing(const long k,
                                    && (h.evaluation_of_the_kept_rows != evaluation
                                        || h.rows_kept == 0)) {
                               marked[o.operation] = 1;
+                              the_vector_of_the_engine_may_grow(meet_visited, meet_visited.size() + 1, "the meet-visited operations");
                               meet_visited.push_back(o.operation);
                               self(self, h);
                         }
@@ -926,6 +938,7 @@ inline double run_the_closing(const long k,
                               const bool unread = h.marks_before == 6 || h.marks_before == 4;
                               if (unread && !h.kept_for_later_closings) {
                                     if (marks_of_this_thread != nullptr) {
+                                          the_vector_of_the_engine_may_grow(marks_of_this_thread->skipped, marks_of_this_thread->skipped.size() + 1, "the skipped operations of the thread");
                                           marks_of_this_thread->skipped.push_back(static_cast<int>(o.operation));
                                     }
                               } else if (!readers_only || h.forward_only_reads_its_operands) {
@@ -1086,6 +1099,7 @@ inline double run_the_closing(const long k,
       }
       std::vector<operation*>& order = state_of_this_thread().order;
       order.clear();
+      the_vector_of_the_engine_may_grow(order, connected.size(), "the operation order of the closing");
       for (const long j : connected) order.push_back(&pool[j]);
       const long rows_of_a_chunk = c.name == static_cast<int>(::nico::chunked_var::call::of_a_sum_over_rows)
           ? c.workspace_rows : (c.one_piece ? c.R : chunk_size_of(c.R));
@@ -1293,6 +1307,7 @@ inline double run_the_closing(const long k,
                   }
                   const long cost
                       = x->R * (2 + std::max(x->n_operands, 1) + x->scratch_columns);
+                  the_vector_of_the_engine_may_grow(few, few.size() + 1, "the run-once candidates of the closing");
                   few.emplace_back(x->R, std::make_pair(cost, static_cast<long>(p)));
             }
             std::sort(few.begin(), few.end());
@@ -2514,6 +2529,7 @@ inline double run_the_closing(const long k,
                                         = aux.active_bypasses.size() - first_bypass_entry;
                                     if (prev_count == 0) return;
                                     const std::size_t end_rb = aux.bypass_recipe_binds.size();
+                                    the_vector_of_the_engine_may_grow(aux.bypass_undos, aux.bypass_undos.size() + (end_rb - first_recipe_bind), "the bypass undos");
                                     for (std::size_t rb = first_recipe_bind; rb < end_rb; rb++) {
                                           const bypass_recipe_bind& item = aux.bypass_recipe_binds[rb];
                                           aux.bypass_undos.push_back(bypass_cache_undo{
@@ -2543,6 +2559,7 @@ inline double run_the_closing(const long k,
                         int* const target_of = aux.bypass_target_of_step.data() + first_bypass_target;
                         const std::size_t prev_count = aux.active_bypasses.size() - first_bypass_entry;
                         bool same_recipe = walk_was_replayed && prev_count > 0;
+                        the_vector_of_the_engine_may_grow(aux.bypass_recipe_subkinds, first_recipe_subkind + n_cands, "the bypass recipe subkinds");
                         aux.bypass_recipe_subkinds.resize(first_recipe_subkind + n_cands);
                         aux.bypass_recipe_binds.resize(first_recipe_bind);
                         aux.bypass_kept_active.resize(first_kept_active);
@@ -2586,6 +2603,8 @@ inline double run_the_closing(const long k,
                                                 const long* const sz = count_for(rd, e->i);
                                                 const long cnt = sz == nullptr ? rd_rows : *sz;
                                                 if (cnt <= 0) continue;
+                                                the_vector_of_the_engine_may_grow(aux.bypass_undos, aux.bypass_undos.size() + 1, "the bypass undos");
+                                                the_vector_of_the_engine_may_grow(aux.bypass_recipe_binds, aux.bypass_recipe_binds.size() + 1, "the bypass recipe binds");
                                                 aux.bypass_undos.push_back(bypass_cache_undo{
                                                     &e->o->column_in_the_plan, e->o->column_in_the_plan,
                                                     &e->o->held_in_the_plan, e->o->held_in_the_plan});
@@ -2595,6 +2614,8 @@ inline double run_the_closing(const long k,
                                                 e->o->column_in_the_plan = v_col;
                                                 e->o->held_in_the_plan = &v;
                                                 if (e->i < operands_in_the_first_lines) {
+                                                      the_vector_of_the_engine_may_grow(aux.bypass_undos, aux.bypass_undos.size() + 1, "the bypass undos");
+                                                      the_vector_of_the_engine_may_grow(aux.bypass_recipe_binds, aux.bypass_recipe_binds.size() + 1, "the bypass recipe binds");
                                                       aux.bypass_undos.push_back(bypass_cache_undo{
                                                           &rd.columns_in_the_plan[e->i],
                                                           rd.columns_in_the_plan[e->i],
@@ -2634,6 +2655,7 @@ inline double run_the_closing(const long k,
                                                 aux.active_bypasses[first_bypass_entry + idx_b]
                                                     = active_bypass_entry{ci_rel, target_step, subkind};
                                           } else {
+                                                the_vector_of_the_engine_may_grow(aux.active_bypasses, aux.active_bypasses.size() + 1, "the active bypasses");
                                                 aux.active_bypasses.push_back(
                                                     active_bypass_entry{ci_rel, target_step, subkind});
                                           }
@@ -2667,6 +2689,7 @@ inline double run_the_closing(const long k,
                                     s.active[a].x->bypassed_in_chunk = false;
                                     continue;
                               }
+                              the_vector_of_the_engine_may_grow(aux.bypass_kept_active, aux.bypass_kept_active.size() + 1, "the bypass kept-active indices");
                               aux.bypass_kept_active.push_back(static_cast<int>(a - first_active));
                               if (dst != a) s.active[dst] = s.active[a];
                               ++dst;
@@ -2921,12 +2944,14 @@ inline double run_the_closing(const long k,
                   const long step_delta = static_cast<long>(first_step) - kept->first_step;
                   const long list_delta = static_cast<long>(first_list) - kept->first_list;
                   const long read_delta = static_cast<long>(first_read_step) - kept->first_read_step;
+                  the_vector_of_the_engine_may_grow(s.lists, first_list + static_cast<std::size_t>(kept->lists_count), "the lists of the plan");
                   s.lists.resize(first_list + kept->lists_count);
                   for (long e = 0; e < kept->lists_count; e++) {
                         operation* const reader = s.steps[first_step + kept->lists[2 * e]].x;
                         const int i = kept->lists[2 * e + 1];
                         s.lists[first_list + e] = list_of_the_plan{reader, &reader->operands[i], i, nullptr, 0};
                   }
+                  the_vector_of_the_engine_may_grow(s.read_steps, first_read_step + static_cast<std::size_t>(kept->read_steps_count), "the read steps of the plan");
                   s.read_steps.resize(first_read_step + kept->read_steps_count);
                   for (long r = 0; r < kept->read_steps_count; r++) {
                         s.read_steps[first_read_step + r] = static_cast<int>(kept->read_steps[r] + step_delta);
@@ -3048,11 +3073,13 @@ inline double run_the_closing(const long k,
                   s.steps.resize(first_step);
                   s.lists.resize(first_list);
                   closing.step_of_the_plan = static_cast<long>(s.steps.size());
+                  the_vector_of_the_engine_may_grow(s.steps, s.steps.size() + 1, "the steps of the plan");
                   s.steps.push_back(step_of_the_plan{&closing, 0, 0});
                   for (std::size_t p = s.order.size(); p-- > 0;) {
                         operation& x = *s.order[p];
                         if (x.once) continue;
                         x.step_of_the_plan = static_cast<long>(s.steps.size());
+                        the_vector_of_the_engine_may_grow(s.steps, s.steps.size() + 1, "the steps of the plan");
                         s.steps.push_back(step_of_the_plan{&x, 0, 0});
                   }
                   const long end = static_cast<long>(s.steps.size());
@@ -3271,6 +3298,7 @@ inline double run_the_closing(const long k,
                         at += s.steps[k].lists;
                         s.steps[k].lists = 0;
                   }
+                  the_vector_of_the_engine_may_grow(s.lists, static_cast<std::size_t>(at), "the lists of the plan");
                   s.lists.resize(at);
                   for (long k = static_cast<long>(first_step); k < end && !kept_plan; k++) {
                         operation& x = *s.steps[k].x;
@@ -3292,6 +3320,7 @@ inline double run_the_closing(const long k,
                         const int first_read = static_cast<int>(s.read_steps.size());
                         for (int i = 0; i < x.n_operands; i++) {
                               const step_of_the_plan* held = step_of(x.operands[i]);
+                              if (held != nullptr) the_vector_of_the_engine_may_grow(s.read_steps, s.read_steps.size() + 1, "the read steps of the plan");
                               if (held != nullptr) s.read_steps.push_back(static_cast<int>(held - s.steps.data()));
                         }
                         step_of_the_plan& step = s.steps[k];
@@ -3609,10 +3638,12 @@ inline double run_the_closing(const long k,
                         }
                   }
                   if (s.waiting_steps.size() * 64 < s.steps.size() + 64) {
+                        the_vector_of_the_engine_may_grow(s.waiting_steps, s.steps.size() / 32 + 2, "the waiting steps of the plan");
                         s.waiting_steps.resize(s.steps.size() / 32 + 2, 0);
                   }
                   //// (room for every step of the plan after the active ones of the closings around it)
                   if (s.active.size() < first_active + s.steps.size()) {
+                        the_vector_of_the_engine_may_grow(s.active, 2 * (first_active + s.steps.size()), "the active steps of the plan");
                         s.active.resize(2 * (first_active + s.steps.size()));
                   }
                   off_tls_aux_tables& aux_bp = off_tls_aux();
@@ -3627,6 +3658,7 @@ inline double run_the_closing(const long k,
                   bypass_enabled = lends && !values_only;
                   if (bypass_enabled) {
                         const long first_s = static_cast<long>(first_step);
+                        the_vector_of_the_engine_may_grow(aux_bp.bypass_target_of_step, first_bypass_target + static_cast<std::size_t>(end - first_s), "the bypass targets of the plan");
                         aux_bp.bypass_target_of_step.resize(
                             first_bypass_target + static_cast<std::size_t>(end - first_s), -1);
                         for (long k = first_s + 1; k < end; k++) {
@@ -3659,6 +3691,7 @@ inline double run_the_closing(const long k,
                                               && takes_a_slice(*h1->x))
                                   ? static_cast<int>(h1 - s.steps.data()) : -1;
                               if (s0 < 0 && s1 < 0) continue;
+                              the_vector_of_the_engine_may_grow(aux_bp.bypass_candidates, aux_bp.bypass_candidates.size() + 1, "the bypass candidates of the plan");
                               aux_bp.bypass_candidates.push_back(bypass_candidate_step{
                                   static_cast<int>(k), s0, s1, static_cast<signed char>(bk)});
                         }
@@ -3854,6 +3887,7 @@ inline double run_the_closing(const long k,
                                       const long count) {
 
                   auto& segments = state_of_this_thread().segments;
+                  the_vector_of_the_engine_may_grow(segments, segments.size() + 1, "the row segments of the thread");
                   segments.push_back(segment_of_the_rows{reader, rows, count, -1});
                   return static_cast<long>(segments.size()) - 1;
 
@@ -3875,6 +3909,7 @@ inline double run_the_closing(const long k,
                               plan_holds = false;
                               const stan::math::var* whole = whole_vars_of_the_operation(
                                   static_cast<std::uintptr_t>(o.operation + 1));
+                              the_vector_of_the_engine_may_grow(state_of_this_thread().given_a_copy, state_of_this_thread().given_a_copy.size() + 1, "the copied operands of the thread");
                               state_of_this_thread().given_a_copy.emplace_back(&o, o);
                               o.kind = cut_vars;
                               o.vars = whole;
@@ -3922,6 +3957,7 @@ inline double run_the_closing(const long k,
                               if (q >= static_cast<long>(state_of_this_thread().clones.size())) {
                                     if (state_of_this_thread().completed > 0)
             state_of_this_thread().made_after_the_first += 1;
+                                    the_vector_of_the_engine_may_grow(state_of_this_thread().clones, state_of_this_thread().clones.size() + 1, "the operation clones of the thread");
                                     state_of_this_thread().clones.emplace_back();
                               }
                               operation& copy = state_of_this_thread().clones[q];
@@ -3980,6 +4016,7 @@ inline double run_the_closing(const long k,
                               copy.copy_before = held.last_copy;
                               held.last_copy = q;
                         }
+                        the_vector_of_the_engine_may_grow(state_of_this_thread().given_a_copy, state_of_this_thread().given_a_copy.size() + 1, "the copied operands of the thread");
                         state_of_this_thread().given_a_copy.emplace_back(&o, o);
                         o.kind = held_clone;
                         o.operation = q;
@@ -4029,6 +4066,7 @@ inline double run_the_closing(const long k,
                   }
                   auto& with_the_copies = s.order_with_the_copies;
                   with_the_copies.clear();
+                  the_vector_of_the_engine_may_grow(with_the_copies, order.size(), "the operation order with copies");
                   for (operation* x : order) with_the_copies.push_back(x);
                   order.swap(with_the_copies);
                   prepared = true;
@@ -4091,8 +4129,10 @@ inline double run_the_closing(const long k,
                   auto& segments = state_of_this_thread().segments;
                   segments.clear();
                   const std::size_t most = 2 * (order.size() + 1) * max_operands;
+                  if (segments.capacity() < most / 2) the_vector_of_the_engine_may_grow(segments, most, "the row segments of the thread");
                   if (segments.capacity() < most / 2) segments.reserve(most);
                   if (state_of_this_thread().given_positions.capacity() < most / 2) {
+                        the_vector_of_the_engine_may_grow(state_of_this_thread().given_positions, most, "the given positions of the thread");
                         state_of_this_thread().given_positions.reserve(most);
                   }
                   for (operation* x : order) {
@@ -4141,6 +4181,7 @@ inline double run_the_closing(const long k,
                                     const long* const in_turn = places_in_turn_of_this_thread(most);
                                     for (long s = x.first_segment; s >= 0; s = segments[s].next) {
                                           segments[s].reader->positions = in_turn;
+                                          the_vector_of_the_engine_may_grow(state_of_this_thread().given_positions, state_of_this_thread().given_positions.size() + 1, "the given positions of the thread");
                                           state_of_this_thread().given_positions.push_back(segments[s].reader);
                                     }
                                     x.rows = nullptr;
@@ -4220,6 +4261,7 @@ inline double run_the_closing(const long k,
                                           const segment_of_the_rows& g = segments[s];
                                           g.reader->positions = positions_of_all + k;
                                           k += g.count;
+                                          the_vector_of_the_engine_may_grow(state_of_this_thread().given_positions, state_of_this_thread().given_positions.size() + 1, "the given positions of the thread");
                                           state_of_this_thread().given_positions.push_back(g.reader);
                                     }
                                     x.rows = all;
@@ -4267,8 +4309,10 @@ inline double run_the_closing(const long k,
                   auto& with_the_copies = state_of_this_thread().order_with_the_copies;
                   with_the_copies.clear();
                   for (operation* x : order) {
+                        the_vector_of_the_engine_may_grow(with_the_copies, with_the_copies.size() + 1, "the operation order with copies");
                         with_the_copies.push_back(x);
                         for (long q = x->last_copy; q >= 0; q = state_of_this_thread().clones[q].copy_before) {
+                              the_vector_of_the_engine_may_grow(with_the_copies, with_the_copies.size() + 1, "the operation order with copies");
                               with_the_copies.push_back(&state_of_this_thread().clones[q]);
                         }
                   }
@@ -5137,6 +5181,7 @@ inline double run_the_closing(const long k,
                                                       x.kept_values = numbers_kept_for_values(x.R);
                                                       forget_the_kept_steps_at(x.kept_values);
                                                       x.row_is_kept = nullptr;
+                                                      the_vector_of_the_engine_may_grow(st.shared_temps->kept_op_ids, st.shared_temps->kept_op_ids.size() + 1, "the kept operation ids of the thread");
                                                       st.shared_temps->kept_op_ids.push_back(number);
                                                 }
                                           }
@@ -5243,12 +5288,21 @@ inline void room_after_the_first_evaluation() {
 
       };
       const std::size_t operations = more(static_cast<std::size_t>(s.taken));
+      the_vector_of_the_engine_may_grow(s.pool, operations, "the pool of operations");
+      the_vector_of_the_engine_may_grow(s.marked, 2 * operations, "the marks of the operations");
+      the_vector_of_the_engine_may_grow(s.connected, 2 * operations, "the connected operations");
+      the_vector_of_the_engine_may_grow(off_tls_aux().reclaim_live, 2 * operations, "the live-reclaim marks of the thread");
+      the_vector_of_the_engine_may_grow(off_tls_aux().reclaim_work, 2 * operations, "the live-reclaim work queue of the thread");
       s.pool.resize(operations);
       if (s.marked.size() < 2 * operations) s.marked.resize(2 * operations, 0);
       s.connected.reserve(2 * operations);
       off_tls_aux().reclaim_live.reserve(2 * operations);
       off_tls_aux().reclaim_work.reserve(2 * operations);
       if (marks_of_this_thread != nullptr) {
+            the_vector_of_the_engine_may_grow(marks_of_this_thread->before, operations, "the previous evaluation operations");
+            the_vector_of_the_engine_may_grow(marks_of_this_thread->now, operations, "the placed operations of the evaluation");
+            the_vector_of_the_engine_may_grow(marks_of_this_thread->marked, operations, "the marked operations of the thread");
+            the_vector_of_the_engine_may_grow(marks_of_this_thread->skipped, operations, "the skipped operations of the thread");
             marks_of_this_thread->before.reserve(operations);
             marks_of_this_thread->now.reserve(operations);
             marks_of_this_thread->marked.reserve(operations);
@@ -5258,13 +5312,17 @@ inline void room_after_the_first_evaluation() {
             const std::size_t cap = std::max<std::size_t>(
                 128,
                 operations);
+            the_vector_of_the_engine_may_grow(s.shared_temps->kept_op_ids, cap, "the kept operation ids of the thread");
+            the_vector_of_the_engine_may_grow(s.shared_temps->compact_patches, cap, "the compaction patches of the thread");
             s.shared_temps->kept_op_ids.reserve(cap);
             s.shared_temps->compact_patches.reserve(cap);
       }
       if (static_cast<std::size_t>(s.clones_taken) * 4 > s.clones.size() * 3) {
+            the_vector_of_the_engine_may_grow(s.clones, more(s.clones.size()), "the operation clones of the thread");
             s.clones.resize(more(s.clones.size()));
       }
       if (static_cast<std::size_t>(s.recurrences_taken) * 4 > s.recurrences.size() * 3) {
+            the_vector_of_the_engine_may_grow(s.recurrences, more(s.recurrences.size()), "the recurrences of the thread");
             s.recurrences.resize(more(s.recurrences.size()));
       }
       if (kept_heap_blocks() != nullptr) kept_heap_blocks()->give_spares_to_the_small_classes();
@@ -5323,6 +5381,8 @@ inline void reserve_workspace_headroom(
             const std::size_t rcap = std::max<std::size_t>(
                 128,
                 2 * static_cast<std::size_t>(s.taken));
+            the_vector_of_the_engine_may_grow(off_tls_aux().reclaim_live, rcap, "the live-reclaim marks of the thread");
+            the_vector_of_the_engine_may_grow(off_tls_aux().reclaim_work, rcap, "the live-reclaim work queue of the thread");
             off_tls_aux().reclaim_live.reserve(rcap);
             off_tls_aux().reclaim_work.reserve(rcap);
       }

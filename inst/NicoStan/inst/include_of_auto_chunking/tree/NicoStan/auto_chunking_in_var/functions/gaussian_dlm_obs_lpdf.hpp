@@ -477,5 +477,682 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_b
 
 }
 
+//// ---- Cut GD1 b: V a matrix, stock's first overload (prim :69-184), on GD1's form. Per column i, with vars stock's
+//// ---- numbers are those of Stan's reverse functions and of its prim inverse_spd on stan::math::var: a = G m;
+//// ---- R = quad_form_sym(C, G') + W; f = F' a; Q = quad_form_sym(R, F) + V; Q_inv = inverse_spd(Q); e = y_i - f;
+//// ---- A = (R F) Q_inv; m = a + A e; C = R - quad_form_sym(Q, A'); lp -= 0.5 (log_determinant_spd(Q)
+//// ---- + trace_quad_form(Q_inv, e)). The numbers' inverse_spd is functions/inverse_spd.hpp's own forward of stock on
+//// ---- vars (IS3, :582-668); log_determinant_spd's LDLT is of Q's numbers (rev log_determinant_spd :15-36), Eigen's
+//// ---- on doubles (ldlt_steps_in_the_store). A transposed operand stock's rev functions copy plain first (G', F', A')
+//// ---- is copied into a room, so each product is the kernel stock runs (cdb946f3's point of 12:2x).
+namespace pieces_of_gaussian_dlm_obs {
+
+//// (the rooms of one column with V a matrix: numbers, taken once before the loops; the factor of Q's LDLT used for the
+////  solve and the second factor of log_determinant_spd, with their temps and transpositions)
+struct rooms_of_a_column_with_a_matrix_V {
+
+      double* a;
+      double* R;
+      double* GC;
+      double* ret;
+      double* f;
+      double* FR;
+      double* Qd;
+      double* Q;
+      double* factor;
+      double* factor_of_the_log_determinant;
+      double* temp;
+      int* transpositions;
+      int* transpositions_of_the_log_determinant;
+      double* Q_inv;
+      double* e;
+      double* RF;
+      double* A;
+      double* Ae;
+      double* At;
+      double* AQ;
+      double* AQAt;
+      double* Qe;
+      long kc;
+      long mc;
+
+};
+
+//// (one column i of y in numbers, V a matrix, stock's loop body (:131-158) with the numbers of Stan's reverse functions,
+////  each an Eigen expression on Maps of the rooms; m, C the state in place; F (n by r) and its copy Ft (r by n), G and
+////  Gt (n by n), V (r by r), W (n by n) column-major, y_column (r))
+inline void one_column_of_stans_filter_with_a_matrix_V_in_numbers(const long n,
+                                                                  const long r,
+                                                                  double* m,
+                                                                  double* C,
+                                                                  rooms_of_a_column_with_a_matrix_V& w,
+                                                                  const double* F,
+                                                                  const double* Ft,
+                                                                  const double* G,
+                                                                  const double* Gt,
+                                                                  const double* V,
+                                                                  const double* W,
+                                                                  const double* y_column,
+                                                                  double& lp) {
+
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C, n, n);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(w.a, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> R_m(w.R, n, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(w.GC, n, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(w.ret, n, n);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> f_m(w.f, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> FR_m(w.FR, r, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> Qd_m(w.Qd, r, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_m(w.Q, r, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_inv_m(w.Q_inv, r, r);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> e_m(w.e, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> RF_m(w.RF, n, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> A_m(w.A, n, r);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> Ae_m(w.Ae, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> At_m(w.At, r, n);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> AQ_m(w.AQ, n, r);
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> AQAt_m(w.AQAt, n, n);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> Qe_m(w.Qe, r);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> F_m(F, n, r);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ft_m(Ft, r, n);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G, n, n);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt, n, n);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> V_m(V, r, r);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W, n, n);
+      const Eigen::Map<const Eigen::Matrix<double, -1, 1>> y_m(y_column, r);
+      //// a = multiply(G_ref, m): rev multiply's G * m.val()
+      a_m.noalias() = G_m * m_m;
+      //// R = quad_form_sym(C, transpose(G_ref)) + W_ref: check_symmetric; rev quad_form's B' A B, B = G', left first;
+      //// M = 0.5 (Cd + Cd'); then + W
+      stan::math::check_symmetric("quad_form_sym", "A", C_m);
+      GC_m.noalias() = Gt_m.transpose() * C_m;
+      ret_m.noalias() = GC_m * Gt_m;
+      R_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
+      //// f = multiply(transpose(F_ref), a): rev multiply's plain copy of F' times a.val()
+      f_m.noalias() = Ft_m * a_m;
+      //// Q = quad_form_sym(R, F_ref) + V_ref: check_symmetric; B' A B with B = F, left first; M = 0.5 (Cd + Cd'); + V
+      stan::math::check_symmetric("quad_form_sym", "A", R_m);
+      FR_m.noalias() = F_m.transpose() * R_m;
+      Qd_m.noalias() = FR_m * F_m;
+      Q_m = 0.5 * (Qd_m + Qd_m.transpose()) + V_m;
+      //// Q_inv = inverse_spd(Q): stock's prim body on stan::math::var, as functions/inverse_spd.hpp IS3 :587-666 runs
+      //// it in numbers: check_symmetric; mmt = 0.5 (m + m'); the LDLT; its three checks; then ldlt.solve(I)
+      stan::math::check_symmetric("inverse_spd", "m", Q_m);
+      for (long q = 0; q < r; q++) {
+            for (long p = 0; p < q; p++) {
+                  const double v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
+                  w.factor[p + q * r] = v;
+                  w.factor[q + p * r] = v;
+            }
+            const double d = w.Q[q + q * r];
+            w.factor[q + q * r] = 0.5 * (d + d);
+      }
+      Eigen::Map<Eigen::Matrix<double, -1, -1>> mat(w.factor, r, r);
+      Eigen::Map<Eigen::Matrix<double, -1, 1>> temp(w.temp, r);
+      Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
+      const bool ret = ldlt_steps_in_the_store_as_stock_on_vars(w.factor, nullptr, w.temp, w.transpositions, r, sign);
+      if (!ret) {
+            stan::math::throw_domain_error("invese_spd", "LDLT factor failed", "", "");
+      }
+      if (!(sign == Eigen::internal::PositiveSemiDef || sign == Eigen::internal::ZeroSign)) {
+            stan::math::throw_domain_error("invese_spd", "matrix not positive definite", "", "");
+      }
+      for (long k = 0; k < r; k++) {
+            if (!(mat.coeff(k, k) > 0.0)) {
+                  temp = mat.diagonal();
+                  stan::math::check_positive("inverse_spd", "matrix not positive definite", temp);
+            }
+      }
+      const double tolerance = (std::numeric_limits<double>::min)();
+      Q_inv_m.setZero();
+      for (long j = 0; j < r; j++) Q_inv_m.coeffRef(j, j) = 1.0;
+      transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, true);
+      unit_lower_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
+      for (long i = 0; i < r; i++) {
+            const double d = mat.coeff(i, i);
+            if (std::abs(d) > tolerance) {
+                  Q_inv_m.row(i) /= d;
+            } else {
+                  Q_inv_m.row(i).setZero();
+            }
+      }
+      unit_upper_of_the_transpose_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
+      transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, false);
+      //// e = y_ref.col(i) - f
+      e_m = y_m - f_m;
+      //// A = multiply(multiply(R, F_ref), Q_inv): R.val() * F, then times Q_inv.val()
+      RF_m.noalias() = R_m * F_m;
+      A_m.noalias() = RF_m * Q_inv_m;
+      //// m = a + multiply(A, e)
+      Ae_m.noalias() = A_m * e_m;
+      m_m = a_m + Ae_m;
+      //// C = R - quad_form_sym(Q, transpose(A)): check_symmetric; B' A B with B = A' (rev quad_form's copy of it), left
+      //// first; M = 0.5 (Cd + Cd'); R minus it
+      stan::math::check_symmetric("quad_form_sym", "A", Q_m);
+      At_m = A_m.transpose();
+      AQ_m.noalias() = At_m.transpose() * Q_m;
+      AQAt_m.noalias() = AQ_m * At_m;
+      C_m = R_m - 0.5 * (AQAt_m + AQAt_m.transpose());
+      //// lp -= 0.5 * (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): rev log_determinant_spd on Q's numbers, its
+      //// own LDLT of Q (not of mmt), its checks and messages, sum(log(vectorD)); prim trace_quad_form :31
+      stan::math::check_symmetric("log_determinant", "M", Q_m);
+      for (long q = 0; q < r * r; q++) w.factor_of_the_log_determinant[q] = w.Q[q];
+      Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
+      const bool factored = ldlt_steps_in_the_store(w.factor_of_the_log_determinant, nullptr, w.temp,
+                                                    w.transpositions_of_the_log_determinant, r, sign_of_the_log_determinant);
+      if (!factored) {
+            stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "failed LDLT factorization");
+      }
+      bool a_number_of_D_is_too_small = false;
+      for (long k = 0; k < r; k++) {
+            if (w.factor_of_the_log_determinant[k + k * r] <= 1e-16) a_number_of_D_is_too_small = true;
+      }
+      if (sign_of_the_log_determinant == Eigen::internal::NegativeSemiDef
+          || sign_of_the_log_determinant == Eigen::internal::ZeroSign || a_number_of_D_is_too_small) {
+            stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "matrix is negative definite");
+      }
+      double log_determinant = stan::math::log(w.factor_of_the_log_determinant[0]);
+      for (long k = 1; k < r; k++) log_determinant += stan::math::log(w.factor_of_the_log_determinant[k + k * r]);
+      Qe_m.noalias() = Q_inv_m * e_m;
+      const double trace = e_m.cwiseProduct(Qe_m).sum();
+      lp -= 0.5 * (log_determinant + trace);
+
+}
+
+//// (the rooms of one column with V a matrix on vars, for the reverse)
+struct rooms_of_a_column_with_a_matrix_V_on_vars {
+
+      stan::math::var* a;
+      stan::math::var* R;
+      stan::math::var* GC;
+      stan::math::var* ret;
+      stan::math::var* f;
+      stan::math::var* FR;
+      stan::math::var* Q;
+      stan::math::var* factor;
+      stan::math::var* temp;
+      int* transpositions;
+      stan::math::var* Q_inv;
+      stan::math::var* e;
+      stan::math::var* RF;
+      stan::math::var* A;
+      stan::math::var* AQ;
+      stan::math::var* AQAt;
+
+};
+
+//// (Eigen's ldlt_inplace<Lower>::unblocked on a room of vars, what stock's inverse_spd runs on stan::math::var (LDLT.h),
+////  its transpositions and temp in rooms; true when Eigen's info() would be Success)
+inline bool ldlt_of_a_room_of_vars(stan::math::var* factor,
+                                   stan::math::var* temp_room,
+                                   int* transpositions_of_the_factor,
+                                   const long k,
+                                   Eigen::internal::SignMatrix& sign) {
+
+      Eigen::Map<Eigen::Matrix<stan::math::var, -1, -1>> mat(factor, k, k);
+      Eigen::Map<Eigen::Matrix<stan::math::var, -1, 1>> temp(temp_room, k);
+      transpositions_in_the_storage_made_once transpositions{transpositions_of_the_factor, k};
+      sign = Eigen::internal::ZeroSign;
+      return Eigen::internal::ldlt_inplace<Eigen::Lower>::unblocked(mat, transpositions, temp, sign);
+
+}
+
+//// (the same column on vars for the reverse: Stan's own operations on stan::math::var one coefficient at a go; the LDLT
+////  Eigen's own on the room; LDLT::solve(I)'s steps (P, unit lower, D, unit upper, P') one coefficient at a go;
+////  log_determinant_spd as sum(log(D)) of that LDLT, whose gradient is stock's Q^-T)
+template <typename SF, typename SG, typename SV, typename SW, typename SY>
+inline void one_column_of_stans_filter_with_a_matrix_V_on_vars(const long n,
+                                                               const long r,
+                                                               stan::math::var* m,
+                                                               stan::math::var* C,
+                                                               rooms_of_a_column_with_a_matrix_V_on_vars& w,
+                                                               const SF* F,
+                                                               const SG* G,
+                                                               const SV* V,
+                                                               const SW* W,
+                                                               const SY* y_column,
+                                                               stan::math::var& lp) {
+
+      //// a = G m
+      for (long k = 0; k < n; k++) {
+            stan::math::var sum = G[k] * m[0];
+            for (long l = 1; l < n; l++) sum += G[k + l * n] * m[l];
+            w.a[k] = sum;
+      }
+      //// R = 0.5 (ret + ret') + W with ret = (G C) G'
+      for (long l = 0; l < n; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = G[k] * C[l * n];
+                  for (long q = 1; q < n; q++) sum += G[k + q * n] * C[q + l * n];
+                  w.GC[k + l * n] = sum;
+            }
+      }
+      for (long l = 0; l < n; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = w.GC[k] * G[l];
+                  for (long q = 1; q < n; q++) sum += w.GC[k + q * n] * G[l + q * n];
+                  w.ret[k + l * n] = sum;
+            }
+      }
+      for (long l = 0; l < n; l++) {
+            for (long k = 0; k < n; k++) w.R[k + l * n] = 0.5 * (w.ret[k + l * n] + w.ret[l + k * n]) + W[k + l * n];
+      }
+      //// f = F' a
+      for (long j = 0; j < r; j++) {
+            stan::math::var sum = F[j * n] * w.a[0];
+            for (long k = 1; k < n; k++) sum += F[k + j * n] * w.a[k];
+            w.f[j] = sum;
+      }
+      //// Q = 0.5 (Qd + Qd') + V with Qd = (F' R) F, Qd held in the Q_inv room until the solve writes it
+      for (long l = 0; l < n; l++) {
+            for (long j = 0; j < r; j++) {
+                  stan::math::var sum = F[j * n] * w.R[l * n];
+                  for (long q = 1; q < n; q++) sum += F[q + j * n] * w.R[q + l * n];
+                  w.FR[j + l * r] = sum;
+            }
+      }
+      stan::math::var* const Qd = w.Q_inv;
+      for (long l = 0; l < r; l++) {
+            for (long j = 0; j < r; j++) {
+                  stan::math::var sum = w.FR[j] * F[l * n];
+                  for (long q = 1; q < n; q++) sum += w.FR[j + q * r] * F[q + l * n];
+                  Qd[j + l * r] = sum;
+            }
+      }
+      for (long l = 0; l < r; l++) {
+            for (long j = 0; j < r; j++) w.Q[j + l * r] = 0.5 * (Qd[j + l * r] + Qd[l + j * r]) + V[j + l * r];
+      }
+      //// Q_inv = inverse_spd(Q): mmt; Eigen's LDLT on the room; solve(I)
+      for (long q = 0; q < r; q++) {
+            for (long p = 0; p < q; p++) {
+                  const stan::math::var v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
+                  w.factor[p + q * r] = v;
+                  w.factor[q + p * r] = v;
+            }
+            w.factor[q + q * r] = 0.5 * (w.Q[q + q * r] + w.Q[q + q * r]);
+      }
+      Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
+      ldlt_of_a_room_of_vars(w.factor, w.temp, w.transpositions, r, sign);
+      const double tolerance = (std::numeric_limits<double>::min)();
+      for (long l = 0; l < r; l++) {
+            for (long j = 0; j < r; j++) w.Q_inv[j + l * r] = (j == l) ? 1.0 : 0.0;
+      }
+      for (long i = 0; i < r; i++) {
+            const long t = w.transpositions[i];
+            if (t != i) {
+                  for (long l = 0; l < r; l++) std::swap(w.Q_inv[i + l * r], w.Q_inv[t + l * r]);
+            }
+      }
+      for (long l = 0; l < r; l++) {
+            for (long i = 1; i < r; i++) {
+                  for (long k = 0; k < i; k++) w.Q_inv[i + l * r] -= w.factor[i + k * r] * w.Q_inv[k + l * r];
+            }
+            for (long i = 0; i < r; i++) {
+                  if (std::abs(w.factor[i + i * r].val()) > tolerance) {
+                        w.Q_inv[i + l * r] = w.Q_inv[i + l * r] / w.factor[i + i * r];
+                  } else {
+                        w.Q_inv[i + l * r] = 0.0;
+                  }
+            }
+            for (long i = r - 2; i >= 0; i--) {
+                  for (long k = i + 1; k < r; k++) w.Q_inv[i + l * r] -= w.factor[k + i * r] * w.Q_inv[k + l * r];
+            }
+      }
+      for (long i = r - 1; i >= 0; i--) {
+            const long t = w.transpositions[i];
+            if (t != i) {
+                  for (long l = 0; l < r; l++) std::swap(w.Q_inv[i + l * r], w.Q_inv[t + l * r]);
+            }
+      }
+      //// e = y - f
+      for (long j = 0; j < r; j++) w.e[j] = y_column[j] - w.f[j];
+      //// A = (R F) Q_inv
+      for (long l = 0; l < r; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = w.R[k] * F[l * n];
+                  for (long q = 1; q < n; q++) sum += w.R[k + q * n] * F[q + l * n];
+                  w.RF[k + l * n] = sum;
+            }
+      }
+      for (long l = 0; l < r; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = w.RF[k] * w.Q_inv[l * r];
+                  for (long q = 1; q < r; q++) sum += w.RF[k + q * n] * w.Q_inv[q + l * r];
+                  w.A[k + l * n] = sum;
+            }
+      }
+      //// m = a + A e
+      for (long k = 0; k < n; k++) {
+            stan::math::var sum = w.A[k] * w.e[0];
+            for (long j = 1; j < r; j++) sum += w.A[k + j * n] * w.e[j];
+            m[k] = w.a[k] + sum;
+      }
+      //// C = R - 0.5 (AQAt + AQAt') with AQAt = (A Q) A'
+      for (long l = 0; l < r; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = w.A[k] * w.Q[l * r];
+                  for (long q = 1; q < r; q++) sum += w.A[k + q * n] * w.Q[q + l * r];
+                  w.AQ[k + l * n] = sum;
+            }
+      }
+      for (long l = 0; l < n; l++) {
+            for (long k = 0; k < n; k++) {
+                  stan::math::var sum = w.AQ[k] * w.A[l];
+                  for (long q = 1; q < r; q++) sum += w.AQ[k + q * n] * w.A[l + q * n];
+                  w.AQAt[k + l * n] = sum;
+            }
+      }
+      for (long l = 0; l < n; l++) {
+            for (long k = 0; k < n; k++) C[k + l * n] = w.R[k + l * n] - 0.5 * (w.AQAt[k + l * n] + w.AQAt[l + k * n]);
+      }
+      //// lp -= 0.5 (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): sum(log(D)) of the LDLT of Q's symmetric part,
+      //// in the factor room (cut GD1 d, FUNCTIONS-QC's GD1b-sym: rev log_determinant_spd adds log_det.adj() Q^-T to every
+      //// element, and an LDLT reads the lower triangle alone, so the same stan::math::var 0.5 (Q(p, q) + Q(q, p)) goes in
+      //// both places; for a symmetric Q its value is the same and its gradient is stock's)
+      //// for (long q = 0; q < r * r; q++) w.factor[q] = w.Q[q];
+      for (long q = 0; q < r; q++) {
+            for (long p = 0; p < q; p++) {
+                  const stan::math::var v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
+                  w.factor[p + q * r] = v;
+                  w.factor[q + p * r] = v;
+            }
+            w.factor[q + q * r] = w.Q[q + q * r];
+      }
+      Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
+      ldlt_of_a_room_of_vars(w.factor, w.temp, w.transpositions, r, sign_of_the_log_determinant);
+      stan::math::var log_determinant = stan::math::log(w.factor[0]);
+      for (long k = 1; k < r; k++) log_determinant += stan::math::log(w.factor[k + k * r]);
+      stan::math::var trace = 0.0;
+      for (long j = 0; j < r; j++) {
+            stan::math::var sum = w.Q_inv[j] * w.e[0];
+            for (long q = 1; q < r; q++) sum += w.Q_inv[j + q * r] * w.e[q];
+            trace += w.e[j] * sum;
+      }
+      lp -= 0.5 * (log_determinant + trace);
+
+}
+
+}  // namespace pieces_of_gaussian_dlm_obs
+
+template <bool propto, typename T_y, typename T_F, typename T_G, typename T_V, typename T_W, typename T_m0,
+          typename T_C0>
+stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_with_a_matrix_V_by_chunks(const T_y& y,
+                                                                                                       const T_F& F,
+                                                                                                       const T_G& G,
+                                                                                                       const T_V& V,
+                                                                                                       const T_W& W,
+                                                                                                       const T_m0& m0,
+                                                                                                       const T_C0& C0) {
+
+      namespace p103 = pieces_of_agent_103;
+      namespace pg = pieces_of_gaussian_dlm_obs;
+      static constexpr const char* function = "gaussian_dlm_obs_lpdf";
+      constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
+      constexpr bool F_has_vars = !stan::is_constant_all<T_F>::value;
+      constexpr bool G_has_vars = !stan::is_constant_all<T_G>::value;
+      constexpr bool V_has_vars = !stan::is_constant_all<T_V>::value;
+      constexpr bool W_has_vars = !stan::is_constant_all<T_W>::value;
+      constexpr bool m0_has_vars = !stan::is_constant_all<T_m0>::value;
+      constexpr bool C0_has_vars = !stan::is_constant_all<T_C0>::value;
+      //// (stock's size checks, :84-90)
+      stan::math::check_size_match(function, "columns of F", F.cols(), "rows of y", y.rows());
+      stan::math::check_size_match(function, "rows of F", F.rows(), "rows of G", G.rows());
+      stan::math::check_size_match(function, "rows of V", V.rows(), "rows of y", y.rows());
+      stan::math::check_size_match(function, "rows of W", W.rows(), "rows of G", G.rows());
+      stan::math::check_size_match(function, "size of m0", m0.size(), "rows of G", G.rows());
+      stan::math::check_size_match(function, "rows of C0", C0.rows(), "rows of G", G.rows());
+      stan::math::check_square(function, "G", G);
+      const long r = static_cast<long>(y.rows());
+      const long T = static_cast<long>(y.cols());
+      const long n = static_cast<long>(G.rows());
+      const long R = r * T;
+      const long V_rows = static_cast<long>(V.rows());
+      const long V_cols = static_cast<long>(V.cols());
+      const long W_rows = static_cast<long>(W.rows());
+      const long W_cols = static_cast<long>(W.cols());
+      const long C0_rows = static_cast<long>(C0.rows());
+      const long C0_cols = static_cast<long>(C0.cols());
+      const long rows_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>()));
+      //// (GD1 c's form: the columns of a chunk from the calculator over the bytes one column's reverse makes; the varis of
+      ////  one_column_of_stans_filter_with_a_matrix_V_on_vars, an upper count of its products, solves and LDLTs)
+      const long varis_of_a_column = 4 * n * n * n + 6 * n * n * r + 6 * n * r * r + 3 * r * r * r + 6 * n * n + 13 * r * r
+                                     + 4 * n * r + 6 * r + n + 5;
+      const long bytes_of_a_column = std::max(1L, varis_of_a_column) * bytes_of_a_row_of<Eigen::Matrix<stan::math::var, -1, 1>>();
+      const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(T, bytes_of_a_column));
+      //// (the seven operands and their rows in rooms of the store, as GD1)
+      constexpr long numbers_of_an_operand = (sizeof(operand_run_by_chunks) + sizeof(double) - 1) / sizeof(double);
+      operand_run_by_chunks* const o
+          = reinterpret_cast<operand_run_by_chunks*>(::nico::auto_chunking::numbers_of_the_evaluation(7 * numbers_of_an_operand));
+      new (o + 0) operand_run_by_chunks(y_has_vars ? one_operand_of_the_vars(std::max(1L, R)) : operand_run_by_chunks{});
+      new (o + 1) operand_run_by_chunks(F_has_vars ? one_operand_of_the_vars(std::max(1L, n * r)) : operand_run_by_chunks{});
+      new (o + 2) operand_run_by_chunks(G_has_vars ? one_operand_of_the_vars(std::max(1L, n * n)) : operand_run_by_chunks{});
+      new (o + 3) operand_run_by_chunks(V_has_vars ? one_operand_of_the_vars(std::max(1L, V_rows * V_cols)) : operand_run_by_chunks{});
+      new (o + 4) operand_run_by_chunks(W_has_vars ? one_operand_of_the_vars(std::max(1L, W_rows * W_cols)) : operand_run_by_chunks{});
+      new (o + 5) operand_run_by_chunks(operand_of(m0, n));
+      new (o + 6) operand_run_by_chunks(C0_has_vars ? one_operand_of_the_vars(std::max(1L, C0_rows * C0_cols)) : operand_run_by_chunks{});
+      operand_run_by_chunks& y_o = o[0];
+      operand_run_by_chunks& F_o = o[1];
+      operand_run_by_chunks& G_o = o[2];
+      operand_run_by_chunks& V_o = o[3];
+      operand_run_by_chunks& W_o = o[4];
+      operand_run_by_chunks& m0_o = o[5];
+      operand_run_by_chunks& C0_o = o[6];
+      double* const y_values = p103::values_and_nodes_of_a_matrix(y, y_o, rows_of_a_chunk);
+      double* const F_values = p103::values_and_nodes_of_a_matrix(F, F_o, rows_of_a_chunk);
+      double* const G_values = p103::values_and_nodes_of_a_matrix(G, G_o, rows_of_a_chunk);
+      double* const V_values = p103::values_and_nodes_of_a_matrix(V, V_o, rows_of_a_chunk);
+      double* const W_values = p103::values_and_nodes_of_a_matrix(W, W_o, rows_of_a_chunk);
+      double* const m0_values = ::nico::auto_chunking::numbers_of_the_evaluation(std::max(1L, n));
+      for (long s = 0; s < n; s += rows_of_a_chunk) {
+            const long k = std::min(n - s, rows_of_a_chunk);
+            fill_the_rows_of(m0_o, m0, s, k);
+            for (long i = s; i < s + k; i++) m0_values[i] = m0_o.value(i);
+      }
+      double* const C0_values = p103::values_and_nodes_of_a_matrix(C0, C0_o, rows_of_a_chunk);
+      //// (stock's value checks in its order, :100-112, on the blocks)
+      if (!p103::values_are_finite(y_values, R)) {
+            stan::math::check_finite(function, "y", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(y_values, r, T));
+      }
+      if (!p103::values_are_finite(F_values, n * r)) {
+            stan::math::check_finite(function, "F", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(F_values, n, r));
+      }
+      if (!p103::values_are_finite(G_values, n * n)) {
+            stan::math::check_finite(function, "G", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(G_values, n, n));
+      }
+      stan::math::check_finite(function, "V", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(V_values, V_rows, V_cols));
+      pg::check_pos_semidefinite_of_the_values(function, "V", V_values, V_rows, V_cols);
+      stan::math::check_finite(function, "W", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(W_values, W_rows, W_cols));
+      pg::check_pos_semidefinite_of_the_values(function, "W", W_values, W_rows, W_cols);
+      stan::math::check_finite(function, "m0", Eigen::Map<const Eigen::Matrix<double, -1, 1>>(m0_values, n));
+      pg::check_pos_semidefinite_of_the_values(function, "C0", C0_values, C0_rows, C0_cols);
+      stan::math::check_finite(function, "C0", Eigen::Map<const Eigen::Matrix<double, -1, -1>>(C0_values, C0_rows, C0_cols));
+      if (R == 0) {
+            return 0.0;
+      }
+      double lp = 0.0;
+      if constexpr (stan::math::include_summand<propto>::value) {
+            lp -= stan::math::HALF_LOG_TWO_PI * static_cast<double>(r) * static_cast<double>(T);
+      }
+      if constexpr (stan::math::include_summand<propto, T_y, T_F, T_G, T_V, T_W, T_m0, T_C0>::value) {
+            namespace ac = ::nico::auto_chunking;
+            const long n_chunks = (T + columns_of_a_chunk - 1) / columns_of_a_chunk;
+            const long state = n + n * n;
+            double* const kept = ac::numbers_of_the_evaluation(n_chunks * state);
+            //// (G' and F', the plain copies stock's rev functions take of transpose(G_ref) and transpose(F_ref))
+            double* const Gt_values = ac::numbers_of_the_evaluation(n * n);
+            for (long l = 0; l < n; l++) {
+                  for (long k = 0; k < n; k++) Gt_values[k + l * n] = G_values[l + k * n];
+            }
+            double* const Ft_values = ac::numbers_of_the_evaluation(r * n);
+            for (long l = 0; l < n; l++) {
+                  for (long j = 0; j < r; j++) Ft_values[j + l * r] = F_values[l + j * n];
+            }
+            double* const m_d = ac::numbers_of_the_evaluation(n);
+            double* const C_d = ac::numbers_of_the_evaluation(n * n);
+            pg::rooms_of_a_column_with_a_matrix_V w;
+            w.a = ac::numbers_of_the_evaluation(n);
+            w.R = ac::numbers_of_the_evaluation(n * n);
+            w.GC = ac::numbers_of_the_evaluation(n * n);
+            w.ret = ac::numbers_of_the_evaluation(n * n);
+            w.f = ac::numbers_of_the_evaluation(r);
+            w.FR = ac::numbers_of_the_evaluation(r * n);
+            w.Qd = ac::numbers_of_the_evaluation(r * r);
+            w.Q = ac::numbers_of_the_evaluation(r * r);
+            w.factor = ac::numbers_of_the_evaluation(r * r);
+            w.factor_of_the_log_determinant = ac::numbers_of_the_evaluation(r * r);
+            w.temp = ac::numbers_of_the_evaluation(r);
+            void* place_of_the_view = nullptr;
+            w.transpositions = ac::integers_in_storage_made_once(static_cast<std::size_t>(r), place_of_the_view);
+            w.transpositions_of_the_log_determinant = ac::integers_in_storage_made_once(static_cast<std::size_t>(r), place_of_the_view);
+            w.Q_inv = ac::numbers_of_the_evaluation(r * r);
+            w.e = ac::numbers_of_the_evaluation(r);
+            w.RF = ac::numbers_of_the_evaluation(n * r);
+            w.A = ac::numbers_of_the_evaluation(n * r);
+            w.Ae = ac::numbers_of_the_evaluation(n);
+            w.At = ac::numbers_of_the_evaluation(r * n);
+            w.AQ = ac::numbers_of_the_evaluation(n * r);
+            w.AQAt = ac::numbers_of_the_evaluation(n * n);
+            w.Qe = ac::numbers_of_the_evaluation(r);
+            blocking_of_a_solve_of_eigen_on_vars(r, r, r, w.kc, w.mc);
+            //// (Eigen::Matrix<T_lp, -1, 1> m{m0_ref}; Eigen::Matrix<T_lp, -1, -1> C{C0_ref})
+            for (long k = 0; k < n; k++) m_d[k] = m0_values[k];
+            for (long e = 0; e < n * n; e++) C_d[e] = C0_values[e];
+            for (long c = 0; c < n_chunks; c++) {
+                  const long s = c * columns_of_a_chunk;
+                  const long nc = std::min(T - s, columns_of_a_chunk);
+                  for (long k = 0; k < n; k++) kept[c * state + k] = m_d[k];
+                  for (long e = 0; e < n * n; e++) kept[c * state + n + e] = C_d[e];
+                  for (long i = s; i < s + nc; i++) {
+                        pg::one_column_of_stans_filter_with_a_matrix_V_in_numbers(n, r, m_d, C_d, w, F_values, Ft_values, G_values,
+                                                                                  Gt_values, V_values, W_values, y_values + i * r,
+                                                                                  lp);
+                  }
+            }
+            //// (the reverse, chunks from the last, as GD1; every room of vars filled before it is read)
+            stan::math::var* const m_first = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n));
+            stan::math::var* const C_first = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            stan::math::var* const m_v = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n));
+            stan::math::var* const C_v = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            pg::rooms_of_a_column_with_a_matrix_V_on_vars wv;
+            wv.a = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n));
+            wv.R = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            wv.GC = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            wv.ret = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            wv.f = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r));
+            wv.FR = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * n));
+            wv.Q = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * r));
+            wv.factor = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * r));
+            wv.temp = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r));
+            wv.transpositions = ac::integers_in_storage_made_once(static_cast<std::size_t>(r), place_of_the_view);
+            wv.Q_inv = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * r));
+            wv.e = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r));
+            wv.RF = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * r));
+            wv.A = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * r));
+            wv.AQ = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * r));
+            wv.AQAt = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
+            stan::math::var* const F_v = F_has_vars ? reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * r)) : nullptr;
+            stan::math::var* const G_v = G_has_vars ? reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n)) : nullptr;
+            stan::math::var* const V_v = V_has_vars ? reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * r)) : nullptr;
+            stan::math::var* const W_v = W_has_vars ? reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n)) : nullptr;
+            stan::math::var* const y_v
+                = y_has_vars ? reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(r * columns_of_a_chunk)) : nullptr;
+            double* const adjoint_of_m = ac::numbers_of_the_evaluation(n);
+            double* const adjoint_of_C = ac::numbers_of_the_evaluation(n * n);
+            for (long k = 0; k < n; k++) adjoint_of_m[k] = 0.0;
+            for (long e = 0; e < n * n; e++) adjoint_of_C[e] = 0.0;
+            for (long c = n_chunks - 1; c >= 0; c--) {
+                  const long s = c * columns_of_a_chunk;
+                  const long nc = std::min(T - s, columns_of_a_chunk);
+                  ac::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  for (long k = 0; k < n; k++) new (m_first + k) stan::math::var(kept[c * state + k]);
+                  for (long e = 0; e < n * n; e++) new (C_first + e) stan::math::var(kept[c * state + n + e]);
+                  for (long k = 0; k < n; k++) new (m_v + k) stan::math::var(m_first[k]);
+                  for (long e = 0; e < n * n; e++) new (C_v + e) stan::math::var(C_first[e]);
+                  for (long k = 0; k < n; k++) new (wv.a + k) stan::math::var(m_first[k]);
+                  for (long e = 0; e < n * n; e++) new (wv.R + e) stan::math::var(C_first[e]);
+                  for (long e = 0; e < n * n; e++) new (wv.GC + e) stan::math::var(C_first[e]);
+                  for (long e = 0; e < n * n; e++) new (wv.ret + e) stan::math::var(C_first[e]);
+                  for (long e = 0; e < n * n; e++) new (wv.AQAt + e) stan::math::var(C_first[e]);
+                  for (long e = 0; e < n * r; e++) new (wv.FR + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < n * r; e++) new (wv.RF + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < n * r; e++) new (wv.A + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < n * r; e++) new (wv.AQ + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < r * r; e++) new (wv.Q + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < r * r; e++) new (wv.factor + e) stan::math::var(m_first[0]);
+                  for (long e = 0; e < r * r; e++) new (wv.Q_inv + e) stan::math::var(m_first[0]);
+                  for (long j = 0; j < r; j++) new (wv.f + j) stan::math::var(m_first[0]);
+                  for (long j = 0; j < r; j++) new (wv.e + j) stan::math::var(m_first[0]);
+                  for (long j = 0; j < r; j++) new (wv.temp + j) stan::math::var(m_first[0]);
+                  if constexpr (F_has_vars) {
+                        for (long e = 0; e < n * r; e++) new (F_v + e) stan::math::var(F_values[e]);
+                  }
+                  if constexpr (G_has_vars) {
+                        for (long e = 0; e < n * n; e++) new (G_v + e) stan::math::var(G_values[e]);
+                  }
+                  if constexpr (V_has_vars) {
+                        for (long e = 0; e < r * r; e++) new (V_v + e) stan::math::var(V_values[e]);
+                  }
+                  if constexpr (W_has_vars) {
+                        for (long e = 0; e < n * n; e++) new (W_v + e) stan::math::var(W_values[e]);
+                  }
+                  if constexpr (y_has_vars) {
+                        for (long e = 0; e < r * nc; e++) new (y_v + e) stan::math::var(y_values[s * r + e]);
+                  }
+                  const auto* const F_p = pg::pointer_of_the_operand<F_has_vars>(F_v, F_values);
+                  const auto* const G_p = pg::pointer_of_the_operand<G_has_vars>(G_v, G_values);
+                  const auto* const V_p = pg::pointer_of_the_operand<V_has_vars>(V_v, V_values);
+                  const auto* const W_p = pg::pointer_of_the_operand<W_has_vars>(W_v, W_values);
+                  const auto* const y_p = pg::pointer_of_the_operand<y_has_vars>(y_v, y_values + s * r);
+                  stan::math::var seeded = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                        stan::math::var lp_of_the_chunk = 0.0;
+                        for (long q = 0; q < nc; q++) {
+                              pg::one_column_of_stans_filter_with_a_matrix_V_on_vars(n, r, m_v, C_v, wv, F_p, G_p, V_p, W_p,
+                                                                                     y_p + q * r, lp_of_the_chunk);
+                        }
+                        stan::math::var dotted = lp_of_the_chunk;
+                        for (long k = 0; k < n; k++) dotted += adjoint_of_m[k] * m_v[k];
+                        for (long e = 0; e < n * n; e++) dotted += adjoint_of_C[e] * C_v[e];
+                        return dotted;
+                  });
+                  seeded.grad();
+                  if constexpr (F_has_vars) {
+                        for (long e = 0; e < n * r; e++) F_o.partials[e] += F_v[e].adj();
+                  }
+                  if constexpr (G_has_vars) {
+                        for (long e = 0; e < n * n; e++) G_o.partials[e] += G_v[e].adj();
+                  }
+                  if constexpr (V_has_vars) {
+                        for (long e = 0; e < r * r; e++) V_o.partials[e] += V_v[e].adj();
+                  }
+                  if constexpr (W_has_vars) {
+                        for (long e = 0; e < n * n; e++) W_o.partials[e] += W_v[e].adj();
+                  }
+                  if constexpr (y_has_vars) {
+                        for (long e = 0; e < r * nc; e++) y_o.partials[s * r + e] = y_v[e].adj();
+                  }
+                  for (long k = 0; k < n; k++) adjoint_of_m[k] = m_first[k].adj();
+                  for (long e = 0; e < n * n; e++) adjoint_of_C[e] = C_first[e].adj();
+            }
+            if constexpr (m0_has_vars) {
+                  for (long k = 0; k < n; k++) m0_o.take_the_partial(k, adjoint_of_m[k]);
+            }
+            if constexpr (C0_has_vars) {
+                  for (long e = 0; e < n * n; e++) C0_o.partials[e] = adjoint_of_C[e];
+            }
+      }
+      long* const rows = reinterpret_cast<long*>(::nico::auto_chunking::numbers_of_the_evaluation(7));
+      rows[0] = R;
+      rows[1] = n * r;
+      rows[2] = n * n;
+      rows[3] = V_rows * V_cols;
+      rows[4] = W_rows * W_cols;
+      rows[5] = n;
+      rows[6] = C0_rows * C0_cols;
+      return p103::value_and_nodes_of_the_density(lp, o, rows, 7);
+
+}
+
 }  // namespace chunked_functions
 }  // namespace nico

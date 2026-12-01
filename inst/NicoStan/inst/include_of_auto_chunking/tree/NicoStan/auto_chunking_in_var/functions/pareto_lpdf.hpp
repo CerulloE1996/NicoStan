@@ -11,6 +11,70 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD9: streaming vari node for pareto_lpdf(y_const, y_min_scalar, alpha_held) over a pure-numbers held alpha
+////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_pareto_lpdf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double log_y_min_;
+      stan::math::vari* const y_min_vi_;
+      const double d_y_min_;
+
+      node_of_streamed_pareto_lpdf_alpha(const double value,
+                                         const long alpha_place,
+                                         const long R,
+                                         const long rows_of_a_chunk,
+                                         const double* const y_ptr,
+                                         const double y_scalar,
+                                         const double log_y_min,
+                                         stan::math::vari* const y_min_vi,
+                                         const double d_y_min)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            log_y_min_(log_y_min),
+            y_min_vi_(y_min_vi),
+            d_y_min_(d_y_min) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (y_min_vi_ != nullptr) {
+                  y_min_vi_->adj_ += seed * d_y_min_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double log_y_min_v = log_y_min_;
+            const double log_y_sc = y_ptr_ == nullptr ? std::log(y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_v(vals, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (alpha_v.inverse() + log_y_min_v - y_v.log());
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (alpha_v.inverse() + log_y_min_v - log_y_sc);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_scale, T_shape> pareto_lpdf_by_chunks(const T_y& y,
                                                                  const T_scale& y_min,
@@ -21,6 +85,180 @@ stan::return_type_t<T_y, T_scale, T_shape> pareto_lpdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Scale parameter", y_min,
                                          "Shape parameter", alpha);
       const long R = static_cast<long>(stan::math::max_size(y, y_min, alpha));
+      //// (cut SD9: Task 20b O(chunk_size) streaming path for pareto_lpdf(y_const, y_min_scalar, alpha_held))
+      constexpr bool sd9_y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value && stan::is_constant_all<T_y>::value;
+      constexpr bool sd9_y_is_contig_double
+          = std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr ((sd9_y_is_scalar || sd9_y_is_contig_double)
+                    && stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                    && !stan::is_constant_all<T_shape>::value && !stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd9_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd9_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd9_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd9_y_min_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double y_min_val = static_cast<double>(stan::math::value_of(y_min));
+                  stan::math::vari* const y_min_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd9_y_min_has_vars) {
+                              return y_min.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd9_y_min_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), y_min_vi);
+                        }
+                  }
+                  const bool y_min_ok = y_min_val > 0.0 && std::isfinite(y_min_val);
+                  const double log_y_min = y_min_ok ? std::log(y_min_val) : 0.0;
+                  const double log_y_scalar = (sd9_y_is_scalar && y_sc > 0.0) ? std::log(y_sc) : 0.0;
+                  constexpr bool sd9_alpha_summand = include_summand<propto, T_shape>::value;
+                  constexpr bool sd9_y_alpha_summand = include_summand<propto, T_y, T_shape>::value;
+                  constexpr bool sd9_y_min_alpha_summand = include_summand<propto, T_scale, T_shape>::value;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_log_alpha = 0.0;
+                  double sum_alpha_log_y_plus_log_y = 0.0;
+                  double sum_alpha_log_y_min = 0.0;
+                  double d_y_min = 0.0;
+                  bool every_row_checks = y_min_ok;
+                  bool a_y_below_its_y_min = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> alpha_v(vals, m);
+                                                             const bool alpha_ok = ((alpha_v > 0.0) && (alpha_v < inf)).all();
+                                                             if (!alpha_ok && !has_bad_alpha) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!(vals[k] > 0.0 && vals[k] < inf)) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             bool chunk_y_lt_ymin = false;
+                                                             if constexpr (sd9_y_is_scalar) {
+                                                                   y_ok = (y_sc == y_sc);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                                   chunk_y_lt_ymin = (y_sc < y_min_val);
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = (y_v == y_v).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (std::isnan(y_ptr[b + k])) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                                   chunk_y_lt_ymin = (y_v < y_min_val).any();
+                                                             }
+                                                             if (chunk_y_lt_ymin) {
+                                                                   a_y_below_its_y_min = true;
+                                                             }
+                                                             if (!y_ok || !y_min_ok || !alpha_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if (chunk_y_lt_ymin) {
+                                                                   return;
+                                                             }
+                                                             if constexpr (sd9_alpha_summand) {
+                                                                   sum_log_alpha += alpha_v.log().sum();
+                                                             }
+                                                             if constexpr (sd9_y_alpha_summand) {
+                                                                   if constexpr (sd9_y_is_scalar) {
+                                                                         sum_alpha_log_y_plus_log_y += (alpha_v * log_y_scalar + log_y_scalar).sum();
+                                                                   } else {
+                                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                         const auto log_y = y_v.log();
+                                                                         sum_alpha_log_y_plus_log_y += (alpha_v * log_y + log_y).sum();
+                                                                   }
+                                                             }
+                                                             if constexpr (sd9_y_min_alpha_summand) {
+                                                                   sum_alpha_log_y_min += (alpha_v * log_y_min).sum();
+                                                             }
+                                                             if constexpr (sd9_y_min_has_vars) {
+                                                                   d_y_min += (alpha_v / y_min_val).sum();
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (!y_min_ok) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", y_min_val);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_positive_finite(function, "Shape parameter", first_bad_alpha);
+                              }
+                        }
+                        if (a_y_below_its_y_min) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        double logp = 0.0;
+                        if constexpr (sd9_alpha_summand) {
+                              logp += sum_log_alpha;
+                        }
+                        if constexpr (sd9_y_alpha_summand) {
+                              logp -= sum_alpha_log_y_plus_log_y;
+                        }
+                        if constexpr (sd9_y_min_alpha_summand) {
+                              logp += sum_alpha_log_y_min;
+                        }
+                        return stan::math::var(new node_of_streamed_pareto_lpdf_alpha(logp,
+                                                                                      held_place,
+                                                                                      R,
+                                                                                      stream_chunk,
+                                                                                      y_ptr,
+                                                                                      y_sc,
+                                                                                      log_y_min,
+                                                                                      y_min_vi,
+                                                                                      d_y_min));
+                  }
+            }
+      }
       //// (cut MW3: the calculator's bytes of a row; before, chunk_size_of(R), kept)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>() + bytes_of_a_row_of<T_shape>());

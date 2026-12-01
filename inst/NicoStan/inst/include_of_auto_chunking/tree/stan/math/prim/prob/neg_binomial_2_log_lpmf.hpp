@@ -45,6 +45,8 @@ return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf(
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_log_location, T_precision> {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("neg_binomial_2_log_lpmf",
+                                                                static_cast<long>(max_size(n, eta, phi)));
 #endif
 
   using T_partials_return = partials_return_t<T_n, T_log_location, T_precision>;
@@ -332,6 +334,8 @@ inline return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf(
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_log_location, T_precision> {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("neg_binomial_2_log_lpmf",
+                                                                static_cast<long>(max_size(n, eta, phi)));
 #endif
 
   return neg_binomial_2_log_lpmf<false>(n, eta, phi);

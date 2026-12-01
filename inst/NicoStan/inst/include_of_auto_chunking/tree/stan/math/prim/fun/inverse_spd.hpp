@@ -89,8 +89,17 @@ inverse_spd(const EigMat& m) {
   ////  matrix of vars too, through Stan's own LDLT steps and their reverse, functions/inverse_spd.hpp)
   if constexpr (::nico::chunked_functions::is_an_operand_of_rows_solved<EigMat>()
                 && std::decay_t<EigMat>::RowsAtCompileTime == -1) {
+    bool nico_m_read = true;
+    if constexpr (std::is_same<std::decay_t<EigMat>, Eigen::Matrix<stan::math::var, -1, -1>>::value) {
+      const auto& nico_st
+          = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(m);
+      nico_m_read = !(nico_st.nico_in_columns()
+                      && (nico_st.nico_operation_of_the_column(0) & (static_cast<std::uintptr_t>(1) << 50)) != 0);
+    } else {
+      nico_m_read = ::nico::chunked_functions::is_read_in_place_by_rows(m);
+    }
     if (::nico::chunked_functions::runs_by_chunks(nico_elements)
-        && ::nico::chunked_functions::is_read_in_place_by_rows(m)
+        && nico_m_read
         && m.rows() > 0 && m.rows() == m.cols()) {
       return ::nico::chunked_functions::inverse_spd_by_chunks<nico_plain_of_the_result>(m);
     }

@@ -12,6 +12,74 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX4 b: Task 20b streaming node of gumbel_cdf over a pure-numbers held mu, beta a number, the WB1 form
+////  (weibull_lccdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Mu's partial, stock's partials<1> =
+////  -rep_deriv, rep_deriv = cdf * exp(-scaled_diff - exp_m_scaled_diff) / (beta_val * cdf_n)
+////  (prim/prob/gumbel_cdf.hpp), the product cdf kept from the forward, worked out again in the reverse chunk by chunk,
+////  scaled_diff and exp_m_scaled_diff in the chain's scratch of the forward (tag 2811281659L, the same size, so the
+////  same block), cdf_n in the helper's adjs room)
+class node_of_streamed_gumbel_cdf final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double beta_value_;
+      const double cdf_;
+
+      node_of_streamed_gumbel_cdf(const double value,
+                                  const long mu_place,
+                                  const long R,
+                                  const long rows_of_a_chunk,
+                                  const double* const y_ptr,
+                                  const double y_scalar,
+                                  const double beta_value)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            beta_value_(beta_value),
+            cdf_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double beta_dbl = beta_value_;
+            const double cdf = cdf_;
+            const long chunk_cap = std::min(R_, rows_of_a_chunk_);
+            double* const ex4_buf
+                = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281659L>>(3 * chunk_cap).data();
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_val(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff(ex4_buf, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_scaled_diff(ex4_buf + chunk_cap, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> cdf_n_then_adjs(adjs, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr_ + b, m);
+                                                         scaled_diff = (y_val - mu_val) / beta_dbl;
+                                                   } else {
+                                                         scaled_diff = (y_scalar_ - mu_val) / beta_dbl;
+                                                   }
+                                                   exp_m_scaled_diff = (-scaled_diff).exp();
+                                                   cdf_n_then_adjs = (-exp_m_scaled_diff).exp();
+                                                   cdf_n_then_adjs = seed * (-(cdf * (-scaled_diff - exp_m_scaled_diff).exp() / (beta_dbl * cdf_n_then_adjs)));
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_loc, T_scale> gumbel_cdf_by_chunks(const T_y& y,
                                                               const T_loc& mu,
@@ -21,6 +89,94 @@ stan::return_type_t<T_y, T_loc, T_scale> gumbel_cdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu, "Scale parameter",
                                          beta);
       const long R = static_cast<long>(stan::math::max_size(y, mu, beta));
+      //// (cut EX4 b: Task 20b streaming when mu is a pure-numbers held DAG, beta a number and y numbers that persist
+      ////  (guard 1): a scalar partial would need cdf before its sum, so beta with an adjoint takes the path below, as do
+      ////  any other operands, a beta out of bounds, or a stream the helper does not take)
+      if constexpr (std::is_same<std::decay_t<T_loc>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_scale>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex4_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const double beta_dbl = static_cast<double>(beta);
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex4_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && std::isfinite(beta_dbl) && beta_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  //// (three chunks of doubles: scaled_diff, exp_m_scaled_diff, cdf_n, each held apart as stock's to_ref)
+                  double* const ex4_buf
+                      = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281659L>>(3 * chunk_cap).data();
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex4_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex4_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double cdf = 1.0;
+                  bool a_y_of_nan = false;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_val(vals, c);
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_mu && !mu_val.isFinite().all()) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
+                                                                               has_bad_mu = true;
+                                                                               first_bad_mu = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> scaled_diff(ex4_buf, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_scaled_diff(ex4_buf + chunk_cap, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> cdf_n(ex4_buf + 2 * chunk_cap, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr + b, c);
+                                                                   if (y_val.isNaN().any()) a_y_of_nan = true;
+                                                                   if (a_y_of_nan || has_bad_mu) return;
+                                                                   scaled_diff = (y_val - mu_val) / beta_dbl;
+                                                             } else {
+                                                                   if (std::isnan(y_sc)) a_y_of_nan = true;
+                                                                   if (a_y_of_nan || has_bad_mu) return;
+                                                                   scaled_diff = (y_sc - mu_val) / beta_dbl;
+                                                             }
+                                                             //// (stock's exp_m_scaled_diff = exp(-scaled_diff), cdf_n = exp(-exp_m_scaled_diff), cdf the
+                                                             ////  product of cdf_n, chunk by chunk as exponential_cdf.hpp :73)
+                                                             exp_m_scaled_diff = (-scaled_diff).exp();
+                                                             cdf_n = (-exp_m_scaled_diff).exp();
+                                                             cdf *= cdf_n.prod();
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y, then mu, then beta (already in bounds here))
+                        if (a_y_of_nan) stan::math::check_not_nan(function, "Random variable", y);
+                        if (has_bad_mu) stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                        return stan::math::var(new node_of_streamed_gumbel_cdf(cdf, held_place, R, stream_chunk, y_ptr, y_sc, beta_dbl));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
           + bytes_of_a_row_of<T_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);

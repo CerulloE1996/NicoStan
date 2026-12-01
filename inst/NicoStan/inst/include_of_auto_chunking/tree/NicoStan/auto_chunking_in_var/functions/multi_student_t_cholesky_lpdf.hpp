@@ -54,13 +54,39 @@ stan::return_type_t<T_y, T_dof, T_loc, T_covar> multi_student_t_cholesky_lpdf_by
       const bool L_is_held = a_held_matrix_read_as_its_own_operand(L, L_held);
       //// (the factor's numbers, once, in the store of the evaluation, from the store its own operand reads when held;
       ////  Stan's check of it)
-      double* const L_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
-      if (L_is_held) {
-            const long held_elements = std::min(K * K, static_cast<long>(L.size()));
-            for (long k = 0; k < held_elements; k++) L_numbers[k] = L_held.block_values[k];
-      } else {
-            for (long c = 0; c < K; c++) {
-                  for (long r = 0; r < K; r++) L_numbers[r + c * K] = stan::math::value_of(L.coeff(r, c));
+      //// (cut MSC1: a plain matrix of doubles is read where it is, multi_normal_cholesky_lpdf.hpp :460-474's form; L_numbers
+      ////  is only read after; before, its K K values were copied into the store each gradient, kept:)
+      // double* const L_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      // if (L_is_held) {
+      //       const long held_elements = std::min(K * K, static_cast<long>(L.size()));
+      //       for (long k = 0; k < held_elements; k++) L_numbers[k] = L_held.block_values[k];
+      // } else {
+      //       for (long c = 0; c < K; c++) {
+      //             for (long r = 0; r < K; r++) L_numbers[r + c * K] = stan::math::value_of(L.coeff(r, c));
+      //       }
+      // }
+      constexpr bool L_is_plain_double_matrix
+          = !L_has_vars
+            && (std::is_same<std::decay_t<T_covar>, Eigen::Matrix<double, -1, -1>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value);
+      double* const L_numbers_store
+          = L_is_plain_double_matrix ? nullptr : ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      const double* const L_numbers = [&]() -> const double* {
+            if constexpr (L_is_plain_double_matrix) {
+                  return L.data();
+            } else {
+                  return L_numbers_store;
+            }
+      }();
+      if constexpr (!L_is_plain_double_matrix) {
+            if (L_is_held) {
+                  const long held_elements = std::min(K * K, static_cast<long>(L.size()));
+                  for (long k = 0; k < held_elements; k++) L_numbers_store[k] = L_held.block_values[k];
+            } else {
+                  for (long c = 0; c < K; c++) {
+                        for (long r = 0; r < K; r++) L_numbers_store[r + c * K] = stan::math::value_of(L.coeff(r, c));
+                  }
             }
       }
       const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_val(L_numbers, K, K);
@@ -109,10 +135,6 @@ stan::return_type_t<T_y, T_dof, T_loc, T_covar> multi_student_t_cholesky_lpdf_by
             }
             for (long r = 0; r < K * K; r++) L_partials[r] = 0.0;
       }
-      double* const three_columns = ::nico::auto_chunking::numbers_of_the_evaluation(3 * K);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> diff(three_columns, K);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> half(three_columns + K, K);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> scaled_diff(three_columns + 2 * K, K);
       double* const y_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K);
       double* const mu_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K);
       auto check_an_observation = [&](const long i) {
@@ -172,54 +194,67 @@ stan::return_type_t<T_y, T_dof, T_loc, T_covar> multi_student_t_cholesky_lpdf_by
                                        ? ::nico::auto_chunking::chunk_size_of(R)
                                        : std::max(1L, ::nico::auto_chunking::chunk_size_of(R * K) / std::max(1L, K));
       double sum_lp_vec = 0.0;
+      //// (cut MSTC1: exact MNC2 form — each chunk's c observations solved together in K x c blocks D, HH, SD
+      ////  taken once before the chunks from the store of the evaluation, using BLAS3 triangular solves and
+      ////  one chunked GEMM L_deriv += SD * HH^T per chunk instead of R rank-1 passes)
+      const long columns_of_the_blocks = std::max(1L, std::min(R, rows_of_a_chunk));
+      double* const diffs_of_a_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks);
+      double* const halves_of_a_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks);
+      double* const scaled_diffs_of_a_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_blocks);
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
+            const long c = e - s;
             for (long i = s; i < e; i++) {
                   stan::math::vari** const y_nodes = (y_in_the_vars && N_y > 1) ? o.nodes + y_place + i * K : nullptr;
                   stan::math::vari** const mu_nodes = (mu_in_the_vars && N_mu > 1) ? o.nodes + mu_place + i * K : nullptr;
                   numbers_and_nodes_of_an_observation(y_vec, i, K, y_numbers, y_nodes, y_block, N_y);
                   numbers_and_nodes_of_an_observation(mu_vec, i, K, mu_numbers, mu_nodes, mu_block, N_mu);
                   bool this_observation_checks = true;
+                  double* const diff_i = diffs_of_a_chunk + (i - s) * K;
                   for (long k = 0; k < K; k++) {
                         this_observation_checks = this_observation_checks && std::isfinite(mu_numbers[k])
                                                   && !std::isnan(y_numbers[k]);
-                        diff[k] = y_numbers[k] - mu_numbers[k];
+                        diff_i[k] = y_numbers[k] - mu_numbers[k];
                   }
                   if (!this_observation_checks) check_an_observation(i);
-                  half = diff;
-                  L_val.template triangularView<Eigen::Lower>().solveInPlace(half);
-                  scaled_diff = half;
-                  L_val.template triangularView<Eigen::Lower>().transpose().solveInPlace(scaled_diff);
-                  const double dot_half = half.squaredNorm();
+            }
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> D(diffs_of_a_chunk, K, c);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> HH(halves_of_a_chunk, K, c);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> SD(scaled_diffs_of_a_chunk, K, c);
+            HH = D;
+            L_val.template triangularView<Eigen::Lower>().solveInPlace(HH);
+            SD = HH;
+            L_val.template triangularView<Eigen::Lower>().transpose().solveInPlace(SD);
+            for (long i = s; i < e; i++) {
+                  const long j = i - s;
+                  const double dot_half = HH.col(j).squaredNorm();
                   if constexpr (nu_has_vars) {
-                        const double G = scaled_diff.dot(diff);
+                        const double G = SD.col(j).dot(D.col(j));
                         o.partials[nu_place] += 0.5 * (digamma_vals - std::log1p(G * inv_nu) + (G - K) / (G + nu_val));
                   }
-                  scaled_diff *= nu_plus_dims / (dot_half + nu_val);
+                  SD.col(j) *= nu_plus_dims / (dot_half + nu_val);
                   if constexpr (y_has_vars) {
                         if (N_y > 1) {
-                              for (long k = 0; k < K; k++) y_partials[i * K + k] = -scaled_diff[k];
+                              for (long k = 0; k < K; k++) y_partials[i * K + k] = -SD(k, j);
                         } else {
-                              for (long k = 0; k < K; k++) y_partials[k] -= scaled_diff[k];
+                              for (long k = 0; k < K; k++) y_partials[k] -= SD(k, j);
                         }
                   }
                   if constexpr (mu_has_vars) {
                         if (N_mu > 1) {
-                              for (long k = 0; k < K; k++) mu_partials[i * K + k] = scaled_diff[k];
+                              for (long k = 0; k < K; k++) mu_partials[i * K + k] = SD(k, j);
                         } else {
-                              for (long k = 0; k < K; k++) mu_partials[k] += scaled_diff[k];
-                        }
-                  }
-                  if constexpr (L_has_vars) {
-                        //// (the lower triangle of scaled_diff half')
-                        for (long c = 0; c < K; c++) {
-                              for (long r = c; r < K; r++) L_deriv(r, c) += scaled_diff[r] * half[c];
+                              for (long k = 0; k < K; k++) mu_partials[k] += SD(k, j);
                         }
                   }
                   sum_lp_vec += std::log1p(dot_half * inv_nu);
             }
+            if constexpr (L_has_vars) {
+                  L_deriv.noalias() += SD * HH.transpose();
+            }
       }
       if constexpr (L_has_vars) {
+            L_deriv.template triangularView<Eigen::StrictlyUpper>().setZero();
             for (long k = 0; k < K; k++) L_deriv(k, k) -= static_cast<double>(R) / L_val(k, k);
       }
       lp += -0.5 * nu_plus_dims * sum_lp_vec;

@@ -66,6 +66,12 @@ inline var calc_variance(size_t size, const var* dtrs) {
  */
 inline var variance(const std::vector<var>& v) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut VR4 a: a std::vector of vars read by chunks takes stock calc_variance's one node chunk by chunk,
+  ////  functions/variance.hpp variance_by_chunks, under the gate of the Eigen overload below)
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(v.size()))
+      && ::nico::chunked_functions::rows_are_read_by_chunks(v)) {
+    return ::nico::chunked_functions::variance_by_chunks(v);
+  }
   auto nico_body_of_the_call = [&]() -> stan::math::var {
   //// (SB6 (2) b: calc_variance makes diff and its partials of v.size(), so the named stop stands first here too)
   ::nico::chunked_functions::stop_if_stans_whole_body_would_run("variance", static_cast<long>(v.size()));
@@ -235,6 +241,11 @@ var variance(const EigMat& m) {
 template <typename Mat, require_var_matrix_t<Mat>* = nullptr>
 inline var variance(const Mat& x) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut VR4 b: above min(48, chunk_size - 1), stock's own lines below chunk by chunk on x's values and adjoints
+  ////  where they are, functions/variance.hpp variance_of_a_var_matrix_by_chunks; no arena_diff of x.size())
+  if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))) {
+    return ::nico::chunked_functions::variance_of_a_var_matrix_by_chunks(x);
+  }
   auto nico_body_of_the_call = [&]() -> stan::math::var {
 #endif
 

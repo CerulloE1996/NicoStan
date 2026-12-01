@@ -80,7 +80,7 @@ inline void c09_defer_flush(
     void* ctx,
     const std::uintptr_t anchor,
     const std::uintptr_t ra) noexcept;
-inline void c09_note_escaped_for_seal_check() noexcept;
+inline void c09_note_escaped_for_seal_check(const char* where) noexcept;
 inline void c09_check_loop_end_after_seal();
 
 }  // namespace auto_chunking
@@ -565,7 +565,12 @@ class accumulator<T, require_var_t<T>> {
   ////  target += with no period the ring can find, so it waits for a stop of its own)
   __attribute__((always_inline, no_stack_protector)) inline void c09_after_push_scalar() {
 
-    ::nico::auto_chunking::c09_check_pending_heap_error();
+    stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_add = stan::math::ChainableStack::instance_;
+    if (__builtin_expect(tape_of_the_add != nullptr
+                             && tape_of_the_add->nico_state_of_the_chain_.c09_heap_attention != 0,
+                         0)) {
+      ::nico::auto_chunking::c09_check_pending_heap_error();
+    }
     const std::uintptr_t ra = reinterpret_cast<std::uintptr_t>(&c09_ra_hist_);
     //// (cut T2 a: the anchor is the scalar add's own frame, only compared with slot places, never read through, so no
     ////  address-taken local and no stack-protector canary on the hot path)
@@ -595,19 +600,21 @@ class accumulator<T, require_var_t<T>> {
     ////  ra and anchor, the cycle end and the want of a flush when it was found here (-1 when it was not, and then the
     ////  adds of the chunk are counted there, as today))
     int want_of_the_cycle = -1;
-    if (c09_nested_open_ && ::nico::auto_chunking::c09_chunk_escaped_of_this_chain() == 0 && at_cycle_end) {
+    if (c09_nested_open_ && at_cycle_end
+        && (tape_of_the_add == nullptr || tape_of_the_add->nico_state_of_the_chain_.c09_chunk_escaped == 0)) {
       c09_adds_in_chunk_++;
       //// (cut F12: F2, the chain's loop tables and the tape read once here for the three calls; F1,
       ////  should_flush says when it has just tested the open chunk's bytes under its budget, so the cycle end's CE1,
       ////  which measures fewer bytes against the same budget, is not measured again)
-      auto& aux_of_the_add = ::nico::auto_chunking::off_tls_aux();
-      stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_add = stan::math::ChainableStack::instance_;
+      std::conditional_t<sizeof(T) != 0, ::nico::auto_chunking::off_tls_aux_tables, void>& aux_of_the_add
+          = ::nico::auto_chunking::off_tls_aux();
       bool under_the_budget = false;
       const bool want_flush
           = ::nico::auto_chunking::c09_should_flush_chunk(aux_of_the_add, tape_of_the_add, under_the_budget)
-            || ::nico::auto_chunking::c09_has_deferred_flush()
-            || (!::nico::auto_chunking::c09_has_active_window(aux_of_the_add)
-                && buf_.size() >= static_cast<std::size_t>(max_size_));
+            || (__builtin_expect(tape_of_the_add != nullptr
+                                     && tape_of_the_add->nico_state_of_the_chain_.c09_heap_attention != 0,
+                                 0)
+                && ::nico::auto_chunking::c09_has_deferred_flush());
       if (!want_flush && buf_.size() < static_cast<std::size_t>(max_size_)) {
         ::nico::auto_chunking::c09_check_cycle_before_flush(aux_of_the_add, tape_of_the_add, c09_buf_mark_,
                                                             buf_.size(), false, under_the_budget);
@@ -709,7 +716,7 @@ class accumulator<T, require_var_t<T>> {
         ////  cycle end, today's last branch)
         c09_adds_in_chunk_++;
         if (::nico::auto_chunking::c09_chunk_escaped_of_this_chain() != 0) {
-          ::nico::auto_chunking::c09_note_escaped_for_seal_check();
+          ::nico::auto_chunking::c09_note_escaped_for_seal_check("an add of an open chunk with no cycle end found the chunk escaped (accumulator)");
           ::nico::auto_chunking::c09_abort_chunk();
           c09_nested_open_ = false;
           c09_adds_in_chunk_ = 0;
@@ -944,7 +951,7 @@ class accumulator<T, require_var_t<T>> {
       //// (a chunk that could not be flushed stays on the tape as Stan made it: marked for the seal check, as an
       ////  escape is, so that after the seal the loop's end stops by name when the tape grew past min(48,
       ////  chunk_size - 1) from here; nothing runs unchunked in silence)
-      ::nico::auto_chunking::c09_note_escaped_for_seal_check();
+      ::nico::auto_chunking::c09_note_escaped_for_seal_check("the flush and reopen of the chunk failed (accumulator, c09_try_flush_and_reopen's caller)");
       ::nico::auto_chunking::c09_abort_chunk();
       c09_nested_open_ = false;
       c09_adds_in_chunk_ = 0;
@@ -1399,7 +1406,7 @@ class accumulator<T, require_var_t<T>> {
     if (self->c09_nested_open_) {
       const int stack_probe = 0;
       if (::nico::auto_chunking::c09_chunk_escaped_of_this_chain() != 0) {
-        ::nico::auto_chunking::c09_note_escaped_for_seal_check();
+        ::nico::auto_chunking::c09_note_escaped_for_seal_check("the sum found the open chunk escaped (accumulator)");
         ::nico::auto_chunking::c09_abort_chunk();
         self->c09_nested_open_ = false;
         self->c09_adds_in_chunk_ = 0;
@@ -1442,7 +1449,7 @@ class accumulator<T, require_var_t<T>> {
           if (self->c09_refused_over_budget_
               && !::nico::auto_chunking::c09_has_active_window(aux)
               && aux.c09_open_chunk_budget != static_cast<std::size_t>(-1)) {
-            ::nico::auto_chunking::c09_note_escaped_for_seal_check();
+            ::nico::auto_chunking::c09_note_escaped_for_seal_check("the sum: a flush past the chunk's bytes, refused by a live buffer of the loop body, never fired (accumulator, G1)");
             ::nico::auto_chunking::c09_abort_chunk();
             self->c09_nested_open_ = false;
             self->c09_adds_in_chunk_ = 0;

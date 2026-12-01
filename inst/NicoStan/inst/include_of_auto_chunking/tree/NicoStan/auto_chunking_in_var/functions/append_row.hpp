@@ -36,15 +36,21 @@ public:
       void chain() final {
 
             const long rows_of_the_result = a_.rows + b_.rows;
+            //// (cut AR2: the row and column of k stepped with k, as quad_form.hpp's DIV5, never two integer divisions an
+            ////  element; carried across the chunks, the same elements in the same order)
+            long i = 0;
+            long j = 0;
             for (long s = 0; s < elements_; s += elements_of_a_chunk_) {
                   const long e = std::min(elements_, s + elements_of_a_chunk_);
                   for (long k = s; k < e; k++) {
-                        const long i = k % rows_of_the_result;
-                        const long j = k / rows_of_the_result;
                         if (i < a_.rows) {
                               if (a_.has_vars) a_.add_to_the_adjoint(i + j * a_.rows, result_adjoints_[k]);
                         } else {
                               if (b_.has_vars) b_.add_to_the_adjoint((i - a_.rows) + j * b_.rows, result_adjoints_[k]);
+                        }
+                        if (++i == rows_of_the_result) {
+                              i = 0;
+                              ++j;
                         }
                   }
             }
@@ -78,14 +84,19 @@ stan::math::var_value<ValueOfTheResult> append_row_of_matrices_by_chunks(const T
       for (long s = 0; s < b_size; s += elements_of_a_chunk) {
             fill_the_elements_of(b_o, B, s, std::min(b_size, s + elements_of_a_chunk) - s);
       }
+      //// (cut AR2: the row and column of k stepped with k, never two integer divisions an element)
+      long i = 0;
+      long j = 0;
       for (long s = 0; s < elements; s += elements_of_a_chunk) {
             const long e = std::min(elements, s + elements_of_a_chunk);
             for (long k = s; k < e; k++) {
-                  const long i = k % rows_of_the_result;
-                  const long j = k / rows_of_the_result;
                   result_values[k] = (i < a_o.rows) ? a_o.value(i + j * a_o.rows)
                                                     : b_o.value((i - a_o.rows) + j * b_o.rows);
                   result_adjoints[k] = 0.0;
+                  if (++i == rows_of_the_result) {
+                        i = 0;
+                        ++j;
+                  }
             }
       }
       (void)(new node_of_append_row_run_by_chunks(a_o, b_o, result_adjoints, elements, elements_of_a_chunk));

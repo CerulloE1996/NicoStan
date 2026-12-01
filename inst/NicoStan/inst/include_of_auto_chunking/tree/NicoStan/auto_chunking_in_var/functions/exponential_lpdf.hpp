@@ -11,6 +11,54 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD5: streaming vari node for exponential_lpdf(y_const, beta_held) over a pure-numbers held beta DAG,
+////  Task 20b: 5 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_exponential_lpdf_beta final : public stan::math::vari {
+
+public:
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_exponential_lpdf_beta(const double value,
+                                             const long beta_place,
+                                             const long R,
+                                             const long rows_of_a_chunk,
+                                             const double* const y_ptr,
+                                             const double y_scalar)
+          : stan::math::vari(value),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(beta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (beta_v.inverse() - y_v);
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (beta_v.inverse() - y_scalar_);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_inv_scale>
 stan::return_type_t<T_y, T_inv_scale> exponential_lpdf_by_chunks(const T_y& y,
                                                                  const T_inv_scale& beta) {
@@ -20,6 +68,125 @@ stan::return_type_t<T_y, T_inv_scale> exponential_lpdf_by_chunks(const T_y& y,
       static constexpr const char* function = "exponential_lpdf";
       stan::math::check_consistent_sizes(function, "Random variable", y, "Inverse scale parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(y, beta));
+      //// (cut SD5: Task 20b O(chunk_size) streaming path for exponential_lpdf(y_const, beta_held))
+      constexpr bool sd5_y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value && stan::is_constant_all<T_y>::value;
+      constexpr bool sd5_y_is_contig_double
+          = std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr ((sd5_y_is_scalar || sd5_y_is_contig_double)
+                    && !stan::is_constant_all<T_inv_scale>::value && !stan::is_stan_scalar<std::decay_t<T_inv_scale>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd5_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd5_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd5_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd5_beta_summand = include_summand<propto, T_inv_scale>::value;
+                  constexpr bool sd5_y_beta_summand = include_summand<propto, T_y, T_inv_scale>::value;
+                  constexpr double inf = std::numeric_limits<double>::infinity();
+                  double sum_log_beta = 0.0;
+                  double sum_beta_y = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
+                                                             const bool beta_ok = ((beta_v > 0.0) && (beta_v < inf)).all();
+                                                             if (!beta_ok && !has_bad_beta) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!(vals[k] > 0.0 && std::isfinite(vals[k]))) {
+                                                                               has_bad_beta = true;
+                                                                               first_bad_beta = vals[k];
+                                                                               break;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             bool y_ok = true;
+                                                             if constexpr (sd5_y_is_scalar) {
+                                                                   y_ok = (y_sc >= 0.0);
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         has_bad_y = true;
+                                                                         first_bad_y = y_sc;
+                                                                   }
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   y_ok = (y_v >= 0.0).all();
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
+                                                                               if (!(y_ptr[b + k] >= 0.0)) {
+                                                                                     has_bad_y = true;
+                                                                                     first_bad_y = y_ptr[b + k];
+                                                                                     break;
+                                                                               }
+                                                                         }
+                                                                   }
+                                                             }
+                                                             every_row_checks = every_row_checks && y_ok && beta_ok;
+                                                             if (!y_ok || !beta_ok) return;
+                                                             if constexpr (sd5_beta_summand) {
+                                                                   sum_log_beta += sum_of_the_chunk(beta_v.log(), m);
+                                                             }
+                                                             if constexpr (sd5_y_beta_summand) {
+                                                                   if constexpr (sd5_y_is_scalar) {
+                                                                         sum_beta_y += sum_of_the_chunk(beta_v * y_sc, m);
+                                                                   } else {
+                                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                         sum_beta_y += sum_of_the_chunk(beta_v * y_v, m);
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_nonnegative(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_beta) {
+                                    stan::math::check_positive_finite(function, "Inverse scale parameter", first_bad_beta);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_inv_scale>::value) {
+                              return 0.0;
+                        }
+                        double logp = 0.0;
+                        if constexpr (sd5_beta_summand) {
+                              logp = sum_log_beta * static_cast<double>(stan::math::max_size(y, beta)) / static_cast<double>(stan::math::size(beta));
+                        }
+                        if constexpr (sd5_y_beta_summand) {
+                              logp -= sum_beta_y;
+                        }
+                        return stan::math::var(new node_of_streamed_exponential_lpdf_beta(logp, held_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_inv_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the

@@ -153,6 +153,13 @@ inline auto hypergeometric_3F2(const Ta& a, const Tb& b, const Tz& z) {
   if (z == 1.0 && (sum(b) - sum(a)) < 0.0) {
     return internal::hypergeometric_3F2_infsum(a, b, z);
   }
+#ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut H3F2: Eigen columns go to pFq as they are, which reads them in place (hypergeometric_pFq.hpp
+  ////  numbers_in_place); stock's to_vector below made a heap column of 3 and of 2 each call, the same numbers)
+  if constexpr (is_eigen_col_vector<Ta>::value && is_eigen_col_vector<Tb>::value) {
+    return hypergeometric_pFq(a, b, z);
+  }
+#endif
   return hypergeometric_pFq(to_vector(a), to_vector(b), z);
 #ifdef NICOSTAN_AUTO_CHUNKING
   };
@@ -202,6 +209,15 @@ inline auto hypergeometric_3F2(const std::initializer_list<Ta>& a,
                                const Tz& z) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   auto nico_body_of_the_call = [&]() {
+#endif
+#ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut H3F2: a 3F2 is always of 3 and 2 numbers: the lists' own contiguous numbers are viewed as Eigen columns
+  ////  and given to the vector overload above, nothing made; stock's two std::vector below are made only for any other
+  ////  sizes, whose own error it then gives)
+  if (a.size() == 3 && b.size() == 2) {
+    return hypergeometric_3F2(Eigen::Map<const Eigen::Matrix<Ta, 3, 1>>(a.begin()),
+                              Eigen::Map<const Eigen::Matrix<Tb, 2, 1>>(b.begin()), z);
+  }
 #endif
   return hypergeometric_3F2(std::vector<Ta>(a), std::vector<Tb>(b), z);
 #ifdef NICOSTAN_AUTO_CHUNKING

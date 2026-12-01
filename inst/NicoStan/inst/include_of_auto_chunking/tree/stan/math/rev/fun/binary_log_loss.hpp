@@ -4,6 +4,7 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/stop_of_stans_whole_body_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_the_functions_run_by_chunks.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/elementwise_function_run_by_chunks_declared.hpp>
 #include <stdexcept>
 #endif
 
@@ -68,6 +69,17 @@ inline var binary_log_loss(int y, const var& y_hat) {
 template <typename Mat, require_eigen_t<Mat>* = nullptr>
 inline auto binary_log_loss(int y, const var_value<Mat>& y_hat) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut BL1: the pair route of a var_value matrix, the int y one number, binary_log_loss_run_by_chunks's own adds as
+  ////  stock's two lines above; stock returns a var_value of the Array, so the route's two stores are held as that type,
+  ////  a view, nothing copied; the route's reverse is on the tape before this node, after every reader of it)
+  if (::nico::chunked_functions::var_matrix_pair_runs_by_chunks(y, y_hat)) {
+    const auto r = ::nico::chunked_functions::var_matrix_elementwise_of_a_pair_by_chunks<
+        ::nico::chunked_functions::binary_log_loss_run_by_chunks>(y, y_hat);
+    return ::nico::chunked_functions::var_matrix_over_two_stores_of_the_evaluation<
+        stan::plain_type_t<decltype(-y_hat.val().array().log())>>(r.vi_->val_.data(), r.vi_->adj_.data(),
+                                                                   static_cast<long>(r.rows()),
+                                                                   static_cast<long>(r.cols()));
+  }
   auto nico_body_of_the_call = [&]() {
     //// (cut SB6 (4), cdb946f3's 06:5x class: the named stop as the lambda's first statement, for every operand type)
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("binary_log_loss",

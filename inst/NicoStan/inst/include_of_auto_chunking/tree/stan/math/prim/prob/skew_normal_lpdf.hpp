@@ -47,6 +47,8 @@ return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf(
     }
   }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_loc, T_scale, T_shape> {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("skew_normal_lpdf",
+                                                                static_cast<long>(max_size(y, mu, sigma, alpha)));
 #endif
 
   using T_partials_return = partials_return_t<T_y, T_loc, T_scale, T_shape>;
@@ -300,7 +302,18 @@ template <typename T_y, typename T_loc, typename T_scale, typename T_shape>
 inline return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf(
     const T_y& y, const T_loc& mu, const T_scale& sigma, const T_shape& alpha) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  if constexpr (::nico::chunked_functions::takes_plain_operands<T_y, T_loc, T_scale, T_shape>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(max_size(y, mu, sigma, alpha)))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(y)
+        && ::nico::chunked_functions::rows_are_read_by_chunks(mu)
+        && ::nico::chunked_functions::rows_are_read_by_chunks(sigma)
+        && ::nico::chunked_functions::rows_are_read_by_chunks(alpha)) {
+      return ::nico::chunked_functions::skew_normal_lpdf_by_chunks<false>(y, mu, sigma, alpha);
+    }
+  }
   auto nico_body_of_the_call = [&]() -> return_type_t<T_y, T_loc, T_scale, T_shape> {
+  ::nico::chunked_functions::stop_if_stans_whole_body_would_run("skew_normal_lpdf",
+                                                                static_cast<long>(max_size(y, mu, sigma, alpha)));
 #endif
 
   return skew_normal_lpdf<false>(y, mu, sigma, alpha);

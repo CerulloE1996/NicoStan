@@ -128,6 +128,51 @@ stan::math::var sd_by_chunks(const T_m& m) {
       return stan::math::var(new node_of_a_function_run_by_chunks<1, partial_lines_of_every_column_at_once<decltype(lines)>>(sd, &m_o, R, rows_of_a_chunk, partial_lines_of_every_column_at_once<decltype(lines)>{lines}));
 
 }
+//// (cut VR4 b) variance of a var_value matrix, chunk by chunk: Stan's own lines of stan/math/rev/fun/variance.hpp's
+//// var_matrix overload (mean = the mean of the values; squaredNorm = the sum of (v - mean)^2; res = squaredNorm /
+//// (size - 1); its reverse adds (2.0 * res.adj() / (size - 1)) * diff into the adjoints), read where the values and the
+//// adjoints are (x.vi_->val_ and x.vi_->adj_), chunk by chunk over the calculator's rows, as fill_by_chunks
+//// (functions/fill.hpp) reads them. Stock's arena_diff of x.size() is not made: the reverse works the diff out again
+//// from the values (as kind 3 above). The callback holds x, res and four numbers only.
+template <typename Mat>
+stan::math::var variance_of_a_var_matrix_by_chunks(const Mat& x) {
+
+      stan::math::check_nonzero_size("variance", "x", x);
+      const long n = static_cast<long>(x.size());
+      if (n == 1) {
+            return stan::math::var{0.0};
+      }
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(n, bytes_of_a_row_of<Mat>());
+      const double* const values = x.vi_->val_.data();
+      //// (stock: double mean = x.val().mean())
+      double sum_of_the_values = 0.0;
+      for (long s = 0; s < n; s += rows_of_a_chunk) {
+            const long len = std::min(n - s, rows_of_a_chunk);
+            sum_of_the_values += Eigen::Map<const Eigen::Array<double, -1, 1>>(values + s, len).sum();
+      }
+      const double mean = sum_of_the_values / static_cast<double>(n);
+      //// (stock: diff = x.val().coeff(i) - mean; squaredNorm += diff * diff)
+      double squared_norm = 0.0;
+      for (long s = 0; s < n; s += rows_of_a_chunk) {
+            const long len = std::min(n - s, rows_of_a_chunk);
+            squared_norm += (Eigen::Map<const Eigen::Array<double, -1, 1>>(values + s, len) - mean).square().sum();
+      }
+      //// (stock: res = squaredNorm / (x.size() - 1), a stan::math::var)
+      stan::math::var res = squared_norm / static_cast<double>(n - 1);
+      stan::math::reverse_pass_callback([x, res, mean, n, rows_of_a_chunk]() mutable {
+            //// (stock: x.adj() += (2.0 * res.adj() / (x.size() - 1)) * arena_diff)
+            const double factor = 2.0 * res.adj() / static_cast<double>(n - 1);
+            const double* const values_of_x = x.vi_->val_.data();
+            double* const adjoints_of_x = x.vi_->adj_.data();
+            for (long s = 0; s < n; s += rows_of_a_chunk) {
+                  const long len = std::min(n - s, rows_of_a_chunk);
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(adjoints_of_x + s, len)
+                      += factor * (Eigen::Map<const Eigen::Array<double, -1, 1>>(values_of_x + s, len) - mean);
+            }
+      });
+      return res;
+
+}
 
 }  // namespace chunked_functions
 }  // namespace nico

@@ -40,6 +40,21 @@ inline auto positive_constrain(const T& x) {
     //// (no chunked route took the call: Stan's own whole body never runs above min(50, chunk_size) elements)
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
     return plain_type_t<T>(exp(x));
+  } else if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      return ::nico::chunked_functions::positive_constrain_by_chunks<false>(x, nullptr);
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
+    return exp(x);
+  } else if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::positive_constrain_by_chunks<false>(x, nullptr);
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
+    return exp(x);
   } else {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain",
                                                                   static_cast<long>(stan::math::size(x)));
@@ -78,6 +93,25 @@ inline auto positive_constrain(const T& x, S& lp) {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
     lp += sum(x);
     return plain_type_t<T>(exp(x));
+  } else if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                       && std::is_same<S, stan::math::var>::value) {
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && ::nico::chunked_functions::rows_are_read_by_chunks(x)) {
+      return ::nico::chunked_functions::positive_constrain_by_chunks<true>(x, &lp);
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
+    lp += sum(x);
+    return exp(x);
+  } else if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, -1>>::value
+                       && std::is_same<S, stan::math::var>::value) {
+    const auto& storage_of_x = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, -1, 0>&>(x);
+    if (::nico::chunked_functions::runs_by_chunks(static_cast<long>(x.size()))
+        && !storage_of_x.nico_in_columns() && !storage_of_x.nico_in_rows()) {
+      return ::nico::chunked_functions::positive_constrain_by_chunks<true>(x, &lp);
+    }
+    ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain", static_cast<long>(x.size()));
+    lp += sum(x);
+    return exp(x);
   } else {
     ::nico::chunked_functions::stop_if_stans_whole_body_would_run("positive_constrain",
                                                                   static_cast<long>(stan::math::size(x)));

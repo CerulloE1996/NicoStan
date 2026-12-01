@@ -630,50 +630,45 @@ inline var_vector sum_to_zero_scale_of(const var_vector& y,
       template <>                                                                                             \
       struct kernel_of<::nico::chunked_var::call::of_##name>                                                  \
           : kernel_of_a_pointwise_function_by_stans_own_body {};
-NICO_POINTWISE_BY_STANS_OWN_BODY(cbrt)
-NICO_POINTWISE_BY_STANS_OWN_BODY(digamma)
-NICO_POINTWISE_BY_STANS_OWN_BODY(erf)
-NICO_POINTWISE_BY_STANS_OWN_BODY(exp2)
-NICO_POINTWISE_BY_STANS_OWN_BODY(inv_cloglog)
-NICO_POINTWISE_BY_STANS_OWN_BODY(inv_erfc)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lambert_w0)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lambert_wm1)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log10)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log2)
+//// (cut PW1: exp2, inv_cloglog and log2, and cut PW2: cbrt, digamma, erf, log10 and tgamma, take kernel_of_one_operand,
+////  kernels_on_numbers.hpp, stock's own value and partial on the chunk's numbers)
+//// (cut PW7: inv_erfc, lambert_w0 and lambert_wm1 take kernel_of_one_operand, kernels_on_numbers.hpp)
 NICO_POINTWISE_BY_STANS_OWN_BODY(std_normal_qf)
-NICO_POINTWISE_BY_STANS_OWN_BODY(tgamma)
 NICO_POINTWISE_BY_STANS_OWN_BODY(trigamma)
-NICO_POINTWISE_BY_STANS_OWN_BODY(atan2)
-NICO_POINTWISE_BY_STANS_OWN_BODY(beta)
-NICO_POINTWISE_BY_STANS_OWN_BODY(fdim)
-NICO_POINTWISE_BY_STANS_OWN_BODY(fmod)
-NICO_POINTWISE_BY_STANS_OWN_BODY(gamma_p)
-NICO_POINTWISE_BY_STANS_OWN_BODY(gamma_q)
-NICO_POINTWISE_BY_STANS_OWN_BODY(hypot)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lbeta)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lchoose)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lmultiply)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log_diff_exp)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log_falling_factorial)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log_inv_logit_diff)
+//// (cut FM2: binomial_coefficient_log and lchoose take kernel_of_two_operands_by_stocks_partials,
+////  kernels_on_numbers.hpp — Stock 2.6.2 prim/fun/binomial_coefficient_log.hpp:105-150 own ops_partials)
+//// (cut PW4: atan2 and lbeta take kernel_of_two_operands, kernels_on_numbers.hpp)
+//// (cut PW8: beta takes kernel_of_beta_of_two, kernels_on_numbers.hpp)
+//// (cut FM1: fdim, fmod, binary_log_loss and lmgamma take kernel_of_two_operands_by_stocks_partials,
+////  kernels_on_numbers.hpp)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(fdim)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(fmod)
+//// (cut GP1: gamma_p and gamma_q take kernel_of_gamma_p_of_two / kernel_of_gamma_q_of_two, kernels_on_numbers.hpp,
+////  stock's own value and partials on the chunk's numbers)
+//// (cut PW3: hypot, log_inv_logit_diff and multiply_log take kernel_of_two_operands, kernels_on_numbers.hpp)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(lchoose)
+//// (cut MB2: lmultiply, modified_bessel_second_kind and rising_factorial take kernel_of_two_operands_by_stocks_partials,
+////  kernels_on_numbers.hpp)
+//// (cut PW5: log_diff_exp takes kernel_of_log_diff_exp_of_two, kernels_on_numbers.hpp)
+//// (cut BF1: log_falling_factorial takes GP1's kernel_of_an_incomplete_gamma_of_two, and bessel_first_kind,
+////  bessel_second_kind, modified_bessel_first_kind and falling_factorial take
+////  kernel_of_two_operands_with_one_real_by_stocks_partials, kernels_on_numbers.hpp)
 NICO_POINTWISE_BY_STANS_OWN_BODY(log_modified_bessel_first_kind)
-NICO_POINTWISE_BY_STANS_OWN_BODY(log_rising_factorial)
-NICO_POINTWISE_BY_STANS_OWN_BODY(owens_t)
-NICO_POINTWISE_BY_STANS_OWN_BODY(pow)
-NICO_POINTWISE_BY_STANS_OWN_BODY(multiply_log)
-NICO_POINTWISE_BY_STANS_OWN_BODY(binomial_coefficient_log)
-NICO_POINTWISE_BY_STANS_OWN_BODY(bessel_first_kind)
-NICO_POINTWISE_BY_STANS_OWN_BODY(bessel_second_kind)
-NICO_POINTWISE_BY_STANS_OWN_BODY(binary_log_loss)
-NICO_POINTWISE_BY_STANS_OWN_BODY(falling_factorial)
-NICO_POINTWISE_BY_STANS_OWN_BODY(ldexp)
-NICO_POINTWISE_BY_STANS_OWN_BODY(lmgamma)
-NICO_POINTWISE_BY_STANS_OWN_BODY(modified_bessel_first_kind)
-NICO_POINTWISE_BY_STANS_OWN_BODY(modified_bessel_second_kind)
-NICO_POINTWISE_BY_STANS_OWN_BODY(rising_factorial)
+//// (cut PW6: log_rising_factorial and owens_t take kernel_of_two_operands, kernels_on_numbers.hpp)
+//// (cut FM3: pow and ldexp take kernel_of_two_operands_by_stocks_partials, kernels_on_numbers.hpp —
+////  Stock 2.6.2 rev/fun/pow.hpp & rev/fun/ldexp.hpp own analytic partials)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(pow)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(binomial_coefficient_log)
+//// (cut BF1: bessel_first_kind and bessel_second_kind, above)
+//// (cut FM1: binary_log_loss and lmgamma, above)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(binary_log_loss)
+//// (cut BF1: falling_factorial, above)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(ldexp)
+// NICO_POINTWISE_BY_STANS_OWN_BODY(lmgamma)
+//// (cut BF1: modified_bessel_first_kind, above)
+//// (cut MB2: modified_bessel_second_kind and rising_factorial, above)
 NICO_POINTWISE_BY_STANS_OWN_BODY(choose)
-NICO_POINTWISE_BY_STANS_OWN_BODY(inc_beta)
-NICO_POINTWISE_BY_STANS_OWN_BODY(inv_inc_beta)
+//// (cut IB1: inc_beta and inv_inc_beta take kernel_of_three_operands_by_stocks_partials, kernels_on_numbers.hpp)
 NICO_POINTWISE_BY_STANS_OWN_BODY(step)
 #undef NICO_POINTWISE_BY_STANS_OWN_BODY
 
@@ -2871,9 +2866,17 @@ inline Plain held_softmax_taken(const V& v) {
       ////  var's own adjoint by chunks, its callback made after the parameter's varis so it runs before them. softmax's
       ////  bracket an element at a time, as stock's alpha_arena.adj() += on a column of vars makes it; log_softmax's,
       ////  Overload 2's plain matrix, in packets into a third store of one chunk, then added row by row)
-      if (src.kind == ac::cut_vars && src.vars != nullptr && R > 0) {
-            const stan::math::var* const xs = src.vars;
+      //// (cut SF2: also a column read from the nuisance block (cut_numbers_with_adjoints), its values in numbers and its
+      ////  adjoints in adjoints at the same stride; the block's span zeroed where first written, as
+      ////  operand_of_a_rearrangement_of does, before the callback adds into it)
+      const bool nico_reads_the_block
+          = src.kind == ac::cut_numbers_with_adjoints && src.numbers != nullptr && src.adjoints != nullptr;
+      if (((src.kind == ac::cut_vars && src.vars != nullptr) || nico_reads_the_block) && R > 0) {
+            const stan::math::var* const xs = nico_reads_the_block ? nullptr : src.vars;
+            const double* const block_values = nico_reads_the_block ? src.numbers : nullptr;
+            double* const block_adjoints = nico_reads_the_block ? src.adjoints : nullptr;
             const long stride = src.stride;
+            if (nico_reads_the_block) ac::zero_the_nuisance_gradient_first_written(block_adjoints, (R - 1) * stride + 1);
             double* const res_values = ac::numbers_kept_for_a_read(R);
             double* const res_adjoints = ac::numbers_kept_for_a_read(R);
             std::memset(res_adjoints, 0, static_cast<std::size_t>(R) * sizeof(double));
@@ -2882,7 +2885,11 @@ inline Plain held_softmax_taken(const V& v) {
             //// (the values of the column, by chunks, into the first store)
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long n = std::min(R - s, rows_of_a_chunk);
-                  for (long i = 0; i < n; i++) res_values[s + i] = xs[(s + i) * stride].vi_->val_;
+                  if (xs != nullptr) {
+                        for (long i = 0; i < n; i++) res_values[s + i] = xs[(s + i) * stride].vi_->val_;
+                  } else {
+                        for (long i = 0; i < n; i++) res_values[s + i] = block_values[(s + i) * stride];
+                  }
             }
             //// (x.val().maxCoeff(), by chunks)
             double most = res_values[0];
@@ -2905,7 +2912,7 @@ inline Plain held_softmax_taken(const V& v) {
                         Eigen::Map<Eigen::Array<double, -1, 1>> e(res_values + s, n);
                         e = e / total;
                   }
-                  stan::math::reverse_pass_callback([res_values, res_adjoints, xs, stride, R, rows_of_a_chunk]() {
+                  stan::math::reverse_pass_callback([res_values, res_adjoints, xs, block_adjoints, stride, R, rows_of_a_chunk]() {
                         //// (res_adj.dot(res_val), by chunks)
                         double d = 0.0;
                         for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -2914,12 +2921,16 @@ inline Plain held_softmax_taken(const V& v) {
                                        .dot(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(res_values + s, n));
                         }
                         //// (alpha_arena.adj() += -res_val * d + res_val.cwiseProduct(res_adj), an element at a time, by
-                        ////  chunks)
+                        ////  chunks; cut SF2: into the block's adjoints when the column is read from the block)
                         for (long s = 0; s < R; s += rows_of_a_chunk) {
                               const long n = std::min(R - s, rows_of_a_chunk);
                               for (long i = 0; i < n; i++) {
                                     const double v = res_values[s + i];
-                                    xs[(s + i) * stride].vi_->adj_ += -v * d + v * res_adjoints[s + i];
+                                    if (xs != nullptr) {
+                                          xs[(s + i) * stride].vi_->adj_ += -v * d + v * res_adjoints[s + i];
+                                    } else {
+                                          block_adjoints[(s + i) * stride] += -v * d + v * res_adjoints[s + i];
+                                    }
                               }
                         }
                   });
@@ -2941,7 +2952,7 @@ inline Plain held_softmax_taken(const V& v) {
                         res = res - log_of_the_sum;
                   }
                   double* const bracket = ac::numbers_kept_for_a_read(rows_of_a_chunk);
-                  stan::math::reverse_pass_callback([res_values, res_adjoints, bracket, xs, stride, R, rows_of_a_chunk]() {
+                  stan::math::reverse_pass_callback([res_values, res_adjoints, bracket, xs, block_adjoints, stride, R, rows_of_a_chunk]() {
                         //// (res.adj().sum(), by chunks)
                         double sum_of_the_adjoints = 0.0;
                         for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -2949,13 +2960,18 @@ inline Plain held_softmax_taken(const V& v) {
                               sum_of_the_adjoints += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(res_adjoints + s, n).sum();
                         }
                         //// (x.adj() += res.adj() - (res.adj().sum() * res.val().array().exp()): the bracket of each chunk
-                        ////  in packets into the third store, then added into each var's adjoint)
+                        ////  in packets into the third store, then added into each var's adjoint; cut SF2: into the block's
+                        ////  adjoints when the column is read from the block)
                         for (long s = 0; s < R; s += rows_of_a_chunk) {
                               const long n = std::min(R - s, rows_of_a_chunk);
                               Eigen::Map<Eigen::Array<double, -1, 1>>(bracket, n)
                                   = Eigen::Map<const Eigen::Array<double, -1, 1>>(res_adjoints + s, n)
                                     - sum_of_the_adjoints * Eigen::Map<const Eigen::Array<double, -1, 1>>(res_values + s, n).exp();
-                              for (long i = 0; i < n; i++) xs[(s + i) * stride].vi_->adj_ += bracket[i];
+                              if (xs != nullptr) {
+                                    for (long i = 0; i < n; i++) xs[(s + i) * stride].vi_->adj_ += bracket[i];
+                              } else {
+                                    for (long i = 0; i < n; i++) block_adjoints[(s + i) * stride] += bracket[i];
+                              }
                         }
                   });
                   return ::nico::chunked_functions::result_held_over_the_two_stores<Plain>(res_values, res_adjoints, R, 1);
@@ -4442,8 +4458,7 @@ inline ::nico::auto_chunking::var_matrix gp_add_diag_taken(const M& m,
             dst.diag_vec = src.diag_vec;
       }
       if (src.diag_varis != nullptr) {
-            dst.diag_varis = static_cast<stan::math::vari**>(
-                ac::bytes_on_the_arena(static_cast<std::size_t>(N) * sizeof(stan::math::vari*)));
+            dst.diag_varis = ac::pointers_kept_for_a_read<stan::math::vari*>(N);
             std::memcpy(dst.diag_varis, src.diag_varis,
                         static_cast<std::size_t>(N) * sizeof(stan::math::vari*));
       }

@@ -48,6 +48,15 @@ inline auto crossprod(const EigMat& M) {
                     decltype(nico_body_of_the_call()), decltype(M)>::value) {
     using nico_plain_of_the_call
         = ::nico::chunked_var::plain_result_of_every_call_t<decltype(nico_body_of_the_call())>;
+    //// (cut CP2: a plain matrix of vars, or a Map of one, goes to stock's own line tcrossprod(M.transpose()) before
+    ////  every_call_is_taken, which has no route of its own for crossprod and would stop it unchunked; tcrossprod's own
+    ////  chunked route takes it, or its named stop, rev/fun/tcrossprod.hpp)
+    if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                  && (std::is_same<std::decay_t<EigMat>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                      || std::is_same<std::decay_t<EigMat>,
+                                      Eigen::Map<Eigen::Matrix<stan::math::var_value<double>, -1, -1>>>::value)) {
+      return nico_plain_of_the_call(tcrossprod(M.transpose()));
+    }
     if (::nico::chunked_var::every_call_is_taken<nico_plain_of_the_call, ::nico::chunked_var::call::of_crossprod>(M)) {
       return ::nico::chunked_var::every_call_taken<nico_plain_of_the_call, ::nico::chunked_var::call::of_crossprod, false>(
           [](const auto&... nico_a) { return crossprod(nico_a...); }, M);
@@ -55,11 +64,14 @@ inline auto crossprod(const EigMat& M) {
     if constexpr (::nico::chunked_var::every_call_is_given_a_moved_matrix_of_vars<decltype(M)>::value) {
       return nico_plain_of_the_call([](const auto&... nico_a) { return crossprod(nico_a...); }(M));
     } else {
+      //// (cut CR2: EigMat also a Map of a plain matrix of vars, a matrix parameter as stanc gives it, read where it is)
       if constexpr (std::is_same<nico_plain_of_the_call, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
-                    && std::is_same<std::decay_t<EigMat>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value) {
+                    && (std::is_same<std::decay_t<EigMat>, Eigen::Matrix<stan::math::var_value<double>, -1, -1>>::value
+                        || std::is_same<std::decay_t<EigMat>,
+                                        Eigen::Map<Eigen::Matrix<stan::math::var_value<double>, -1, -1>>>::value)) {
         //// (cut CP1, cdb946f3's 03:5x: stock's own line, tcrossprod(M.transpose()); tcrossprod's own chunked route takes
         ////  it, or its named stop, rev/fun/tcrossprod.hpp :57)
-        return nico_plain_of_the_call(tcrossprod(M.transpose()));
+        //// (cut CP2: that return now stands before every_call_is_taken above; these types never reach here)
 //// (the routes of our own writing before CP1, add(L_half, transpose(L_half)) and multiply(transpose(M), M): kept,
 //// never compiled)
 #if 0

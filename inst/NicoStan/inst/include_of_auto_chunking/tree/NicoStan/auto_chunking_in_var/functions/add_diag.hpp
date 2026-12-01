@@ -82,13 +82,40 @@ public:
                   //// (by the calculator's chunks of c over k, the row i and column j stepped from the chunk's first k,
                   ////  as the old pass stepped them: the same adds in the same order)
                   const long elements = rows_ * cols_;
-                  for (long s = 0; s < elements; s += c) {
-                        const long e = std::min(elements, s + c);
-                        long i = s % rows_;
-                        long j = s / rows_;
-                        for (long k = s; k < e; k++, i = (i + 1 == rows_) ? 0 : i + 1, j += (i == 0) ? 1 : 0) {
-                              if (i == j && i < L) continue;
-                              m_.add_to_the_adjoint(k, result_adjoints_[k]);
+                  if (m_.nodes == nullptr && m_.adjoints != nullptr) {
+                        //// (cut AD3: m's adjoints one piece: each column segment of the chunk one or two adds of Maps,
+                        ////  before and after its diagonal place, as stock's one adj() += ret.adj(); the column worked out
+                        ////  once a segment; the same one add an element, in the same order)
+                        for (long s = 0; s < elements; s += c) {
+                              const long e = std::min(elements, s + c);
+                              long k = s;
+                              while (k < e) {
+                                    const long j = k / rows_;
+                                    const long column_end = std::min(e, (j + 1) * rows_);
+                                    const long d = j < L ? j * rows_ + j : -1;
+                                    if (d >= k && d < column_end) {
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(m_.adjoints + k, d - k)
+                                              += Eigen::Map<const Eigen::Array<double, -1, 1>>(result_adjoints_ + k, d - k);
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(m_.adjoints + d + 1, column_end - d - 1)
+                                              += Eigen::Map<const Eigen::Array<double, -1, 1>>(result_adjoints_ + d + 1,
+                                                                                               column_end - d - 1);
+                                    } else {
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(m_.adjoints + k, column_end - k)
+                                              += Eigen::Map<const Eigen::Array<double, -1, 1>>(result_adjoints_ + k,
+                                                                                               column_end - k);
+                                    }
+                                    k = column_end;
+                              }
+                        }
+                  } else {
+                        for (long s = 0; s < elements; s += c) {
+                              const long e = std::min(elements, s + c);
+                              long i = s % rows_;
+                              long j = s / rows_;
+                              for (long k = s; k < e; k++, i = (i + 1 == rows_) ? 0 : i + 1, j += (i == 0) ? 1 : 0) {
+                                    if (i == j && i < L) continue;
+                                    m_.add_to_the_adjoint(k, result_adjoints_[k]);
+                              }
                         }
                   }
             }

@@ -1543,6 +1543,10 @@ inline void reverse_gathered_scan(const long scan_op,
       s.pool[scan_op].adjoints_of_the_element_reads = saved_adj;
 
 }
+//// (cut NB2 b: defined in operations_piece_07.hpp)
+inline void c09_capture_a_seeded_element_read(long parent_op,
+                                              long row,
+                                              double partial);
 //// (max, min, an element: its adjoint goes to the row that holds the value, that one row run again; the element reads
 //// of one operation, at least one in 32 of its rows, or >= 2 reads of any scan/fold DAG: their adjoints kept, and
 //// given to its rows at once by the reverse of the first read, the last one reversed)
@@ -1574,7 +1578,13 @@ class node_of_one_row final : public stan::math::vari {
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == st.evaluations, 0)
                 && (operation_ < off_tls_aux().c09_pool_at_open
                     || (op.element_of >= 0 && op.element_of < off_tls_aux().c09_pool_at_open))) {
-                  if (adj_ != 0.0) off_tls_aux().c09_seeded_pass_reached_an_array = true;
+                  if (adj_ != 0.0) {
+                        if (op.element_of >= 0) {
+                              c09_capture_a_seeded_element_read(op.element_of, op.winning_row, adj_);
+                        } else {
+                              off_tls_aux().c09_seeded_pass_reached_an_array = true;
+                        }
+                  }
                   return;
             }
             if (op.element_of >= 0) {
@@ -1659,7 +1669,9 @@ class node_of_kept_row final : public stan::math::vari {
             ////  or counted, and a non-zero adjoint is noted for the slot the pass seeds)
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == s.evaluations, 0)
                 && parent_op_ < off_tls_aux().c09_pool_at_open) {
-                  if (adj_ != 0.0) off_tls_aux().c09_seeded_pass_reached_an_array = true;
+                  if (adj_ != 0.0) {
+                        c09_capture_a_seeded_element_read(parent_op_, row_, adj_);
+                  }
                   return;
             }
             operation& h = s.pool[parent_op_];
@@ -1703,11 +1715,12 @@ template <typename V>
 inline bool element_is_the_engines(const V& v) {
 
       if constexpr (std::is_same<std::decay_t<V>, var_matrix>::value) {
-            const auto& storage = reinterpret_cast<const var_matrix_storage&>(v);
-            if (!storage.nico_in_columns() && !storage.nico_in_rows()) return false;
+            const var_matrix_storage& storage = reinterpret_cast<const var_matrix_storage&>(v);
+            if (!storage.nico_in_columns() && !storage.nico_in_rows() && !storage.nico_holds_the_whole()) return false;
             return state_of_this_thread().inside == 0 && evaluation_runs()
                    && ((storage.nico_in_columns() && !is_gp_tagged_storage(storage))
-                       || storage.nico_in_rows());
+                       || storage.nico_in_rows()
+                       || storage.nico_holds_the_whole());
       } else if constexpr (std::is_same<std::decay_t<V>,
                                       std::vector<stan::math::var_value<double>>>::value) {
             return is_a_held_op_array(v) && state_of_this_thread().inside == 0 && evaluation_runs();
@@ -1899,6 +1912,7 @@ __attribute__((noinline)) inline const double* value_of_a_row_of_an_operation_th
                               for (long r = 0; r < R_h; r++) dst[r] = sv[idx[r] - 1];
                               if (!already_alloc) {
                                     if (s.shared_temps != nullptr) {
+                                          the_vector_of_the_engine_may_grow(s.shared_temps->kept_op_ids, s.shared_temps->kept_op_ids.size() + 1, "the kept operation ids of the thread");
                                           s.shared_temps->kept_op_ids.push_back(k);
                                     }
                                     s.reported_numbers_kept += R_h;
@@ -2212,7 +2226,10 @@ class soa_element_vari final : public stan::math::vari {
             ////  never takes back: it is not made, and a non-zero adjoint is noted for the slot the pass seeds)
             off_tls_aux_tables& aux = off_tls_aux();
             if (__builtin_expect(aux.c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations, 0)) {
-                  if (adj_ != 0.0) aux.c09_seeded_pass_reached_an_array = true;
+                  //// (cut NB2 a: after the epoch test, the add kept as the slot's partial onto adj_dst_ itself; before,
+                  ////  the flag of NL1 b, kept)
+                  // if (adj_ != 0.0) aux.c09_seeded_pass_reached_an_array = true;
+                  if (adj_ != 0.0 && adj_dst_ != nullptr) c09_capture_a_seeded_add(adj_dst_, adj_);
                   return;
             }
             if (adj_dst_ != nullptr) {

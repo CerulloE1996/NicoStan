@@ -14,6 +14,7 @@
 //// filled in; its value is the log_prob increment (added into the caller's log_prob when Stan's overload takes one).
 //// Nothing about a model.
 #include <NicoStan/auto_chunking_in_var/functions/corr_matrix_constrain.hpp>
+#include <NicoStan/auto_chunking_in_var/functions/elementwise_function_run_by_chunks_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/gather_of_a_container_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_open_rows_batch_0.hpp>
 #include <stan/math/prim/fun/constants.hpp>
@@ -179,8 +180,18 @@ inline void read_of_a_correlation_by_chunks(R& result,
             s.sds = source_of_a_gather(*sds, K);
             fill_the_nodes_of_a_source(s.sds, *sds, K);
       }
-      s.L = ac::numbers_of_the_evaluation(elements);
-      s.L_adjoints = ac::numbers_of_the_evaluation(elements);
+      double* var_mat_val = nullptr;
+      double* var_mat_adj = nullptr;
+      if constexpr (stan::is_var_matrix<R>::value) {
+            var_mat_val = result.vi_->val_.data();
+            var_mat_adj = result.vi_->adj_.data();
+      }
+      s.L = (stan::is_var_matrix<R>::value && !s.has_sds && !s.has_the_product)
+                ? var_mat_val
+                : ac::numbers_of_the_evaluation(elements);
+      s.L_adjoints = (stan::is_var_matrix<R>::value && !s.has_sds && !s.has_the_product)
+                         ? var_mat_adj
+                         : ac::numbers_of_the_evaluation(elements);
       s.acc_before = ac::numbers_of_the_evaluation(s.free_values);
       s.adjoint_of_each_row = ac::numbers_of_the_evaluation(K);
       double* const acc_of_each_row = ac::numbers_of_the_evaluation(K);
@@ -222,8 +233,12 @@ inline void read_of_a_correlation_by_chunks(R& result,
       double* M = s.L;
       double* M_adjoints = s.L_adjoints;
       if (s.has_sds) {
-            s.scaled = ac::numbers_of_the_evaluation(elements);
-            s.scaled_adjoints = ac::numbers_of_the_evaluation(elements);
+            s.scaled = (stan::is_var_matrix<R>::value && !s.has_the_product)
+                           ? var_mat_val
+                           : ac::numbers_of_the_evaluation(elements);
+            s.scaled_adjoints = (stan::is_var_matrix<R>::value && !s.has_the_product)
+                                    ? var_mat_adj
+                                    : ac::numbers_of_the_evaluation(elements);
             //// (cut DIV5: the row q % K stepped with q instead of an integer division an element)
             long r_next = 0;
             for (long st = 0; st < elements; st += s.elements_of_a_chunk) {
@@ -244,15 +259,34 @@ inline void read_of_a_correlation_by_chunks(R& result,
       }
       //// (multiply_lower_tri_self_transpose of that: x's values and adjoints, a store of their own)
       if (s.has_the_product) {
-            double* const x_values = ac::numbers_of_the_evaluation(elements);
-            s.x_adjoints = ac::numbers_of_the_evaluation(elements);
+            double* const x_values = stan::is_var_matrix<R>::value ? var_mat_val : ac::numbers_of_the_evaluation(elements);
+            s.x_adjoints = stan::is_var_matrix<R>::value ? var_mat_adj : ac::numbers_of_the_evaluation(elements);
             lower_triangle_times_its_transpose_by_chunks(M, x_values, s.x_adjoints, K, s.elements_of_a_chunk);
             make_the_node_of_a_read_of_a_correlation(increment_of_log_prob, s, log_prob);
-            hold_the_result_over_two_stores(result, x_values, s.x_adjoints, K, K);
+            if constexpr (!stan::is_var_matrix<R>::value) {
+                  hold_the_result_over_two_stores(result, x_values, s.x_adjoints, K, K);
+            }
             return;
       }
       make_the_node_of_a_read_of_a_correlation(increment_of_log_prob, s, log_prob);
-      hold_the_result_over_two_stores(result, M, M_adjoints, K, K);
+      if constexpr (!stan::is_var_matrix<R>::value) {
+            hold_the_result_over_two_stores(result, M, M_adjoints, K, K);
+      }
+
+}
+
+template <typename Result, typename T_cpcs, typename T_sds>
+inline Result read_of_a_correlation_as_var_matrix_by_chunks(const T_cpcs& CPCs,
+                                                            const T_sds* sds,
+                                                            const long K,
+                                                            const bool has_the_product,
+                                                            stan::math::var_value<double>* log_prob) {
+
+      double* var_mat_val = nullptr;
+      double* var_mat_adj = nullptr;
+      Result result = var_matrix_in_the_store_of_the_evaluation<typename Result::value_type>(K, K, var_mat_val, var_mat_adj);
+      read_of_a_correlation_by_chunks(result, CPCs, sds, K, has_the_product, log_prob);
+      return result;
 
 }
 

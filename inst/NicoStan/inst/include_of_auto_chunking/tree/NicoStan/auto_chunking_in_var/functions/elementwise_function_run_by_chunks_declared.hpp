@@ -50,6 +50,13 @@ stan::math::var_value<M> var_matrix_in_the_store_of_the_evaluation(const long ro
                                                                   const long cols,
                                                                   double*& values,
                                                                   double*& adjoints);
+//// (cut BL1: a var_value of M over two given pieces of the store, a view, nothing copied; defined in
+////  elementwise_function_run_by_chunks.hpp)
+template <typename M>
+inline stan::math::var_value<M> var_matrix_over_two_stores_of_the_evaluation(double* values,
+                                                                           double* adjoints,
+                                                                           const long rows,
+                                                                           const long cols);
 //// (Of: the name's maths, static double value(double x) and static double partial(double x, double value))
 template <typename Of, typename T>
 stan::math::var_value<stan::plain_type_t<T>> var_matrix_elementwise_by_chunks(const stan::math::var_value<T>& a);

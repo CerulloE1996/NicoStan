@@ -95,25 +95,41 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf_by_chunks(const T_y& 
       double* const y_partials = y_block.is_a_column ? y_block.partials : o.partials + y_place;
       double* const mu_partials = mu_block.is_a_column ? mu_block.partials : o.partials + mu_place;
       double* const Sigma_partials = Sigma_is_held ? Sigma_held.partials : o.partials + Sigma_place;
-      //// (Sigma's numbers, once, in the store of the evaluation; its nodes into the one operand, or, held, its values from
-      ////  the store its own operand reads)
-      double* const Sigma_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      //// (Sigma's numbers, once, in the store of the evaluation; when Sigma is a plain data matrix of doubles, map its
+      ////  own buffer directly and copy only once into factor_numbers)
+      constexpr bool Sigma_is_plain_double_matrix
+          = !Sigma_has_vars
+            && (std::is_same<std::decay_t<T_covar>, Eigen::Matrix<double, -1, -1>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<Eigen::Matrix<double, -1, -1>>>::value
+                || std::is_same<std::decay_t<T_covar>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value);
+      double* const Sigma_numbers_store
+          = Sigma_is_plain_double_matrix ? nullptr : ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
+      const double* const Sigma_numbers_ro
+          = [&]() -> const double* {
+                if constexpr (Sigma_is_plain_double_matrix) {
+                      return Sigma.data();
+                } else {
+                      return Sigma_numbers_store;
+                }
+          }();
       double* const factor_numbers = ::nico::auto_chunking::numbers_of_the_evaluation(K * K);
-      if (Sigma_is_held) {
-            for (long k = 0; k < K * K; k++) Sigma_numbers[k] = Sigma_held.block_values[k];
-      } else {
-            for (long c = 0; c < K; c++) {
-                  for (long r = 0; r < K; r++) {
-                        if constexpr (Sigma_has_vars) {
-                              Sigma_numbers[r + c * K] = Sigma.coeff(r, c).val();
-                              o.nodes[Sigma_place + r + c * K] = Sigma.coeff(r, c).vi_;
-                        } else {
-                              Sigma_numbers[r + c * K] = static_cast<double>(Sigma.coeff(r, c));
+      if constexpr (!Sigma_is_plain_double_matrix) {
+            if (Sigma_is_held) {
+                  for (long k = 0; k < K * K; k++) Sigma_numbers_store[k] = Sigma_held.block_values[k];
+            } else {
+                  for (long c = 0; c < K; c++) {
+                        for (long r = 0; r < K; r++) {
+                              if constexpr (Sigma_has_vars) {
+                                    Sigma_numbers_store[r + c * K] = Sigma.coeff(r, c).val();
+                                    o.nodes[Sigma_place + r + c * K] = Sigma.coeff(r, c).vi_;
+                              } else {
+                                    Sigma_numbers_store[r + c * K] = static_cast<double>(Sigma.coeff(r, c));
+                              }
                         }
                   }
             }
       }
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Sigma_val(Sigma_numbers, K, K);
+      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Sigma_val(Sigma_numbers_ro, K, K);
       const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L(factor_numbers, K, K);
       double* const two_columns = ::nico::auto_chunking::numbers_of_the_evaluation(2 * K);
       Eigen::Map<Eigen::Matrix<double, -1, 1>> diff(two_columns, K);
@@ -138,7 +154,7 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf_by_chunks(const T_y& 
       };
       //// (Stan's checks of Sigma when it is not symmetric or not positive definite, every observation checked first,
       ////  as Stan checks them first; Stan's own checks throw Stan's own messages)
-      if (!factor_in_place_of_a_symmetric_positive_definite_matrix(Sigma_numbers, factor_numbers, K)) {
+      if (!factor_in_place_of_a_symmetric_positive_definite_matrix(Sigma_numbers_ro, factor_numbers, K)) {
             for (long i = 0; i < R; i++) check_an_observation(i);
             stan::math::check_symmetric(function, "Covariance matrix", Sigma_val);
             auto ldlt_Sigma = stan::math::make_ldlt_factor(Sigma_val);
@@ -247,7 +263,7 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf_by_chunks(const T_y& 
       if constexpr (Sigma_has_vars) {
             //// (Sigma's inverse, the factor's solve of the identity, in the store; Stan's -0.5 N inverse; cut MN1: over
             ////  Sigma's numbers, which nothing reads after the factor but the failure path, and that throws)
-            Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_Sigma(Sigma_numbers, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_Sigma(Sigma_numbers_store, K, K);
             inv_Sigma.setIdentity();
             L.template triangularView<Eigen::Lower>().solveInPlace(inv_Sigma);
             L.template triangularView<Eigen::Lower>().transpose().solveInPlace(inv_Sigma);

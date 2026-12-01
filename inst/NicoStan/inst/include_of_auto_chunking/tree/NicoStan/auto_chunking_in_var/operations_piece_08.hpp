@@ -578,31 +578,80 @@ inline bool array_2d_cell_is_written(
             ////  handle word in each x[i]'s own storage; nothing along n. The probe is keyed by &x alone (vec_data
             ////  nullptr: x[0] holds only J elements, so piece_07 :4306 never reads past them). A write out of that
             ////  order ends the fill by name, as TP1c's and the vector's do)
+            if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+                  collapsed_vec_store& cst = collapsed_vec_store_of_this_chain();
+                  const long n = static_cast<long>(x.size());
+                  if (cst.active && cst.matrix_of_the_fill == static_cast<const void*>(&x)
+                      && cst.target_vec == static_cast<const void*>(&x)) {
+                        const long J = cst.columns_of_the_fill;
+                        if (cst.order_of_the_fill == 0 && cst.last_row == 0) {
+                              if (row_zero_based == 0 && col_zero_based == 1) {
+                                    cst.order_of_the_fill = 2;
+                              } else if (row_zero_based == 1 && col_zero_based == 0) {
+                                    cst.order_of_the_fill = 1;
+                                    cst.engine_holds_its_target = true;
+                                    operand whole;
+                                    whole.kind = held_operation;
+                                    whole.operation = cst.target_op;
+                                    whole.rows = n * J;
+                                    if (J <= n) {
+                                          std::uintptr_t* const col_ops = reinterpret_cast<std::uintptr_t*>(::nico::made_once_per_chain::vector_of_the_chain<
+                                                  double, std::integral_constant<long, 2611240007L>>(J).data());
+                                          for (long j = 0; j < J; j++) {
+                                                col_ops[j] = static_cast<std::uintptr_t>(range_of_an_operand(whole, j * n, n, 1).operation + 1);
+                                          }
+                                          rebind_2d_column_array_storage(x, static_cast<Eigen::Index>(n),
+                                                                         static_cast<Eigen::Index>(J), col_ops);
+                                    } else {
+                                          for (long i = 0; i < n; i++) {
+                                                const std::uintptr_t view = static_cast<std::uintptr_t>(range_of_an_operand(whole, i, J, n).operation + 1);
+                                                typename std::decay_t<A>::value_type& xi = x[static_cast<std::size_t>(i)];
+                                                if constexpr (std::is_same<typename std::decay_t<A>::value_type, std::vector<stan::math::var_value<double>>>::value) {
+                                                      const std::uint8_t saved_active = c09_chunk_active_of_this_chain();
+                                                      c09_chunk_active_of_this_chain() = 0;
+                                                      xi = held_array(view, J);
+                                                      c09_chunk_active_of_this_chain() = saved_active;
+                                                } else if constexpr (std::is_same<typename std::decay_t<A>::value_type, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value) {
+                                                      storage_of(xi).nico_hold(view, J);
+                                                } else {
+                                                      reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(xi).nico_hold(view, J);
+                                                }
+                                          }
+                                    }
+                                    cst.chunk_pool_mark = state_of_this_thread().taken;
+                                    cst.engine_holds_its_target = false;
+                              }
+                        }
+                        if (cst.order_of_the_fill != 0 && row_zero_based >= 0 && row_zero_based < n
+                            && col_zero_based >= 0 && col_zero_based < J) {
+                              const long k = cst.order_of_the_fill == 1
+                                  ? static_cast<long>(row_zero_based) + static_cast<long>(col_zero_based) * n
+                                  : static_cast<long>(row_zero_based) * J + static_cast<long>(col_zero_based);
+                              if constexpr (std::is_same<std::decay_t<Y>, stan::math::var_value<double>>::value) {
+                                    if (vec_collapse_write_row(x, y, k)) return true;
+                              } else if constexpr (std::is_arithmetic<std::decay_t<Y>>::value) {
+                                    const stan::math::var_value<double> y_const(static_cast<double>(y));
+                                    if (vec_collapse_write_row(x, y_const, k)) return true;
+                              }
+                        }
+                        cst.matrix_of_the_fill = nullptr;
+                        if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                              vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), n * J);
+                        } else {
+                              vec_collapse_note_recurrence_failed(static_cast<const void*>(&x), n * J,
+                                                                  cst.target_op);
+                        }
+                        vec_collapse_disarm_clean();
+                        throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
+                            " (an array fill left its one order at element ("
+                            + std::to_string(static_cast<long>(row_zero_based) + 1) + ", "
+                            + std::to_string(static_cast<long>(col_zero_based) + 1) + "))");
+                  }
+            }
             if constexpr (std::is_same<std::decay_t<Y>, stan::math::var_value<double>>::value) {
                   if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
                         collapsed_vec_store& cst = collapsed_vec_store_of_this_chain();
                         const long n = static_cast<long>(x.size());
-                        if (cst.active && cst.matrix_of_the_fill == static_cast<const void*>(&x)
-                            && cst.target_vec == static_cast<const void*>(&x)) {
-                              const long J = cst.columns_of_the_fill;
-                              if (col_zero_based >= 0 && col_zero_based < J
-                                  && vec_collapse_write_row(x, y, static_cast<long>(row_zero_based) * J
-                                                                      + static_cast<long>(col_zero_based))) {
-                                    return true;
-                              }
-                              cst.matrix_of_the_fill = nullptr;
-                              if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
-                                    vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), n * J);
-                              } else {
-                                    vec_collapse_note_recurrence_failed(static_cast<const void*>(&x), n * J,
-                                                                        cst.target_op);
-                              }
-                              vec_collapse_disarm_clean();
-                              throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
-                                  " (an array fill left its one order at element ("
-                                  + std::to_string(static_cast<long>(row_zero_based) + 1) + ", "
-                                  + std::to_string(static_cast<long>(col_zero_based) + 1) + "))");
-                        }
                         if (row_zero_based == 0 && col_zero_based == 0 && !cst.active && n > 0) {
                               const long J = static_cast<long>(x[0].size());
                               //// (SG1 (i): any J; with J cut the arm yields when it has no plan, below)
@@ -647,7 +696,7 @@ inline bool array_2d_cell_is_written(
                                                       } else if constexpr (std::is_same<typename std::decay_t<A>::value_type, Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value) {
                                                             storage_of(xi).nico_hold(view, J);
                                                       } else {
-                                                            reinterpret_cast<Eigen::DenseStorage<stan::math::var, -1, 1, -1, Eigen::RowMajor>&>(xi).nico_hold(view, J);
+                                                            reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(xi).nico_hold(view, J);
                                                       }
                                                 }
                                           }
@@ -656,7 +705,7 @@ inline bool array_2d_cell_is_written(
                                           cst.matrix_of_the_fill = static_cast<const void*>(&x);
                                           cst.rows_of_the_fill = n;
                                           cst.columns_of_the_fill = J;
-                                          cst.order_of_the_fill = 2;
+                                          cst.order_of_the_fill = 0;
                                           return true;
                                     }
                                     //// (cut IF1 d: in sizing the arm only probes, keyed by &x
@@ -1190,7 +1239,16 @@ inline operand affine_matrix_view(const var_matrix& x,
                                    const long count,
                                    const long stride) {
 
-      const auto& storage = reinterpret_cast<const var_matrix_storage&>(x);
+      const var_matrix_storage& storage = reinterpret_cast<const var_matrix_storage&>(x);
+      if (storage.nico_holds_the_whole()) {
+            const std::uintptr_t number = storage.nico_operation_of_the_whole();
+            operation_is_shared(number);
+            operand whole;
+            whole.kind = held_operation;
+            whole.operation = static_cast<long>(number) - 1;
+            whole.rows = static_cast<long>(x.rows()) * static_cast<long>(x.cols());
+            return range_of_an_operand(whole, first, count, stride);
+      }
       const operand source = storage.nico_in_rows()
           ? connect_rows_of_a_vector(storage, x.cols(), 0, x.rows())
           : connect_columns_of_a_vector(storage, x.rows(), 0, x.cols());
@@ -1236,6 +1294,18 @@ inline operand matrix_slice(const var_matrix& x,
                   return out;
             }
             (void)x.data();
+      }
+      if (storage.nico_holds_the_whole()) {
+            const std::uintptr_t number = storage.nico_operation_of_the_whole();
+            operation_is_shared(number);
+            operand whole;
+            whole.kind = held_operation;
+            whole.operation = static_cast<long>(number) - 1;
+            whole.rows = static_cast<long>(x.rows()) * static_cast<long>(x.cols());
+            return range_of_an_operand(whole,
+                                       across_columns ? index : index * static_cast<long>(x.rows()),
+                                       out.rows,
+                                       across_columns ? static_cast<long>(x.rows()) : 1L);
       }
       if ((across_columns && storage.nico_in_rows()) || (!across_columns && storage.nico_in_columns())) {
             const auto number = across_columns ? storage.nico_operation_of_the_row(index)
@@ -1364,15 +1434,17 @@ inline Eigen::Matrix<stan::math::var, 1, -1> row_of_a_matrix_slice(const M& x,
                   return {};
             }
       }
-      //// (a row of a matrix the engine does not hold, copied whole, is a container made during sampling, whatever
-      ////  its size: stopped by name whenever this route runs; it was: if (not element_is_the_engines(x)) return
-      ////  row_type(x.block(i, col_start, 1, col_count)))
-      if (!element_is_the_engines(x)) {
+      bool plain_var_matrix = false;
+      if constexpr (std::is_same<std::decay_t<M>, var_matrix>::value) {
+            const var_matrix_storage& s_plain = reinterpret_cast<const var_matrix_storage&>(x);
+            plain_var_matrix = !s_plain.nico_in_columns() && !s_plain.nico_in_rows() && !s_plain.nico_holds_the_whole();
+      }
+      if (!element_is_the_engines(x)
+          && !(plain_var_matrix && (!evaluation_runs() || state_of_this_thread().inside == 0))) {
             never_run_unchunked("row_of_a_matrix_slice (a row of a matrix the engine does not hold, copied whole)",
                                 static_cast<long>(col_count));
             return {};
       }
-      bool skip_sequential_materialize = false;
       if constexpr (std::is_same<std::decay_t<M>, var_matrix>::value) {
             const auto& s = reinterpret_cast<const var_matrix_storage&>(x);
             if (s.nico_in_columns() && R >= 1 && cs >= 0 && cs + cc <= static_cast<long>(x.cols())
@@ -1427,26 +1499,6 @@ inline Eigen::Matrix<stan::math::var, 1, -1> row_of_a_matrix_slice(const M& x,
                               for (long j = 0; j < cc; j++) {
                                     rs.col_ops[j] = s.nico_operation_of_the_column(cs + j);
                               }
-                              if (more_than_one_chunk() && rows_are_cut(R) && rows_are_cut(cc)) {
-                                    rs.view_op = -1;
-                                    rs.current_row = static_cast<long>(i);
-                                    rs.view_unshared = false;
-                                    rs.view_reusable = false;
-                                    rs.stamp = ++aux.row_slice_clock;
-                                    aux.active_row_slice_slot = -1;
-                                    //// (a row of cc vars made from the column operations is a container made during
-                                    ////  sampling, whatever its size: stopped by name whenever this route runs)
-                                    never_run_unchunked("row_of_a_matrix_slice (a row of a matrix held in columns made whole)",
-                                                        cc);
-                                    // row_type out(1, cc);
-                                    // for (long j = 0; j < cc; j++) {
-                                    //       out.coeffRef(j) = row_of_an_operation(
-                                    //           static_cast<long>(rs.col_ops[j]) - 1,
-                                    //           static_cast<long>(i));
-                                    // }
-                                    // return out;
-                                    return {};
-                              }
                               const operand source = slice_of(i);
                               rs.view_op = source.operation;
                               rs.current_row = static_cast<long>(i);
@@ -1471,26 +1523,9 @@ inline Eigen::Matrix<stan::math::var, 1, -1> row_of_a_matrix_slice(const M& x,
                                     rs.view_reusable = false;
                                     aux.active_row_slice_slot = hit;
                                     row_type out;
-                                    reinterpret_cast<row_storage&>(out).nico_hold(
-                                        static_cast<std::uintptr_t>(rs.view_op + 1), cc);
+                                    reinterpret_cast<row_storage&>(out).nico_hold(static_cast<std::uintptr_t>(rs.view_op + 1), cc);
                                     return out;
-                              //// (cut RS3: only a cut row stops here; an uncut row read after another takes the held
-                              ////  view of the branch below, as the first read with cut rows does, no container made)
-                              } else if (((more_than_one_chunk() && rows_are_cut(R))
-                                          || (static_cast<long>(i) == rs.current_row + 1
-                                              && (!more_than_one_chunk() || !rows_are_cut(R))))
-                                         && rows_are_cut(cc)) {
-                                    //// (the row read whole, as a copy of x.block when the rows are not cut, or as a row of
-                                    ////  cc vars made from the windows of the chunks when they are, is a container made
-                                    ////  during sampling, whatever its size: stopped by name whenever this route runs. The
-                                    ////  body of both, about 75 lines, is kept word for word in the copy of this file before
-                                    ////  this sweep, md5 647d2140, in the library
-                                    ////  /home/enzocerullo/R/library_NicoStan_with_the_fused_main_pass_of_the_sampler_27_Nov)
-                                    never_run_unchunked("row_of_a_matrix_slice (a row of a matrix held in columns, read one row after the other, made whole)",
-                                                        cc);
-                                    return {};
                               } else {
-                                    skip_sequential_materialize = true;
                                     const operand source = slice_of(i);
                                     rs.view_op = source.operation;
                                     rs.current_row = static_cast<long>(i);
@@ -1506,26 +1541,34 @@ inline Eigen::Matrix<stan::math::var, 1, -1> row_of_a_matrix_slice(const M& x,
                   }
             }
       }
-      if (!skip_sequential_materialize && (!more_than_one_chunk() || !rows_are_cut(R))
-          && !reinterpret_cast<const var_matrix_storage&>(x).nico_in_rows()
-          && this_row_follows_the_row_read_before(&x, static_cast<long>(i))
-          //// (cut RS3: tested after the record of the last row read, so it is kept; an uncut row goes on to the held
-          ////  view below, no container made)
-          && rows_are_cut(cc)) {
-            //// (the row copied whole from x.block is a container made during sampling, whatever its size: stopped
-            ////  by name whenever this route runs)
-            never_run_unchunked("row_of_a_matrix_slice (a row read after the row before it, copied whole)",
-                                static_cast<long>(col_count));
-            // (void)x.data();
-            // return row_type(x.block(i, col_start, 1, col_count));
-            return {};
+      operand source;
+      bool plain_outside_eval = false;
+      if constexpr (std::is_same<std::decay_t<M>, var_matrix>::value) {
+            if (plain_var_matrix) {
+                  if (evaluation_runs()) {
+                        source.rows = cc;
+                        source.kind = rows_are_cut(cc) ? cut_vars : small_vars;
+                        source.vars = x.data() + static_cast<long>(i) + cs * R;
+                        ::nico::auto_chunking::a_pointer_is_bound(source.vars);
+                        source.stride = R;
+                        keep_slice_vars_on_arena_if_local(source);
+                  } else {
+                        plain_outside_eval = true;
+                  }
+            }
       }
-      const operand source = full_row
-          ? matrix_slice(x, i, true)
-          : affine_matrix_view(x, static_cast<long>(i) + cs * R, cc, R);
+      if (!plain_var_matrix) {
+            source = full_row ? matrix_slice(x, i, true)
+                              : affine_matrix_view(x, static_cast<long>(i) + cs * R, cc, R);
+      }
       row_type out;
-      reinterpret_cast<row_storage&>(out).nico_hold(
-          static_cast<std::uintptr_t>(source.operation + 1), cc);
+      if constexpr (std::is_same<std::decay_t<M>, var_matrix>::value) {
+            if (plain_outside_eval) {
+                  out = x.block(i, col_start, 1, col_count);
+                  return out;
+            }
+      }
+      hold_a_vector(out, source, cc);
       return out;
 
 }
@@ -2133,6 +2176,13 @@ inline Eigen::Matrix<stan::math::var, 1, -1> indexed_row_of_a_matrix(const M& x,
       var_vector row;
       hold_a_vector(row, source, x.cols());
       const var_vector selected = gather_by_an_index(row, std::forward<I>(index));
+      if (storage_of(selected).nico_holds_an_operation()) {
+            const std::uintptr_t op_sel = storage_of(selected).nico_operation();
+            operation_is_shared(op_sel);
+            reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(out).nico_hold(op_sel,
+                                                                                                                              selected.size());
+            return out;
+      }
       operand gathered;
       (void)bind_a_connected_vector(gathered, selected);
       gathered.object = nullptr;
@@ -2402,10 +2452,10 @@ inline var_vector column_of_a_matrix(const M& x,
 ////  element of a held vector; no operation is made for one element. False when the matrix is not held in
 ////  rows or row i has no operation yet)
 template <typename M>
-inline bool element_of_a_matrix_held_in_rows(const M& x,
-                                             const Eigen::Index i,
-                                             const Eigen::Index j,
-                                             stan::math::var_value<double>& out) {
+inline bool element_of_a_matrix_held_in_rows_raw(const M& x,
+                                                 const Eigen::Index i,
+                                                 const Eigen::Index j,
+                                                 std::uintptr_t& out_raw) {
 
       const var_matrix_storage& s = reinterpret_cast<const var_matrix_storage&>(x);
       if (!s.nico_in_rows() || is_gp_tagged_storage(s)) return false;
@@ -2415,10 +2465,22 @@ inline bool element_of_a_matrix_held_in_rows(const M& x,
       ////  read of the operation; any other row as before)
       const std::uintptr_t handle = lean_read_of_a_confirmed_row(number, j);
       if (handle != 0) {
-            out = stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(handle));
+            out_raw = handle;
             return true;
       }
-      out = row_of_an_operation(static_cast<long>(number) - 1, static_cast<long>(j));
+      out_raw = row_of_an_operation(static_cast<long>(number) - 1, static_cast<long>(j)).vi_.raw();
+      return true;
+
+}
+template <typename M>
+inline bool element_of_a_matrix_held_in_rows(const M& x,
+                                             const Eigen::Index i,
+                                             const Eigen::Index j,
+                                             stan::math::var_value<double>& out) {
+
+      std::uintptr_t raw = 0;
+      if (!element_of_a_matrix_held_in_rows_raw(x, i, j, raw)) return false;
+      out = stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(raw));
       return true;
 
 }
@@ -2651,30 +2713,30 @@ inline bool matrix_element_is_written(var_matrix& x,
             ////  no view is made along the side that grows with N: in rows when R < C, else in columns. Each view
             ////  is F at a first row and a stride (range_of_an_operand, RS1), for the order: made at the arm for
             ////  the column order, made again at a (0, 1) second write for the row order)
-            if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
-                  if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
-                        collapsed_vec_store& cst = collapsed_vec_store_of_this_chain();
-                        const long R = static_cast<long>(x.rows());
-                        const long C = static_cast<long>(x.cols());
-                        const bool the_fill = cst.active && cst.matrix_of_the_fill == static_cast<const void*>(&x)
-                            && cst.target_vec == static_cast<const void*>(&x);
-                        long F_of_the_views = -1;
-                        int order_of_the_views = 0;
-                        bool armed_here = false;
-                        //// (cut AF1 c: the arm's and the second write's waits and view holds of x are the engine's own)
-                        cst.engine_holds_its_target = true;
-                        if (the_fill) {
-                              if (cst.order_of_the_fill == 0 && cst.last_row == 0) {
-                                    if (row == 1 && column == 0) {
-                                          cst.order_of_the_fill = 1;
-                                    } else if (row == 0 && column == 1) {
-                                          cst.order_of_the_fill = 2;
-                                          F_of_the_views = cst.target_op;
-                                          order_of_the_views = 2;
-                                    }
+            if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+                  collapsed_vec_store& cst = collapsed_vec_store_of_this_chain();
+                  const long R = static_cast<long>(x.rows());
+                  const long C = static_cast<long>(x.cols());
+                  const bool the_fill = cst.active && cst.matrix_of_the_fill == static_cast<const void*>(&x)
+                      && cst.target_vec == static_cast<const void*>(&x);
+                  long F_of_the_views = -1;
+                  int order_of_the_views = 0;
+                  bool armed_here = false;
+                  //// (cut AF1 c: the arm's and the second write's waits and view holds of x are the engine's own)
+                  cst.engine_holds_its_target = true;
+                  if (the_fill) {
+                        if (cst.order_of_the_fill == 0 && cst.last_row == 0) {
+                              if (row == 1 && column == 0) {
+                                    cst.order_of_the_fill = 1;
+                              } else if (row == 0 && column == 1) {
+                                    cst.order_of_the_fill = 2;
+                                    F_of_the_views = cst.target_op;
+                                    order_of_the_views = 2;
                               }
-                        } else if (row == 0 && column == 0 && !cst.active && !st_x.nico_in_columns()
-                                   && !st_x.nico_in_rows() && rows_are_cut(R * C)) {
+                        }
+                  } else if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
+                        if (row == 0 && column == 0 && !cst.active && !st_x.nico_in_columns()
+                            && !st_x.nico_in_rows() && rows_are_cut(R * C)) {
                               const int anchor_probe = 0;
                               vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
                               long F = -1;
@@ -2693,86 +2755,91 @@ inline bool matrix_element_is_written(var_matrix& x,
                                     cst.order_of_the_fill = 0;
                               }
                         }
-                        if (F_of_the_views >= 0) {
-                              operand whole;
-                              whole.kind = held_operation;
-                              whole.operation = F_of_the_views;
-                              whole.rows = R * C;
-                              auto& held = reinterpret_cast<var_matrix_storage&>(x);
-                              const bool held_in_rows = R < C;
-                              if (held_in_rows) held.nico_wait_in_rows(R, C);
-                              else held.nico_wait(R, C);
-                              //// (view v: in rows, row v = k = v + j * R (columns) or v * C + j (rows); in columns,
-                              ////  column v = k = i + v * R (columns) or i * C + v (rows))
-                              const long n_views = held_in_rows ? R : C;
-                              const long count = held_in_rows ? C : R;
-                              const long step = held_in_rows ? (order_of_the_views == 1 ? 1 : C)
-                                                             : (order_of_the_views == 1 ? R : 1);
-                              const long stride = held_in_rows ? (order_of_the_views == 1 ? R : 1)
-                                                               : (order_of_the_views == 1 ? 1 : C);
-                              //// (cut RP2 p2: the views at given numbers when the fill's block
-                              ////  holds them: a reused block's at the arm; at a (0, 1) second write, the arm's own views,
-                              ////  abandoned here, so made fresh again at the same numbers after their sweep. Else new
-                              ////  numbers, as before)
-                              long first_view_number = -1;
-                              if (order_of_the_views == 1 && cst.next_reused_view >= 0) {
-                                    first_view_number = cst.next_reused_view;
-                              } else if (order_of_the_views == 2 && cst.block_is_whole
-                                         && cst.end_of_the_block == F_of_the_views + 2 + n_views) {
-                                    first_view_number = F_of_the_views + 2;
-                                    forget_every_name_of_the_operations_given_back(first_view_number,
-                                                                                   first_view_number + n_views,
-                                                                                   first_view_number + n_views);
-                              }
-                              for (long v = 0; v < n_views; v++) {
-                                    const std::uintptr_t number = static_cast<std::uintptr_t>(range_of_an_operand(whole, v * step, count, stride,
-                                                            first_view_number >= 0 ? first_view_number + v : -1)
-                                            .operation
-                                        + 1);
-                                    if (held_in_rows) held.nico_hold_the_row(v, number);
-                                    else held.nico_hold_the_column(v, number);
-                              }
-                              //// (cut RP2: F, C and these views are one block, whole, when it was reused or when they
-                              ////  were the next numbers in order; a (0, 1) second write keeps the arm's answer)
-                              if (order_of_the_views == 1) {
-                                    cst.block_is_whole = cst.next_reused_view >= 0
-                                        || state_of_this_thread().taken == F_of_the_views + 2 + n_views;
-                                    cst.end_of_the_block = F_of_the_views + 2 + n_views;
-                              } else if (first_view_number < 0) {
-                                    cst.block_is_whole = false;
-                              }
-                              //// (TP1c b: the views are the fill's, not the chunk's: the chunk's pool mark is taken
-                              ////  after them, as the flush takes it between chunks)
-                              cst.chunk_pool_mark = state_of_this_thread().taken;
+                  }
+                  if (F_of_the_views >= 0) {
+                        operand whole;
+                        whole.kind = held_operation;
+                        whole.operation = F_of_the_views;
+                        whole.rows = R * C;
+                        var_matrix_storage& held = reinterpret_cast<var_matrix_storage&>(x);
+                        const bool held_in_rows = R < C;
+                        if (held_in_rows) held.nico_wait_in_rows(R, C);
+                        else held.nico_wait(R, C);
+                        //// (view v: in rows, row v = k = v + j * R (columns) or v * C + j (rows); in columns,
+                        ////  column v = k = i + v * R (columns) or i * C + v (rows))
+                        const long n_views = held_in_rows ? R : C;
+                        const long count = held_in_rows ? C : R;
+                        const long step = held_in_rows ? (order_of_the_views == 1 ? 1 : C)
+                                                       : (order_of_the_views == 1 ? R : 1);
+                        const long stride = held_in_rows ? (order_of_the_views == 1 ? R : 1)
+                                                         : (order_of_the_views == 1 ? 1 : C);
+                        //// (cut RP2 p2: the views at given numbers when the fill's block
+                        ////  holds them: a reused block's at the arm; at a (0, 1) second write, the arm's own views,
+                        ////  abandoned here, so made fresh again at the same numbers after their sweep. Else new
+                        ////  numbers, as before)
+                        long first_view_number = -1;
+                        if (order_of_the_views == 1 && cst.next_reused_view >= 0) {
+                              first_view_number = cst.next_reused_view;
+                        } else if (order_of_the_views == 2 && cst.block_is_whole
+                                   && cst.end_of_the_block == F_of_the_views + 2 + n_views) {
+                              first_view_number = F_of_the_views + 2;
+                              forget_every_name_of_the_operations_given_back(first_view_number,
+                                                                             first_view_number + n_views,
+                                                                             first_view_number + n_views);
                         }
-                        cst.engine_holds_its_target = false;
-                        if (armed_here) return true;
-                        if (the_fill) {
-                              if (cst.order_of_the_fill != 0) {
-                                    const long k = cst.order_of_the_fill == 2
-                                        ? static_cast<long>(row) * C + static_cast<long>(column)
-                                        : static_cast<long>(row) + static_cast<long>(column) * R;
+                        for (long v = 0; v < n_views; v++) {
+                              const std::uintptr_t number = static_cast<std::uintptr_t>(range_of_an_operand(whole, v * step, count, stride,
+                                                      first_view_number >= 0 ? first_view_number + v : -1)
+                                      .operation
+                                  + 1);
+                              if (held_in_rows) held.nico_hold_the_row(v, number);
+                              else held.nico_hold_the_column(v, number);
+                        }
+                        //// (cut RP2: F, C and these views are one block, whole, when it was reused or when they
+                        ////  were the next numbers in order; a (0, 1) second write keeps the arm's answer)
+                        if (order_of_the_views == 1) {
+                              cst.block_is_whole = cst.next_reused_view >= 0
+                                  || state_of_this_thread().taken == F_of_the_views + 2 + n_views;
+                              cst.end_of_the_block = F_of_the_views + 2 + n_views;
+                        } else if (first_view_number < 0) {
+                              cst.block_is_whole = false;
+                        }
+                        //// (TP1c b: the views are the fill's, not the chunk's: the chunk's pool mark is taken
+                        ////  after them, as the flush takes it between chunks)
+                        cst.chunk_pool_mark = state_of_this_thread().taken;
+                  }
+                  cst.engine_holds_its_target = false;
+                  if (armed_here) return true;
+                  if (the_fill) {
+                        if (cst.order_of_the_fill != 0) {
+                              const long k = cst.order_of_the_fill == 2
+                                  ? static_cast<long>(row) * C + static_cast<long>(column)
+                                  : static_cast<long>(row) + static_cast<long>(column) * R;
+                              if constexpr (std::is_same<std::decay_t<T>, stan::math::var_value<double>>::value) {
                                     if (vec_collapse_write_row(x, value, k)) return true;
+                              } else if constexpr (std::is_arithmetic<std::decay_t<T>>::value) {
+                                    const stan::math::var_value<double> y_const(static_cast<double>(value));
+                                    if (vec_collapse_write_row(x, y_const, k)) return true;
                               }
-                              //// (TP1c c + d: the first write the fill declines, an order-less second write
-                              ////  included, ends the fill. The arm has already given row 0 to the consumer, and a
-                              ////  fill left here is disarmed at the next add with nothing said (piece_07
-                              ////  :4320-4324), so it stops by name, before or after the seal (an arm runs before it
-                              ////  too once sizing has a plan): noted as the vector's is
-                              ////  (piece_05 :7423-7433), disarmed as the flush's stops are (:5485-5502))
-                              cst.matrix_of_the_fill = nullptr;
-                              if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
-                                    vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), R * C);
-                              } else {
-                                    vec_collapse_note_recurrence_failed(static_cast<const void*>(&x), R * C,
-                                                                        cst.target_op);
-                              }
-                              vec_collapse_disarm_clean();
-                              throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
-                                  " (a matrix fill left its one order at element ("
-                                  + std::to_string(static_cast<long>(row) + 1) + ", "
-                                  + std::to_string(static_cast<long>(column) + 1) + "))");
                         }
+                        //// (TP1c c + d: the first write the fill declines, an order-less second write
+                        ////  included, ends the fill. The arm has already given row 0 to the consumer, and a
+                        ////  fill left here is disarmed at the next add with nothing said (piece_07
+                        ////  :4320-4324), so it stops by name, before or after the seal (an arm runs before it
+                        ////  too once sizing has a plan): noted as the vector's is
+                        ////  (piece_05 :7423-7433), disarmed as the flush's stops are (:5485-5502))
+                        cst.matrix_of_the_fill = nullptr;
+                        if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                              vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), R * C);
+                        } else {
+                              vec_collapse_note_recurrence_failed(static_cast<const void*>(&x), R * C,
+                                                                  cst.target_op);
+                        }
+                        vec_collapse_disarm_clean();
+                        throw std::runtime_error("auto-chunking: fused vector-fill loop was interrupted before filling all rows"
+                            " (a matrix fill left its one order at element ("
+                            + std::to_string(static_cast<long>(row) + 1) + ", "
+                            + std::to_string(static_cast<long>(column) + 1) + "))");
                   }
             }
             if (!st_x.nico_in_columns() && !st_x.nico_in_rows()) return false;
@@ -2792,10 +2859,7 @@ inline bool matrix_element_is_written(var_matrix& x,
                                     slot.has_diag_vec = true;
                               }
                               if (slot.diag_varis == nullptr) {
-                                    slot.diag_varis = static_cast<stan::math::vari**>(
-                                        bytes_on_the_arena(
-                                            static_cast<std::size_t>(N)
-                                            * sizeof(stan::math::vari*)));
+                                    slot.diag_varis = pointers_kept_for_a_read<stan::math::vari*>(N);
                                     std::memset(slot.diag_varis, 0,
                                                 static_cast<std::size_t>(N)
                                                     * sizeof(stan::math::vari*));
@@ -6022,7 +6086,7 @@ inline Plain numbers_times_a_small_matrix_taken(const A& a,
                         const auto& x = m.nestedExpression();
                         keep_the_index();
                         if (columns.integers == nullptr) {
-                              int* chosen = static_cast<int*>(ac::bytes_on_the_arena(a.cols() * sizeof(int)));
+                              int* chosen = ac::integers_kept_for_a_read(a.cols());
                               for (long j = 0; j < a.cols(); j++) chosen[j] = static_cast<int>(m.colIndices()[j]);
                               columns.kind = ac::small_integers;
                               columns.rows = a.cols();
@@ -6836,7 +6900,8 @@ inline Result vector_transpose_taken(const V& x) {
       }
       ac::operand source;
       (void)ac::bind_a_connected_vector(source, x);
-      if (source.kind != ac::held_operation) {
+      if (source.kind != ac::held_operation
+          && !(source.kind == ac::cut_numbers_with_adjoints && source.operation >= 0)) {
             source = ac::range_of_an_operand(source, 0, x.size(), 1);
       }
       Result out;

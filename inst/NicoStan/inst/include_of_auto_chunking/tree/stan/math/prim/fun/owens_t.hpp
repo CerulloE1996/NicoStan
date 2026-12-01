@@ -85,6 +85,10 @@ template <typename T1, typename T2, require_any_container_t<T1, T2>* = nullptr,
           require_all_not_var_and_matrix_types<T1, T2>* = nullptr>
 inline auto owens_t(const T1& a, const T2& b) {
 #ifdef NICOSTAN_AUTO_CHUNKING
+  //// (cut UAF1: pure-constant container call returns Stock's lazy Eigen expression directly, zero heap temp, zero UAF)
+  if constexpr (stan::is_constant_all<T1, T2>::value) {
+    return apply_scalar_binary(a, b, [](const auto& c, const auto& d) { return owens_t(c, d); });
+  } else {
   auto nico_body_of_the_call = [&]() {
   //// (no chunked route took a container of vars: Stan's own whole body never runs above min(50, chunk_size) elements)
   if constexpr (is_var<return_type_t<T1, T2>>::value) {
@@ -461,6 +465,7 @@ inline auto owens_t(const T1& a, const T2& b) {
       }
     }
     return nico_plain_fb();
+  }
   }
 #endif
 }

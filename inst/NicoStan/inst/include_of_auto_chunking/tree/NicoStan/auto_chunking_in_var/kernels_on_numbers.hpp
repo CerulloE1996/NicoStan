@@ -7,6 +7,41 @@
 #include <stan/math/prim/fun/logit.hpp>
 #include <stan/math/prim/fun/Phi.hpp>
 #include <stan/math/prim/fun/inv_Phi.hpp>
+//// (cut GP1: stock's own gamma_p, gamma_q and their partials, rev/fun/gamma_p.hpp and rev/fun/gamma_q.hpp)
+#include <stan/math/prim/fun/gamma_p.hpp>
+#include <stan/math/prim/fun/gamma_q.hpp>
+#include <stan/math/prim/fun/grad_reg_lower_inc_gamma.hpp>
+#include <stan/math/prim/fun/grad_reg_inc_gamma.hpp>
+#include <stan/math/prim/fun/lgamma.hpp>
+#include <stan/math/prim/fun/tgamma.hpp>
+#include <stan/math/prim/fun/is_inf.hpp>
+#include <boost/math/special_functions/gamma.hpp>
+//// (cut BF1: stock's own bessel_first_kind, bessel_second_kind, modified_bessel_first_kind, falling_factorial and
+////  log_falling_factorial of numbers, and what their rev/fun partials call)
+#include <stan/math/prim/fun/bessel_first_kind.hpp>
+#include <stan/math/prim/fun/bessel_second_kind.hpp>
+#include <stan/math/prim/fun/modified_bessel_first_kind.hpp>
+#include <stan/math/prim/fun/falling_factorial.hpp>
+#include <stan/math/prim/fun/log_falling_factorial.hpp>
+#include <stan/math/prim/fun/is_any_nan.hpp>
+//// (cut MB2: stock's own lmultiply, modified_bessel_second_kind and rising_factorial of numbers)
+#include <stan/math/prim/fun/lmultiply.hpp>
+#include <stan/math/prim/fun/modified_bessel_second_kind.hpp>
+#include <stan/math/prim/fun/rising_factorial.hpp>
+//// (cut IB1: stock's own inc_beta and inv_inc_beta of numbers, and what their rev/fun partials call)
+#include <stan/math/prim/fun/inc_beta.hpp>
+#include <stan/math/prim/fun/inv_inc_beta.hpp>
+#include <stan/math/prim/fun/grad_reg_inc_beta.hpp>
+#include <stan/math/prim/fun/beta.hpp>
+#include <stan/math/prim/fun/lbeta.hpp>
+#include <stan/math/prim/fun/log1m.hpp>
+#include <stan/math/prim/fun/hypergeometric_3F2.hpp>
+//// (cut FM1: stock's own fdim, fmod, binary_log_loss and lmgamma of numbers, and digamma for lmgamma's partial)
+#include <stan/math/prim/fun/fdim.hpp>
+#include <stan/math/prim/fun/fmod.hpp>
+#include <stan/math/prim/fun/binary_log_loss.hpp>
+#include <stan/math/prim/fun/lmgamma.hpp>
+#include <stan/math/prim/fun/digamma.hpp>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -46,6 +81,390 @@ struct log_sum_exp_of_two {
                         const double b) const {
 
             return stan::math::log_sum_exp(a, b);
+
+      }
+
+};
+//// (cut PW3: Stan's own hypot, multiply_log and log_inv_logit_diff of two numbers, the values of their two-operand
+////  kernels, as log_sum_exp_of_two above)
+struct hypot_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return std::hypot(a, b);
+
+      }
+
+};
+struct multiply_log_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::multiply_log(a, b);
+
+      }
+
+};
+struct log_inv_logit_diff_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::log_inv_logit_diff(a, b);
+
+      }
+
+};
+//// (cut PW4: Stan's own atan2 and lbeta of two numbers, as PW3's)
+struct atan2_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return std::atan2(a, b);
+
+      }
+
+};
+struct lbeta_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::lbeta(a, b);
+
+      }
+
+};
+//// (cut PW5: Stan's own log_diff_exp of two numbers)
+struct log_diff_exp_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::log_diff_exp(a, b);
+
+      }
+
+};
+//// (cut PW6: Stan's own log_rising_factorial and owens_t of two numbers)
+struct log_rising_factorial_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::log_rising_factorial(a, b);
+
+      }
+
+};
+struct owens_t_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::owens_t(a, b);
+
+      }
+
+};
+//// (cut PW8: Stan's own beta of two numbers)
+struct beta_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::beta(a, b);
+
+      }
+
+};
+//// (cut GP1: Stan's own gamma_p and gamma_q of two numbers, and stock 2.6.2 rev/fun's own partials of each: gamma_p's
+////  vv, vd and dv chains share one rule, NaN where a or b is infinite (stock sets NaN, adding NaN gives NaN), none
+////  where |b / a| > 10, else grad_reg_lower_inc_gamma(a, b) in a and exp(-b + (a - 1) log b - lgamma(a)) in b;
+////  gamma_q's, grad_reg_inc_gamma(a, b, tgamma(a), digamma(a)) in a and -gamma_p_derivative(a, b) in b)
+struct gamma_p_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::gamma_p(a, b);
+
+      }
+
+};
+struct gamma_q_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::gamma_q(a, b);
+
+      }
+
+};
+struct gamma_p_partial_in_a {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            if (stan::math::is_inf(a) || stan::math::is_inf(b)) return stan::math::NOT_A_NUMBER;
+            if (std::fabs(b / a) > 10) return 0.0;
+            return stan::math::grad_reg_lower_inc_gamma(a, b);
+
+      }
+
+};
+struct gamma_p_partial_in_b {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            if (stan::math::is_inf(a) || stan::math::is_inf(b)) return stan::math::NOT_A_NUMBER;
+            if (std::fabs(b / a) > 10) return 0.0;
+            return std::exp(-b + (a - 1.0) * std::log(b) - stan::math::lgamma(a));
+
+      }
+
+};
+struct gamma_q_partial_in_a {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::grad_reg_inc_gamma(a, b, stan::math::tgamma(a), stan::math::digamma(a));
+
+      }
+
+};
+struct gamma_q_partial_in_b {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return -boost::math::gamma_p_derivative(a, b);
+
+      }
+
+};
+//// (cut BF1: Stan's own value of each of the five of two numbers, an integer operand cast back to the exact int
+////  column_of read it as; the extra call each stock rev/fun partial makes: J_{v+1}(z), Y_{v+1}(z), I_{v-1}(z); and
+////  log_falling_factorial's partials, NaN where a or b is NaN (stock sets NaN, adding NaN gives NaN))
+struct bessel_first_kind_of_two {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::bessel_first_kind(static_cast<int>(v), z);
+
+      }
+
+};
+struct bessel_first_kind_of_v_plus_one {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::bessel_first_kind(static_cast<int>(v) + 1, z);
+
+      }
+
+};
+struct bessel_second_kind_of_two {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::bessel_second_kind(static_cast<int>(v), z);
+
+      }
+
+};
+struct bessel_second_kind_of_v_plus_one {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::bessel_second_kind(static_cast<int>(v) + 1, z);
+
+      }
+
+};
+struct modified_bessel_first_kind_of_two {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::modified_bessel_first_kind(static_cast<int>(v), z);
+
+      }
+
+};
+struct modified_bessel_first_kind_of_v_minus_one {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::modified_bessel_first_kind(static_cast<int>(v) - 1, z);
+
+      }
+
+};
+struct falling_factorial_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::falling_factorial(a, static_cast<int>(b));
+
+      }
+
+};
+struct log_falling_factorial_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::log_falling_factorial(a, b);
+
+      }
+
+};
+struct log_falling_factorial_partial_in_a {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            if (stan::math::is_any_nan(a, b)) return stan::math::NOT_A_NUMBER;
+            return stan::math::digamma(a + 1) - stan::math::digamma(a - b + 1);
+
+      }
+
+};
+struct log_falling_factorial_partial_in_b {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            if (stan::math::is_any_nan(a, b)) return stan::math::NOT_A_NUMBER;
+            return stan::math::digamma(a - b + 1);
+
+      }
+
+};
+//// (cut MB2: Stan's own value of lmultiply, modified_bessel_second_kind and rising_factorial of two numbers, an int
+////  operand cast back to the exact int; K_{v-1}(z), the extra call of stock's modified_bessel_second_kind partial)
+struct lmultiply_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::lmultiply(a, b);
+
+      }
+
+};
+struct modified_bessel_second_kind_of_two {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::modified_bessel_second_kind(static_cast<int>(v), z);
+
+      }
+
+};
+struct modified_bessel_second_kind_of_v_minus_one {
+
+      double operator()(const double v,
+                        const double z) const {
+
+            return stan::math::modified_bessel_second_kind(static_cast<int>(v) - 1, z);
+
+      }
+
+};
+struct rising_factorial_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::rising_factorial(a, static_cast<int>(b));
+
+      }
+
+};
+//// (cut FM1: Stan's own value of fdim, fmod, binary_log_loss and lmgamma of two numbers, an int operand cast back)
+struct fdim_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::fdim(a, b);
+
+      }
+
+};
+struct fmod_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return stan::math::fmod(a, b);
+
+      }
+
+};
+struct binary_log_loss_of_two {
+
+      double operator()(const double y,
+                        const double y_hat) const {
+
+            return stan::math::binary_log_loss(static_cast<int>(y), y_hat);
+
+      }
+
+};
+struct lmgamma_of_two {
+
+      double operator()(const double k,
+                        const double x) const {
+
+            return stan::math::lmgamma(static_cast<int>(k), x);
+
+      }
+
+};
+//// (cut FM2: forward value of Stock 2.6.2 prim/fun/binomial_coefficient_log.hpp)
+struct binomial_coefficient_log_of_two {
+
+      double operator()(const double n,
+                        const double k) const {
+
+            return stan::math::binomial_coefficient_log(n, k);
+
+      }
+
+};
+//// (cut FM3: forward values of Stock 2.6.2 rev/fun/pow.hpp and rev/fun/ldexp.hpp)
+struct pow_of_two {
+
+      double operator()(const double base,
+                        const double exponent) const {
+
+            return std::pow(base, exponent);
+
+      }
+
+};
+struct ldexp_of_two {
+
+      double operator()(const double a,
+                        const double b) const {
+
+            return std::ldexp(a, static_cast<int>(b));
 
       }
 
@@ -254,6 +673,28 @@ NICO_ONE_OPERAND(log1p, each::log1p_checked(x), a / (1.0 + x))
 NICO_ONE_OPERAND(log1m, each::log1m_checked(x), -a / (1.0 - x))
 NICO_ONE_OPERAND(log1m_exp, x.NICO_EACH(stan::math::log1m_exp(v)), -a / (-x).NICO_EACH(std::expm1(v)))
 NICO_ONE_OPERAND(expm1, x.NICO_EACH(std::expm1(v)), a * (y + 1.0))
+//// (cut PW1: stock 2.6.2 rev/fun/inv_cloglog.hpp :30-34, its value inv_cloglog(a.val()) and its partial precomp_exp =
+////  exp(a.val() - exp(a.val())), times vi.adj(); rev/fun/exp2.hpp :40-41, std::exp2(a.val()) and vi.adj() * vi.val() *
+////  LOG_TWO; rev/fun/log2.hpp :45-47, log2(a.val()) and vi.adj() / (LOG_TWO * a.val()). Before, these three ran
+////  kernel_of_a_pointwise_function_by_stans_own_body, Stan's call on vars an element)
+NICO_ONE_OPERAND(inv_cloglog, x.NICO_EACH(stan::math::inv_cloglog(v)), a * (x - x.NICO_EACH(std::exp(v))).NICO_EACH(std::exp(v)))
+NICO_ONE_OPERAND(exp2, x.NICO_EACH(std::exp2(v)), a * y * stan::math::LOG_TWO)
+NICO_ONE_OPERAND(log2, x.NICO_EACH(std::log2(v)), a / (stan::math::LOG_TWO * x))
+//// (cut PW2: stock 2.6.2 rev/fun's own value and partial, as PW1: cbrt.hpp :39 vi.adj() / (3.0 * vi.val() * vi.val());
+////  log10.hpp :50-51 vi.adj() / (LOG_TEN * a.val()); erf.hpp :49-51 vi.adj() * precomp_erf, precomp_erf =
+////  TWO_OVER_SQRT_PI * exp(-a.val() * a.val()); digamma.hpp :21 vi.adj() * trigamma(a.val()); tgamma.hpp :50
+////  vi.adj() * vi.val() * digamma(a.val()))
+NICO_ONE_OPERAND(cbrt, x.NICO_EACH(stan::math::cbrt(v)), a / (3.0 * y * y))
+NICO_ONE_OPERAND(log10, x.NICO_EACH(std::log10(v)), a / (stan::math::LOG_TEN * x))
+NICO_ONE_OPERAND(erf, x.NICO_EACH(stan::math::erf(v)), a * (stan::math::TWO_OVER_SQRT_PI * each_exp(-x * x)))
+NICO_ONE_OPERAND(digamma, x.NICO_EACH(stan::math::digamma(v)), a * x.NICO_EACH(stan::math::trigamma(v)))
+NICO_ONE_OPERAND(tgamma, x.NICO_EACH(stan::math::tgamma(v)), a * y * x.NICO_EACH(stan::math::digamma(v)))
+//// (cut PW7: stock 2.6.2 rev/fun's own value and partial: inv_erfc.hpp, a -= adj * exp(LOG_SQRT_PI - LOG_TWO +
+////  square(value)); lambert_w.hpp, a += adj / (a + exp(value)) for lambert_w0 and lambert_wm1)
+NICO_ONE_OPERAND(inv_erfc, x.NICO_EACH(stan::math::inv_erfc(v)),
+                 -(a * (stan::math::LOG_SQRT_PI - stan::math::LOG_TWO + y * y).NICO_EACH(std::exp(v))))
+NICO_ONE_OPERAND(lambert_w0, x.NICO_EACH(stan::math::lambert_w0(v)), a / (x + y.NICO_EACH(std::exp(v))))
+NICO_ONE_OPERAND(lambert_wm1, x.NICO_EACH(stan::math::lambert_wm1(v)), a / (x + y.NICO_EACH(std::exp(v))))
 NICO_ONE_OPERAND(inv_logit, x.NICO_EACH(stan::math::inv_logit(v)), a * y * (1.0 - y))
 NICO_ONE_OPERAND(log_inv_logit, x.NICO_EACH(stan::math::log_inv_logit(v)),
                  a * (-x).NICO_EACH(stan::math::inv_logit(v)))
@@ -660,6 +1101,43 @@ struct values_of_difference_of_two;
 struct values_of_product_of_two;
 struct values_of_quotient_of_two;
 struct values_of_log_sum_exp_of_two;
+//// (cut PW3: their numbers always come as columns, Constant for a one-number operand, as log_sum_exp_of_two's)
+struct values_of_hypot_of_two;
+struct values_of_multiply_log_of_two;
+struct values_of_log_inv_logit_diff_of_two;
+//// (cut PW4: the same)
+struct values_of_atan2_of_two;
+struct values_of_lbeta_of_two;
+//// (cut PW5: the same)
+struct values_of_log_diff_exp_of_two;
+//// (cut PW6: the same)
+struct values_of_log_rising_factorial_of_two;
+struct values_of_owens_t_of_two;
+//// (cut PW8: the same)
+struct values_of_beta_of_two;
+//// (cut GP1: the same)
+struct values_of_gamma_p_of_two;
+struct values_of_gamma_q_of_two;
+//// (cut BF1: the same)
+struct values_of_bessel_first_kind_of_two;
+struct values_of_bessel_second_kind_of_two;
+struct values_of_modified_bessel_first_kind_of_two;
+struct values_of_falling_factorial_of_two;
+struct values_of_log_falling_factorial_of_two;
+//// (cut MB2: the same)
+struct values_of_lmultiply_of_two;
+struct values_of_modified_bessel_second_kind_of_two;
+struct values_of_rising_factorial_of_two;
+//// (cut FM1: the same)
+struct values_of_fdim_of_two;
+struct values_of_fmod_of_two;
+struct values_of_binary_log_loss_of_two;
+struct values_of_lmgamma_of_two;
+//// (cut FM2: the same)
+struct values_of_binomial_coefficient_log_of_two;
+//// (cut FM3: the same)
+struct values_of_pow_of_two;
+struct values_of_ldexp_of_two;
 template <int j, typename Body>
 inline void with_single_operand(operation& op,
                                 const long b,
@@ -745,7 +1223,33 @@ struct kernel_of_two_operands {
                   Function::values(column_t(c0, n), column_t(c1, n), y);
                   return;
             }
-            if constexpr (!std::is_same<Function, values_of_log_sum_exp_of_two>::value) {
+            if constexpr (!std::is_same<Function, values_of_log_sum_exp_of_two>::value
+                          && !std::is_same<Function, values_of_hypot_of_two>::value
+                          && !std::is_same<Function, values_of_multiply_log_of_two>::value
+                          && !std::is_same<Function, values_of_log_inv_logit_diff_of_two>::value
+                          && !std::is_same<Function, values_of_atan2_of_two>::value
+                          && !std::is_same<Function, values_of_lbeta_of_two>::value
+                          && !std::is_same<Function, values_of_log_diff_exp_of_two>::value
+                          && !std::is_same<Function, values_of_log_rising_factorial_of_two>::value
+                          && !std::is_same<Function, values_of_owens_t_of_two>::value
+                          && !std::is_same<Function, values_of_beta_of_two>::value
+                          && !std::is_same<Function, values_of_gamma_p_of_two>::value
+                          && !std::is_same<Function, values_of_gamma_q_of_two>::value
+                          && !std::is_same<Function, values_of_bessel_first_kind_of_two>::value
+                          && !std::is_same<Function, values_of_bessel_second_kind_of_two>::value
+                          && !std::is_same<Function, values_of_modified_bessel_first_kind_of_two>::value
+                          && !std::is_same<Function, values_of_falling_factorial_of_two>::value
+                          && !std::is_same<Function, values_of_log_falling_factorial_of_two>::value
+                          && !std::is_same<Function, values_of_lmultiply_of_two>::value
+                          && !std::is_same<Function, values_of_modified_bessel_second_kind_of_two>::value
+                          && !std::is_same<Function, values_of_rising_factorial_of_two>::value
+                          && !std::is_same<Function, values_of_fdim_of_two>::value
+                          && !std::is_same<Function, values_of_fmod_of_two>::value
+                          && !std::is_same<Function, values_of_binary_log_loss_of_two>::value
+                          && !std::is_same<Function, values_of_lmgamma_of_two>::value
+                          && !std::is_same<Function, values_of_binomial_coefficient_log_of_two>::value
+                          && !std::is_same<Function, values_of_pow_of_two>::value
+                          && !std::is_same<Function, values_of_ldexp_of_two>::value) {
                   const bool one0 = is_one(op.operands[0]);
                   const bool one1 = is_one(op.operands[1]);
                   if (!one0 && one1) {
@@ -987,11 +1491,55 @@ NICO_TWO_OPERANDS(sum_of_two, x + z, a, a)
 NICO_TWO_OPERANDS(difference_of_two, x - z, a, -a)
 NICO_TWO_OPERANDS(product_of_two, x * z, a * z, a * x)
 NICO_TWO_OPERANDS(quotient_of_two, x / z, a / z, -a * y / z)
+//// (cut PW3: stock 2.6.2 rev/fun's own partials, y the value, a its adjoint. hypot.hpp :28-30: a += adj * a / vi,
+////  b += adj * b / vi. multiply_log.hpp :24-25: a += adj * log(b), b += adj * a / b. log_inv_logit_diff.hpp :57, :66 and
+////  the vv chain: a -= adj * (inv(expm1(b - a)) + inv_logit(a)), b -= adj * (inv(expm1(a - b)) + inv_logit(b)))
+NICO_TWO_OPERANDS(hypot_of_two, x.binaryExpr(z, each::hypot_of_two()), a * x / y, a * z / y)
+NICO_TWO_OPERANDS(multiply_log_of_two, x.binaryExpr(z, each::multiply_log_of_two()), a * z.NICO_EACH(std::log(v)),
+                  a * x / z)
+NICO_TWO_OPERANDS(log_inv_logit_diff_of_two, x.binaryExpr(z, each::log_inv_logit_diff_of_two()),
+                  -(a * ((z - x).NICO_EACH(std::expm1(v)).inverse() + x.NICO_EACH(stan::math::inv_logit(v)))),
+                  -(a * ((x - z).NICO_EACH(std::expm1(v)).inverse() + z.NICO_EACH(stan::math::inv_logit(v)))))
+//// (cut PW4: stock 2.6.2 rev/fun's own partials. atan2.hpp, its vv, vd and dv callbacks: a += adj * b / (a a + b b),
+////  b += -adj * a / (a a + b b). lbeta.hpp, lbeta_vv/vd/dv_vari chain: a += adj * (digamma(a) - digamma(a + b)),
+////  b += adj * (digamma(b) - digamma(a + b)))
+NICO_TWO_OPERANDS(atan2_of_two, x.binaryExpr(z, each::atan2_of_two()), a * z / (x * x + z * z),
+                  -a * x / (x * x + z * z))
+NICO_TWO_OPERANDS(lbeta_of_two, x.binaryExpr(z, each::lbeta_of_two()),
+                  a * (x.NICO_EACH(stan::math::digamma(v)) - (x + z).NICO_EACH(stan::math::digamma(v))),
+                  a * (z.NICO_EACH(stan::math::digamma(v)) - (x + z).NICO_EACH(stan::math::digamma(v))))
+//// (cut PW6: stock 2.6.2 rev/fun's own partials. log_rising_factorial.hpp :18-21, :30, :38: a += adj * (digamma(a + b)
+////  - digamma(a)), b += adj * digamma(a + b). owens_t.hpp :38-47: neg_h_sq_div_2 = -square(h) * 0.5, one_p_a_sq = 1.0 +
+////  square(a); h += adj * erf(a h INV_SQRT_TWO) * exp(neg_h_sq_div_2) * INV_SQRT_TWO_PI * -0.5; a += adj *
+////  exp(neg_h_sq_div_2 * one_p_a_sq) / (one_p_a_sq * TWO_PI))
+NICO_TWO_OPERANDS(log_rising_factorial_of_two, x.binaryExpr(z, each::log_rising_factorial_of_two()),
+                  a * ((x + z).NICO_EACH(stan::math::digamma(v)) - x.NICO_EACH(stan::math::digamma(v))),
+                  a * (x + z).NICO_EACH(stan::math::digamma(v)))
+NICO_TWO_OPERANDS(owens_t_of_two, x.binaryExpr(z, each::owens_t_of_two()),
+                  a * (z * x * stan::math::INV_SQRT_TWO).NICO_EACH(std::erf(v))
+                      * ((-(x * x)) * 0.5).NICO_EACH(std::exp(v)) * stan::math::INV_SQRT_TWO_PI * -0.5,
+                  a * (((-(x * x)) * 0.5) * (1.0 + z * z)).NICO_EACH(std::exp(v)) / ((1.0 + z * z) * stan::math::TWO_PI))
 
 #undef NICO_TWO_OPERANDS
 
 template <>
 struct kernel_of<::nico::chunked_var::call::of_add> : kernel_of_two_operands<values_of_sum_of_two> {};
+//// (cut PW3: before, these three ran kernel_of_a_pointwise_function_by_stans_own_body, Stan's call on vars an element)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_hypot> : kernel_of_two_operands<values_of_hypot_of_two> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_multiply_log> : kernel_of_two_operands<values_of_multiply_log_of_two> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_log_inv_logit_diff>
+    : kernel_of_two_operands<values_of_log_inv_logit_diff_of_two> {};
+//// (cut PW4: atan2 and lbeta, before on kernel_of_a_pointwise_function_by_stans_own_body; cut LB1: lbeta's
+////  kernel_of now after kernel_of_two_operands_by_stocks_partials, with its own partials)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_atan2> : kernel_of_two_operands<values_of_atan2_of_two> {};
+//// (cut PW6: log_rising_factorial and owens_t, before on kernel_of_a_pointwise_function_by_stans_own_body; cut LRF1:
+////  log_rising_factorial's kernel_of now after kernel_of_two_operands_by_stocks_partials, with its own partials)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_owens_t> : kernel_of_two_operands<values_of_owens_t_of_two> {};
 
 template <bool maximum>
 struct kernel_of_two_extrema {
@@ -1193,6 +1741,913 @@ struct kernel_of_log_sum_exp_of_two : kernel_of_two_operands<values_of_log_sum_e
       }
 
 };
+
+//// (cut PW5) log_diff_exp of two columns, row by row: Stan's own log_diff_exp of the two numbers of each row; its
+//// reverse is stock 2.6.2 rev/fun/log_diff_exp.hpp's three chains kept apart, as log_sum_exp's above: both vars,
+//// log_diff_exp_vv_vari (a -= adj / expm1(b - a), b -= adj / expm1(a - b)); only the first, log_diff_exp_vd_vari
+//// (where the value is -inf, a += adj if b is -inf, else adj INFTY; elsewhere a -= adj / expm1(b - a)); only the
+//// second, log_diff_exp_dv_vari (where the value is -inf, b -= adj INFTY; elsewhere b -= adj / expm1(a - b))
+struct values_of_log_diff_exp_of_two {
+
+      template <typename X, typename Z, typename Y>
+      static void values(const X& x,
+                         const Z& z,
+                         Y& y) {
+
+            y = x.binaryExpr(z, each::log_diff_exp_of_two());
+
+      }
+
+};
+struct kernel_of_log_diff_exp_of_two : kernel_of_two_operands<values_of_log_diff_exp_of_two> {
+
+      static long choose(operation& op) {
+
+            op.forward = &kernel_of_two_operands<values_of_log_diff_exp_of_two>::forward;
+            op.reverse = &reverse;
+            return 0;
+
+      }
+      static void reverse(operation& op,
+                          const long b,
+                          const long n) {
+
+            const bool first = adjoints_go_to(op, 0);
+            const bool second = adjoints_go_to(op, 1);
+            if (!first && !second) return;
+            with_the_operands<2>(op, b, n, false, [&](const auto& x, const auto& z) {
+
+                  const column_t a(op.adjoints.data(), n);
+                  const column_t y(op.values.data(), n);
+                  if (first && second) {
+                        add_into_the_operand(op, 0, b, n, -(a / (z - x).NICO_EACH(std::expm1(v))));
+                        add_into_the_operand(op, 1, b, n, -(a / (x - z).NICO_EACH(std::expm1(v))));
+                  } else if (first) {
+                        add_into_the_operand(op, 0, b, n,
+                                             (y == stan::math::NEGATIVE_INFTY)
+                                                 .select((z == stan::math::NEGATIVE_INFTY).select(a, a * stan::math::INFTY),
+                                                         -(a / (z - x).NICO_EACH(std::expm1(v)))));
+                  } else {
+                        add_into_the_operand(op, 1, b, n,
+                                             (y == stan::math::NEGATIVE_INFTY)
+                                                 .select(-(a * stan::math::INFTY), -(a / (x - z).NICO_EACH(std::expm1(v)))));
+                  }
+
+            });
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_log_diff_exp> : kernel_of_log_diff_exp_of_two {};
+
+//// (cut PW8) beta of two columns, row by row: Stan's own beta of the two numbers of each row; its reverse is stock
+//// 2.6.2 rev/fun/beta.hpp's three chains, each in its own order: both vars, adj_val = adj * value, a += adj_val *
+//// (digamma(a) - digamma(a + b)), b += adj_val * (digamma(b) - digamma(a + b)); only the first, a += adj *
+//// (digamma(a) - digamma(a + b)) * value; only the second, b += adj * ((digamma(b) - digamma(a + b)) * value)
+struct values_of_beta_of_two {
+
+      template <typename X, typename Z, typename Y>
+      static void values(const X& x,
+                         const Z& z,
+                         Y& y) {
+
+            y = x.binaryExpr(z, each::beta_of_two());
+
+      }
+
+};
+struct kernel_of_beta_of_two : kernel_of_two_operands<values_of_beta_of_two> {
+
+      static long choose(operation& op) {
+
+            op.forward = &kernel_of_two_operands<values_of_beta_of_two>::forward;
+            op.reverse = &reverse;
+            return 0;
+
+      }
+      static void reverse(operation& op,
+                          const long b,
+                          const long n) {
+
+            const bool first = adjoints_go_to(op, 0);
+            const bool second = adjoints_go_to(op, 1);
+            if (!first && !second) return;
+            with_the_operands<2>(op, b, n, false, [&](const auto& x, const auto& z) {
+
+                  const column_t a(op.adjoints.data(), n);
+                  const column_t y(op.values.data(), n);
+                  if (first && second) {
+                        add_into_the_operand(op, 0, b, n,
+                                             (a * y)
+                                                 * (x.NICO_EACH(stan::math::digamma(v))
+                                                    - (x + z).NICO_EACH(stan::math::digamma(v))));
+                        add_into_the_operand(op, 1, b, n,
+                                             (a * y)
+                                                 * (z.NICO_EACH(stan::math::digamma(v))
+                                                    - (x + z).NICO_EACH(stan::math::digamma(v))));
+                  } else if (first) {
+                        add_into_the_operand(op, 0, b, n,
+                                             a * (x.NICO_EACH(stan::math::digamma(v))
+                                                  - (x + z).NICO_EACH(stan::math::digamma(v)))
+                                                 * y);
+                  } else {
+                        add_into_the_operand(op, 1, b, n,
+                                             a * ((z.NICO_EACH(stan::math::digamma(v))
+                                                   - (x + z).NICO_EACH(stan::math::digamma(v)))
+                                                  * y));
+                  }
+
+            });
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_beta> : kernel_of_beta_of_two {};
+
+//// (cut GP1) gamma_p and gamma_q of two columns, row by row: Stan's own value of the two numbers of each row; the
+//// reverse adds, for each operand with vars, adj times stock 2.6.2 rev/fun's own partial in it (each:: above)
+template <typename Value>
+struct values_of_an_incomplete_gamma_of_two {
+
+      template <typename X, typename Z, typename Y>
+      static void values(const X& x,
+                         const Z& z,
+                         Y& y) {
+
+            y = x.binaryExpr(z, Value());
+
+      }
+
+};
+struct values_of_gamma_p_of_two : values_of_an_incomplete_gamma_of_two<each::gamma_p_of_two> {};
+struct values_of_gamma_q_of_two : values_of_an_incomplete_gamma_of_two<each::gamma_q_of_two> {};
+template <typename Values, typename Partial_in_a, typename Partial_in_b>
+struct kernel_of_an_incomplete_gamma_of_two : kernel_of_two_operands<Values> {
+
+      static long choose(operation& op) {
+
+            op.forward = &kernel_of_two_operands<Values>::forward;
+            op.reverse = &reverse;
+            return 0;
+
+      }
+      static void reverse(operation& op,
+                          const long b,
+                          const long n) {
+
+            const bool first = adjoints_go_to(op, 0);
+            const bool second = adjoints_go_to(op, 1);
+            if (!first && !second) return;
+            with_the_operands<2>(op, b, n, false, [&](const auto& x, const auto& z) {
+
+                  const column_t a(op.adjoints.data(), n);
+                  if (first) add_into_the_operand(op, 0, b, n, a * x.binaryExpr(z, Partial_in_a()));
+                  if (second) add_into_the_operand(op, 1, b, n, a * x.binaryExpr(z, Partial_in_b()));
+
+            });
+
+      }
+
+};
+struct kernel_of_gamma_p_of_two
+    : kernel_of_an_incomplete_gamma_of_two<values_of_gamma_p_of_two, each::gamma_p_partial_in_a,
+                                           each::gamma_p_partial_in_b> {};
+struct kernel_of_gamma_q_of_two
+    : kernel_of_an_incomplete_gamma_of_two<values_of_gamma_q_of_two, each::gamma_q_partial_in_a,
+                                           each::gamma_q_partial_in_b> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_gamma_p> : kernel_of_gamma_p_of_two {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_gamma_q> : kernel_of_gamma_q_of_two {};
+
+//// (cut BF1) bessel_first_kind, bessel_second_kind, modified_bessel_first_kind, falling_factorial and
+//// log_falling_factorial of two columns, row by row: Stan's own value of the two numbers of each row (GP1's values
+//// struct, any Stan prim of two numbers); the reverse is stock 2.6.2 rev/fun's own, the result's value y used where
+//// stock's own expression is that same prim call on the same numbers. An int operand (v of the three Bessels, b of
+//// falling_factorial) never has adjoints (has_adjoints, operations_piece_00.hpp), so only the real one is added into.
+struct values_of_bessel_first_kind_of_two : values_of_an_incomplete_gamma_of_two<each::bessel_first_kind_of_two> {};
+struct values_of_bessel_second_kind_of_two : values_of_an_incomplete_gamma_of_two<each::bessel_second_kind_of_two> {};
+struct values_of_modified_bessel_first_kind_of_two
+    : values_of_an_incomplete_gamma_of_two<each::modified_bessel_first_kind_of_two> {};
+struct values_of_falling_factorial_of_two : values_of_an_incomplete_gamma_of_two<each::falling_factorial_of_two> {};
+struct values_of_log_falling_factorial_of_two
+    : values_of_an_incomplete_gamma_of_two<each::log_falling_factorial_of_two> {};
+//// (rev/fun/bessel_first_kind.hpp and bessel_second_kind.hpp: z += adj * (v * ret / z - bessel_*_kind(v + 1, z)))
+template <typename Of_v_plus_one>
+struct partials_of_a_bessel_of_the_first_or_second_kind {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            if (second) add_into_the_operand(op, 1, b, n, a * (x * y / z - x.binaryExpr(z, Of_v_plus_one())));
+
+      }
+
+};
+//// (rev/fun/modified_bessel_first_kind.hpp: z += adj * (-v * I_v(z) / z + I_{v-1}(z)), I_v(z) = y)
+struct partials_of_modified_bessel_first_kind {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            if (second) {
+                  add_into_the_operand(op, 1, b, n,
+                                       a * ((-x) * y / z
+                                            + x.binaryExpr(z, each::modified_bessel_first_kind_of_v_minus_one())));
+            }
+
+      }
+
+};
+//// (rev/fun/falling_factorial.hpp: a += adj * val * (digamma(a + 1) - digamma(a - b + 1)), b an int)
+struct partials_of_falling_factorial {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            if (first) {
+                  add_into_the_operand(op, 0, b, n,
+                                       (a * y)
+                                           * ((x + 1.0).NICO_EACH(stan::math::digamma(v))
+                                              - (x - z + 1.0).NICO_EACH(stan::math::digamma(v))));
+            }
+
+      }
+
+};
+//// (cut MB2) values of lmultiply, modified_bessel_second_kind and rising_factorial, GP1's values struct
+struct values_of_lmultiply_of_two : values_of_an_incomplete_gamma_of_two<each::lmultiply_of_two> {};
+struct values_of_modified_bessel_second_kind_of_two
+    : values_of_an_incomplete_gamma_of_two<each::modified_bessel_second_kind_of_two> {};
+struct values_of_rising_factorial_of_two : values_of_an_incomplete_gamma_of_two<each::rising_factorial_of_two> {};
+//// (rev/fun/lmultiply.hpp vv / vd / dv: a += adj * log(b), std::log of each number as stock's, never Eigen's vector
+////  log; b += adj * a / b, left to right as stock's adj_ * avi_->val_ / bvi_->val_; stock's dv with a == 1 is log(b),
+////  its chain adj / b, the same number as (adj * 1) / b)
+struct partials_of_lmultiply {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (first) add_into_the_operand(op, 0, b, n, a * z.NICO_EACH(std::log(v)));
+            if (second) add_into_the_operand(op, 1, b, n, a * x / z);
+
+      }
+
+};
+//// (rev/fun/modified_bessel_second_kind.hpp: z -= adj * (v * K_v(z) / z + K_{v-1}(z)), K_v(z) = y; added as its
+////  negative, the same number)
+struct partials_of_modified_bessel_second_kind {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            if (second) {
+                  add_into_the_operand(op, 1, b, n,
+                                       -(a * (x * y / z
+                                              + x.binaryExpr(z, each::modified_bessel_second_kind_of_v_minus_one()))));
+            }
+
+      }
+
+};
+//// (rev/fun/rising_factorial.hpp: a += adj * rising_factorial(a, b) * (digamma(a + b) - digamma(a)), b an int)
+struct partials_of_rising_factorial {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            if (first) {
+                  add_into_the_operand(op, 0, b, n,
+                                       (a * y)
+                                           * ((x + z).NICO_EACH(stan::math::digamma(v))
+                                              - x.NICO_EACH(stan::math::digamma(v))));
+            }
+
+      }
+
+};
+//// (cut LRF1: rev/fun/log_rising_factorial.hpp: digamma_ab = digamma(a + b) once, a += adj * (digamma_ab - digamma(a)),
+////  b += adj * digamma_ab; with both operands taking adjoints, digamma(a + b) once into the scratch's first column)
+struct partials_of_log_rising_factorial {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (first && second && op.scratch.cols() >= 1 && op.scratch.rows() >= n) {
+                  Eigen::Map<Eigen::Array<double, -1, 1>> digamma_ab(op.scratch.col(0).data(), n);
+                  digamma_ab = (x + z).NICO_EACH(stan::math::digamma(v));
+                  add_into_the_operand(op, 0, b, n, a * (digamma_ab - x.NICO_EACH(stan::math::digamma(v))));
+                  add_into_the_operand(op, 1, b, n, a * digamma_ab);
+                  return;
+            }
+            if (first) {
+                  add_into_the_operand(op, 0, b, n,
+                                       a * ((x + z).NICO_EACH(stan::math::digamma(v))
+                                            - x.NICO_EACH(stan::math::digamma(v))));
+            }
+            if (second) add_into_the_operand(op, 1, b, n, a * (x + z).NICO_EACH(stan::math::digamma(v)));
+
+      }
+
+};
+//// (cut LB1: rev/fun/lbeta.hpp: digamma_ab = digamma(a + b) once, a += adj * (digamma(a) - digamma_ab),
+////  b += adj * (digamma(b) - digamma_ab); with both operands taking adjoints, digamma(a + b) once into scratch col 0)
+struct partials_of_lbeta {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (first && second && op.scratch.cols() >= 1 && op.scratch.rows() >= n) {
+                  Eigen::Map<Eigen::Array<double, -1, 1>> digamma_ab(op.scratch.col(0).data(), n);
+                  digamma_ab = (x + z).NICO_EACH(stan::math::digamma(v));
+                  add_into_the_operand(op, 0, b, n, a * (x.NICO_EACH(stan::math::digamma(v)) - digamma_ab));
+                  add_into_the_operand(op, 1, b, n, a * (z.NICO_EACH(stan::math::digamma(v)) - digamma_ab));
+                  return;
+            }
+            if (first) {
+                  add_into_the_operand(op, 0, b, n,
+                                       a * (x.NICO_EACH(stan::math::digamma(v))
+                                            - (x + z).NICO_EACH(stan::math::digamma(v))));
+            }
+            if (second) {
+                  add_into_the_operand(op, 1, b, n,
+                                       a * (z.NICO_EACH(stan::math::digamma(v))
+                                            - (x + z).NICO_EACH(stan::math::digamma(v))));
+            }
+
+      }
+
+};
+//// (each operand with adjoints gets stock's own partial; an int operand never has adjoints)
+template <typename Values, typename Partials>
+struct kernel_of_two_operands_by_stocks_partials : kernel_of_two_operands<Values> {
+
+      static long choose(operation& op) {
+
+            op.forward = &kernel_of_two_operands<Values>::forward;
+            op.reverse = &reverse;
+            return 0;
+
+      }
+      static void reverse(operation& op,
+                          const long b,
+                          const long n) {
+
+            const bool first = adjoints_go_to(op, 0);
+            const bool second = adjoints_go_to(op, 1);
+            if (!first && !second) return;
+            with_the_operands<2>(op, b, n, false, [&](const auto& x, const auto& z) {
+
+                  const column_t a(op.adjoints.data(), n);
+                  const column_t y(op.values.data(), n);
+                  Partials::add_into_the_operands(op, b, n, first, second, x, z, y, a);
+
+            });
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_bessel_first_kind>
+    : kernel_of_two_operands_by_stocks_partials<
+          values_of_bessel_first_kind_of_two,
+          partials_of_a_bessel_of_the_first_or_second_kind<each::bessel_first_kind_of_v_plus_one>> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_bessel_second_kind>
+    : kernel_of_two_operands_by_stocks_partials<
+          values_of_bessel_second_kind_of_two,
+          partials_of_a_bessel_of_the_first_or_second_kind<each::bessel_second_kind_of_v_plus_one>> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_modified_bessel_first_kind>
+    : kernel_of_two_operands_by_stocks_partials<values_of_modified_bessel_first_kind_of_two,
+                                                partials_of_modified_bessel_first_kind> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_falling_factorial>
+    : kernel_of_two_operands_by_stocks_partials<values_of_falling_factorial_of_two, partials_of_falling_factorial> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_lmultiply>
+    : kernel_of_two_operands_by_stocks_partials<values_of_lmultiply_of_two, partials_of_lmultiply> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_modified_bessel_second_kind>
+    : kernel_of_two_operands_by_stocks_partials<values_of_modified_bessel_second_kind_of_two,
+                                                partials_of_modified_bessel_second_kind> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_rising_factorial>
+    : kernel_of_two_operands_by_stocks_partials<values_of_rising_factorial_of_two, partials_of_rising_factorial> {};
+//// (cut LRF1: the same values as before, stock's partials with digamma(a + b) once)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_log_rising_factorial>
+    : kernel_of_two_operands_by_stocks_partials<values_of_log_rising_factorial_of_two,
+                                                partials_of_log_rising_factorial> {};
+//// (cut LB1: the same values as before, stock's partials with digamma(a + b) once)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_lbeta>
+    : kernel_of_two_operands_by_stocks_partials<values_of_lbeta_of_two, partials_of_lbeta> {};
+//// (cut FM1: fdim, fmod, binary_log_loss and lmgamma on kernel_of_two_operands_by_stocks_partials, writing chunk
+////  partials into pre-allocated op.scratch columns 0..1; exact Stock 2.6.2 rev/fun/*.hpp maths)
+struct values_of_fdim_of_two : values_of_an_incomplete_gamma_of_two<each::fdim_of_two> {};
+struct values_of_fmod_of_two : values_of_an_incomplete_gamma_of_two<each::fmod_of_two> {};
+struct values_of_binary_log_loss_of_two : values_of_an_incomplete_gamma_of_two<each::binary_log_loss_of_two> {};
+struct values_of_lmgamma_of_two : values_of_an_incomplete_gamma_of_two<each::lmgamma_of_two> {};
+struct partials_of_fdim {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            double* const da = first ? op.scratch.col(0).data() : nullptr;
+            double* const db = second ? op.scratch.col(1).data() : nullptr;
+            for (long i = 0; i < n; i++) {
+                  const double xi = x[i];
+                  const double zi = z[i];
+                  if (stan::math::is_any_nan(xi, zi)) {
+                        if (first) da[i] = stan::math::NOT_A_NUMBER;
+                        if (second) db[i] = stan::math::NOT_A_NUMBER;
+                  } else if (xi <= zi) {
+                        if (first) da[i] = 0.0;
+                        if (second) db[i] = 0.0;
+                  } else {
+                        if (first) da[i] = a[i];
+                        if (second) db[i] = -a[i];
+                  }
+            }
+            if (first) add_into_the_operand(op, 0, b, n, column_t(da, n));
+            if (second) add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+struct partials_of_fmod {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            double* const da = first ? op.scratch.col(0).data() : nullptr;
+            double* const db = second ? op.scratch.col(1).data() : nullptr;
+            for (long i = 0; i < n; i++) {
+                  const double xi = x[i];
+                  const double zi = z[i];
+                  if (stan::math::is_any_nan(xi, zi)) {
+                        if (first) da[i] = stan::math::NOT_A_NUMBER;
+                        if (second) db[i] = stan::math::NOT_A_NUMBER;
+                  } else {
+                        if (first) da[i] = a[i];
+                        if (second) db[i] = -a[i] * std::trunc(xi / zi);
+                  }
+            }
+            if (first) add_into_the_operand(op, 0, b, n, column_t(da, n));
+            if (second) add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+struct partials_of_binary_log_loss {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (!second) return;
+            double* const db = op.scratch.col(0).data();
+            for (long i = 0; i < n; i++) {
+                  const int yi = static_cast<int>(x[i]);
+                  const double zi = z[i];
+                  db[i] = (yi == 0) ? (a[i] / (1.0 - zi)) : (-a[i] / zi);
+            }
+            add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+struct partials_of_lmgamma {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (!second) return;
+            double* const db = op.scratch.col(0).data();
+            for (long i = 0; i < n; i++) {
+                  const int ki = static_cast<int>(x[i]);
+                  const double zi = z[i];
+                  double deriv = 0.0;
+                  for (int m = 1; m < ki + 1; m++) {
+                        deriv += stan::math::digamma(zi + (1.0 - m) / 2.0);
+                  }
+                  db[i] = a[i] * deriv;
+            }
+            add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_fdim>
+    : kernel_of_two_operands_by_stocks_partials<values_of_fdim_of_two, partials_of_fdim> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_fmod>
+    : kernel_of_two_operands_by_stocks_partials<values_of_fmod_of_two, partials_of_fmod> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_binary_log_loss>
+    : kernel_of_two_operands_by_stocks_partials<values_of_binary_log_loss_of_two, partials_of_binary_log_loss> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_lmgamma>
+    : kernel_of_two_operands_by_stocks_partials<values_of_lmgamma_of_two, partials_of_lmgamma> {};
+//// (cut FM2: binomial_coefficient_log and its Stan alias lchoose on kernel_of_two_operands_by_stocks_partials,
+////  exact Stock 2.6.2 prim/fun/binomial_coefficient_log.hpp:83-151 value, domain checks, symmetry branch & partials)
+struct values_of_binomial_coefficient_log_of_two
+    : values_of_an_incomplete_gamma_of_two<each::binomial_coefficient_log_of_two> {};
+struct partials_of_binomial_coefficient_log {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            double* const da = first ? op.scratch.col(0).data() : nullptr;
+            double* const db = second ? op.scratch.col(1).data() : nullptr;
+            for (long i = 0; i < n; i++) {
+                  const double n_dbl = x[i];
+                  const double k_dbl = z[i];
+                  if (stan::math::is_any_nan(n_dbl, k_dbl)) {
+                        if (first) da[i] = 0.0;
+                        if (second) db[i] = 0.0;
+                        continue;
+                  }
+                  const bool swapped = (n_dbl > -1.0 && k_dbl > n_dbl / 2.0 + 1e-8);
+                  const double k_eff = swapped ? (n_dbl - k_dbl) : k_dbl;
+                  const double n_plus_1 = n_dbl + 1.0;
+                  const double n_plus_1_mk = n_plus_1 - k_eff;
+                  const double digamma_n_plus_1_mk = stan::math::digamma(n_plus_1_mk);
+                  double dn = 0.0;
+                  if (first) {
+                        if (n_dbl == -1.0) {
+                              dn = (k_eff == 0.0) ? 0.0 : stan::math::NEGATIVE_INFTY;
+                        } else {
+                              dn = stan::math::digamma(n_plus_1) - digamma_n_plus_1_mk;
+                        }
+                  }
+                  double dk = 0.0;
+                  if (second || (first && swapped)) {
+                        if (k_eff == 0.0 && n_dbl == -1.0) {
+                              dk = stan::math::NEGATIVE_INFTY;
+                        } else if (k_eff == -1.0) {
+                              dk = stan::math::INFTY;
+                        } else {
+                              dk = digamma_n_plus_1_mk - stan::math::digamma(k_eff + 1.0);
+                        }
+                  }
+                  if (swapped) {
+                        if (first) da[i] = a[i] * (dn + dk);
+                        if (second) db[i] = a[i] * (-dk);
+                  } else {
+                        if (first) da[i] = a[i] * dn;
+                        if (second) db[i] = a[i] * dk;
+                  }
+            }
+            if (first) add_into_the_operand(op, 0, b, n, column_t(da, n));
+            if (second) add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_binomial_coefficient_log>
+    : kernel_of_two_operands_by_stocks_partials<values_of_binomial_coefficient_log_of_two,
+                                                partials_of_binomial_coefficient_log> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_lchoose>
+    : kernel_of_two_operands_by_stocks_partials<values_of_binomial_coefficient_log_of_two,
+                                                partials_of_binomial_coefficient_log> {};
+//// (cut FM3: pow and ldexp on kernel_of_two_operands_by_stocks_partials, exact Stock 2.6.2
+////  rev/fun/pow.hpp:139-189 & rev/fun/ldexp.hpp:11-20 analytic partials into pre-allocated op.scratch.col(0..1))
+struct values_of_pow_of_two : values_of_an_incomplete_gamma_of_two<each::pow_of_two> {};
+struct values_of_ldexp_of_two : values_of_an_incomplete_gamma_of_two<each::ldexp_of_two> {};
+struct partials_of_pow {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool second,
+                                        const X& x,
+                                        const Z& z,
+                                        const column_t& y,
+                                        const column_t& a) {
+
+            double* const da = first ? op.scratch.col(0).data() : nullptr;
+            double* const db = second ? op.scratch.col(1).data() : nullptr;
+            for (long i = 0; i < n; i++) {
+                  const double bv = x[i];
+                  const double ev = z[i];
+                  if (bv == 0.0) {
+                        if (first) da[i] = (!second && ev == 1.0) ? a[i] : 0.0;
+                        if (second) db[i] = 0.0;
+                  } else {
+                        const double ay = a[i] * y[i];
+                        if (first) da[i] = ay * ev / bv;
+                        if (second) db[i] = ay * std::log(bv);
+                  }
+            }
+            if (first) add_into_the_operand(op, 0, b, n, column_t(da, n));
+            if (second) add_into_the_operand(op, 1, b, n, column_t(db, n));
+
+      }
+
+};
+struct partials_of_ldexp {
+
+      template <typename X, typename Z>
+      static void add_into_the_operands(operation& op,
+                                        const long b,
+                                        const long n,
+                                        const bool first,
+                                        const bool,
+                                        const X&,
+                                        const Z& z,
+                                        const column_t&,
+                                        const column_t& a) {
+
+            if (!first) return;
+            double* const da = op.scratch.col(0).data();
+            for (long i = 0; i < n; i++) {
+                  da[i] = std::ldexp(a[i], static_cast<int>(z[i]));
+            }
+            add_into_the_operand(op, 0, b, n, column_t(da, n));
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_pow>
+    : kernel_of_two_operands_by_stocks_partials<values_of_pow_of_two, partials_of_pow> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_ldexp>
+    : kernel_of_two_operands_by_stocks_partials<values_of_ldexp_of_two, partials_of_ldexp> {};
+
+//// (cut IB1) inc_beta and inv_inc_beta of three operands (each a column or one number, kernel_of_fma's takes), row by
+//// row: Stan's own value of the three numbers; the reverse works out stock 2.6.2 rev/fun's own partials of each row,
+//// adj times each, into op.scratch columns 0, 1, 2 (the 3 default scratch columns, made in the workspace once, as
+//// kernel_of_two_extrema's reverse uses them), then adds each column into its operand if it has adjoints.
+//// (rev/fun/inc_beta.hpp, the vvv chain, all its partials worked out as stock does)
+struct partials_of_inc_beta {
+
+      static double value(const double a,
+                          const double b,
+                          const double c) {
+
+            return stan::math::inc_beta(a, b, c);
+
+      }
+      static void partials(const double adj,
+                           const double,
+                           const double a,
+                           const double b,
+                           const double c,
+                           const bool,
+                           const bool,
+                           const bool,
+                           double& in_a,
+                           double& in_b,
+                           double& in_c) {
+
+            double d_a;
+            double d_b;
+            const double beta_ab = stan::math::beta(a, b);
+            stan::math::grad_reg_inc_beta(d_a, d_b, a, b, c, stan::math::digamma(a), stan::math::digamma(b),
+                                          stan::math::digamma(a + b), beta_ab);
+            in_a = adj * d_a;
+            in_b = adj * d_b;
+            in_c = adj * std::pow(1 - c, b - 1) * std::pow(c, a - 1) / beta_ab;
+
+      }
+
+};
+//// (rev/fun/inv_inc_beta.hpp: w = the row's value; each partial only for an operand with adjoints, as stock's
+////  is_constant_all; the 3F2 lists of 3 and 2 numbers read in place, H3F2)
+struct partials_of_inv_inc_beta {
+
+      static double value(const double a,
+                          const double b,
+                          const double p) {
+
+            return stan::math::inv_inc_beta(a, b, p);
+
+      }
+      static void partials(const double adj,
+                           const double w,
+                           const double a_val,
+                           const double b_val,
+                           const double,
+                           const bool first,
+                           const bool second,
+                           const bool third,
+                           double& in_a,
+                           double& in_b,
+                           double& in_p) {
+
+            const double log_w = std::log(w);
+            const double log1m_w = stan::math::log1m(w);
+            const double one_m_a = 1 - a_val;
+            const double one_m_b = 1 - b_val;
+            const double one_m_w = 1 - w;
+            const double ap1 = a_val + 1;
+            const double bp1 = b_val + 1;
+            const double lbeta_ab = stan::math::lbeta(a_val, b_val);
+            const double digamma_apb = stan::math::digamma(a_val + b_val);
+            if (first) {
+                  const double da1 = std::exp(one_m_b * log1m_w + one_m_a * log_w);
+                  const double da2
+                      = a_val * log_w + 2 * stan::math::lgamma(a_val)
+                        + std::log(stan::math::hypergeometric_3F2({a_val, a_val, one_m_b}, {ap1, ap1}, w))
+                        - 2 * stan::math::lgamma(ap1);
+                  const double da3 = stan::math::inc_beta(a_val, b_val, w) * std::exp(lbeta_ab)
+                                     * (log_w - stan::math::digamma(a_val) + digamma_apb);
+                  in_a = adj * da1 * (std::exp(da2) - da3);
+            }
+            if (second) {
+                  const double db1 = (w - 1) * std::exp(-b_val * log1m_w + one_m_a * log_w);
+                  const double db2
+                      = 2 * stan::math::lgamma(b_val)
+                        + std::log(stan::math::hypergeometric_3F2({b_val, b_val, one_m_a}, {bp1, bp1}, one_m_w))
+                        - 2 * stan::math::lgamma(bp1) + b_val * log1m_w;
+                  const double db3 = stan::math::inc_beta(b_val, a_val, one_m_w) * std::exp(lbeta_ab)
+                                     * (log1m_w - stan::math::digamma(b_val) + digamma_apb);
+                  in_b = adj * db1 * (std::exp(db2) - db3);
+            }
+            if (third) in_p = adj * std::exp(one_m_b * log1m_w + one_m_a * log_w + lbeta_ab);
+
+      }
+
+};
+template <typename Partials>
+struct kernel_of_three_operands_by_stocks_partials {
+
+      static constexpr bool exists = true;
+      template <typename Plain>
+      static bool takes(const operand* o,
+                        const int n) {
+
+            return kernel_of_fma::template takes<Plain>(o, n);
+
+      }
+      static long choose(operation& op) {
+
+            op.forward = &forward;
+            op.reverse = &reverse;
+            return 0;
+
+      }
+      static void forward(operation& op,
+                          const long b,
+                          const long n) {
+
+            with_the_operands<3>(op, b, n, true, [&](const auto& x, const auto& y, const auto& z) {
+
+                  for (long i = 0; i < n; i++) {
+                        op.values.coeffRef(i) = Partials::value(x.coeff(i), y.coeff(i), z.coeff(i));
+                  }
+
+            });
+
+      }
+      static void reverse(operation& op,
+                          const long b,
+                          const long n) {
+
+            const bool first = adjoints_go_to(op, 0);
+            const bool second = adjoints_go_to(op, 1);
+            const bool third = adjoints_go_to(op, 2);
+            if (!first && !second && !third) return;
+            with_the_operands<3>(op, b, n, false, [&](const auto& x, const auto& y, const auto& z) {
+
+                  for (long i = 0; i < n; i++) {
+                        Partials::partials(op.adjoints.coeff(i), op.values.coeff(i), x.coeff(i), y.coeff(i), z.coeff(i),
+                                           first, second, third, op.scratch.coeffRef(i, 0), op.scratch.coeffRef(i, 1),
+                                           op.scratch.coeffRef(i, 2));
+                  }
+                  if (first) add_into_the_operand(op, 0, b, n, column_t(op.scratch.col(0).data(), n));
+                  if (second) add_into_the_operand(op, 1, b, n, column_t(op.scratch.col(1).data(), n));
+                  if (third) add_into_the_operand(op, 2, b, n, column_t(op.scratch.col(2).data(), n));
+
+            });
+
+      }
+
+};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_inc_beta> : kernel_of_three_operands_by_stocks_partials<partials_of_inc_beta> {};
+template <>
+struct kernel_of<::nico::chunked_var::call::of_inv_inc_beta>
+    : kernel_of_three_operands_by_stocks_partials<partials_of_inv_inc_beta> {};
+//// (rev/fun/log_falling_factorial.hpp: both operands real, its vv / vd / dv chains one rule: GP1's kernel as it is)
+template <>
+struct kernel_of<::nico::chunked_var::call::of_log_falling_factorial>
+    : kernel_of_an_incomplete_gamma_of_two<values_of_log_falling_factorial_of_two,
+                                           each::log_falling_factorial_partial_in_a,
+                                           each::log_falling_factorial_partial_in_b> {};
 
 //// (two-operand NicoSIMD kernels on chunk columns, with scalar broadcast on scratch 3, 4)
 template <typename K>
