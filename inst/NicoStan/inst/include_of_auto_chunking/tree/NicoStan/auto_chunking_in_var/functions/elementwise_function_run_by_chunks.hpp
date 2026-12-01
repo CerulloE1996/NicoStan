@@ -190,11 +190,20 @@ bool elementwise_runs_by_chunks(const T& x) {
             ////  every_call_taken, the engine's chunked route, instead of this route's values and adjoints of R; the leaf
             ////  reads keep this route)
             namespace ac = ::nico::auto_chunking;
+            //// (cut EF_HELD1b, of 4be88fe1's Bug #5: inside an open c09 loop chunk this route is not taken, the call goes
+            ////  on to every_call_taken, as the held routes' open-chunk test (weibull_lcdf.hpp EX1b))
+            if (::nico::made_once_per_chain::this_thread_has_a_chain() && (ac::c09_chunk_active_of_this_chain() & 1) != 0) return false;
             const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<T>&>(x));
             if (storage_of_x.nico_holds_an_operation()) {
                   const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(storage_of_x.nico_operation()) - 1];
-                  const bool a_leaf = (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
-                                      || is_a_read_of_the_parameters(op) || op.forward == &forward_of_an_elementwise_of_an_operand;
+                  //// (cut EF_HELD1b: a read of the nuisance block counts as a leaf only when its values lie inside the block
+                  ////  itself, the range test of max.hpp:24-31; a column held with reads_the_nuisance_block set over another
+                  ////  store (hold_an_arena_column_with_adjoints) is a computed operation, left to every_call_taken)
+                  const auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                  const bool reads_the_real_block = op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr
+                                                    && block != nullptr && block->values != nullptr && block->size > 0
+                                                    && op.nuisance_values >= block->values && op.nuisance_values < block->values + block->size;
+                  const bool a_leaf = reads_the_real_block || is_a_read_of_the_parameters(op) || op.forward == &forward_of_an_elementwise_of_an_operand;
                   if (!a_leaf) return false;
             }
             return R > 0 && runs_by_chunks(R) && ::nico::auto_chunking::rows_are_cut(R) && rows_are_read_by_chunks(x);
