@@ -115,7 +115,10 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
       ////  over K elements a line, as CC1; a chunk list given for R keeps its own boundaries)
       const long columns_of_a_chunk = std::max(1L, ::nico::auto_chunking::chunk_size_of(K * K) / std::max(1L, K));
       //// (cut NT1-F1: size the live nested observation loop via the calculator so NT1 measures and bounds it)
-      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, std::max(1L, K) * 24L);
+      //// (cut NT1-F1b: the bytes of an observation are the stores a chunk takes for it: a_solve_b, diff_values and
+      ////  diff_adjoints, K each; with Sigma's vars also scaled_a_solve_b, K, and Q, 1)
+      const long bytes_of_an_observation = std::max(1L, K) * (Sigma_has_vars ? 32L : 24L) + (Sigma_has_vars ? 8L : 0L);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_an_observation);
       //// (Sigma's LDLT factor, held once (stock's LDLT_factor); the working blocks: the factor's two, and AsolveB of
       ////  the chunk's observations, K x the chunk length)
       held_factor_of_a_left_solve h;
