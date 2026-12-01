@@ -92,6 +92,9 @@ __attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const lo
                   nested_bytes_of_an_element = static_cast<double>(chain.nt1_table[3 * slot + 2]);
             } else {
                   call = slot;
+                  //// (cut NT1 c: before the seal too, the bytes taken by the gradients before this one, so the gradients
+                  ////  that size the workspace cut their chunks by them; 0 at the site's first call)
+                  if (slot >= 0) nested_bytes_of_an_element = static_cast<double>(chain.nt1_table[3 * slot + 2]);
             }
       }
       long length = rows;

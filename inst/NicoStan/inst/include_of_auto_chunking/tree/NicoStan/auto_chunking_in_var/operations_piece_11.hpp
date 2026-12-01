@@ -5,8 +5,8 @@
 ////  below, which were a number of our own)
 }  // namespace chunked_var
 namespace chunked_functions {
-inline long rows_of_a_chunk_by_the_calculator(const long rows,
-                                              const long bytes_of_a_row);
+__attribute__((noinline)) inline long rows_of_a_chunk_by_the_calculator(const long rows,
+                                                                        const long bytes_of_a_row);
 }  // namespace chunked_functions
 namespace chunked_var {
 //// ---- Chunked array-of-vectors / simplexes densities (dirichlet_lpdf, multi_normal*, multi_student_t*) ----
