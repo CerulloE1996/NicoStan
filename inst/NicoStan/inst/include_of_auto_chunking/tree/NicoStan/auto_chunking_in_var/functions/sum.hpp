@@ -93,8 +93,8 @@ stan::math::var sum_by_chunks(const T_v& v) {
                   }
             }
             //// (cut SU_HELD1: any other non-leaf held engine operation that SD17 could not stream as pure numbers
-            ////  delegates to the engine's fused 0 B/row A1 chunked closing instead of operand_of(v, R, 1) which
-            ////  allocates 6*N replay buffers in numbers_of_the_evaluation)
+            ////  delegates to the engine's chunked closing instead of operand_of(v, R, 1) which allocates 6*N replay
+            ////  buffers in numbers_of_the_evaluation)
             if (rep_op_idx >= 0) {
                   namespace ac = ::nico::auto_chunking;
                   const ac::operation& op = ac::state_of_this_thread().pool[rep_op_idx];
