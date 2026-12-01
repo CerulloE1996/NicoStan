@@ -196,13 +196,6 @@ stan::return_type_t<T_y, T_inv_scale> exponential_lcdf_by_chunks(const T_y& y,
       ////  log1m(exp_val) (Stan's scalar log1m on each element, as apply_scalar_unary runs it), rep_deriv = -exp_val /
       ////  (1 - exp_val) and the partials; its to_ref intermediates held in the one workspace of the chunks, taken once
       ////  and reused for every chunk. A chunk that fails Stan's checks takes no maths, as Stan's checks throw first)
-      const auto log1m_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::log1m(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::log1m(x); });
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_exp_val, w_rep_deriv;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -219,7 +212,13 @@ stan::return_type_t<T_y, T_inv_scale> exponential_lcdf_by_chunks(const T_y& y,
             //// (cut SQ1: stock's sum(log1m(exp_val)) has no packets, one sequential redux through every chunk; before,
             ////  sum_of_the_chunk, kept)
             // cdf_log += sum_of_the_chunk(log1m_of(exp_val), n);
-            add_the_sum_of_the_chunk(cdf_log, log1m_of(exp_val), n);
+            add_the_sum_of_the_chunk(cdf_log, [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_val)>>::value) {
+                        return stan::math::log1m(static_cast<double>(exp_val));
+                  } else {
+                        return exp_val.unaryExpr([](const double x) { return stan::math::log1m(x); });
+                  }
+            }(), n);
             //// (cut KL1elc: under kind 3 stock's rep_deriv is held, so the lines have its room)
             if (kind_of_the_partials == 3) {
                   (void)w_rep_deriv.hold(-exp_val / (1.0 - exp_val), n);
