@@ -71,7 +71,29 @@ bool csr_to_dense_matrix_by_chunks(Result& result,
       }
       //// (stock's loop: each row's non-zeros, with its check_range of w and of the column; w's own vars, read where
       ////  they are, as stock's w_ref = to_ref(w) of a plain vector reads them)
-      const stan::math::var* const w_elements = w.data();
+      //// (cut CSR1: a held w (nico_holds_an_operation) must not call w.data(), which forces w whole; read w in slices
+      ////  bounded by the calculator over nnz through vars_of_the_operation_at_rows, reusing one workspace index buffer;
+      ////  a plain w keeps w.data(), as functions/diag_matrix.hpp:85-103)
+      // const stan::math::var* const w_elements = w.data();
+      static_assert(sizeof(long) == sizeof(double), "a long fits in one number");
+      const long nnz = static_cast<long>(w.size());
+      bool w_is_held = false;
+      std::uintptr_t w_operation = 0;
+      if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+            const auto& w_storage = ac::storage_of(const_cast<std::decay_t<T>&>(w));
+            if (w_storage.nico_holds_an_operation()) {
+                  w_is_held = true;
+                  w_operation = w_storage.nico_operation();
+            }
+      }
+      const stan::math::var* const w_elements = w_is_held ? nullptr : w.data();
+      const long nnz_of_a_chunk = (w_is_held && nnz > 0) ? rows_of_a_chunk_by_the_calculator(nnz, 16L) : 0L;
+      long* const w_indices = (w_is_held && nnz_of_a_chunk > 0)
+                                  ? reinterpret_cast<long*>(ac::numbers_of_the_evaluation(nnz_of_a_chunk))
+                                  : nullptr;
+      long w_chunk_start = 0;
+      long w_chunk_end = 0;
+      const stan::math::var* w_of_the_chunk = nullptr;
       for (long s = 0; s < M; s += rows_of_a_chunk) {
             const long e = std::min(M, s + rows_of_a_chunk);
             ac::inside_the_engine in_a_chunk;
@@ -80,9 +102,23 @@ bool csr_to_dense_matrix_by_chunks(Result& result,
                   if (row_nnz > 0) {
                         const int row_end_in_w = (u[row] - stan::error_index::value) + row_nnz;
                         stan::math::check_range("csr_to_dense_matrix", "w", w.size(), row_end_in_w);
-                        for (int nze = u[row] - stan::error_index::value; nze < row_end_in_w; ++nze) {
+                        for (int nze = u[row] - stan::error_index::value; nze < row_end_in_w; nze++) {
                               stan::math::check_range("csr_to_dense_matrix", "j", n, v[nze]);
-                              x[row + static_cast<long>(v[nze] - stan::error_index::value) * M] = w_elements[nze];
+                              // x[row + static_cast<long>(v[nze] - stan::error_index::value) * M] = w_elements[nze];
+                              if (w_is_held) {
+                                    const long nze_l = static_cast<long>(nze);
+                                    if (nze_l < w_chunk_start || nze_l >= w_chunk_end) {
+                                          const long c_len = std::min(nnz - nze_l, nnz_of_a_chunk);
+                                          for (long q = 0; q < c_len; q++) w_indices[q] = nze_l + q;
+                                          w_of_the_chunk = ac::vars_of_the_operation_at_rows(w_operation, w_indices, c_len);
+                                          w_chunk_start = nze_l;
+                                          w_chunk_end = nze_l + c_len;
+                                    }
+                                    x[row + static_cast<long>(v[nze] - stan::error_index::value) * M]
+                                        = w_of_the_chunk[nze_l - w_chunk_start];
+                              } else {
+                                    x[row + static_cast<long>(v[nze] - stan::error_index::value) * M] = w_elements[nze];
+                              }
                         }
                   }
             }
