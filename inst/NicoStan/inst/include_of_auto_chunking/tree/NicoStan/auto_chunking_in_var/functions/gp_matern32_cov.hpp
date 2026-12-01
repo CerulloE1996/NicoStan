@@ -389,23 +389,26 @@ public:
             const double* const numbers = numbers_;
             const double* const diagonal_numbers = diagonal_numbers_;
             const double* const adj = result_adjoints_;
-            ac::for_each_chunk(n2_, [&](const long s, const long len) {
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                  const stan::math::nested_rev_autodiff nested;
-                  const auto sigma = parameter_of_a_nested_chunk<T_s>(theta_[0]);
-                  const auto l = parameter_of_a_nested_chunk<T_l>(theta_[1]);
-                  const auto p = parameter_of_a_nested_chunk<T_p>(theta_[2]);
-                  //// (Stan's own body on the nested tape: stock's hoisted terms of the parameters alone, ONCE a chunk
-                  ////  (Element::parameters_of_the_kernel, e.g. prim/fun/gp_exponential_cov.hpp:64-65), then stock's
-                  ////  own line of each element from them; each element's vari is given its weight as its adjoint,
-                  ////  adj(i, j) + adj(j, i) for the square form (the pair is one element of stock's), adj(i, j) for
-                  ////  the cross form, none where it is 0, so no node is made for a weight or a sum)
-                  {
-                        ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-                        const auto kernel = Element::parameters_of_the_kernel(sigma, l, p);
-                        for (long j = s; j < s + len; j++) {
-                              long q = square ? j * n1 - j * (j + 1) / 2 : j * n1;
-                              if (square) {
+            const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n2_, std::max(1L, n1) * 40L));
+            ac::for_each_chunk_of(n2_, cols_of_a_chunk, [&](const long s, const long len) {
+                  //// (Stan's own body on the nested tape: stock's hoisted terms of the parameters alone, once a nested
+                  ////  scope (Element::parameters_of_the_kernel, e.g. prim/fun/gp_exponential_cov.hpp:64-65), then
+                  ////  stock's own line of each element from them; each element's vari is given its weight as its
+                  ////  adjoint, adj(i, j) + adj(j, i) for the square form (the pair is one element of stock's), adj(i, j)
+                  ////  for the cross form, none where it is 0, so no node is made for a weight or a sum)
+                  //// (cut GP1b: the chunk's diagonal in its own nested scope, then its pairs in blocks of block_step rows,
+                  ////  each block its own nested scope, as the forward's GP1 (c), so a scope's tape is at most len x
+                  ////  block_step pairs whatever n1; before, one scope a chunk of columns over all n1 rows)
+                  if (square) {
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        const auto sigma = parameter_of_a_nested_chunk<T_s>(theta_[0]);
+                        const auto l = parameter_of_a_nested_chunk<T_l>(theta_[1]);
+                        const auto p = parameter_of_a_nested_chunk<T_p>(theta_[2]);
+                        {
+                              ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                              const auto kernel = Element::parameters_of_the_kernel(sigma, l, p);
+                              for (long j = s; j < s + len; j++) {
                                     const double w = adj[j + j * n1];
                                     if (w != 0.0) {
                                           const double d = diagonal_numbers == nullptr ? 0.0 : diagonal_numbers[j];
@@ -415,22 +418,46 @@ public:
                                           }
                                     }
                               }
-                              for (long i = square ? j + 1 : 0; i < n1; i++, q++) {
-                                    const double w = square ? adj[i + j * n1] + adj[j + i * n1] : adj[i + j * n1];
-                                    if (w != 0.0) {
-                                          const auto element = Element::of_a_pair(numbers[q], kernel);
-                                          if constexpr (stan::is_var<std::decay_t<decltype(element)>>::value) {
-                                                element.vi_->adj_ += w;
+                        }
+                        //// (the nested tape's own reverse sweep, from its start only: stan/math/rev/core/grad.hpp:26-32)
+                        stan::math::grad();
+                        add_the_adjoint_of_a_nested_parameter(parameters_[0], sigma);
+                        add_the_adjoint_of_a_nested_parameter(parameters_[1], l);
+                        add_the_adjoint_of_a_nested_parameter(parameters_[2], p);
+                  }
+                  const long block_start = square ? (s + 1) : 0;
+                  const long block_step = std::max(1L, rows_of_a_chunk_by_the_calculator(n1, std::max(1L, len) * 40L));
+                  for (long block = block_start; block < n1; block += block_step) {
+                        const long block_end = std::min(n1, block + block_step);
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        const auto sigma = parameter_of_a_nested_chunk<T_s>(theta_[0]);
+                        const auto l = parameter_of_a_nested_chunk<T_l>(theta_[1]);
+                        const auto p = parameter_of_a_nested_chunk<T_p>(theta_[2]);
+                        {
+                              ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                              const auto kernel = Element::parameters_of_the_kernel(sigma, l, p);
+                              for (long j = s; j < s + len; j++) {
+                                    const long i0 = square ? std::max(block, j + 1) : block;
+                                    if (i0 >= block_end) continue;
+                                    long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1 + i0);
+                                    for (long i = i0; i < block_end; i++, q++) {
+                                          const double w = square ? adj[i + j * n1] + adj[j + i * n1] : adj[i + j * n1];
+                                          if (w != 0.0) {
+                                                const auto element = Element::of_a_pair(numbers[q], kernel);
+                                                if constexpr (stan::is_var<std::decay_t<decltype(element)>>::value) {
+                                                      element.vi_->adj_ += w;
+                                                }
                                           }
                                     }
                               }
                         }
+                        //// (the nested tape's own reverse sweep, from its start only: stan/math/rev/core/grad.hpp:26-32)
+                        stan::math::grad();
+                        add_the_adjoint_of_a_nested_parameter(parameters_[0], sigma);
+                        add_the_adjoint_of_a_nested_parameter(parameters_[1], l);
+                        add_the_adjoint_of_a_nested_parameter(parameters_[2], p);
                   }
-                  //// (the nested tape's own reverse sweep, from its start only: stan/math/rev/core/grad.hpp:26-32)
-                  stan::math::grad();
-                  add_the_adjoint_of_a_nested_parameter(parameters_[0], sigma);
-                  add_the_adjoint_of_a_nested_parameter(parameters_[1], l);
-                  add_the_adjoint_of_a_nested_parameter(parameters_[2], p);
             });
 
       }
@@ -565,7 +592,8 @@ public:
             double sum_2 = 0.0;
             //// (the sum of each term, chunk by chunk of the result's columns: the pair (i, j) is one element of stock's
             ////  square form, its weight adj(i, j) + adj(j, i); adj(i, j) alone for the cross form)
-            ac::for_each_chunk(n2_, [&](const long s, const long len) {
+            const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n2_, std::max(1L, n1) * 40L));
+            ac::for_each_chunk_of(n2_, cols_of_a_chunk, [&](const long s, const long len) {
                   if (square) {
                         for (long j = s; j < s + len; j++) {
                               const double w = adj[j + j * n1];
@@ -655,13 +683,15 @@ R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
       double* const adjoints = ac::numbers_of_the_evaluation(n1 * n2);
       //// (stock's hoisted terms on numbers, once: the same Element::parameters_of_the_kernel as the reverse)
       const auto kernel_of_the_numbers = Element::parameters_of_the_kernel(sigma_value, l_value, p_value);
-      ac::for_each_chunk(n2, [&](const long s, const long len) {
-            ::nico::auto_chunking::inside_the_engine in_a_chunk;
-            const stan::math::nested_rev_autodiff nested;
-            ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-            const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
-            auto& stack = stan::math::ChainableStack::instance_->var_stack_;
+      //// (cut GP1: column chunks by n1 * 40 bytes, matching :107-108)
+      const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n2, std::max(1L, n1) * 40L));
+      ac::for_each_chunk_of(n2, cols_of_a_chunk, [&](const long s, const long len) {
             if (square) {
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                  const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
+                  auto& stack = stan::math::ChainableStack::instance_->var_stack_;
                   for (long j = s; j < s + len; j++) {
                         const double d = Element::number_of_the_diagonal(x1[static_cast<std::size_t>(j)]);
                         const std::size_t first_node = stack.size();
@@ -683,15 +713,20 @@ R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
                         }
                   }
             }
-            //// (cut GW1: for the square form, pairs below the diagonal in blocks of len rows so (j, i) stays within
-            ////  len columns; for the cross form, one block [0, n1) with q = j * n1)
+            //// (cut GP1: pair blocks sized by len * 40 bytes, each in its own nested scope)
             const long block_start = square ? (s + 1) : 0;
-            const long block_step = square ? len : (n1 > 0 ? n1 : 1);
+            const long block_step = std::max(1L, rows_of_a_chunk_by_the_calculator(n1, std::max(1L, len) * 40L));
             for (long block = block_start; block < n1; block += block_step) {
-                  const long block_end = square ? std::min(n1, block + len) : n1;
+                  const long block_end = std::min(n1, block + block_step);
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                  const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
+                  auto& stack = stan::math::ChainableStack::instance_->var_stack_;
                   for (long j = s; j < s + len; j++) {
-                        const long i0 = square ? std::max(block, j + 1) : 0;
-                        long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1);
+                        const long i0 = square ? std::max(block, j + 1) : block;
+                        if (i0 >= block_end) continue;
+                        long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1 + i0);
                         for (long i = i0; i < block_end; i++, q++) {
                               const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)], x2[static_cast<std::size_t>(j)]);
                               const std::size_t first_node = stack.size();
