@@ -17,11 +17,193 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX69: the streaming node of student_t_lcdf over two pure-numbers held columns, nu and sigma, through TH2, mu a
+////  number, the EX43 form (beta_lcdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Stock's
+////  partials<1>[n] and partials<3>[n] of its two branches (prim/prob/student_t_lcdf.hpp), term for term, worked out
+////  again in the reverse row by row; a row with y == INFTY is skipped by stock (continue), its partials 0)
+class node_of_streamed_student_t_lcdf final : public stan::math::vari {
+
+public:
+      const long nu_place_;
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double mu_;
+
+      node_of_streamed_student_t_lcdf(const double value,
+                                      const long nu_place,
+                                      const long sigma_place,
+                                      const long R,
+                                      const long rows_of_a_chunk,
+                                      const double* const y_ptr,
+                                      const double y_scalar,
+                                      const double mu)
+          : stan::math::vari(value),
+            nu_place_(nu_place),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            mu_(mu) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double mu_dbl = mu_;
+            const double digammaHalf = stan::math::digamma(0.5);
+            stream_pure_numbers_two_held_reverse(nu_place_,
+                                                 sigma_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const nu_vals, double* const nu_adjs,
+                                                     const double* const sigma_vals, double* const sigma_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             if (y_dbl == stan::math::INFTY) {
+                                                                   nu_adjs[k] = 0.0;
+                                                                   sigma_adjs[k] = 0.0;
+                                                                   continue;
+                                                             }
+                                                             const double nu_dbl = nu_vals[k];
+                                                             const double sigma_inv = 1.0 / sigma_vals[k];
+                                                             const double t = (y_dbl - mu_dbl) * sigma_inv;
+                                                             const double q = nu_dbl / (t * t);
+                                                             const double r = 1.0 / (1.0 + q);
+                                                             const double J = 2 * r * r * q / t;
+                                                             const double betaNuHalf = stan::math::beta(0.5, 0.5 * nu_dbl);
+                                                             const double digammaNu = stan::math::digamma(0.5 * nu_dbl);
+                                                             const double digammaNuPlusHalf = stan::math::digamma(0.5 + 0.5 * nu_dbl);
+                                                             double zJacobian = t > 0 ? -0.5 : 0.5;
+                                                             double g1 = 0;
+                                                             double g2 = 0;
+                                                             if (q < 2) {
+                                                                   const double z = stan::math::inc_beta(0.5 * nu_dbl, 0.5, 1.0 - r);
+                                                                   const double Pn = t > 0 ? 1.0 - 0.5 * z : 0.5 * z;
+                                                                   const double d_ibeta = std::pow(r, -0.5) * std::pow(1.0 - r, 0.5 * nu_dbl - 1) / betaNuHalf;
+                                                                   stan::math::grad_reg_inc_beta(g1, g2, 0.5 * nu_dbl, 0.5, 1.0 - r, digammaNu, digammaHalf, digammaNuPlusHalf, betaNuHalf);
+                                                                   nu_adjs[k] = seed * (zJacobian * (d_ibeta * (r / t) * (r / t) + 0.5 * g1) / Pn);
+                                                                   sigma_adjs[k] = seed * (zJacobian * d_ibeta * J * sigma_inv * t / Pn);
+                                                             } else {
+                                                                   const double z = 1.0 - stan::math::inc_beta(0.5, 0.5 * nu_dbl, r);
+                                                                   zJacobian *= -1;
+                                                                   const double Pn = t > 0 ? 1.0 - 0.5 * z : 0.5 * z;
+                                                                   const double d_ibeta = std::pow(1.0 - r, 0.5 * nu_dbl - 1) * std::pow(r, -0.5) / betaNuHalf;
+                                                                   stan::math::grad_reg_inc_beta(g1, g2, 0.5, 0.5 * nu_dbl, r, digammaHalf, digammaNu, digammaNuPlusHalf, betaNuHalf);
+                                                                   nu_adjs[k] = seed * (zJacobian * (-d_ibeta * (r / t) * (r / t) + 0.5 * g2) / Pn);
+                                                                   sigma_adjs[k] = seed * (-zJacobian * d_ibeta * J * sigma_inv * t / Pn);
+                                                             }
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_dof, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lcdf_by_chunks(const T_y& y,
                                                                           const T_dof& nu,
                                                                           const T_loc& mu,
                                                                           const T_scale& sigma) {
+
+      //// (cut EX69: TH2 streaming when nu and sigma are both pure-numbers held DAGs (two places), mu a number and y
+      ////  numbers that persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_dof>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_loc>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            static constexpr const char* ex69_function = "student_t_lcdf";
+            const long ex69_R = static_cast<long>(stan::math::max_size(y, nu, mu, sigma));
+            constexpr bool ex69_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex69_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == ex69_R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long nu_place = -1;
+            long sigma_place = -1;
+            const double mu_dbl = static_cast<double>(mu);
+            if (ex69_R > 0 && y_persists && can_stream_pure_numbers_held_operand(nu, ex69_R, nu_place)
+                && can_stream_pure_numbers_held_operand(sigma, ex69_R, sigma_place) && nu_place != sigma_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(ex69_R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex69_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex69_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double P = 0.0;
+                  bool a_y_is_nan = false;
+                  bool has_bad_nu = false;
+                  double first_bad_nu = 0.0;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  bool a_y_is_minus_inf = false;
+                  if (stream_pure_numbers_two_held_forward(nu_place,
+                                                           sigma_place,
+                                                           ex69_R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const nu_vals, const double* const sigma_vals) {
+                                                                 //// (guard 3: Stan's checks and stock's early return on the chunk; a chunk that meets one is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (std::isnan(y_dbl)) a_y_is_nan = true;
+                                                                       if (!(nu_vals[k] > 0.0 && std::isfinite(nu_vals[k])) && !has_bad_nu) {
+                                                                             has_bad_nu = true;
+                                                                             first_bad_nu = nu_vals[k];
+                                                                       }
+                                                                       if (!(sigma_vals[k] > 0.0 && std::isfinite(sigma_vals[k])) && !has_bad_sigma) {
+                                                                             has_bad_sigma = true;
+                                                                             first_bad_sigma = sigma_vals[k];
+                                                                       }
+                                                                       if (y_dbl == stan::math::NEGATIVE_INFTY) a_y_is_minus_inf = true;
+                                                                 }
+                                                                 if (a_y_is_nan || has_bad_nu || has_bad_sigma || !std::isfinite(mu_dbl) || a_y_is_minus_inf) return;
+                                                                 //// (stock's loop, row after row in its order: a y of INFTY skipped, else P += log(Pn) of its branch)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (y_dbl == stan::math::INFTY) continue;
+                                                                       const double nu_dbl = nu_vals[k];
+                                                                       const double t = (y_dbl - mu_dbl) * (1.0 / sigma_vals[k]);
+                                                                       const double q = nu_dbl / (t * t);
+                                                                       const double r = 1.0 / (1.0 + q);
+                                                                       const double z = q < 2 ? stan::math::inc_beta(0.5 * nu_dbl, 0.5, 1.0 - r) : 1.0 - stan::math::inc_beta(0.5, 0.5 * nu_dbl, r);
+                                                                       P += std::log(t > 0 ? 1.0 - 0.5 * z : 0.5 * z);
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: y not NaN, nu positive finite, mu finite, sigma positive finite)
+                        if (a_y_is_nan) stan::math::check_not_nan(ex69_function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_nu) stan::math::check_positive_finite(ex69_function, "Degrees of freedom parameter", first_bad_nu);
+                        stan::math::check_finite(ex69_function, "Location parameter", mu_dbl);
+                        if (has_bad_sigma) stan::math::check_positive_finite(ex69_function, "Scale parameter", first_bad_sigma);
+                        //// (stock's early return, every partial 0: any y of NEGATIVE_INFTY -> negative infinity)
+                        if (a_y_is_minus_inf) return stan::math::var(stan::math::negative_infinity());
+                        return stan::math::var(new node_of_streamed_student_t_lcdf(P, nu_place, sigma_place, ex69_R, stream_chunk, y_ptr, y_sc, mu_dbl));
+                  }
+            }
+      }
 
       using T_partials_return = double;
       using stan::math::beta;
