@@ -409,8 +409,8 @@ inline std::size_t nuisance_position_of_array(
 template <typename M, typename A>
 inline bool matrix_from_nuisance_2d_array(M& out,
                                           const A& rows);
-inline std::uintptr_t hold_a_read_of_the_nuisance_block(const std::size_t position,
-                                                       const Eigen::Index m);
+//// (cut NH2: the in-place hold of a nuisance array, defined in operations_piece_05.hpp, declared here for rvalue.hpp)
+inline bool lift_or_materialize_nuisance_array(std::vector<stan::math::var_value<double>>& x);
 inline std::uintptr_t hold_a_strided_nuisance_column(const std::size_t position, const Eigen::Index rows, const Eigen::Index stride);
 inline constexpr bool is_col_array_row_pos(const std::size_t pos) noexcept;
 inline stan::math::var_value<double> col_array_element_at(const std::size_t pos, const Eigen::Index col_j);

@@ -1721,6 +1721,13 @@ inline decltype(auto) rvalue(const StdVec& v, const char* name, index_uni idx) {
       if (::nico::auto_chunking::is_col_array_row_pos(npos)) {
         return ::nico::auto_chunking::col_array_element_at(npos, idx.n_ - 1);
       }
+      //// (cut NH2: an array cut by chunks is held once, in place, as the read operation of its block (the hold of
+      ////  lift_or_materialize_nuisance_array, under its own gate, so only the hold runs); its word is then odd, and
+      ////  the read again takes the held op array's row handle above: no leaf for each element read)
+      if (::nico::auto_chunking::more_than_one_chunk() && ::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk() && ::nico::auto_chunking::evaluation_runs()
+          && ::nico::auto_chunking::lift_or_materialize_nuisance_array(const_cast<std::vector<stan::math::var_value<double>>&>(v))) {
+        return rvalue(v, name, idx);
+      }
       return ::nico::auto_chunking::nuisance_value(
           npos + static_cast<std::size_t>(idx.n_ - 1));
     }
@@ -1760,6 +1767,11 @@ inline decltype(auto) rvalue(StdVec& v, const char* name, index_uni idx) {
       if (::nico::auto_chunking::is_col_array_row_pos(npos)) {
         return ::nico::auto_chunking::col_array_element_at(npos, idx.n_ - 1);
       }
+      //// (cut NH2: as the const overload above)
+      if (::nico::auto_chunking::more_than_one_chunk() && ::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk() && ::nico::auto_chunking::evaluation_runs()
+          && ::nico::auto_chunking::lift_or_materialize_nuisance_array(const_cast<std::vector<stan::math::var_value<double>>&>(v))) {
+        return rvalue(v, name, idx);
+      }
       return ::nico::auto_chunking::nuisance_value(
           npos + static_cast<std::size_t>(idx.n_ - 1));
     }
@@ -1794,6 +1806,11 @@ inline auto rvalue(StdVec&& v, const char* name, index_uni idx) {
       const std::size_t npos = ::nico::auto_chunking::nuisance_position_of_array(v);
       if (::nico::auto_chunking::is_col_array_row_pos(npos)) {
         return ::nico::auto_chunking::col_array_element_at(npos, idx.n_ - 1);
+      }
+      //// (cut NH2: as the const overload above; v is the caller's temporary, held in place the same way)
+      if (::nico::auto_chunking::more_than_one_chunk() && ::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk() && ::nico::auto_chunking::evaluation_runs()
+          && ::nico::auto_chunking::lift_or_materialize_nuisance_array(v)) {
+        return rvalue(std::move(v), name, idx);
       }
       return ::nico::auto_chunking::nuisance_value(
           npos + static_cast<std::size_t>(idx.n_ - 1));
