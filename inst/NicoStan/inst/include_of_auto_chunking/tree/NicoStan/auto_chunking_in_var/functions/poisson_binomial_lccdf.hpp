@@ -132,7 +132,8 @@ stan::return_type_t<T_theta> poisson_binomial_lccdf_by_chunks(const T_y& y,
       }
       if (!every_theta_checks) stans_checks_of_poisson_binomial(function, y, theta);
       //// (stock: return_type_t<T_theta> lccdf = 0.0, then for every count, in order)
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(max_sz);
+      //// (cut NT1-F2: size the live nested count loop via the calculator so NT1 measures and bounds it)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(max_sz, 16L);
       //// (agent 095, 22:0x, Enzo's words via #2: "Stan's own calls under nested autodiff, with the inside_the_engine
       ////  guard held for the chunk". One trial (K = 1): each chunk of counts runs stock's lccdf += log(theta[0]) (count
       ////  0) or lccdf -= INFTY on a fresh var of theta[0] under nested autodiff; the adjoint Stan's own reverse gives it
