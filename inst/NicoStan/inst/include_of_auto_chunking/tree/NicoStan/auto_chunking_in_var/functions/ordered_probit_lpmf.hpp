@@ -29,6 +29,203 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut OP1: exact Stock stan/math/prim/prob/std_normal_lcdf.hpp:49-194 scalar value and piecewise derivative,
+////  term-for-term including * INV_SQRT_TWO, for O(chunk_size) zero-scratch zero-nested-tape ordered_probit_lpmf)
+template <bool compute_deriv>
+inline void ordered_probit_std_normal_lcdf_val_deriv(const double y_dbl,
+                                                     double& lcdf_out,
+                                                     double& deriv_out) {
+
+      const double scaled_y = y_dbl * stan::math::INV_SQRT_TWO;
+      const double x2 = scaled_y * scaled_y;
+      static const double log_max_dbl = std::log(std::numeric_limits<double>::max());
+      if (scaled_y > 0.0) {
+            lcdf_out = stan::math::log1p(-0.5 * stan::math::erfc(scaled_y));
+            if (std::isnan(lcdf_out)) {
+                  lcdf_out = 0.0;
+            }
+      } else if (scaled_y > -20.0) {
+            lcdf_out = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
+      } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+            const double x4 = std::pow(scaled_y, 4);
+            const double x6 = std::pow(scaled_y, 6);
+            const double x8 = std::pow(scaled_y, 8);
+            const double x10 = std::pow(scaled_y, 10);
+            const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
+                                  + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
+                                  + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
+            const double temp_q = -0.00233520497626869185443 - 0.0605183413124413191178 / x2
+                                  - 0.527905102951428412248 / x4 - 1.87295284992346047209 / x6
+                                  - 2.56852019228982242072 / x8 - 1.0 / x10;
+            lcdf_out = stan::math::LOG_HALF + std::log(stan::math::INV_SQRT_PI + (temp_p / temp_q) / x2)
+                       - std::log(-scaled_y) - x2;
+      } else {
+            lcdf_out = stan::math::negative_infinity();
+      }
+      if constexpr (compute_deriv) {
+            double dnlcdf = 0.0;
+            if (scaled_y > 2.9) {
+                  const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = stan::math::INV_SQRT_PI
+                           / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
+                              + 1.453152027 * t2 * t - 1.061405429 * t4);
+            } else if (scaled_y > 2.5) {
+                  const double t = scaled_y - 2.7;
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
+                           - 0.008029540137 * t2 * t + 0.008232190507 * t4
+                           - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+            } else if (scaled_y > 2.1) {
+                  const double t = scaled_y - 2.3;
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
+                           - 0.03326906904 * t2 * t + 0.02482478940 * t4
+                           - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+            } else if (scaled_y > 1.5) {
+                  const double t = scaled_y - 1.85;
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
+                           - 0.09274533184 * t2 * t + 0.03543327418 * t4
+                           + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+            } else if (scaled_y > 0.8) {
+                  const double t = scaled_y - 1.15;
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
+                           - 0.09748053605 * t2 * t - 0.04347986191 * t4
+                           + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+            } else if (scaled_y > 0.1) {
+                  const double t = scaled_y - 0.45;
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
+                           + 0.04700850676 * t2 * t - 0.03478651979 * t4
+                           - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+            } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                  const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
+                  const double t2 = t * t;
+                  const double t4 = std::pow(t, 4);
+                  dnlcdf = 2.0 * stan::math::INV_SQRT_PI
+                           / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
+                              - 1.453152027 * t4 + 1.061405429 * t4 * t);
+                  if (scaled_y < -29.0) {
+                        dnlcdf += 0.0015065154280332 * x2 - 0.3993154819705530 * scaled_y - 4.2919418242931700;
+                  } else if (scaled_y < -17.0) {
+                        dnlcdf += 0.0001263257217272 * x2 * scaled_y + 0.0123586859488623 * x2
+                                  - 0.0860505264736028 * scaled_y - 1.252783383752970;
+                  } else if (scaled_y < -7.0) {
+                        dnlcdf += 0.000471585349920831 * x2 * scaled_y + 0.0296839305424034 * x2
+                                  + 0.207402143352332 * scaled_y + 0.425316974683324;
+                  } else if (scaled_y < -3.9) {
+                        dnlcdf += -0.0006972280656443 * x2 * scaled_y + 0.0068218494628567 * x2
+                                  + 0.0585761964460277 * scaled_y + 0.1034397670201370;
+                  } else if (scaled_y < -2.1) {
+                        dnlcdf += -0.0018742199480885 * x2 * scaled_y - 0.0097119598291202 * x2
+                                  - 0.0170137970924080 * scaled_y - 0.0100428567412041;
+                  }
+            } else {
+                  dnlcdf = stan::math::positive_infinity();
+            }
+            deriv_out = dnlcdf * stan::math::INV_SQRT_TWO;
+      }
+
+}
+
+//// (cut OP1: streaming vari node for ordered_probit_lpmf(y_const, lambda_held, c) over a pure-numbers held lambda DAG,
+////  Task 20b: zero chain scratch, zero nested tape, zero O(N) stores; cutpoint partials applied before c09_seeded_pass)
+class node_of_streamed_ordered_probit_lpmf final : public stan::math::vari {
+
+public:
+      const long lambda_place_;
+      const long N_;
+      const long rows_of_a_chunk_;
+      const int* const y_ptr_;
+      const int y_scalar_;
+      const long K_;
+      const double* const cut_vals_;
+      const operand_run_by_chunks cut_o_;
+      const bool cut_has_vars_;
+
+      node_of_streamed_ordered_probit_lpmf(const double value,
+                                           const long lambda_place,
+                                           const long N,
+                                           const long rows_of_a_chunk,
+                                           const int* const y_ptr,
+                                           const int y_scalar,
+                                           const long K,
+                                           const double* const cut_vals,
+                                           const operand_run_by_chunks& cut_o,
+                                           const bool cut_has_vars)
+          : stan::math::vari(value),
+            lambda_place_(lambda_place),
+            N_(N),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            K_(K),
+            cut_vals_(cut_vals),
+            cut_o_(cut_o),
+            cut_has_vars_(cut_has_vars) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (cut_has_vars_) {
+                  if (cut_o_.reads_the_block
+                      && __builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
+                        ac::off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                  }
+                  for (long k = 0; k < K_ - 1; k++) {
+                        cut_o_.add_to_the_adjoint(k, seed * cut_o_.partials[k]);
+                  }
+            }
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const int y_sc = y_scalar_;
+            const long K_v = K_;
+            const double* const cv = cut_vals_;
+            stream_pure_numbers_held_reverse(lambda_place_,
+                                             N_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const long y_i = y_ptr_ != nullptr ? static_cast<long>(y_ptr_[b + k]) : static_cast<long>(y_sc);
+                                                         const double lam_i = vals[k];
+                                                         if (y_i == 1) {
+                                                               double a = 0.0;
+                                                               double g = 0.0;
+                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[0] - lam_i, a, g);
+                                                               adjs[k] = seed * (-g);
+                                                         } else if (y_i == K_v) {
+                                                               double a = 0.0;
+                                                               double g = 0.0;
+                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(lam_i - cv[K_v - 2], a, g);
+                                                               adjs[k] = seed * g;
+                                                         } else {
+                                                               double a = 0.0;
+                                                               double g_a = 0.0;
+                                                               double b_val = 0.0;
+                                                               double g_b = 0.0;
+                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[y_i - 1] - lam_i, a, g_a);
+                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[y_i - 2] - lam_i, b_val, g_b);
+                                                               const double d_a = -1.0 / stan::math::expm1(b_val - a);
+                                                               const double d_b = -1.0 / stan::math::expm1(a - b_val);
+                                                               adjs[k] = seed * (-d_a * g_a - d_b * g_b);
+                                                         }
+                                                   }
+                                             });
+
+      }
+
+};
+
 //// (std_normal_lcdf at x and its derivative, both by Stan's own maths of stan/math/prim/prob/std_normal_lcdf.hpp: the
 ////  value and the piecewise derivative Stan's reverse gives, as the header's internal function writes them)
 //// (both helpers below, derivatives written by hand, are commented out since the rows run Stan's own autodiff,
@@ -98,6 +295,128 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
             }
       }
       const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(N);
+      //// (cut OP1: Task 20b O(chunk_size) zero-scratch zero-nested-tape streaming path for ordered_probit_lpmf(y_const,
+      ////  lambda_held, c) when C_l == 1 and y persists; c and y already passed all Stock checks above)
+      if constexpr (lambda_has_vars) {
+            namespace ac = ::nico::auto_chunking;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                        return true;
+                  } else if constexpr (std::is_same<std::decay_t<T_y>, std::vector<int>>::value) {
+                        return static_cast<long>(y.size()) == N
+                               && !ac::is_on_the_stack(&y)
+                               && !ac::is_on_the_stack(y.data());
+                  } else {
+                        return false;
+                  }
+            }();
+            long lambda_place = -1;
+            if (N > 0 && C_l == 1 && y_persists && can_stream_pure_numbers_held_operand(lambda, N, lambda_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(N, 0);
+                  double* const cut_vals = ac::numbers_of_the_evaluation(K - 1);
+                  for (long k = 0; k < K - 1; k++) {
+                        cut_vals[k] = cut_of(0, k);
+                  }
+                  if constexpr (cut_has_vars) {
+                        for (long k = 0; k < K - 1; k++) {
+                              cut_o.partials[k] = 0.0;
+                        }
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (ac::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              const ::nico::made_once_per_chain::state_of_a_chain& st = ::nico::made_once_per_chain::state_of_this_chain();
+                              if (cut_o.vars != nullptr) {
+                                    for (long k = 0; k < K - 1; k++) {
+                                          note_outer_ptr_if_chunk_open(st, cut_o.vars[k].vi_);
+                                    }
+                              } else if (cut_o.nodes != nullptr) {
+                                    for (long k = 0; k < K - 1; k++) {
+                                          note_outer_ptr_if_chunk_open(st, cut_o.nodes[k]);
+                                    }
+                              }
+                        }
+                  }
+                  const int* const y_ptr = [&]() -> const int* {
+                        if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const int y_sc = [&]() -> int {
+                        if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                              return static_cast<int>(y);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  double logp_stream = 0.0;
+                  bool lambda_ok = true;
+                  double first_bad_lambda = 0.0;
+                  if (stream_pure_numbers_held_forward(lambda_place,
+                                                       N,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   if (!std::isfinite(vals[k])) {
+                                                                         chunk_ok = false;
+                                                                         if (lambda_ok) {
+                                                                               lambda_ok = false;
+                                                                               first_bad_lambda = vals[k];
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok || !lambda_ok) return;
+                                                             double chunk_lp = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const long y_i = y_ptr != nullptr ? static_cast<long>(y_ptr[b + k]) : static_cast<long>(y_sc);
+                                                                   const double lam_i = vals[k];
+                                                                   if (y_i == 1) {
+                                                                         double a = 0.0;
+                                                                         double g = 0.0;
+                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[0] - lam_i, a, g);
+                                                                         chunk_lp += a;
+                                                                         if constexpr (cut_has_vars) cut_o.partials[0] += g;
+                                                                   } else if (y_i == K) {
+                                                                         double a = 0.0;
+                                                                         double g = 0.0;
+                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(lam_i - cut_vals[K - 2], a, g);
+                                                                         chunk_lp += a;
+                                                                         if constexpr (cut_has_vars) cut_o.partials[K - 2] -= g;
+                                                                   } else {
+                                                                         double a = 0.0;
+                                                                         double g_a = 0.0;
+                                                                         double b_val = 0.0;
+                                                                         double g_b = 0.0;
+                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[y_i - 1] - lam_i, a, g_a);
+                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[y_i - 2] - lam_i, b_val, g_b);
+                                                                         chunk_lp += stan::math::log_diff_exp(a, b_val);
+                                                                         if constexpr (cut_has_vars) {
+                                                                               const double d_a = -1.0 / stan::math::expm1(b_val - a);
+                                                                               const double d_b = -1.0 / stan::math::expm1(a - b_val);
+                                                                               cut_o.partials[y_i - 1] += d_a * g_a;
+                                                                               cut_o.partials[y_i - 2] += d_b * g_b;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             logp_stream += chunk_lp;
+                                                       })) {
+                        if (!lambda_ok) {
+                              stan::math::check_finite(function, "Location parameter", first_bad_lambda);
+                        }
+                        return stan::math::var(new node_of_streamed_ordered_probit_lpmf(logp_stream,
+                                                                                        lambda_place,
+                                                                                        N,
+                                                                                        stream_chunk,
+                                                                                        y_ptr,
+                                                                                        y_sc,
+                                                                                        K,
+                                                                                        cut_vals,
+                                                                                        cut_o,
+                                                                                        cut_has_vars));
+                  }
+            }
+      }
       //// (operand 0: lambda, N rows; the first pass fills its rows and makes Stan's check of them, finite)
       operand_run_by_chunks lambda_o = operand_of(lambda, N);
       bool every_row_checks = true;

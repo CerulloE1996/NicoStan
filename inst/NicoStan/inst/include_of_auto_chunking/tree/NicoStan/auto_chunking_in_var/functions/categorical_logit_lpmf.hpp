@@ -15,34 +15,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (cut CT2: O(K) histogram-count vari node for categorical_logit_lpmf: replaces O(R) row_o.nodes store & O(R) reverse
-////  loop with O(K) category counts in log_softmax_o_.partials, skipping unobserved categories; does not skip on c09_seeded_pass)
-class node_of_categorical_logit_counts final : public stan::math::vari {
-
-public:
-      const operand_run_by_chunks log_softmax_o_;
-      const long K_;
-
-      node_of_categorical_logit_counts(const double value,
-                                       const operand_run_by_chunks& log_softmax_o,
-                                       const long K)
-          : stan::math::vari(value), log_softmax_o_(log_softmax_o), K_(K) {}
-
-      void chain() final {
-
-            if (adj_ == 0.0) return;
-            const double seed = adj_;
-            for (long k = 0; k < K_; k++) {
-                  const double cnt = log_softmax_o_.partials[k];
-                  if (cnt > 0.0) {
-                        log_softmax_o_.add_to_the_adjoint(k, seed * cnt);
-                  }
-            }
-
-      }
-
-};
-
 template <bool propto, typename T_prob>
 stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<int>& ns,
                                                              const T_prob& beta) {

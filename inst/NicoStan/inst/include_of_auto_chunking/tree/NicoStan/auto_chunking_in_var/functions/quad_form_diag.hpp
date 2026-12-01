@@ -193,6 +193,65 @@ public:
                   const long m = std::min(n - s, c);
                   const bool assigned = the_chunks_decide
                                         && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, m_adds + s, m);
+                  //// (cut QFD4: the chunk's nested tape below on numbers. Every node of it has one consumer (the leaves of v
+                  ////  excepted, read in creation order), so its grad() is Stan's own callbacks in reverse creation order:
+                  ////  multiply_vv_vari::chain (rev/core/operator_multiplication.hpp:26-29), and for a number operand
+                  ////  multiply_vd_vari (avi->adj += adj * bd) or the operand itself when that number is 1.0 (:103-117,
+                  ////  :133-147), the same numbers. The leaf room and the x_ij piece are read as numbers, no node made)
+                  double* const leaf_adjoints = reinterpret_cast<double*>(leaf);
+                  double* const x_adjoints = reinterpret_cast<double*>(x_ij);
+                  {
+                        //// (the chunk's leaves of v, marked in creation order as before, each new one from 0)
+                        if constexpr (v_has_vars) {
+                              long i_next = s % K_;
+                              long j_next = s / K_;
+                              for (long t = 0; t < m; t++) {
+                                    if (made_by[i_next] != q) {
+                                          leaf_adjoints[i_next] = 0.0;
+                                          made_by[i_next] = q;
+                                    }
+                                    if (made_by[j_next] != q) {
+                                          leaf_adjoints[j_next] = 0.0;
+                                          made_by[j_next] = q;
+                                    }
+                                    if (++i_next == K_) {
+                                          i_next = 0;
+                                          j_next++;
+                                    }
+                              }
+                        }
+                        //// (the grad(): from the chunk's last element back, each element's out node, then its t = v_i x_ij)
+                        long i_back = (s + m - 1) % K_;
+                        long j_back = (s + m - 1) / K_;
+                        for (long t = m - 1; t >= 0; t--) {
+                              const long k = s + t;
+                              const double A = result_adjoints_[k];
+                              const double v_i = v_.value(i_back);
+                              const double v_j = v_.value(j_back);
+                              const double x = m_.value(k);
+                              if constexpr (v_has_vars && m_has_vars) {
+                                    const double t_value = v_i * x;
+                                    const double adjoint_of_t = v_j * A;
+                                    leaf_adjoints[j_back] += t_value * A;
+                                    leaf_adjoints[i_back] += x * adjoint_of_t;
+                                    x_adjoints[t] = v_i * adjoint_of_t;
+                              } else if constexpr (v_has_vars) {
+                                    const double adjoint_of_t = v_j * A;
+                                    leaf_adjoints[j_back] += (v_i * x) * A;
+                                    leaf_adjoints[i_back] += adjoint_of_t * x;
+                              } else {
+                                    x_adjoints[t] = (A * v_j) * v_i;
+                              }
+                              if (i_back == 0) {
+                                    i_back = K_ - 1;
+                                    j_back--;
+                              } else {
+                                    i_back--;
+                              }
+                        }
+                  }
+#if 0
+                  //// (the chunk's nested tape of before QFD4, kept, never compiled)
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
                   const stan::math::nested_rev_autodiff nested;
                   ::nico::chunked_var::stans_own_body([&]() -> double {
@@ -238,6 +297,7 @@ public:
                         stan::math::grad();
                         return 0.0;
                   });
+#endif
                   //// (cut DIV5: the same (i, j) stepping for the chunk's adjoints)
                   long i_of_the_adjoint = s % K_;
                   long j_of_the_adjoint = s / K_;
@@ -245,9 +305,9 @@ public:
                         const long k = s + t;
                         if constexpr (m_has_vars) {
                               if (m_adds != nullptr) {
-                                    if (assigned) m_adds[k] = x_ij[t].adj(); else m_adds[k] += x_ij[t].adj();
+                                    if (assigned) m_adds[k] = x_adjoints[t]; else m_adds[k] += x_adjoints[t];
                               } else {
-                                    m_.add_to_the_adjoint(k, x_ij[t].adj());
+                                    m_.add_to_the_adjoint(k, x_adjoints[t]);
                               }
                         }
                         if constexpr (v_has_vars) {
@@ -263,17 +323,17 @@ public:
                               if (made_by[i_of_the_adjoint] == q) {
                                     made_by[i_of_the_adjoint] = -2 - q;
                                     if (v_adds != nullptr) {
-                                          v_adds[i_of_the_adjoint] += leaf[i_of_the_adjoint].adj();
+                                          v_adds[i_of_the_adjoint] += leaf_adjoints[i_of_the_adjoint];
                                     } else {
-                                          v_.add_to_the_adjoint(i_of_the_adjoint, leaf[i_of_the_adjoint].adj());
+                                          v_.add_to_the_adjoint(i_of_the_adjoint, leaf_adjoints[i_of_the_adjoint]);
                                     }
                               }
                               if (made_by[j_of_the_adjoint] == q) {
                                     made_by[j_of_the_adjoint] = -2 - q;
                                     if (v_adds != nullptr) {
-                                          v_adds[j_of_the_adjoint] += leaf[j_of_the_adjoint].adj();
+                                          v_adds[j_of_the_adjoint] += leaf_adjoints[j_of_the_adjoint];
                                     } else {
-                                          v_.add_to_the_adjoint(j_of_the_adjoint, leaf[j_of_the_adjoint].adj());
+                                          v_.add_to_the_adjoint(j_of_the_adjoint, leaf_adjoints[j_of_the_adjoint]);
                                     }
                               }
                         }
