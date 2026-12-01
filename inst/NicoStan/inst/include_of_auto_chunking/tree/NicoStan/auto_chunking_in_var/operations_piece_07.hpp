@@ -6072,6 +6072,21 @@ inline void vec_collapse_reset_for_evaluation() noexcept {
       st.rows_of_before = 0;
       //// (keep st.plans across evaluations of the same chain; wipe before seal if the bytes of one chunk change or
       ////  N_chunks resets downward; never the model's N)
+      //// (cut OW1: the plans wiped or kept, and each probe's ownership, with the report on)
+      if (reports()) {
+            std::fprintf(stderr, "RECURRENCE OWNER AT START: plans %zu, probes %zu, wiped %d\n", st.plans.size, st.probes.size,
+                         (!::nico::made_once_per_chain::state_of_this_chain().is_sealed
+                          && (st.plan_chunks_bytes != chunks.bytes_of_one_chunk || chunks.N_chunks < st.plan_chunks_N_chunks))
+                             ? 1 : 0);
+            for (std::size_t pi = 0; pi < st.probes.size; pi++) {
+                  const fused_loop_probe& pr = st.probes.data[pi];
+                  std::fprintf(stderr,
+                               "  probe %zu: loop %zu, R %ld, recurrence so far %d, failed once %d, tape growth %ld, small %d\n",
+                               pi, pr.loop_seq, pr.R, pr.recurrence_so_far ? 1 : 0, pr.recurrence_failed_once ? 1 : 0,
+                               static_cast<long>(pr.last_rec_vs) - static_cast<long>(pr.loop_start_vs),
+                               vec_collapse_recurrence_kept_tape_small(pr.loop_start_vs, pr.last_rec_vs) ? 1 : 0);
+            }
+      }
       if (!::nico::made_once_per_chain::state_of_this_chain().is_sealed
           && (st.plan_chunks_bytes != chunks.bytes_of_one_chunk || chunks.N_chunks < st.plan_chunks_N_chunks)) {
             st.plans.size = 0;
@@ -6585,6 +6600,17 @@ inline void vec_collapse_note_owned_by_other_path(const void* const vec_obj,
                   st.probes.data[pi].last_rec_vs = cur_vs;
                   return;
             }
+      }
+      //// (cut OW1: why a recurrence does or does not register its probe, with the report on)
+      if (reports()) {
+            const state_of_the_thread& th_of_the_note = state_of_this_thread();
+            const stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_note = stan::math::ChainableStack::instance_;
+            std::fprintf(stderr,
+                         "RECURRENCE OWNER NOTE: R %ld, row zero %d, rows cut %d, chunk flag %d, depth equal %d, inside %d, "
+                         "reverse ran %d, probes %zu\n",
+                         R, is_row_zero ? 1 : 0, rows_are_cut(R) ? 1 : 0, static_cast<int>(c09_chunk_active_of_this_chain()),
+                         (tape_of_the_note != nullptr && tape_of_the_note->nested_var_stack_sizes_.size() == th_of_the_note.depth) ? 1 : 0,
+                         th_of_the_note.inside, th_of_the_note.reverse_ran ? 1 : 0, st.probes.size);
       }
       if (!is_row_zero || !rows_are_cut(R)) return;
       state_of_the_thread& th = state_of_this_thread();
