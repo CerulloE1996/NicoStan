@@ -196,7 +196,7 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
             return stan::math::var(new node_of_a_function_run_by_chunks<1>(value_of_ct1, &row_o, R, rows_of_a_chunk));
 #endif
       }
-      if constexpr (false) {
+#if 0
             //// (the nested-tape body CT1 replaces, kept, never built)
             const long K = static_cast<long>(beta.size());
             //// (stock: auto log_softmax_beta = to_ref(log_softmax(beta_ref)), once for the call: Stan's own log_softmax
@@ -248,7 +248,7 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
                   ac::back_to_the_place(place);
             }
             return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, o, K, K));
-      }
+#endif
 #ifdef NICOSTAN_THE_MAIN_TAPE_BODY_OF_AGENT_095_BEFORE_NESTED_AUTODIFF_22_0X
       //// (agent 095's 21:5x body, every chunk's calls on the main tape, kept, never compiled)
       T_return lp(0.0);
