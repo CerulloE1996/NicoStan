@@ -13,29 +13,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's lgamma and digamma of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each element; a
-////  number takes the scalar function)
-template <typename E>
-inline auto lgamma_of_inv_chi_square_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::lgamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-      }
-
-}
-template <typename E>
-inline auto digamma_of_inv_chi_square_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::digamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-      }
-
-}
-
 //// (cut SD8: streaming vari node for inv_chi_square_lpdf(y_const, nu_held) over a pure-numbers held nu DAG, Task 20b:
 ////  5 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
 class node_of_streamed_inv_chi_square_lpdf_nu final : public stan::math::vari {
@@ -295,7 +272,7 @@ stan::return_type_t<T_y, T_dof> inv_chi_square_lpdf_by_chunks(const T_y& y,
                   //// (cut SQ1: stock's sum(lgamma(half_nu)) has no packets, one sequential redux through every chunk; before,
                   ////  sum_of_the_chunk, kept)
                   // sum_lgamma_half_nu += sum_of_the_chunk(lgamma_of_inv_chi_square_lpdf(half_nu), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_half_nu, lgamma_of_inv_chi_square_lpdf(half_nu), n);
+                  add_the_sum_of_the_chunk(sum_lgamma_half_nu, half_nu.unaryExpr([](const double v) { return stan::math::lgamma(v); }), n);
             }
             if constexpr (y_summand) {
                   const auto inv_y = w_inv_y.hold(1.0 / y_val, n);
@@ -306,9 +283,10 @@ stan::return_type_t<T_y, T_dof> inv_chi_square_lpdf_by_chunks(const T_y& y,
                         take_the_partials_of_the_chunk(y_o, s, n, (0.5 * inv_y - half_nu - 1.0) * inv_y);
                   }
             }
-            if constexpr (nu_has_vars) {
-                  take_the_partials_of_the_chunk(
-                      nu_o, s, n, -stan::math::HALF_LOG_TWO - (digamma_of_inv_chi_square_lpdf(half_nu) + log_y) * 0.5);
+            if constexpr (nu_has_vars && nu_is_a_column) {
+                  take_the_partials_of_the_chunk(nu_o, s, n, -stan::math::HALF_LOG_TWO - (half_nu.unaryExpr([](const double v) { return stan::math::digamma(v); }) + log_y) * 0.5);
+            } else if constexpr (nu_has_vars) {
+                  take_the_partials_of_the_chunk(nu_o, s, n, -stan::math::HALF_LOG_TWO - (stan::math::digamma(static_cast<double>(half_nu)) + log_y) * 0.5);
             }
       }
       //// (the loop of one element at a time this body replaces, kept)
