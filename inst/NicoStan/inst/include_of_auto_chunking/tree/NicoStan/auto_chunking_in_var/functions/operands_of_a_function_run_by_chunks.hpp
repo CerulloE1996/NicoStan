@@ -491,9 +491,12 @@ inline bool rows_are_read_by_chunks(const T& x) {
             if (s.nico_holds_an_operation()) {
                   const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(s.nico_operation()) - 1];
                   //// (#3 26 Nov: or any other operation with its own replay_at_rows, read through it chunk by chunk:
-                  ////  operand_run_by_chunks::replayed_operation)
+                  ////  operand_run_by_chunks::replayed_operation; cut RR1: never one with a scan or fold in its held
+                  ////  DAG, which no replay reaches at arbitrary rows, so the caller's every_call_taken closes it)
                   return (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
-                         || is_a_read_of_the_parameters(op) || op.replay_at_rows != nullptr;
+                         || is_a_read_of_the_parameters(op)
+                         || (op.replay_at_rows != nullptr
+                             && !ac::op_has_scan_or_fold(static_cast<long>(s.nico_operation()) - 1));
             }
             return !ac::vec_collapse_has_probe_for(x.data(), static_cast<long>(x.size()));
       } else if constexpr (std::is_same<D, Eigen::Matrix<stan::math::var, 1, -1>>::value) {
@@ -506,8 +509,11 @@ inline bool rows_are_read_by_chunks(const T& x) {
             if (s.nico_is_a_nuisance_row()) return !ac::is_col_array_row_pos(s.nico_nuisance_position());
             if (s.nico_holds_an_operation()) {
                   const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(s.nico_operation()) - 1];
+                  //// (cut RR1: as a column)
                   return (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
-                         || is_a_read_of_the_parameters(op) || op.replay_at_rows != nullptr;
+                         || is_a_read_of_the_parameters(op)
+                         || (op.replay_at_rows != nullptr
+                             && !ac::op_has_scan_or_fold(static_cast<long>(s.nico_operation()) - 1));
             }
             return !ac::vec_collapse_has_probe_for(x.data(), static_cast<long>(x.size()));
       } else if constexpr (std::is_same<D, std::vector<stan::math::var>>::value) {
@@ -520,8 +526,11 @@ inline bool rows_are_read_by_chunks(const T& x) {
             if (!ac::is_a_held_op_array(x)) return false;
             const ac::operation& op
                 = ac::state_of_this_thread().pool[static_cast<long>(ac::operation_of_a_held_array(x)) - 1];
+            //// (cut RR1: as a column)
             return (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
-                   || is_a_read_of_the_parameters(op) || op.replay_at_rows != nullptr;
+                   || is_a_read_of_the_parameters(op)
+                   || (op.replay_at_rows != nullptr
+                       && !ac::op_has_scan_or_fold(static_cast<long>(ac::operation_of_a_held_array(x)) - 1));
       } else {
             return true;
       }
@@ -706,6 +715,32 @@ inline bool run_pure_numbers_held_forward(const long place,
       return true;
 
 }
+//// (cut BZ_HELD1: zero and record every lazily-zeroed nuisance-block span read by the held DAG before any chunk's
+////  reverse adds into block->gradient; without this, block->zeroed_count stays 0 so a later assigning reverse or
+////  nicostan_zero_the_rest_of_the_nuisance_gradient overwrites the added nuisance derivatives with 0)
+inline void zero_nuisance_reads_of_pure_numbers_held_dag(const ::nico::auto_chunking::state_of_the_thread& th,
+                                                         const long* const dag,
+                                                         const int dag_n,
+                                                         const long rows) {
+
+      namespace ac = ::nico::auto_chunking;
+      ac::zero_the_bound_reads_of_a_chunk(rows, 0, rows);
+      for (int di = 0; di < dag_n; di++) {
+            const ac::operation& dop = th.pool[dag[di]];
+            if (dop.reads_the_nuisance_block && dop.nuisance_gradient != nullptr && dop.R > 0) {
+                  ac::zero_the_nuisance_gradient_first_written(dop.nuisance_gradient,
+                                                               (dop.R - 1) * dop.nuisance_stride + 1);
+            }
+            for (int j = 0; j < dop.n_operands; j++) {
+                  const ac::operand& o = dop.operands[j];
+                  if (o.kind == ac::cut_numbers_with_adjoints && o.adjoints != nullptr && o.rows > 0) {
+                        ac::zero_the_nuisance_gradient_first_written(o.adjoints,
+                                                                     (o.rows - 1) * o.stride + 1);
+                  }
+            }
+      }
+
+}
 inline bool run_pure_numbers_held_reverse(const long place,
                                           const long rows,
                                           const double* const adjoints) {
@@ -752,6 +787,7 @@ inline bool run_pure_numbers_held_reverse(const long place,
       ac::operation& root = th.pool[place];
       const bool single_index_gather
           = dag_n == 1 && root.gathers && root.name == static_cast<int>(::nico::chunked_var::call::of_an_index);
+      zero_nuisance_reads_of_pure_numbers_held_dag(th, dag, dag_n, rows);
       ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
             ac::chunks_begun_in_the_thread++;
             for (int di = 0; di < dag_n; di++) {
@@ -952,6 +988,7 @@ inline bool stream_pure_numbers_held_reverse(const long place,
             }
       }
       ac::operation& root = th.pool[place];
+      zero_nuisance_reads_of_pure_numbers_held_dag(th, dag, dag_n, rows);
       ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
             ac::chunks_begun_in_the_thread++;
             for (int di = 0; di < dag_n; di++) {
@@ -1136,6 +1173,7 @@ inline bool stream_pure_numbers_two_held_reverse(const long place_a,
       }
       ac::operation& root_a = th.pool[place_a];
       ac::operation& root_b = th.pool[place_b];
+      zero_nuisance_reads_of_pure_numbers_held_dag(th, dag, dag_n, rows);
       ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
             ac::chunks_begun_in_the_thread++;
             for (int di = 0; di < dag_n; di++) {
