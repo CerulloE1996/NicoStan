@@ -198,13 +198,27 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
       if (ns.size() == 0) {
             return 0.0;
       }
+      //// (cut CT3: stock's log_theta = log(theta_ref) is a vector of K, and the wiring sends every K here
+      ////  (prim/prob/categorical_lpmf.hpp :75-77 test no K), so no whole vector is made: the K logs are numbers in the
+      ////  store of the evaluation, taken once, filled chunk by chunk of the categories by Stan's own log on theta's
+      ////  values. The rows' calculator is called first, so the categories' call is the one open for NT1 at the nested
+      ////  loop below. Before, kept:)
       //// (stock: log_theta = log(theta_ref), once for the call, K small: no more than min(50, chunk_size) elements,
       ////  the wiring's gate)
-      const auto log_theta = stan::math::to_ref(stan::math::log(theta_ref));
+      // const auto log_theta = stan::math::to_ref(stan::math::log(theta_ref));
       const long R = static_cast<long>(ns.size());
       constexpr long bytes_of_a_row = bytes_of_a_row_of<std::vector<int>>()
           + bytes_of_a_row_of<Eigen::Matrix<T_return, -1, 1>>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
+      const long K = static_cast<long>(theta.size());
+      const long rows_of_a_chunk_of_the_categories = rows_of_a_chunk_by_the_calculator(K, bytes_of_a_row_of<T_prob>());
+      operand_run_by_chunks theta_o = operand_of(theta, K);
+      double* const log_theta = ::nico::auto_chunking::numbers_of_the_evaluation(K);
+      for (long s = 0; s < K; s += rows_of_a_chunk_of_the_categories) {
+            const long n = std::min(K - s, rows_of_a_chunk_of_the_categories);
+            fill_the_rows_of(theta_o, theta, s, n);
+            for (long k = s; k < s + n; k++) log_theta[k] = stan::math::log(theta_o.value(k));
+      }
       if constexpr (!stan::is_var<T_return>::value) {
             //// (stock's log_theta_ns vector of N, one chunk of it: one piece of the store of the evaluation, taken once
             ////  before the chunks and reused for every chunk)
@@ -214,12 +228,53 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
             double lp_of_numbers = 0.0;
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long m = std::min(R - s, rows_of_a_chunk);
-                  for (long k = 0; k < m; k++) log_theta_ns_of_a_chunk[k] = log_theta(ns[s + k] - 1);
+                  //// (cut CT3: the K logs are numbers. Before, kept:)
+                  // for (long k = 0; k < m; k++) log_theta_ns_of_a_chunk[k] = log_theta(ns[s + k] - 1);
+                  for (long k = 0; k < m; k++) log_theta_ns_of_a_chunk[k] = log_theta[ns[s + k] - 1];
                   lp_of_numbers
                       += stan::math::sum(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(log_theta_ns_of_a_chunk, m));
             }
             return lp_of_numbers;
       } else {
+            //// (cut CT3: each category's count of outcomes, numbers in the store of the evaluation, and the value in
+            ////  stock's row order from the K logs)
+            double* const count_of_the_category = ::nico::auto_chunking::numbers_of_the_evaluation(K);
+            for (long k = 0; k < K; k++) count_of_the_category[k] = 0.0;
+            double value = 0.0;
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long m = std::min(R - s, rows_of_a_chunk);
+                  for (long i = s; i < s + m; i++) {
+                        const long idx = static_cast<long>(ns[i] - 1);
+                        value += log_theta[idx];
+                        count_of_the_category[idx] += 1.0;
+                  }
+            }
+            //// (chunk by chunk of the categories: Stan's own log on the chunk's fresh copies of theta under nested
+            ////  autodiff, each times its count, so the adjoint Stan's own reverse gives each copy is theta's partial; a
+            ////  category with no outcome takes no log, so its partial is 0)
+            static_assert(sizeof(stan::math::var) == sizeof(double), "one node's pointer");
+            double* const room_of_the_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk_of_the_categories);
+            stan::math::var* const theta_vars_of_a_chunk = reinterpret_cast<stan::math::var*>(room_of_the_chunk);
+            for (long s = 0; s < K; s += rows_of_a_chunk_of_the_categories) {
+                  const long n = std::min(K - s, rows_of_a_chunk_of_the_categories);
+                  fill_the_rows_of(theta_o, theta, s, n);
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  for (long k = 0; k < n; k++) new (theta_vars_of_a_chunk + k) stan::math::var(theta_o.value(s + k));
+                  stan::math::var lp_of_the_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                        stan::math::var lp_v = 0.0;
+                        for (long k = 0; k < n; k++) {
+                              if (count_of_the_category[s + k] > 0.0) {
+                                    lp_v += count_of_the_category[s + k] * stan::math::log(theta_vars_of_a_chunk[k]);
+                              }
+                        }
+                        return lp_v;
+                  });
+                  lp_of_the_chunk.grad();
+                  for (long k = 0; k < n; k++) theta_o.take_the_partial(s + k, theta_vars_of_a_chunk[k].adj());
+            }
+            return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, &theta_o, K, rows_of_a_chunk_of_the_categories));
+#if 0
             //// (cut CT2b: O(K) histogram counts in existing log_theta_of_ct1.partials instead of O(R) outcomes store
             ////  and O(R) reverse loop; exact sequential forward value sum; zero O(R) allocations)
             const long K = static_cast<long>(theta.size());
@@ -261,6 +316,7 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
                   }
             }
             return stan::math::var(new node_of_categorical_counts(value_of_ct2, log_theta_of_ct1, K));
+#endif  //// (end of CT2b, before cut CT3)
 #if 0
             //// (cut CT1 b, kept under #if 0)
             int* const outcomes = reinterpret_cast<int*>(::nico::auto_chunking::numbers_of_the_evaluation((R + 1) / 2));
