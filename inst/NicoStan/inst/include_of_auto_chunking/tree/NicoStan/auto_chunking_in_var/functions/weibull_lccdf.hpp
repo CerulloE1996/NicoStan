@@ -100,6 +100,60 @@ public:
 
 };
 
+//// (cut EX63: the streaming node of weibull_lccdf over two pure-numbers held columns, alpha and sigma, through TH2,
+////  the EX43 form (beta_lcdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Stock's partials<1> =
+////  -log(y / sigma) * pow_n and partials<2> = alpha / sigma * pow_n (prim/prob/weibull_lccdf.hpp), worked out again in
+////  the reverse row by row)
+class node_of_streamed_weibull_lccdf_two_held final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long sigma_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_weibull_lccdf_two_held(const double value,
+                                              const long alpha_place,
+                                              const long sigma_place,
+                                              const long R,
+                                              const long rows_of_a_chunk,
+                                              const double* const y_ptr,
+                                              const double y_scalar)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            sigma_place_(sigma_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            stream_pure_numbers_two_held_reverse(alpha_place_,
+                                                 sigma_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const alpha_vals, double* const alpha_adjs,
+                                                     const double* const sigma_vals, double* const sigma_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             const double pow_n = std::pow(y_dbl / sigma_vals[k], alpha_vals[k]);
+                                                             alpha_adjs[k] = seed * (-std::log(y_dbl / sigma_vals[k]) * pow_n);
+                                                             sigma_adjs[k] = seed * (alpha_vals[k] / sigma_vals[k] * pow_n);
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_shape, typename T_scale>
 stan::return_type_t<T_y, T_shape, T_scale> weibull_lccdf_by_chunks(const T_y& y,
                                                                    const T_shape& alpha,
@@ -108,6 +162,84 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lccdf_by_chunks(const T_y& y,
       using std::pow;
       static constexpr const char* function = "weibull_lccdf";
       const long R = static_cast<long>(stan::math::max_size(y, alpha, sigma));
+      //// (cut EX63: TH2 streaming when alpha and sigma are both pure-numbers held DAGs (two places) and y numbers that
+      ////  persist (guard 1); WB1 below takes a held sigma with alpha a scalar; any other operands, or a stream the helper
+      ////  does not take, take the paths below)
+      if constexpr (std::is_same<std::decay_t<T_shape>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex63_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex63_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long alpha_place = -1;
+            long sigma_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, alpha_place)
+                && can_stream_pure_numbers_held_operand(sigma, R, sigma_place) && alpha_place != sigma_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex63_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex63_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double sum_pow_n = 0.0;
+                  bool a_y_negative = false;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool has_bad_sigma = false;
+                  double first_bad_sigma = 0.0;
+                  if (stream_pure_numbers_two_held_forward(alpha_place,
+                                                           sigma_place,
+                                                           R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const alpha_vals, const double* const sigma_vals) {
+                                                                 //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (!(y_dbl >= 0.0)) a_y_negative = true;
+                                                                       if (!(alpha_vals[k] > 0.0 && std::isfinite(alpha_vals[k])) && !has_bad_alpha) {
+                                                                             has_bad_alpha = true;
+                                                                             first_bad_alpha = alpha_vals[k];
+                                                                       }
+                                                                       if (!(sigma_vals[k] > 0.0 && std::isfinite(sigma_vals[k])) && !has_bad_sigma) {
+                                                                             has_bad_sigma = true;
+                                                                             first_bad_sigma = sigma_vals[k];
+                                                                       }
+                                                                 }
+                                                                 if (a_y_negative || has_bad_alpha || has_bad_sigma) return;
+                                                                 //// (stock's sum(pow_n), row by row; ccdf_log is its negative)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       sum_pow_n += std::pow(y_dbl / sigma_vals[k], alpha_vals[k]);
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: y non-negative, alpha, then sigma positive finite)
+                        if (a_y_negative) stan::math::check_nonnegative(function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_alpha) stan::math::check_positive_finite(function, "Shape parameter", first_bad_alpha);
+                        if (has_bad_sigma) stan::math::check_positive_finite(function, "Scale parameter", first_bad_sigma);
+                        return stan::math::var(new node_of_streamed_weibull_lccdf_two_held(-sum_pow_n, alpha_place, sigma_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       //// (cut WB1: Task 20b streaming when sigma is a pure-numbers held DAG, y numbers that persist (guard 1), alpha a
       ////  scalar with an adjoint or a number; any other operands, or an alpha out of bounds, take the path below)
       if constexpr (std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
