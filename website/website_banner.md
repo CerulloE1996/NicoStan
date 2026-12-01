@@ -29,7 +29,7 @@ Stan maths library
   binary/ordinal multivariate probit models
   (e.g., for econometrics and diagnostic test accuracy with imperfect gold standards),
   stochastic volatility (e.g., for quantitative finance, econometrics, medicine),
-  and other nonlinear state-space and latent-variable models used in machine learning
+  and other nonlinear state-space and latent-variable models used in AI and machine learning
   (e.g., Bayesian/probabilistic machine learning and uncertainty quantification).
 - Many of these models have long serial dependencies (e.g., one latent state per time point, each depending on
   the previous one) and need double precision, so they run poorly on GPUs (and GPUs with fast double precision
