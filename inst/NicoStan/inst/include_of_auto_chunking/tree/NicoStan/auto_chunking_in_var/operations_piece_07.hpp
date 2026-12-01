@@ -6550,7 +6550,8 @@ inline bool vec_collapse_has_planned_next_loop(const long R) noexcept {
       if (!::nico::made_once_per_chain::this_thread_has_a_chain()) return false;
       const collapsed_vec_store& st = collapsed_vec_store_of_this_chain();
       const std::size_t seq = st.loops_seen_this_eval;
-      return seq < st.plans.size && st.plans.data[seq].has_plan
+      //// (cut OW2: a plan the recurrence owns is not the fill path's, as :6446 already says)
+      return seq < st.plans.size && st.plans.data[seq].has_plan && !st.plans.data[seq].owned_by_other_path
              && st.shapes.data[st.plans.data[seq].shape].R == R;
 
 }
@@ -7386,7 +7387,9 @@ __attribute__((noinline)) inline bool vec_collapse_arm_common(
             vec_collapse_check_handed_owners_after_seal(tape);
       }
       const std::size_t seq = st.loops_seen_this_eval++;
-      const bool has_plan = (seq < st.plans.size) && st.plans.data[seq].has_plan;
+      //// (cut OW2: a plan the recurrence owns is armed as no plan: before the seal its probe is recorded and the fold
+      ////  runs, after it the loop is handed to the recurrence below)
+      const bool has_plan = (seq < st.plans.size) && st.plans.data[seq].has_plan && !st.plans.data[seq].owned_by_other_path;
       if (!has_plan) {
             if (sealed) {
                   if (seq < st.plans.size && st.plans.data[seq].owned_by_other_path) {
