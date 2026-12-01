@@ -148,54 +148,50 @@ stan::return_type_t<T_rate> poisson_lccdf_by_chunks(const T_n& n,
       ////  workspace of the chunks, taken once and reused for every chunk. Stan's gamma_p and lgamma are its scalar
       ////  functions on each element, as Stan's vectorised calls run them; the counts are read in place as numbers. A
       ////  chunk after a failed check or a count below 0 takes no maths, as Stan throws or returns before its maths)
-      const auto counts_of_the_chunk = [&](const long s, const long c) {
-            if constexpr (stan::is_stan_scalar<std::decay_t<T_n>>::value) {
-                  (void)s;
-                  (void)c;
-                  return static_cast<double>(n);
-            } else {
-                  using integer_of_n = std::decay_t<decltype(*n.data())>;
-                  return Eigen::Map<const Eigen::Array<integer_of_n, -1, 1>>(n.data() + s, c).template cast<double>();
-            }
-      };
-      const auto gamma_p_of = [](const auto& a, const auto& z) {
-            constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<decltype(a)>>::value;
-            constexpr bool z_is_a_number = std::is_arithmetic<std::decay_t<decltype(z)>>::value;
-            if constexpr (a_is_a_number && z_is_a_number) {
-                  return stan::math::gamma_p(static_cast<double>(a), static_cast<double>(z));
-            } else if constexpr (a_is_a_number) {
-                  const double a_dbl = static_cast<double>(a);
-                  return z.unaryExpr([a_dbl](const double x) { return stan::math::gamma_p(a_dbl, x); });
-            } else if constexpr (z_is_a_number) {
-                  const double z_dbl = static_cast<double>(z);
-                  return a.unaryExpr([z_dbl](const double x) { return stan::math::gamma_p(x, z_dbl); });
-            } else {
-                  return a.binaryExpr(z, [](const double x, const double y) { return stan::math::gamma_p(x, y); });
-            }
-      };
-      const auto lgamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::lgamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-            }
-      };
       workspace_of_a_chunk w_log_Pi;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(lambda_o, lambda, s, c);
-            const auto n_val = counts_of_the_chunk(s, c);
+            const auto n_val = [&]() {
+                  if constexpr (stan::is_stan_scalar<std::decay_t<T_n>>::value) {
+                        return static_cast<double>(n);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<std::decay_t<decltype(*n.data())>, -1, 1>>(n.data() + s, c).template cast<double>();
+                  }
+            }();
             const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, c);
             //// (Stan's check: lambda nonnegative)
             every_row_checks = every_row_checks && every_one_of(lambda_val >= 0.0);
             a_count_below_0 = a_count_below_0 || any_one_of(n_val < 0.0);
             if (!every_row_checks || a_count_below_0) continue;
             //// (Stan's own values and partials of the chunk)
-            const auto log_Pi = w_log_Pi.hold(log_of(gamma_p_of(n_val + 1.0, lambda_val)), c);
+            const auto log_Pi = w_log_Pi.hold(log_of([&]() {
+                  const auto n_val_plus_1 = n_val + 1.0;
+                  constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val_plus_1)>>::value;
+                  constexpr bool z_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+                  if constexpr (a_is_a_number && z_is_a_number) {
+                        return stan::math::gamma_p(static_cast<double>(n_val_plus_1), static_cast<double>(lambda_val));
+                  } else if constexpr (a_is_a_number) {
+                        const double a_dbl = static_cast<double>(n_val_plus_1);
+                        return lambda_val.unaryExpr([a_dbl](const double x) { return stan::math::gamma_p(a_dbl, x); });
+                  } else if constexpr (z_is_a_number) {
+                        const double z_dbl = static_cast<double>(lambda_val);
+                        return n_val_plus_1.unaryExpr([z_dbl](const double x) { return stan::math::gamma_p(x, z_dbl); });
+                  } else {
+                        return n_val_plus_1.binaryExpr(lambda_val, [](const double x, const double y) { return stan::math::gamma_p(x, y); });
+                  }
+            }()), c);
             P += sum_of_the_chunk(log_Pi, c);
             if constexpr (lambda_has_vars) {
                   take_the_partials_of_the_chunk(
-                      lambda_o, s, c, exp_of(n_val * log_of(lambda_val) - lambda_val - lgamma_of(n_val + 1.0) - log_Pi));
+                      lambda_o, s, c, exp_of(n_val * log_of(lambda_val) - lambda_val - [&]() {
+                            const auto n_val_plus_1 = n_val + 1.0;
+                            if constexpr (std::is_arithmetic<std::decay_t<decltype(n_val_plus_1)>>::value) {
+                                  return stan::math::lgamma(static_cast<double>(n_val_plus_1));
+                            } else {
+                                  return n_val_plus_1.unaryExpr([](const double x) { return stan::math::lgamma(x); });
+                            }
+                      }() - log_Pi));
             }
       }
       //// (the loop of one element at a time this body replaces, kept)
