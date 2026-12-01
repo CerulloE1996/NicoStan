@@ -11,6 +11,72 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX53: the streaming node of pareto_cdf over two pure-numbers held columns, y_min and alpha, through TH2, the
+////  EX45 product form (beta_cdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Stock's
+////  partials<1>[n] += -alpha * y_min_inv * exp(alpha * log_dbl) / Pn and partials<2>[n] += -exp(alpha * log_dbl) *
+////  log_dbl / Pn, then each *= P after the rows (prim/prob/pareto_cdf.hpp); a row with y == INFTY is skipped by stock
+////  (continue), its partials 0; P kept from the forward, the rest worked out again in the reverse row by row)
+class node_of_streamed_pareto_cdf final : public stan::math::vari {
+
+public:
+      const long y_min_place_;
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double P_;
+
+      node_of_streamed_pareto_cdf(const double value,
+                                  const long y_min_place,
+                                  const long alpha_place,
+                                  const long R,
+                                  const long rows_of_a_chunk,
+                                  const double* const y_ptr,
+                                  const double y_scalar)
+          : stan::math::vari(value),
+            y_min_place_(y_min_place),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            P_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double P = P_;
+            stream_pure_numbers_two_held_reverse(y_min_place_,
+                                                 alpha_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const y_min_vals, double* const y_min_adjs,
+                                                     const double* const alpha_vals, double* const alpha_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             if (y_dbl == stan::math::INFTY) {
+                                                                   y_min_adjs[k] = 0.0;
+                                                                   alpha_adjs[k] = 0.0;
+                                                                   continue;
+                                                             }
+                                                             const double log_dbl = std::log(y_min_vals[k] / y_dbl);
+                                                             const double y_min_inv_dbl = 1.0 / y_min_vals[k];
+                                                             const double alpha_dbl = alpha_vals[k];
+                                                             const double Pn = 1.0 - std::exp(alpha_dbl * log_dbl);
+                                                             y_min_adjs[k] = seed * ((-alpha_dbl * y_min_inv_dbl * std::exp(alpha_dbl * log_dbl) / Pn) * P);
+                                                             alpha_adjs[k] = seed * ((-std::exp(alpha_dbl * log_dbl) * log_dbl / Pn) * P);
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_scale, T_shape> pareto_cdf_by_chunks(const T_y& y,
                                                                 const T_scale& y_min,
@@ -23,6 +89,88 @@ stan::return_type_t<T_y, T_scale, T_shape> pareto_cdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Scale parameter", y_min,
                                          "Shape parameter", alpha);
       const long R = static_cast<long>(stan::math::max_size(y, y_min, alpha));
+      //// (cut EX53: TH2 streaming when y_min and alpha are both pure-numbers held DAGs (two places) and y numbers that
+      ////  persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_shape>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex53_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex53_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long y_min_place = -1;
+            long alpha_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(y_min, R, y_min_place)
+                && can_stream_pure_numbers_held_operand(alpha, R, alpha_place) && y_min_place != alpha_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex53_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex53_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double P = 1.0;
+                  bool a_y_negative = false;
+                  bool has_bad_y_min = false;
+                  double first_bad_y_min = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool a_y_below_y_min = false;
+                  if (stream_pure_numbers_two_held_forward(y_min_place,
+                                                           alpha_place,
+                                                           R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const y_min_vals, const double* const alpha_vals) {
+                                                                 //// (guard 3: Stan's checks and stock's early return on the chunk; a chunk that meets one is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (!(y_dbl >= 0.0)) a_y_negative = true;
+                                                                       if (!(y_min_vals[k] > 0.0 && std::isfinite(y_min_vals[k])) && !has_bad_y_min) {
+                                                                             has_bad_y_min = true;
+                                                                             first_bad_y_min = y_min_vals[k];
+                                                                       }
+                                                                       if (!(alpha_vals[k] > 0.0 && std::isfinite(alpha_vals[k])) && !has_bad_alpha) {
+                                                                             has_bad_alpha = true;
+                                                                             first_bad_alpha = alpha_vals[k];
+                                                                       }
+                                                                       if (y_dbl < y_min_vals[k]) a_y_below_y_min = true;
+                                                                 }
+                                                                 if (a_y_negative || has_bad_y_min || has_bad_alpha || a_y_below_y_min) return;
+                                                                 //// (stock's loop, row after row in its order: a y of INFTY skipped, else P *= Pn)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (y_dbl == INFTY) continue;
+                                                                       P *= 1.0 - std::exp(alpha_vals[k] * std::log(y_min_vals[k] / y_dbl));
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: y non-negative, y_min, then alpha positive finite)
+                        if (a_y_negative) stan::math::check_nonnegative(function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_y_min) stan::math::check_positive_finite(function, "Scale parameter", first_bad_y_min);
+                        if (has_bad_alpha) stan::math::check_positive_finite(function, "Shape parameter", first_bad_alpha);
+                        //// (stock's early return, every partial 0: any y below y_min -> 0)
+                        if (a_y_below_y_min) return stan::math::var(0.0);
+                        return stan::math::var(new node_of_streamed_pareto_cdf(P, y_min_place, alpha_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>() + bytes_of_a_row_of<T_shape>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)
