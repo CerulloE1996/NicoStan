@@ -1634,20 +1634,20 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(c
                         (void)r.value(s);
                         if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
                   };
-                  const auto inverse_of = [](const auto& e) {
-                        if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                              return 1.0 / static_cast<double>(e);
-                        } else {
-                              return e.inverse();
-                        }
-                  };
                   if (m > 0) {
                         view_of(y_r, [&](const auto& y_v) {
                               view_of(mu_r, [&](const auto& mu_v) {
                                     view_of(lambda_r, [&](const auto& lambda_v) {
                                           view_of(alpha_r, [&](const auto& alpha_v) {
                                                 if constexpr (!(std::is_arithmetic<std::decay_t<decltype(y_v + mu_v + lambda_v + alpha_v)>>::value)) {
-                                                      const auto inv_sum = inverse_of(lambda_v + y_v - mu_v);
+                                                      const auto inv_sum = [&]() {
+                                                            const auto lambda_plus_y_minus_mu = lambda_v + y_v - mu_v;
+                                                            if constexpr (std::is_arithmetic<std::decay_t<decltype(lambda_plus_y_minus_mu)>>::value) {
+                                                                  return 1.0 / static_cast<double>(lambda_plus_y_minus_mu);
+                                                            } else {
+                                                                  return lambda_plus_y_minus_mu.inverse();
+                                                            }
+                                                      }();
                                                       const auto alpha_div_sum = alpha_v * inv_sum;
                                                       if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(inv_sum + alpha_div_sum);
                                                       if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = inv_sum + alpha_div_sum;
@@ -1655,7 +1655,13 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_lpdf_by_chunks(c
                                                             Eigen::Map<Eigen::Array<double, -1, 1>>(lambda_room, m) = alpha_div_sum * (y_v - mu_v) / lambda_v - inv_sum;
                                                       }
                                                       if (alpha_room != nullptr) {
-                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m) = inverse_of(alpha_v) - log1p_of((y_v - mu_v) / lambda_v);
+                                                            Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m) = [&]() {
+                                                                  if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_v)>>::value) {
+                                                                        return 1.0 / static_cast<double>(alpha_v);
+                                                                  } else {
+                                                                        return alpha_v.inverse();
+                                                                  }
+                                                            }() - log1p_of((y_v - mu_v) / lambda_v);
                                                       }
                                                       the_chunk_is_done = true;
                                                 }
