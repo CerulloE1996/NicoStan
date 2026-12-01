@@ -1528,34 +1528,6 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
       ////  in the one workspace of the chunks, taken once and reused for every chunk. Stan's sign, step and log1m are its
       ////  scalar functions on each element (Eigen's sign is the same (0 < x) - (x < 0)); Stan's fabs of an array is
       ////  Eigen's abs. A chunk that fails Stan's checks takes no maths, as Stan's checks throw first)
-      const auto sign_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>((0.0 < e) - (e < 0.0));
-            } else {
-                  return e.sign();
-            }
-      };
-      const auto step_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return e < 0.0 ? 0.0 : 1.0;
-            } else {
-                  return 1.0 - (e < 0.0).template cast<double>();
-            }
-      };
-      const auto abs_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::fabs(static_cast<double>(e));
-            } else {
-                  return e.abs();
-            }
-      };
-      const auto log1m_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::log1m(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::log1m(x); });
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_inv_sigma, w_y_m_mu, w_diff_sign, w_diff_sign_smaller_0, w_abs_diff_y_mu_over_sigma, w_expo,
           w_deriv;
@@ -1577,9 +1549,27 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
             if (!every_row_checks) continue;
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, n);
             const auto y_m_mu = w_y_m_mu.hold(y_val - mu_val, n);
-            const auto diff_sign = w_diff_sign.hold(sign_of(y_m_mu), n);
-            const auto diff_sign_smaller_0 = w_diff_sign_smaller_0.hold(step_of(-diff_sign), n);
-            const auto abs_diff_y_mu_over_sigma = w_abs_diff_y_mu_over_sigma.hold(abs_of(y_m_mu) * inv_sigma, n);
+            const auto diff_sign = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
+                        return w_diff_sign.hold(static_cast<double>((0.0 < y_m_mu) - (y_m_mu < 0.0)), n);
+                  } else {
+                        return w_diff_sign.hold(y_m_mu.sign(), n);
+                  }
+            }();
+            const auto diff_sign_smaller_0 = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(diff_sign)>>::value) {
+                        return w_diff_sign_smaller_0.hold((-diff_sign) < 0.0 ? 0.0 : 1.0, n);
+                  } else {
+                        return w_diff_sign_smaller_0.hold(1.0 - ((-diff_sign) < 0.0).template cast<double>(), n);
+                  }
+            }();
+            const auto abs_diff_y_mu_over_sigma = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
+                        return w_abs_diff_y_mu_over_sigma.hold(std::fabs(static_cast<double>(y_m_mu)) * inv_sigma, n);
+                  } else {
+                        return w_abs_diff_y_mu_over_sigma.hold(y_m_mu.abs() * inv_sigma, n);
+                  }
+            }();
             const auto expo
                 = w_expo.hold((diff_sign_smaller_0 + diff_sign * tau_val) * abs_diff_y_mu_over_sigma, n);
             sum_of_expo += sum_of_the_chunk(expo, n);
@@ -1590,8 +1580,11 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lpd
                   if (tau_o.is_a_column) {
                         //// (cut SQ1: stock's sum(log(tau) + log1m(tau)) has no packets, one sequential redux through
                         ////  every chunk; before, sum_of_the_chunk, kept)
-                        // sum_of_log_tau_terms += sum_of_the_chunk(log_of(tau_val) + log1m_of(tau_val), n);
-                        add_the_sum_of_the_chunk(sum_of_log_tau_terms, log_of(tau_val) + log1m_of(tau_val), n);
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(tau_val)>>::value) {
+                              add_the_sum_of_the_chunk(sum_of_log_tau_terms, log_of(tau_val) + stan::math::log1m(static_cast<double>(tau_val)), n);
+                        } else {
+                              add_the_sum_of_the_chunk(sum_of_log_tau_terms, log_of(tau_val) + tau_val.unaryExpr([](const double x) { return stan::math::log1m(x); }), n);
+                        }
                   }
             }
             //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in the

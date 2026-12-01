@@ -457,13 +457,6 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lcdf_by_chunks(const T_y& y,
       ////  intermediates held in the one workspace of the chunks, taken once and reused for every chunk. Stan's
       ////  log_diff_exp and log1m_exp are its scalar functions on each element, as Stan's vectorised calls run them. A
       ////  chunk after a failed check or a y of 0 takes no maths, as Stan throws or returns first)
-      const auto log_diff_exp_with_0_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::log_diff_exp(static_cast<double>(e), 0.0);
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::log_diff_exp(x, 0.0); });
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_log_y, w_log_sigma, w_log_y_div_sigma, w_log_pow_n, w_pow_n, w_log_rep_deriv,
           w_log_deriv_y_sigma;
@@ -490,7 +483,13 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lcdf_by_chunks(const T_y& y,
             const auto pow_n = w_pow_n.hold(exp_of(log_pow_n), m);
             if constexpr (y_has_vars || alpha_has_vars || sigma_has_vars) {
                   if (y_takes_it_here || alpha_takes_it_here || sigma_takes_it_here) {
-                        const auto log_rep_deriv = w_log_rep_deriv.hold(log_pow_n - log_diff_exp_with_0_of(pow_n), m);
+                        const auto log_rep_deriv = [&]() {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(pow_n)>>::value) {
+                                    return w_log_rep_deriv.hold(log_pow_n - stan::math::log_diff_exp(static_cast<double>(pow_n), 0.0), m);
+                              } else {
+                                    return w_log_rep_deriv.hold(log_pow_n - pow_n.unaryExpr([](const double x) { return stan::math::log_diff_exp(x, 0.0); }), m);
+                              }
+                        }();
                         if constexpr (y_has_vars || sigma_has_vars) {
                               if (y_takes_it_here || sigma_takes_it_here) {
                                     const auto log_deriv_y_sigma = w_log_deriv_y_sigma.hold(log_rep_deriv + log_of(alpha_val), m);
@@ -621,18 +620,23 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lcdf_by_chunks(const T_y& y,
                             = sigma_is_held_here ? room_of_log_sigma : sigma_r.plain_values + (sigma_r.is_a_column ? s : 0);
                         const double* const values_of_alpha
                             = alpha_is_held_here ? alpha_room : alpha_r.plain_values + (alpha_r.is_a_column ? s : 0);
-                        const auto log_into = [m](const auto& x, double* const room) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(x)>>::value) {
-                                    (void)room;
-                                    return std::log(static_cast<double>(x));
-                              } else {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(room, m) = x.log();
-                                    return Eigen::Map<const Eigen::Array<double, -1, 1>>(room, m);
-                              }
-                        };
                         const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& sigma_val, const auto& alpha_val) {
-                              const auto log_y = log_into(y_val, room_of_log_y);
-                              const auto log_sigma = log_into(sigma_val, room_of_log_sigma);
+                              const auto log_y = [&]() {
+                                    if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
+                                          return std::log(static_cast<double>(y_val));
+                                    } else {
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(room_of_log_y, m) = y_val.log();
+                                          return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_log_y, m);
+                                    }
+                              }();
+                              const auto log_sigma = [&]() {
+                                    if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {
+                                          return std::log(static_cast<double>(sigma_val));
+                                    } else {
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(room_of_log_sigma, m) = sigma_val.log();
+                                          return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_log_sigma, m);
+                                    }
+                              }();
                               const auto log_y_div_sigma = [&]() {
                                     if constexpr (std::is_arithmetic<std::decay_t<decltype(log_y - log_sigma)>>::value) {
                                           return log_y - log_sigma;

@@ -216,30 +216,18 @@ stan::return_type_t<T_log_rate> poisson_log_lpmf_by_chunks(const T_n& n,
       ////  throw or Stan's constant, so the maths of that chunk and of the chunks after it is not made; the checks still
       ////  read every chunk)
       constexpr bool alpha_is_a_column = !stan::is_stan_scalar<std::decay_t<T_log_rate>>::value;
-      const auto n_val_of_the_chunk = [&n](const long s, const long c) {
-            if constexpr (!stan::is_stan_scalar<std::decay_t<T_n>>::value) {
-                  return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, c).template cast<double>();
-            } else {
-                  (void)s;
-                  (void)c;
-                  return static_cast<double>(n);
-            }
-      };
       workspace_of_a_chunk w_exp_alpha;
-      const auto exp_alpha_of_the_chunk = [&w_exp_alpha, exp_alpha_of_a_scalar](const auto& alpha_val, const long c) {
-            if constexpr (!stan::is_stan_scalar<std::decay_t<T_log_rate>>::value) {
-                  return w_exp_alpha.hold(exp_of(alpha_val), c);
-            } else {
-                  (void)alpha_val;
-                  (void)c;
-                  return exp_alpha_of_a_scalar;
-            }
-      };
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(alpha_o, alpha, s, c);
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, c);
-            const auto n_val = n_val_of_the_chunk(s, c);
+            const auto n_val = [&]() {
+                  if constexpr (!stan::is_stan_scalar<std::decay_t<T_n>>::value) {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(n.data() + s, c).template cast<double>();
+                  } else {
+                        return static_cast<double>(n);
+                  }
+            }();
             //// (Stan's checks: n nonnegative, alpha not NaN; Stan's LOG_ZERO for an alpha of +infinity, or of
             ////  -infinity with a count not 0 in its row)
             every_row_checks = every_row_checks && every_one_of(n_val >= 0.0) && every_one_of(alpha_val == alpha_val);
@@ -254,7 +242,13 @@ stan::return_type_t<T_log_rate> poisson_log_lpmf_by_chunks(const T_n& n,
                         || (any_one_of(alpha_val == stan::math::NEGATIVE_INFTY) && any_one_of(n_val != 0.0));
             }
             if (!every_row_checks || an_alpha_of_infinity || an_alpha_of_minus_infinity_with_a_count) continue;
-            const auto exp_alpha = exp_alpha_of_the_chunk(alpha_val, c);
+            const auto exp_alpha = [&]() {
+                  if constexpr (!stan::is_stan_scalar<std::decay_t<T_log_rate>>::value) {
+                        return w_exp_alpha.hold(exp_of(alpha_val), c);
+                  } else {
+                        return exp_alpha_of_a_scalar;
+                  }
+            }();
             //// (cut SQ1e: stock's sum(n_val * alpha_val) (:73) is int n times double, Stan's ScalarBinaryOpTraits<int,
             ////  double>, which has no packets, so one sequential redux through every chunk: each term in turn into the total)
             // sum_of_n_alpha += sum_of_the_chunk(n_val * alpha_val, c);
