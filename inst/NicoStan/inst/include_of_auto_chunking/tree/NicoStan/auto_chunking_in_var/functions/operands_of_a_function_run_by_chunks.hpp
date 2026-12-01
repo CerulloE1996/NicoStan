@@ -1059,10 +1059,13 @@ inline bool stream_pure_numbers_held_forward(const long place,
       if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
       //// (cut CB2: the chunk of the calculator's bytes, a value and an adjoint of each of the dag_n operations and the
       ////  caller's one number at each element, the same in the forward and the reverse of a stream; never longer than the
-      ////  caller's, whose buffers were sized from it)
-      const the_callers_open_calculator_slot_kept the_callers_slot;
-      const long chunk_n = std::max(1L, std::min(chunk_n_of_the_caller,
-                                                 rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      ////  caller's, whose buffers were sized from it; cut CB2 b: the caller's open slot back before the chunks, so its
+      ////  callbacks' nested scopes measure into the caller's own site)
+      long chunk_n;
+      {
+            const the_callers_open_calculator_slot_kept the_callers_slot;
+            chunk_n = std::max(1L, std::min(chunk_n_of_the_caller, rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      }
       const bool chunk_open = ::nico::made_once_per_chain::this_thread_has_a_chain()
                               && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
       if (chunk_open) {
@@ -1166,10 +1169,12 @@ inline bool stream_pure_numbers_held_reverse(const long place,
           = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281625L>>(32).data();
       int dag_n = 0;
       if (!collect_pure_numbers_held_dag(th, place, rows, dag, dag_n, 32)) return false;
-      //// (cut CB2: as in the forward)
-      const the_callers_open_calculator_slot_kept the_callers_slot;
-      const long chunk_n = std::max(1L, std::min(chunk_n_of_the_caller,
-                                                 rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      //// (cut CB2, CB2 b: as in the forward)
+      long chunk_n;
+      {
+            const the_callers_open_calculator_slot_kept the_callers_slot;
+            chunk_n = std::max(1L, std::min(chunk_n_of_the_caller, rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      }
       if (__builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
             for (int di = 0; di < dag_n; di++) {
                   const ac::operation& dop = th.pool[dag[di]];
@@ -1247,10 +1252,12 @@ inline bool stream_pure_numbers_two_held_forward(const long place_a,
       int dag_n = 0;
       if (!collect_pure_numbers_held_dag(th, place_a, rows, dag, dag_n, 32)) return false;
       if (!collect_pure_numbers_held_dag(th, place_b, rows, dag, dag_n, 32)) return false;
-      //// (cut CB2: as for one held chain, dag_n counting both)
-      const the_callers_open_calculator_slot_kept the_callers_slot;
-      const long chunk_n = std::max(1L, std::min(chunk_n_of_the_caller,
-                                                 rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      //// (cut CB2, CB2 b: as for one held chain, dag_n counting both)
+      long chunk_n;
+      {
+            const the_callers_open_calculator_slot_kept the_callers_slot;
+            chunk_n = std::max(1L, std::min(chunk_n_of_the_caller, rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      }
       const bool chunk_open = ::nico::made_once_per_chain::this_thread_has_a_chain()
                               && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
       if (chunk_open) {
@@ -1358,10 +1365,12 @@ inline bool stream_pure_numbers_two_held_reverse(const long place_a,
       int dag_n = 0;
       if (!collect_pure_numbers_held_dag(th, place_a, rows, dag, dag_n, 32)) return false;
       if (!collect_pure_numbers_held_dag(th, place_b, rows, dag, dag_n, 32)) return false;
-      //// (cut CB2: as in the two-held forward)
-      const the_callers_open_calculator_slot_kept the_callers_slot;
-      const long chunk_n = std::max(1L, std::min(chunk_n_of_the_caller,
-                                                 rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      //// (cut CB2, CB2 b: as in the two-held forward)
+      long chunk_n;
+      {
+            const the_callers_open_calculator_slot_kept the_callers_slot;
+            chunk_n = std::max(1L, std::min(chunk_n_of_the_caller, rows_of_a_chunk_by_the_calculator(rows, 16L * dag_n + 8)));
+      }
       if (__builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
             for (int di = 0; di < dag_n; di++) {
                   const ac::operation& dop = th.pool[dag[di]];
