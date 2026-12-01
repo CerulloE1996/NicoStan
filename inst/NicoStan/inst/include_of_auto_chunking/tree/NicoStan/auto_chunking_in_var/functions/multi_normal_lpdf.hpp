@@ -187,9 +187,8 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_lpdf_by_chunks(const T_y& 
       //// (the chunks: each observation's own maths, its nodes and partials in the one operand)
       //// (cut CC3: R observations of K, so the calculator's elements of one chunk over K elements an observation, as
       ////  CC1; a chunk list given for R keeps its own boundaries)
-      const long rows_of_a_chunk = ::nico::auto_chunking::first_rows_given_for(R) != nullptr
-                                       ? ::nico::auto_chunking::chunk_size_of(R)
-                                       : std::max(1L, ::nico::auto_chunking::chunk_size_of(R * K) / std::max(1L, K));
+      //// (cut MW2-6: size the observation loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, std::max(1L, K) * 16L);
       double sum_lp_vec = 0.0;
       //// (cut MN2: each chunk's c observations solved together, as stock solves all of them in one matrix solve: their
       ////  diffs into the K x c block D, H = D, the factor's two triangular solves on the whole block (BLAS3), then each

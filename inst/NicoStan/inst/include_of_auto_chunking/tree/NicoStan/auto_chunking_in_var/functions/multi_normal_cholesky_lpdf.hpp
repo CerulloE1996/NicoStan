@@ -569,9 +569,8 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf_by_chunks(co
       ////  one chunk over K elements an observation, and each K x c block below is one chunk of elements; a chunk list
       ////  given for R keeps its own boundaries. Before, kept: chunk_size_of(R))
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
-      const long rows_of_a_chunk = ::nico::auto_chunking::first_rows_given_for(R) != nullptr
-                                       ? ::nico::auto_chunking::chunk_size_of(R)
-                                       : std::max(1L, ::nico::auto_chunking::chunk_size_of(R * K) / std::max(1L, K));
+      //// (cut MW2-5: size the observation loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, std::max(1L, K) * 24L);
       double sum_of_half_squared = 0.0;
       //// (cut MNC2: each chunk's c observations together, as stock does all of them in one product or solve: their
       ////  diffs into the K x c block D, then HH = inv_L D and SD = inv_L^T HH (L of vars; L's partials += SD HH^T as

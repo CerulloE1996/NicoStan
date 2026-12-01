@@ -60,9 +60,10 @@ stan::return_type_t<T_x, T_beta, T_cuts> ordered_logistic_glm_lpmf_by_chunks(con
       }
       //// (cut CC5: rows of x, K numbers each, so the calculator's elements of one chunk over K, as CC1; a chunk list
       ////  given for N keeps its own boundaries)
-      const long rows_of_a_chunk = ::nico::auto_chunking::first_rows_given_for(N) != nullptr
-                                       ? ::nico::auto_chunking::chunk_size_of(N)
-                                       : std::max(1L, ::nico::auto_chunking::chunk_size_of(N * std::max(1L, K)) / std::max(1L, K));
+      //// (cut MW2-2: size the GLM chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      constexpr long bytes_of_y = stan::is_stan_scalar<std::decay_t<T_y>>::value ? 0L : 4L;
+      const long bytes_of_a_row = 8L * std::max(1L, K) + bytes_of_y + 16L;
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(N, bytes_of_a_row);
       stan::scalar_seq_view<T_y> y_seq(y);
       //// (beta's numbers in one place for Eigen's product, and its partials from 0, both in the store of the
       ////  evaluation)

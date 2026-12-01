@@ -113,10 +113,9 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_prec_lpdf_by_chunks(const 
       //// (the chunk lengths: of the N observations, and of the K columns of the factor's work)
       //// (cut CC3: R observations of K and the K columns of a K x K work, so the calculator's elements of one chunk
       ////  over K elements a line, as CC1; a chunk list given for R keeps its own boundaries)
-      const long rows_of_a_chunk = ::nico::auto_chunking::first_rows_given_for(R) != nullptr
-                                       ? ::nico::auto_chunking::chunk_size_of(R)
-                                       : std::max(1L, ::nico::auto_chunking::chunk_size_of(R * K) / std::max(1L, K));
       const long columns_of_a_chunk = std::max(1L, ::nico::auto_chunking::chunk_size_of(K * K) / std::max(1L, K));
+      //// (cut MW2-7: size the observation loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, std::max(1L, K) * 24L);
       //// (Sigma's values (stock's arena_A of trace_quad_form) and its LDLT factor, each held once; the working blocks)
       constexpr bool Omega_is_plain_double_matrix
           = !Omega_has_vars

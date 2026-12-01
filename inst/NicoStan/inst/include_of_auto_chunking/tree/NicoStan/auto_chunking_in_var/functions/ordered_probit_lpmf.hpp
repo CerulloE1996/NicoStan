@@ -285,7 +285,8 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                   stan::math::check_finite(function, "First cut point", cut_of(j, 0));
             }
       }
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(N);
+      //// (cut MW2-4: size the chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(N, bytes_of_a_row_of<T_loc>() + 8L);
       //// (cut OP1: Task 20b O(chunk_size) zero-scratch zero-nested-tape streaming path for ordered_probit_lpmf(y_const,
       ////  lambda_held, c) when C_l == 1 and y persists; c and y already passed all Stock checks above)
       if constexpr (lambda_has_vars) {

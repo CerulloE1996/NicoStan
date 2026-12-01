@@ -34,9 +34,10 @@ stan::return_type_t<T_x, T_alpha, T_beta> poisson_log_glm_lpmf_by_chunks(const T
       stan::math::check_nonnegative(function, "Vector of dependent variables", y);
       //// (cut CC5: rows of x, K numbers each, so the calculator's elements of one chunk over K, as CC1; a chunk list
       ////  given for N keeps its own boundaries)
-      const long rows_of_a_chunk = ::nico::auto_chunking::first_rows_given_for(N) != nullptr
-                                       ? ::nico::auto_chunking::chunk_size_of(N)
-                                       : std::max(1L, ::nico::auto_chunking::chunk_size_of(N * std::max(1L, K)) / std::max(1L, K));
+      //// (cut MW2-1: size the GLM chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      constexpr long bytes_of_y = stan::is_stan_scalar<std::decay_t<T_y>>::value ? 0L : 4L;
+      const long bytes_of_a_row = 8L * std::max(1L, K) + bytes_of_a_row_of<T_alpha>() + bytes_of_y;
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(N, bytes_of_a_row);
       constexpr bool alpha_has_vars = !stan::is_constant_all<T_alpha>::value;
       constexpr bool beta_has_vars = !stan::is_constant_all<T_beta>::value;
       constexpr bool y_is_a_column = !stan::is_stan_scalar<std::decay_t<T_y>>::value;

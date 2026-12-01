@@ -217,7 +217,8 @@ stan::return_type_t<T_loc, T_cut> ordered_logistic_lpmf_by_chunks(const T_y& y,
                                          C_l);
       }
       stan::scalar_seq_view<T_y> y_seq(y);
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(N);
+      //// (cut MW2-3: size the chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(N, bytes_of_a_row_of<T_loc>() + 8L);
       constexpr bool lambda_has_vars = !stan::is_constant_all<T_loc>::value;
       constexpr bool cut_has_vars = !stan::is_constant_all<T_cut>::value;
       //// (cut OL3: stream pure-numbers held lambda DAG chunk-by-chunk with O(chunk_size) scratch and zero O(N)
