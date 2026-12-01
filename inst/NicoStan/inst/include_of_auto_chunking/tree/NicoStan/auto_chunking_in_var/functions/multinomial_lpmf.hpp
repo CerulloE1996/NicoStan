@@ -208,6 +208,27 @@ stan::return_type_t<T_prob> multinomial_lpmf_by_chunks(const std::vector<int>& n
             return lp_of_numbers;
       } else {
             operand_run_by_chunks o[1] = {theta_o};
+            //// (cut ML1: each chunk's nested tape below on numbers. Every node of it has one consumer: the adds' callbacks
+            ////  (rev/core/operator_addition.hpp:61-72, avi->adj += vi.adj; bvi->adj += vi.adj) give every term the
+            ////  adjoint 1 of the chunk's grad(), and multiply_log of an int and a parameter is multiply_log_dv_vari
+            ////  (rev/fun/multiply_log.hpp, bvi->adj += adj * ad / bvi->val). The same numbers in the same order, no node
+            ////  made)
+            double value = value_of_the_counts;
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long m = std::min(R - s, rows_of_a_chunk);
+                  fill_the_rows_of(o[0], theta, s, m);
+                  //// (stock's lp_rows from 0, each row's multiply_log(n, theta) added in turn)
+                  double lp_of_the_chunk = 0.0;
+                  for (long k = 0; k < m; k++) {
+                        const double theta_k = o[0].value(s + k);
+                        lp_of_the_chunk += stan::math::multiply_log(ns[s + k], theta_k);
+                        o[0].take_the_partial(s + k, (1.0 * ns[s + k]) / theta_k);
+                  }
+                  value += lp_of_the_chunk;
+            }
+            return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, o, R, rows_of_a_chunk));
+#if 0
+            //// (each chunk's nested tape of before ML1, kept, never compiled)
             //// (the chunk's inputs on the nested tape: one piece of the store, taken once, reused for every chunk)
             stan::math::var* const theta_of_a_chunk
                 = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
@@ -229,6 +250,7 @@ stan::return_type_t<T_prob> multinomial_lpmf_by_chunks(const std::vector<int>& n
                   for (long k = 0; k < m; k++) o[0].take_the_partial(s + k, theta_of_a_chunk[k].adj());
             }
             return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, o, R, rows_of_a_chunk));
+#endif
       }
 #ifdef NICOSTAN_THE_MAIN_TAPE_BODY_OF_AGENT_095_BEFORE_NESTED_AUTODIFF_22_0X
       //// (agent 095's 21:5x body, every chunk's calls on the main tape, kept, never compiled)
