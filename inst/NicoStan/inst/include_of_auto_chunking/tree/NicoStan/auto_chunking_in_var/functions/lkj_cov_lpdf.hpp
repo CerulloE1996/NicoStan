@@ -107,6 +107,56 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
             const long m_of_sigma = sigma_has_vars ? (sigma_is_a_column ? m : 1) : 0;
             if constexpr (mu_is_a_column) fill_the_rows_of(mu_o, mu, s, m);
             if constexpr (sigma_is_a_column) fill_the_rows_of(sigma_o, sigma, s, m);
+            //// (cut LKC3: the chunk's nested tape below on numbers. Its only nodes are the sqrts, one consumer each:
+            ////  rev/fun/sqrt.hpp in the tree, value std::sqrt(avi->val_), callback avi->adj += vi.adj / (2 vi.val) when
+            ////  vi.adj != 0 and vi.val != 0; mu and sigma are leaves that take lognormal's partials in row order. The same
+            ////  numbers in the same order, no node made)
+            {
+                  double mu_adjoint_of_one = 0.0;
+                  double sigma_adjoint_of_one = 0.0;
+                  for (long j = 0; j < m; j++) {
+                        const double y_dbl = std::sqrt(values[(s + j) + (s + j) * K]);
+                        double y_partial = 0.0;
+                        double mu_partial = 0.0;
+                        double sigma_partial = 0.0;
+                        if constexpr (stan::math::include_summand<propto, y_t, mu_t, sigma_t>::value) {
+                              const double mu_dbl = mu_o.value(mu_is_a_column ? s + j : 0);
+                              const double sigma_dbl = sigma_o.value(sigma_is_a_column ? s + j : 0);
+                              stan::math::check_nonnegative("lognormal_lpdf", "Random variable", y_dbl);
+                              stan::math::check_finite("lognormal_lpdf", "Location parameter", mu_dbl);
+                              stan::math::check_positive_finite("lognormal_lpdf", "Scale parameter", sigma_dbl);
+                              if (y_dbl == 0) {
+                                    //// (stock returns LOG_ZERO for the whole call; a covariance matrix's diagonal is never 0)
+                                    ::nico::auto_chunking::never_run_unchunked("lognormal_lpdf of a zero sd in lkj_cov_lpdf", m);
+                              }
+                              const double inv_sigma = stan::math::inv(sigma_dbl);
+                              const double inv_sigma_sq = stan::math::square(inv_sigma);
+                              const double log_y = std::log(y_dbl);
+                              const double logy_m_mu = log_y - mu_dbl;
+                              double logp = stan::math::NEG_LOG_SQRT_TWO_PI - 0.5 * (stan::math::square(logy_m_mu) * inv_sigma_sq);
+                              if constexpr (stan::math::include_summand<propto, sigma_t>::value) logp -= std::log(sigma_dbl);
+                              if constexpr (stan::math::include_summand<propto, y_t>::value) logp -= log_y;
+                              lp += logp;
+                              const double logy_m_mu_div_sigma = logy_m_mu * inv_sigma_sq;
+                              //// (sd's adjoint, then the sqrt's callback into d)
+                              const double sd_adjoint = -(1 + logy_m_mu_div_sigma) / y_dbl;
+                              y_partial = (sd_adjoint != 0.0 && y_dbl != 0.0) ? sd_adjoint / (2.0 * y_dbl) : 0.0;
+                              mu_partial = logy_m_mu_div_sigma;
+                              sigma_partial = (logy_m_mu_div_sigma * logy_m_mu - 1) * inv_sigma;
+                        }
+                        if constexpr (y_has_vars) y_o.partials[(s + j) + (s + j) * K] += y_partial;
+                        if constexpr (mu_has_vars) {
+                              if constexpr (mu_is_a_column) mu_o.take_the_partial(s + j, mu_partial); else mu_adjoint_of_one += mu_partial;
+                        }
+                        if constexpr (sigma_has_vars) {
+                              if constexpr (sigma_is_a_column) sigma_o.take_the_partial(s + j, sigma_partial); else sigma_adjoint_of_one += sigma_partial;
+                        }
+                  }
+                  if constexpr (mu_has_vars && !mu_is_a_column) mu_o.take_the_partial(0, mu_adjoint_of_one);
+                  if constexpr (sigma_has_vars && !sigma_is_a_column) sigma_o.take_the_partial(0, sigma_adjoint_of_one);
+            }
+#if 0
+            //// (the chunk's nested tape of before LKC3, kept, never compiled)
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             if constexpr (y_has_vars) {
@@ -171,6 +221,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
                         sigma_o.take_the_partial(sigma_is_a_column ? s + j : 0, sigma_v[j].adj());
                   }
             }
+#endif
       }
       const long rows[4] = {R, mu_is_a_column ? K : 1, sigma_is_a_column ? K : 1, 1};
       //// (2. eta a number equal to 1: stock's own call on y)
