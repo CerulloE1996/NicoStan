@@ -54,9 +54,9 @@ stan::math::var sum_by_chunks(const T_v& v) {
 
       //// (if v holds the engine's deferred scalar-repeat op (of_rep_vector / of_rep_row_vector / of_rep_array), let
       ////  the engine's own fused chunked sum take it so zero N-sized replay buffers are carved)
+      long rep_op_idx = -1;
       {
             namespace ac = ::nico::auto_chunking;
-            long rep_op_idx = -1;
             if constexpr (std::is_same<std::decay_t<T_v>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
                   const auto& st = ac::storage_of(const_cast<std::decay_t<T_v>&>(v));
                   if (st.nico_holds_an_operation()) rep_op_idx = static_cast<long>(st.nico_operation()) - 1;
@@ -90,6 +90,19 @@ stan::math::var sum_by_chunks(const T_v& v) {
                                                              value += Eigen::Map<const Eigen::Array<double, -1, 1>>(vals, m).sum();
                                                        })) {
                         return stan::math::var(new node_of_streamed_sum(value, held_place, R, stream_chunk));
+                  }
+            }
+            //// (cut SU_HELD1: any other non-leaf held engine operation that SD17 could not stream as pure numbers
+            ////  delegates to the engine's fused 0 B/row A1 chunked closing instead of operand_of(v, R, 1) which
+            ////  allocates 6*N replay buffers in numbers_of_the_evaluation)
+            if (rep_op_idx >= 0) {
+                  namespace ac = ::nico::auto_chunking;
+                  const ac::operation& op = ac::state_of_this_thread().pool[rep_op_idx];
+                  if (!(op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
+                      && !is_a_read_of_the_parameters(op)
+                      && op.forward != &forward_of_an_elementwise_of_an_operand
+                      && ::nico::chunked_var::every_call_is_taken<stan::math::var, ::nico::chunked_var::call::of_sum>(v)) {
+                        return ::nico::chunked_var::every_call_taken<stan::math::var, ::nico::chunked_var::call::of_sum, false>([](const auto& nico_a) { return stan::math::sum(nico_a); }, v);
                   }
             }
       }

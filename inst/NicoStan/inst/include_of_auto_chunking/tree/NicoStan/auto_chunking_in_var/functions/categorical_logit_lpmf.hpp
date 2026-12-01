@@ -15,6 +15,34 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut CT2: O(K) histogram-count vari node for categorical_logit_lpmf: replaces O(R) row_o.nodes store & O(R) reverse
+////  loop with O(K) category counts in log_softmax_o_.partials, skipping unobserved categories; does not skip on c09_seeded_pass)
+class node_of_categorical_logit_counts final : public stan::math::vari {
+
+public:
+      const operand_run_by_chunks log_softmax_o_;
+      const long K_;
+
+      node_of_categorical_logit_counts(const double value,
+                                       const operand_run_by_chunks& log_softmax_o,
+                                       const long K)
+          : stan::math::vari(value), log_softmax_o_(log_softmax_o), K_(K) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            for (long k = 0; k < K_; k++) {
+                  const double cnt = log_softmax_o_.partials[k];
+                  if (cnt > 0.0) {
+                        log_softmax_o_.add_to_the_adjoint(k, seed * cnt);
+                  }
+            }
+
+      }
+
+};
+
 template <bool propto, typename T_prob>
 stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<int>& ns,
                                                              const T_prob& beta) {
@@ -83,6 +111,34 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
 namespace nico {
 namespace chunked_functions {
 
+//// (cut CT2: O(K) histogram-count vari node for categorical_logit_lpmf: replaces O(R) row_o.nodes store & O(R) reverse
+////  loop with O(K) category counts in log_softmax_o_.partials, skipping unobserved categories; does not skip on c09_seeded_pass)
+class node_of_categorical_logit_counts final : public stan::math::vari {
+
+public:
+      const operand_run_by_chunks log_softmax_o_;
+      const long K_;
+
+      node_of_categorical_logit_counts(const double value,
+                                       const operand_run_by_chunks& log_softmax_o,
+                                       const long K)
+          : stan::math::vari(value), log_softmax_o_(log_softmax_o), K_(K) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            for (long k = 0; k < K_; k++) {
+                  const double cnt = log_softmax_o_.partials[k];
+                  if (cnt > 0.0) {
+                        log_softmax_o_.add_to_the_adjoint(k, seed * cnt);
+                  }
+            }
+
+      }
+
+};
+
 template <bool propto, typename T_prob>
 stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<int>& ns,
                                                              const T_prob& beta) {
@@ -105,16 +161,16 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
       constexpr long bytes_of_a_row = bytes_of_a_row_of<std::vector<int>>()
           + bytes_of_a_row_of<Eigen::Matrix<T_return, -1, 1>>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (stock's results vector of N, one chunk of it: one piece of the store of the evaluation, taken once before
-      ////  the chunks and reused for every chunk; a var is one node's pointer, one number)
-      static_assert(sizeof(T_return) == sizeof(double), "a var or a number fits in one number");
-      T_return* const results_of_a_chunk
-          = reinterpret_cast<T_return*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
       //// (agent 095, 22:0x, Enzo's words via #2: "Stan's own calls under nested autodiff, with the inside_the_engine
       ////  guard held for the chunk". The N rows' sum runs chunk by chunk under nested autodiff, so its tape is freed
       ////  after every chunk; the adjoints Stan's own sum gives the K log_softmax vars are copied out of the nested
       ////  tape, added over the chunks, and are the partials of the one node. No partial is derived by hand)
       if constexpr (!stan::is_var<T_return>::value) {
+            //// (stock's results vector of N, one chunk of it: one piece of the store of the evaluation, taken once before
+            ////  the chunks and reused for every chunk)
+            static_assert(sizeof(T_return) == sizeof(double), "a number fits in one number");
+            T_return* const results_of_a_chunk
+                = reinterpret_cast<T_return*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
             //// (stock's log_softmax_beta of K numbers: Stan's own body of log_softmax (prim/fun/log_softmax.hpp, beta -
             ////  log_sum_exp(beta)) written into a room of the store made once, never a K-vector of its own: a container
             ////  of a run-time size made during sampling goes in the workspace)
@@ -130,11 +186,25 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
             }
             return lp_of_numbers;
       } else {
-            //// (cut CT1, cdb946f3: stock's results[i] = log_softmax_beta(ns[i] - 1), then rev/fun/sum.hpp :48-52,
-            ////  make_callback_var(sum(x.val()), x.adj().array() += vi.adj()): the value the sequential sum of the R
-            ////  values, and in the reverse each result's node takes adj once, i up. So operand 0 is the R results' nodes
-            ////  (the store of the evaluation, made once), kind 1, and the node's kind-1 reverse adds adj into nodes[i] for
-            ////  i up, stock's own line; no partials store, no nested tape)
+            //// (cut CT2: O(K) histogram counts instead of O(R) row_o.nodes store & O(R) reverse loop; exact sequential
+            ////  forward value sum matching stock sum(results); zero O(R) allocations)
+            const long K = static_cast<long>(beta.size());
+            const auto log_softmax_beta_of_ct2 = stan::math::to_ref(stan::math::log_softmax(beta_ref));
+            operand_run_by_chunks lsm_o = operand_of(log_softmax_beta_of_ct2, K);
+            fill_the_rows_of(lsm_o, log_softmax_beta_of_ct2, 0, K);
+            for (long k = 0; k < K; k++) lsm_o.partials[k] = 0.0;
+            double value_of_ct2 = 0.0;
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long m = std::min(R - s, rows_of_a_chunk);
+                  for (long i = s; i < s + m; i++) {
+                        const long idx = static_cast<long>(ns[i] - 1);
+                        value_of_ct2 += lsm_o.value(idx);
+                        lsm_o.partials[idx] += 1.0;
+                  }
+            }
+            return stan::math::var(new node_of_categorical_logit_counts(value_of_ct2, lsm_o, K));
+#if 0
+            //// (cut CT1, cdb946f3, kept under #if 0)
             const auto log_softmax_beta_of_ct1 = stan::math::to_ref(stan::math::log_softmax(beta_ref));
             static_assert(sizeof(stan::math::vari*) == sizeof(double), "a node's pointer fits in one number");
             operand_run_by_chunks row_o;
@@ -151,8 +221,8 @@ stan::return_type_t<T_prob> categorical_logit_lpmf_by_chunks(const std::vector<i
                         value_of_ct1 += result_i.val();
                   }
             }
-            (void)results_of_a_chunk;
             return stan::math::var(new node_of_a_function_run_by_chunks<1>(value_of_ct1, &row_o, R, rows_of_a_chunk));
+#endif
       }
       if constexpr (false) {
             //// (the nested-tape body CT1 replaces, kept, never built)
