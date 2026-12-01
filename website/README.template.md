@@ -124,67 +124,80 @@ Furthermore, users can set either an empirical M or a Hessian-based M
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-The figures below summarise why chunking matters, and why the number of chunks is chosen from the CPU's caches.
-On modern multi-core CPUs, the speed of log-density and gradient evaluations at moderate and large N is set
-mainly by where the working set lives in the memory hierarchy, rather than by the arithmetic alone:
-the L1d and L2 caches belong to one core, the L3 cache is shared between the cores (hence, with many chains
-running at once, each chain gets only its share of it), and main RAM is 10-50x slower vs. the L2/L3 caches.
-The standard (i.e., non-chunked) Stan model builds one autodiff tape of size O(N), which at large N spills out of the caches
-into main RAM; chunking instead reuses one chunk-sized workspace, allocated once before sampling, so that the
-working set stays in the L2 cache or in the thread's share of the L3 cache for any N.
-Hence, the wall time per gradient evaluation forms a U-curve in the number of chunks (panel (b) of the first figure),
-and the speed-up of chunking over the non-chunked model grows with N (second figure).
-See [Auto-chunking](#auto-chunking) for the details.
+When fitting a Bayesian model to a large dataset (i.e., with a large number of observations, $N$), standard Stan
+processes all $N$ observations in one single pass. More specifically, at every step of the sampler it builds one
+large list in memory - the "autodiff tape", which records every calculation needed to compute the gradient - and
+then sweeps back through that entire list from start to finish. For small datasets, this works well; however, as
+$N$ grows, that single list becomes too large to fit inside the CPU's fast built-in memory (the CPU caches), and
+instead spills over into main RAM.
+
+Main RAM is much larger than the CPU caches, but it is also far slower (typically 10-50x slower) to read from and
+write to. Furthermore, all of the cores on a CPU share the same connection to main RAM; hence, when many chains run
+in parallel and every chain is constantly reading from and writing to main RAM, they all end up queuing for the
+same memory-bandwidth. In other words, the CPU spends most of its time waiting for data rather than doing
+arithmetic - a situation known as being memory-bandwidth-bound.
+
+Cache-aware chunking avoids this bottleneck by splitting the $N$ observations into smaller groups ("chunks"), and
+processing one chunk at a time inside a single reusable workspace that is small enough to stay inside the CPU's
+fast L2 or L3 caches. Because that workspace is allocated once before sampling and reused in place for every chunk,
+the amount of active memory stays small even when $N$ is very large; hence, the chains no longer spill into main
+RAM, and running more chains in parallel continues to scale cleanly.
+
+Note that the specific cache sizes shown in the first figure below are for our own workstation CPU - an
+**AMD EPYC 9654** (96 cores / 192 threads; 32 KB L1 data cache per core, 1 MB L2 cache per core, 32 MB L3 cache per
+8-core group for 384 MB total, and 384 GB main RAM) - with our **AMD Ryzen 7 5800H** laptop (8 cores / 16 threads;
+512 KB L2 per core, 16 MB L3 total) also noted. Every modern CPU has the same L1/L2/L3/RAM structure, just with
+different sizes, and NicoStan detects each computer's own cache sizes automatically. See
+[Auto-chunking](#auto-chunking) for the full explanation and measured scaling results on both CPUs.
 
 
-![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
-
-Definitions:
-
-- **CPU core**: one processing unit of the CPU; in NicoStan, each chain runs on one core, i.e., on one thread.
-- `lp_grad()`: the function which evaluates the log density of the model and its gradient (once per leapfrog step of
-  HMC).
-- **L1d, L2 and L3 caches**: the three levels of fast memory on the CPU itself, from the smallest and fastest (L1d, for
-  data) to the largest and slowest (L3); the L1d and L2 caches belong to one core, whilst the L3 cache is shared by the
-  cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU).
-- **Main RAM**: the computer's memory, off the CPU.
-- **cyc**: CPU clock cycles, the unit of the latency of each level, i.e., of the delay before a value arrives from it.
-- **Memory bandwidth**: how many GB/sec can be read from a level of memory.
-- **Working set**: the memory which one evaluation reads and writes.
-- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
-  and reused for every chunk.
-- $M_{\text{grad}}$: the memory of one `lp_grad()` evaluation; $N_{\text{chunks}}$: the number of chunks;
-  $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
-- $S_{\text{L3}}$: the size of the L3 cache; $N_{\text{active/L3}}$: the number of threads running at once on that L3
-  cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$: each thread's share of the L3 cache.
-- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations; $N_{\text{chunks}}^{*}$: the
-  $N_{\text{chunks}}$ with the lowest wall time.
-- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
-- **Cache-resident**: the workspace fits inside the caches.
-- **SIMD vectorisation**: the CPU applying one instruction to 4 or 8 numbers at once, which needs loops of enough
-  iterations.
-
-
-![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
+![Memory levels on the AMD EPYC 9654 CPU and the time per gradient evaluation versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
 
 Definitions:
 
-- **Standard Stan (non-chunked)**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
-- **Autodiff tape**: the record of every operation of one evaluation of the log density; Stan's automatic
-  differentiation reads it backwards (the **reverse pass**) to compute the gradient, and its size is $O(N)$, i.e.,
-  proportional to the number of observations $N$.
-- **Intermediates**: the temporary values of that evaluation.
-- **L2 cache**: the fast memory of one CPU core; **L3 cache**: the larger, slower memory shared by the cores;
-  **main RAM**: the computer's memory, off the CPU, whose **memory bandwidth** (GB/sec) is shared by all of the cores.
-- $M_{\text{grad}}$: the memory of one evaluation of the log density and its gradient; $S_{\text{L2}}$: the size of
-  the L2 cache of one core; $S_{\text{L3}} / N_{\text{act}}$: each thread's share of the L3 cache, i.e., its size
-  $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$.
-- **Cache thrash**: data repeatedly removed from the caches and read again from main RAM.
-- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
-- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
-  and reused for every chunk $c = 1, \dots, N_{\text{chunks}}$.
-- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations.
-- **Multi-chain scaling**: how the speed over all of the chains grows with the number of chains run in parallel.
+- **CPU core**: one independent processing unit inside the CPU; each parallel MCMC chain normally runs on one core
+  (one thread).
+- **MCMC chain**: one independent simulation run of the sampler exploring the posterior distribution; multiple
+  chains are run in parallel to check convergence and collect samples faster.
+- **Gradient evaluation**: computing the log posterior density and its derivatives with respect to every parameter
+  (done at every leapfrog step of HMC).
+- **L1, L2 and L3 caches**: three levels of fast memory built directly into the CPU, from smallest and fastest
+  (L1) to largest and slowest (L3). L1 and L2 are private to one core, whereas L3 is shared across a group of cores.
+- **Main RAM**: the computer's main memory (much larger than the CPU caches, but 10-50x slower to access).
+- **Memory-bandwidth**: how much data (in GB/sec) can be transferred between memory and the CPU; all cores share
+  the same memory-bandwidth to main RAM.
+- **Memory-bandwidth-bound**: the sampler spends most of its time waiting for data to arrive from main RAM rather
+  than doing calculations.
+- **Chunk** and **workspace**: a chunk is one subset of the $N$ observations; the workspace is the single block of
+  memory holding the values and derivatives of one chunk, allocated once before sampling and reused for every chunk.
+- $M_{\text{grad}}$: the total memory needed for one gradient evaluation without chunking; $N_{\text{chunks}}$: the
+  number of chunks; $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
+- $S_{\text{L3}}$: the size of the L3 cache shared by a group of cores; $N_{\text{active}}$: the number of active
+  threads sharing that L3 cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active}}$: each thread's share of
+  that L3 cache.
+- $N_{\text{chunks}}^{*}$: the number of chunks that gives the fastest gradient evaluation (the bottom of the
+  U-curve).
+- **CPU vectorisation (SIMD)**: the CPU applying one mathematical instruction to 4 or 8 numbers at once, which
+  requires chunks to remain large enough for long inner loops.
+
+
+![Active memory of standard Stan versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
+
+Definitions:
+
+- **Standard Stan (no chunking)**: running the model in a single pass over all $N$ observations, i.e., with
+  $N_{\text{chunks}} = 1$.
+- **Active memory**: the memory that a chain actively reads from and writes to during one gradient evaluation
+  (including the autodiff tape and temporary intermediate arrays).
+- **Autodiff tape**: the list in memory recording every mathematical operation during the forward pass of a Stan
+  model, which automatic differentiation then reads backwards to compute the gradient.
+- **L2 cache**, **L3 share** ($S_{\text{L3}} / N_{\text{active}}$) and **Main RAM**: the three memory levels
+  relevant to a chunk workspace; $S_{\text{L2}}$ is the size of one core's private L2 cache.
+- **Cache thrashing**: data repeatedly being evicted from the fast CPU caches and having to be re-read from slower
+  main RAM.
+- **Memory-bandwidth wall**: the point at which all parallel chains saturate the shared connection to main RAM, so
+  adding more chains no longer speeds up sampling.
+- **Multi-chain scaling**: how much faster total sampling becomes as more chains are run in parallel across the CPU.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -2261,160 +2274,192 @@ log density and its gradient.
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-Auto-chunking chunks the log density and its gradient automatically, inside Stan's autodiff system
-(`stan::math::var`), on the unchanged Stan model: there is no `reduce_sum`, `nico_reduce_sum` or `map_rect`,
-no partial-sum function and no change to the `.stan` file.
-As with `nico_reduce_sum` (see [nico_reduce_sum and nico_map_rect](#nico_reduce_sum-and-nico_map_rect)), each chunk
-runs its own part of the computation in turn, with containers of values and derivatives the size of one chunk.
-Given the number of chunks, the chunk size is ceiling(N / number of chunks), and the chunks are exactly those of
-Stan's `reduce_sum_static`; every container whose size grows with N (e.g., a nuisance block with one value per
-individual) is cut into these chunks, and small fixed-size parameters are kept whole.
-Auto-chunking runs with one thread per chain.
-It is turned on with `auto_chunking = TRUE` (`FALSE` turns it off), and it is in the development version of NicoStan,
-not yet in the released package.
+When fitting a Bayesian model to a large dataset (i.e., with a large number of observations, $N$), standard Stan
+processes all $N$ observations in one single pass. More specifically, at every step of the sampler it builds one
+large list in memory - the "autodiff tape", which records every calculation needed to compute the gradient - and
+then sweeps back through that entire list from start to finish. For small datasets, this works well; however, as
+$N$ increases, that single list becomes too large to fit inside the CPU's fast built-in memory (the CPU caches),
+and instead spills over into main RAM.
+
+Main RAM is much larger than the CPU caches, but it is also far slower (typically 10-50x slower) to read from and
+write to. Furthermore, all of the cores on a CPU share the same connection to main RAM; hence, when many MCMC
+chains run in parallel and every chain is constantly reading from and writing to main RAM, they all end up queuing
+for the same memory-bandwidth. In other words, the CPU spends most of its time waiting for data rather than doing
+arithmetic - a situation known as being memory-bandwidth-bound.
+
+Cache-aware chunking avoids this bottleneck by splitting the $N$ observations into smaller groups ("chunks"), and
+processing one chunk at a time inside a single reusable workspace that is small enough to stay inside the CPU's
+fast caches. Because each chunk's workspace is allocated once before sampling and reused in place for the next
+chunk, the amount of active memory stays small even when $N$ is very large; hence, the chains no longer spill into
+main RAM, and running more chains in parallel continues to scale cleanly.
+
+With **auto-chunking** (`auto_chunking = TRUE`), NicoStan applies this chunking automatically inside Stan's
+automatic differentiation system (`stan::math::var`) on an **unchanged Stan model** - there is no `reduce_sum`,
+`nico_reduce_sum` or `map_rect`, no partial-sum function, and no edits to the `.stan` file. Given the number of
+chunks $N_{\text{chunks}}$, each chunk holds at most $\lceil N / N_{\text{chunks}} \rceil$ observations, and only
+small fixed-size containers (no bigger than `min(48, chunk_size - 1)` elements) are created outside the single
+reused chunk workspace. Auto-chunking runs with one thread per chain, and is turned on with `auto_chunking = TRUE`
+(`FALSE` turns it off).
 
 
-### Why the L2 cache and each thread's share of the L3 cache set the number of chunks
+### Why the CPU caches set the number of chunks
 
 
-On modern multi-core CPUs, the speed of the log density and gradient evaluations at moderate and large $N$
-depends mainly on where the working set of each evaluation lives in the memory hierarchy of the CPU,
-rather than on the arithmetic alone.
-More specifically, the four memory tiers which a CPU core reads from and writes to differ greatly in size and in
-latency:
+Before looking at the concrete numbers in the figure below, note that those exact cache sizes are for **our own
+workstation CPU** - an **AMD EPYC 9654** (96 physical cores / 192 threads, arranged in 12 groups of 8 cores, with
+384 GB of main RAM) - with our **AMD Ryzen 7 5800H** laptop (8 physical cores / 16 threads, in one 8-core group)
+also noted for comparison. Every modern laptop, desktop and server CPU has the same four memory levels, just with
+different sizes, and NicoStan detects each computer's own cache sizes automatically when choosing the number of
+chunks.
 
-- **The L1d cache** (one per core, not shared with the other cores; typically 32-48 KB, around 4-5 cycles) is too
-  small to hold the workspace of a chunk (i.e., the autodiff nodes, values, adjoints and temporary arrays of the
-  chunk).
-- **The L2 cache** (one per core, not shared with the other cores; typically 0.5-2 MB, around 12-15 cycles) has the
-  highest bandwidth per core (vs. the L3 cache and main RAM), with no contention between the cores.
-- **The L3 cache** (shared between the cores of a CCD or socket; typically 16-256 MB, around 40 cycles) is divided
-  between all of the threads running at once on it; hence, with many chains running in parallel, each thread's
-  share of the L3 cache is not its full size $S_{\text{L3}}$, but $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$.
-- **Main RAM** (off-chip, shared by all of the cores; 100-300+ cycles) is 10-50x slower vs. the L2/L3 caches, and
-  is reached over a memory bus which all of the cores share. Hence, when many chains run in parallel and each
-  chain's gradient tape no longer fits into its share of the L3 cache, the chains compete for the same memory bus,
-  and the gradient evaluation becomes memory bandwidth bound.
+To understand why chunking has such a dramatic effect, it helps to look at the four levels of memory that a CPU
+core reads from and writes to during each gradient evaluation:
+
+- **L1 data cache** (private to 1 core; 32 KB per core on both our AMD EPYC 9654 and AMD Ryzen 7 5800H): the
+  fastest memory on the CPU, sitting right next to each core, but far too small to hold the workspace of a chunk
+  (i.e., the autodiff nodes, values, derivatives and temporary arrays needed for one chunk).
+- **L2 cache** (private to 1 core; 1 MB per core on our AMD EPYC 9654, and 512 KB per core on our AMD Ryzen 7
+  5800H laptop): still extremely fast, and completely private to one core - hence there is no sharing or waiting
+  between cores.
+- **L3 cache** (shared across a group of cores; on our AMD EPYC 9654, 32 MB is shared by each 8-core group for
+  384 MB total, whereas on our AMD Ryzen 7 5800H laptop, 16 MB is shared across all 8 cores): larger than L2, but
+  divided between all of the active threads running at once on that group. Hence, each active thread's share of
+  the L3 cache is not its full size $S_{\text{L3}}$, but $S_{\text{target}} = S_{\text{L3}} / N_{\text{active}}$.
+- **Main RAM** (384 GB on our AMD EPYC 9654 workstation, shared by all 96 cores): huge, but 10-50x slower than
+  the L2 and L3 caches, and reached through a shared memory-bandwidth limit. Once multiple chains spill out of
+  their L3 cache share into main RAM, they compete for that shared memory-bandwidth and become
+  memory-bandwidth-bound.
 
 
-![CPU memory hierarchy, per-active-thread L2/L3 cache budget, and the gradient runtime U-curve versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
+![Memory levels on the AMD EPYC 9654 CPU and the time per gradient evaluation versus number of chunks](docs/assets/fig_chunking_cache_hierarchy.svg)
 
 Definitions:
 
-- **CPU core**: one processing unit of the CPU; in NicoStan, each chain runs on one core, i.e., on one thread.
-- `lp_grad()`: the function which evaluates the log density of the model and its gradient (once per leapfrog step of
-  HMC).
-- **L1d, L2 and L3 caches**: the three levels of fast memory on the CPU itself, from the smallest and fastest (L1d, for
-  data) to the largest and slowest (L3); the L1d and L2 caches belong to one core, whilst the L3 cache is shared by the
-  cores of one **CCD** (a group of cores on one piece of silicon) or **socket** (one physical CPU).
-- **Main RAM**: the computer's memory, off the CPU.
-- **cyc**: CPU clock cycles, the unit of the latency of each level, i.e., of the delay before a value arrives from it.
-- **Memory bandwidth**: how many GB/sec can be read from a level of memory.
-- **Working set**: the memory which one evaluation reads and writes.
-- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
-  and reused for every chunk.
-- $M_{\text{grad}}$: the memory of one `lp_grad()` evaluation; $N_{\text{chunks}}$: the number of chunks;
-  $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
-- $S_{\text{L3}}$: the size of the L3 cache; $N_{\text{active/L3}}$: the number of threads running at once on that L3
-  cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active/L3}}$: each thread's share of the L3 cache.
-- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations; $N_{\text{chunks}}^{*}$: the
-  $N_{\text{chunks}}$ with the lowest wall time.
-- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
-- **Cache-resident**: the workspace fits inside the caches.
-- **SIMD vectorisation**: the CPU applying one instruction to 4 or 8 numbers at once, which needs loops of enough
-  iterations.
+- **CPU core**: one independent processing unit inside the CPU; each parallel MCMC chain normally runs on one core
+  (one thread).
+- **MCMC chain**: one independent simulation run of the sampler exploring the posterior distribution; multiple
+  chains are run in parallel to check convergence and collect samples faster.
+- **Gradient evaluation**: computing the log posterior density and its derivatives with respect to every parameter
+  (done at every leapfrog step of HMC).
+- **L1, L2 and L3 caches**: three levels of fast memory built directly into the CPU, from smallest and fastest
+  (L1) to largest and slowest (L3). L1 and L2 are private to one core, whereas L3 is shared across a group of cores.
+- **Main RAM**: the computer's main memory (much larger than the CPU caches, but 10-50x slower to access).
+- **Memory-bandwidth**: how much data (in GB/sec) can be transferred between memory and the CPU; all cores share
+  the same memory-bandwidth to main RAM.
+- **Memory-bandwidth-bound**: the sampler spends most of its time waiting for data to arrive from main RAM rather
+  than doing calculations.
+- **Chunk** and **workspace**: a chunk is one subset of the $N$ observations; the workspace is the single block of
+  memory holding the values and derivatives of one chunk, allocated once before sampling and reused for every chunk.
+- $M_{\text{grad}}$: the total memory needed for one gradient evaluation without chunking; $N_{\text{chunks}}$: the
+  number of chunks; $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$: the memory of one chunk.
+- $S_{\text{L3}}$: the size of the L3 cache shared by a group of cores; $N_{\text{active}}$: the number of active
+  threads sharing that L3 cache; $S_{\text{target}} = S_{\text{L3}} / N_{\text{active}}$: each thread's share of
+  that L3 cache.
+- $N_{\text{chunks}}^{*}$: the number of chunks that gives the fastest gradient evaluation (the bottom of the
+  U-curve).
+- **CPU vectorisation (SIMD)**: the CPU applying one mathematical instruction to 4 or 8 numbers at once, which
+  requires chunks to remain large enough for long inner loops.
 
 
-The figure above summarises this.
-In panel (a), we can see the four memory tiers and the condition which the number of chunks has to satisfy:
-reducing the working set of each chunk, $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$, until
-$M_{\text{chunk}} \le S_{\text{target}}$ keeps the one reused chunk workspace inside the core's L2 cache or inside the
-thread's share of the L3 cache.
-In panel (b), we can see that the wall time per gradient evaluation forms a U-curve as $N_{\text{chunks}}$
-increases (on a log scale), with three regimes:
-(i) with too few chunks (on the left; $N_{\text{chunks}} = 1$ is the standard, non-chunked Stan model), a large-$N$
-tape does not fit into the L3 cache, and the evaluation is memory bandwidth bound;
-(ii) at the minimum, $N_{\text{chunks}} = N_{\text{chunks}}^{*}$, one chunk-sized workspace - allocated once before sampling and reused
-in place for every chunk $c = 1, \dots, N_{\text{chunks}}$ - fits inside the L2 cache or the thread's share of the L3
-cache, so that nothing is read from main RAM; and
-(iii) with too many chunks (on the right), each chunk becomes too small, and the overhead of the loop over the chunks
-(and, possibly, the loss of SIMD vectorisation within each chunk) makes the evaluation slower again.
+The figure above summarises both the hardware layout and its practical effect on runtime. In panel (a), the goal
+of chunking is simple: split the total gradient memory $M_{\text{grad}}$ into $N_{\text{chunks}}$ pieces so that
+the memory of a single chunk, $M_{\text{chunk}} = M_{\text{grad}} / N_{\text{chunks}}$, satisfies
+$M_{\text{chunk}} \le S_{\text{target}}$ (keeping the reused workspace inside the core's L2 cache or the thread's
+share of the L3 cache, and out of main RAM).
+
+In panel (b), we can see that the time per gradient evaluation forms a U-curve as $N_{\text{chunks}}$ increases,
+with three regimes: (i) on the left, with too few chunks ($N_{\text{chunks}} = 1$ is standard, non-chunked Stan),
+the active memory spills out of the L3 cache into main RAM and becomes memory-bandwidth-bound; (ii) in the middle,
+at $N_{\text{chunks}} = N_{\text{chunks}}^{*}$, one small workspace is reused in place inside the L2 or L3 cache,
+avoiding main RAM; and (iii) on the right, with far too many tiny chunks, extra loop overhead and loss of CPU
+vectorisation slow the evaluation back down.
 
 
 ### How auto-chunking scales from small to very large $N$
 
 
-![Working set of the standard (non-chunked) Stan model versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
+![Active memory of standard Stan versus cache-aware chunking from small to very large N](docs/assets/fig_chunking_N_scaling.svg)
 
 Definitions:
 
-- **Standard Stan (non-chunked)**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
-- **Autodiff tape**: the record of every operation of one evaluation of the log density; Stan's automatic
-  differentiation reads it backwards (the **reverse pass**) to compute the gradient, and its size is $O(N)$, i.e.,
-  proportional to the number of observations $N$.
-- **Intermediates**: the temporary values of that evaluation.
-- **L2 cache**: the fast memory of one CPU core; **L3 cache**: the larger, slower memory shared by the cores;
-  **main RAM**: the computer's memory, off the CPU, whose **memory bandwidth** (GB/sec) is shared by all of the cores.
-- $M_{\text{grad}}$: the memory of one evaluation of the log density and its gradient; $S_{\text{L2}}$: the size of
-  the L2 cache of one core; $S_{\text{L3}} / N_{\text{act}}$: each thread's share of the L3 cache, i.e., its size
-  $S_{\text{L3}}$ divided by the number of threads running on it, $N_{\text{act}}$.
-- **Cache thrash**: data repeatedly removed from the caches and read again from main RAM.
-- **Memory bandwidth bound**: the evaluation spends its time waiting for data from main RAM rather than computing.
-- **Workspace**: the memory which holds the values and derivatives of one chunk; it is allocated once before sampling
-  and reused for every chunk $c = 1, \dots, N_{\text{chunks}}$.
-- $N_{\text{chunks}}^{\text{eq}}$: the $N_{\text{chunks}}$ given by NicoStan's cache equations.
-- **Multi-chain scaling**: how the speed over all of the chains grows with the number of chains run in parallel.
+- **Standard Stan (no chunking)**: running the model in a single pass over all $N$ observations, i.e., with
+  $N_{\text{chunks}} = 1$.
+- **Active memory**: the memory that a chain actively reads from and writes to during one gradient evaluation
+  (including the autodiff tape and temporary intermediate arrays).
+- **Autodiff tape**: the list in memory recording every mathematical operation during the forward pass of a Stan
+  model, which automatic differentiation then reads backwards to compute the gradient.
+- **L2 cache**, **L3 share** ($S_{\text{L3}} / N_{\text{active}}$) and **Main RAM**: the three memory levels
+  relevant to a chunk workspace; $S_{\text{L2}}$ is the size of one core's private L2 cache.
+- **Cache thrashing**: data repeatedly being evicted from the fast CPU caches and having to be re-read from slower
+  main RAM.
+- **Memory-bandwidth wall**: the point at which all parallel chains saturate the shared connection to main RAM, so
+  adding more chains no longer speeds up sampling.
+- **Multi-chain scaling**: how much faster total sampling becomes as more chains are run in parallel across the CPU.
 
 
-The figure above compares the standard (i.e., non-chunked) Stan model ($N_{\text{chunks}} = 1$; top panel) with
-cache-aware chunking (bottom panel) at four sizes of $N$.
-More specifically:
+The figure above compares standard, non-chunked Stan ($N_{\text{chunks}} = 1$; top panel) against cache-aware
+chunking (bottom panel) across four dataset sizes:
 
-- **Small $N$** ($M_{\text{grad}} \le S_{\text{L2}}$): the whole tape already fits inside the core's L2 cache; hence,
-  one chunk is enough, and the two run at the same speed.
-- **Medium $N$** ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{act}}$): the non-chunked model spills
-  out of the L2 cache into the shared L3 cache, whereas chunking reuses one L2-sized workspace $N_{\text{chunks}}$ times.
-- **Large $N$** ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{act}}$): the non-chunked model no longer fits into the
-  thread's share of the L3 cache, and spills into main RAM (with the cache thrashing and the contention for the
-  memory bus that this causes), whilst chunking keeps the same workspace inside the L2/L3 caches; hence, the large
-  speed-ups appear at this size.
-- **Very large $N$** ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{act}}$): the $O(N)$ tape of the non-chunked
-  model is memory bandwidth bound in every chain, which limits the scaling over the chains.
-  On the other hand, chunking increases $N_{\text{chunks}}$ as $N$ grows, so that the working set stays at
-  $O(N / N_{\text{chunks}}) \le S_{\text{target}}$; hence, the speed-up over the non-chunked model grows with $N$,
-  and the scaling over the chains remains near-linear.
-
-
-### How chunking scales over the chains
+- **Small $N$** ($M_{\text{grad}} \le S_{\text{L2}}$): the whole gradient evaluation already fits inside one core's
+  private L2 cache; hence, one chunk is enough and both run at the same speed.
+- **Medium $N$** ($S_{\text{L2}} < M_{\text{grad}} \le S_{\text{L3}} / N_{\text{active}}$): standard Stan spills
+  out of the L2 cache into the shared L3 cache, whereas chunking keeps a smaller workspace inside L2 and reuses it
+  $N_{\text{chunks}}$ times.
+- **Large $N$** ($M_{\text{grad}} > S_{\text{L3}} / N_{\text{active}}$): standard Stan exceeds each thread's share
+  of the L3 cache and spills into main RAM - causing cache thrashing and contention for the shared
+  memory-bandwidth - whilst chunking keeps the exact same workspace inside the L2/L3 caches. This is where the
+  large speed-ups begin.
+- **Very large $N$** ($M_{\text{grad}} \ge 5 \times S_{\text{L3}} / N_{\text{active}}$): standard Stan hits the
+  memory-bandwidth wall across every chain and parallel scaling stalls. By contrast, chunking simply increases
+  $N_{\text{chunks}}$ as $N$ increases so that the single reused workspace remains inside L2/L3; hence, the
+  speed-up over standard Stan keeps growing with $N$, and multi-chain scaling stays near-linear.
 
 
-The figure below sketches the pattern of the measured parallel scaling of our benchmarks (one model at large $N$, on a
-96-core / 192-thread machine): the standard (non-chunked) Stan model stops scaling at around 32 threads, since every
-chain's tape spills into main RAM and the chains then compete for the same memory bandwidth, whereas with chunking
-the speed keeps growing with the number of chains, close to (but below) the ideal, linear, scaling.
-The same pattern holds for every chunking method of NicoStan (auto-chunking, `nico_reduce_sum` and the chunking of
-BayesMVP's models).
+### Measured parallel scaling on both CPUs
 
 
-![Sketch of the parallel scaling of the standard (non-chunked) Stan model versus chunking](docs/assets/fig_parallel_scaling_sketch.svg)
+The figure below shows actual measured parallel scaling at $N = 50,000$ (2-class latent class multivariate probit
+model, with 6 binary outcomes) on **both** of our CPUs: our 8-core / 16-thread **AMD Ryzen 7 5800H** laptop (panel
+(a)) and our 96-core / 192-thread **AMD EPYC 9654** workstation (panel (b)).
+
+On the 8-core laptop (panel (a)), standard non-chunked Stan stops scaling after just **4 chains** (peaking at
+2.6x and falling to 2.4x at 8 and 16 chains), and non-chunked BayesMVP barely scales at all (1.5x at 4 chains,
+dropping to 1.1x at 16 chains). With chunking turned on, however, both Stan autodiff (7.2x at 8 physical cores)
+and BayesMVP (7.0x at 8 cores, 7.8x at 16 threads) scale cleanly right across all 8 physical cores.
+
+On the 96-core AMD EPYC 9654 workstation (panel (b)), the same memory-bandwidth wall shows up on a much larger
+scale. Without chunking, standard Stan peaks at 48 chains (21.9x) and then **drops almost in half** to 11.5x at
+180 chains (and non-chunked BayesMVP drops from 11.2x down to 6.4x), because adding more chains simply makes them
+evict each other's data from L3 and fight over main RAM. With chunking, total speed keeps climbing all the way to
+180 threads (48.1x for chunked Stan autodiff, and 59.1x for chunked BayesMVP).
+
+
+![Measured multi-chain scaling on both the AMD Ryzen 7 5800H laptop and the AMD EPYC 9654 workstation at N = 50,000](docs/assets/fig_parallel_scaling_sketch.svg)
 
 Definitions:
 
-- **Speed-up over one chain**: the number of iterations per second over all of the chains, divided by that of one
-  chain on one thread.
-- **Ideal (linear) scaling**: a speed-up equal to the number of chains, i.e., every chain running as fast as one chain
-  alone.
-- **Standard (non-chunked) Stan**: the model as Stan runs it, i.e., with $N_{\text{chunks}} = 1$.
+- **Speed-up over 1 chain**: total chain-iterations per second across all parallel chains, divided by the speed of
+  1 chain running alone on 1 thread.
+- **Ideal (perfectly linear) scaling**: a speed-up equal to the number of chains (e.g., 8x on 8 cores), meaning no
+  slowdown from sharing hardware resources.
+- **Physical cores vs. threads**: each physical core can run 2 software threads (simultaneous multithreading /
+  hyperthreading); hence the AMD Ryzen 7 5800H has 8 physical cores (16 threads) and the AMD EPYC 9654 has 96
+  physical cores (192 threads).
+- **Standard Stan (1 chunk)**: the unchanged Stan model run without chunking ($N_{\text{chunks}} = 1$).
+
+
+For the full-model sampling speed-ups across our benchmark suite - reaching **up to 100-fold faster** than standard
+Stan without NicoSIMD, and **up to 250-fold faster** with NicoSIMD's fused functions at large $N$ - see
+[Benchmarks](#benchmarks).
 
 
 ### Minimal R example
 
 
-Auto-chunking is turned on with `auto_chunking = TRUE` in `NicoStan::Nico_model$new()`, with the `.stan` file
-unchanged.
-When `num_chunks_burnin` and `num_chunks_sampling` are not given to `$sample()`, NicoStan computes both from the L2
-and L3 caches of the computer and the memory of one gradient evaluation of the model (i.e., from the equations
-above, with nothing timed unless `time_the_layout_choice = TRUE`); alternatively, both can be given explicitly:
+Auto-chunking is turned on with `auto_chunking = TRUE` in `NicoStan::Nico_model$new()`, leaving the `.stan` file
+completely unchanged. When `num_chunks_burnin` and `num_chunks_sampling` are omitted from `$sample()`, NicoStan
+detects the computer's L2 and L3 cache sizes and chooses both chunk counts automatically (nothing is timed unless
+`time_the_layout_choice = TRUE`); alternatively, either value can be supplied explicitly:
 
 ```r
 model <-  NicoStan::Nico_model$new(Model_type           = "Stan",
@@ -2438,51 +2483,56 @@ fit_summary <-  model$summary(save_log_lik_trace = FALSE)
 ```
 
 
-### How chunking differs from tiling, i.e., cache blocking
+### How chunking differs from loop tiling (cache blocking)
+
 
 Chunking was developed independently, starting from the hand-written C++ (with manually derived gradients) of
-[BayesMVP](https://github.com/CerulloE1996/BayesMVP).
-The closest existing idea is loop tiling, also called cache blocking ("blocking" is Eigen's own term), which linear
-algebra libraries such as [Eigen](https://eigen.tuxfamily.org) use for single operations, e.g., matrix
-multiplication: Eigen reads the CPU's L1, L2 and L3 cache sizes and splits each matrix product into blocks that fit
-in them.
-Chunking differs in three ways:
-(i) it applies to the log density and its gradient as a whole, not only to linear algebra operations such as matrix
-products: in BayesMVP, to the entire hand-written log-density-and-gradient function; and, in NicoStan, to every
-function of the Stan math library (including its reverse pass) and - in progress - to Stan's autodiff engine itself
-(i.e., the creation of each node of the autodiff tape and the accumulation of its adjoints), so that element-by-element
-loops in a Stan model are chunked too;
-(ii) the chunk size is calculated for one active thread's share of the cache at the run's actual load (i.e., the
-number of chains times the number of threads per chain), whereas Eigen divides the L3 cache only between the threads
-of the one product it is computing, and otherwise assumes that the whole cache is its own; more specifically, with
-many chains running at once, each Eigen product assumes far more cache than it actually gets (in Eigen's own source,
-a "TODO" notes that it has no reliable way to get the actual amount of cache per core); and
-(iii) every container of more than min(48, chunk_size - 1) elements lives in one workspace, made once before
-sampling and reused for every chunk, whereas Eigen allocates the buffers of its blocks on every matrix product (on the
-stack if small, otherwise on the heap).
-Hence, chunking gives large speed-ups even for operations that Eigen already blocks.
+[BayesMVP](https://github.com/CerulloE1996/BayesMVP). The closest existing concept in numerical computing is loop
+tiling, also called cache blocking ("blocking" is Eigen's own term), which linear algebra libraries such as
+[Eigen](https://eigen.tuxfamily.org) use for single matrix operations: Eigen reads the CPU's cache sizes and splits
+an individual matrix product into smaller blocks that fit in cache.
+
+Cache-aware chunking in NicoStan and BayesMVP differs in three important ways:
+
+- **Firstly, whole-gradient scope:** chunking applies to the entire log-density and gradient evaluation as one
+  unit, rather than to isolated matrix operations. In BayesMVP it chunks the entire hand-written
+  log-density-and-gradient function; in NicoStan it chunks Stan math functions (including their reverse passes) and
+  Stan's autodiff evaluation itself, so that general model code and loops over observations are chunked too.
+- **Secondly, load-aware cache budgeting:** the chunk size is computed for one active thread's actual share of the
+  L3 cache at the run's true parallel load (chains times threads per chain). By contrast, Eigen divides the L3
+  cache only across the threads of the single matrix product it is executing, assuming the rest of the CPU is idle;
+  when many chains run in parallel, Eigen assumes far more cache per thread than actually exists.
+- **Thirdly, one pre-allocated workspace:** every container bigger than `min(48, chunk_size - 1)` elements lives
+  inside a single workspace allocated once before sampling and reused in place for every chunk (only tiny arrays no
+  bigger than `min(48, chunk_size - 1)` elements are ever created outside it). By contrast, Eigen allocates block
+  buffers afresh on each matrix product. Hence, chunking gives substantial speed-ups even for operations that
+  Eigen already blocks.
 
 
 ### Auto-chunking over the standard, non-chunked Stan model
 
-Each ratio is the sampling speed (`TP_iter`, i.e., iterations per second over all chains, per 10 leapfrog steps) of a
-NicoStan version over that of the standard (i.e., non-chunked) Stan model: the same model written as a normal Stan model and run with
-Stan::math only, with no chunking of any kind (no `reduce_sum`, no `map_rect`, no auto-chunking).
-Each version is timed at its own fastest layout; each side of a ratio is a median of repeated timings (3 for
-each NicoStan version, 2 or 3 for the standard (i.e., non-chunked) model).
-Below each ratio is its layout: chains x threads per chain (number of chunks).
-**Bold**: more than 5x.
-The middle and larger N are 10,000 and 100,000 (Graded response IRT and 4LC-MVOP: 5000 and 50,000).
-The NicoStan versions are the same models, also written as normal Stan models, run with auto-chunking on.
-Comparisons 3 and 4, with `nico_reduce_sum`, are in
-[nico_reduce_sum over the standard (i.e., non-chunked) Stan model](#nico_reduce_sum-over-the-standard-non-chunked-stan-model).
 
-**Comparison 1:** the nico::math (AVX) model with the fused nico_ functions, auto-chunking on, over the faster of the
-two standard (i.e., non-chunked) Stan models, with Stan's own fused functions (`student_t` for the Robust Student-t regression,
-`poisson_log_glm` for the Weibull survival and `bernoulli_logit_glm` for the Hierarchical logistic regression) and
-without them (the 4LC-MVOP has only the one without).
+Each ratio below gives the sampling speed (`TP_iter`, defined as sampling iterations per second summed across all
+parallel chains at 10 leapfrog steps per iteration) of a chunked NicoStan version divided by that of standard,
+non-chunked Stan (the same Stan model compiled with `Stan::math` only and no chunking of any kind).
 
-| Model (N) | local-HPC, N = 500 | middle N | larger N | laptop, N = 500 | middle N | larger N |
+Each version is timed at its own fastest layout (chains, threads per chain, and number of chunks), shown beneath
+each ratio as `chains x threads per chain (number of chunks)`. Each side of a ratio is the median of repeated
+timings (3 repeats for each NicoStan version, and 2 or 3 for standard Stan). **Bold** values denote speed-ups
+above 5x.
+
+All timings were measured on **two machines**: our 96-core / 192-thread **AMD EPYC 9654** workstation (which runs
+the AVX-512 version) and our 8-core / 16-thread **AMD Ryzen 7 5800H** laptop (which runs the AVX2 version). For
+the first four models, the middle and larger dataset sizes are $N = 10,000$ and $N = 100,000$; for the IRT and
+4LC-MVOP models, they are $N = 5000$ and $N = 50,000$. Comparisons 3 and 4, using `nico_reduce_sum`, are in
+[nico_reduce_sum over the standard, non-chunked Stan model](#nico_reduce_sum-over-the-standard-non-chunked-stan-model).
+
+**Comparison 1:** `nico::math` (AVX) with the fused `nico_` functions and auto-chunking on, relative to the faster
+of the two standard (non-chunked) Stan baselines (with Stan's built-in fused functions - `student_t` for the
+Student-t regression, `poisson_log_glm` for Weibull survival, and `bernoulli_logit_glm` for hierarchical logistic
+regression - and without them; 4LC-MVOP has only the non-fused baseline).
+
+| Model (N) | AMD EPYC 9654, N = 500 | middle N | larger N | Ryzen 7 5800H, N = 500 | middle N | larger N |
 |---|---:|---:|---:|---:|---:|---:|
 | Shared-frailty Cox survival (500, 10,000, 100,000) | 1.88x<br><sub>180 x 1 (1)</sub> | 1.37x<br><sub>180 x 1 (8)</sub> | 2.27x<br><sub>180 x 1 (128)</sub> | 0.82x<br><sub>16 x 1 (1)</sub> | 0.73x<br><sub>16 x 1 (8)</sub> | 1.55x<br><sub>16 x 1 (256)</sub> |
 | Robust Student-t regression (500, 10,000, 100,000) | 4.34x<br><sub>180 x 1 (1)</sub> | **7.78x**<br><sub>180 x 1 (2)</sub> | **29.59x**<br><sub>180 x 1 (8)</sub> | 3.54x<br><sub>16 x 1 (1)</sub> | **5.25x**<br><sub>16 x 1 (2)</sub> | **18.08x**<br><sub>16 x 1 (8)</sub> |
@@ -2491,10 +2541,10 @@ without them (the 4LC-MVOP has only the one without).
 | Graded response IRT (500, 5000, 50,000) | 4.59x<br><sub>180 x 1 (1)</sub> | 3.92x<br><sub>180 x 1 (8)</sub> | **5.87x**<br><sub>180 x 1 (128)</sub> | 3.23x<br><sub>16 x 1 (2)</sub> | 2.29x<br><sub>16 x 1 (8)</sub> | 4.77x<br><sub>16 x 1 (128)</sub> |
 | Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP; 500, 5000, 50,000) | **12.48x**<br><sub>180 x 1 (1)</sub> | **17.69x**<br><sub>180 x 1 (32)</sub> | **24.73x**<br><sub>180 x 1 (128)</sub> | **8.42x**<br><sub>16 x 1 (4)</sub> | **8.09x**<br><sub>16 x 1 (64)</sub> | **16.99x**<br><sub>16 x 1 (256)</sub> |
 
-**Comparison 2:** the nico::math (AVX) model without fused functions, auto-chunking on, over the standard (i.e., non-chunked) Stan model
-without fused functions.
+**Comparison 2:** `nico::math` (AVX) without fused functions and auto-chunking on, relative to the standard
+(non-chunked) Stan model without fused functions.
 
-| Model (N) | local-HPC, N = 500 | middle N | larger N | laptop, N = 500 | middle N | larger N |
+| Model (N) | AMD EPYC 9654, N = 500 | middle N | larger N | Ryzen 7 5800H, N = 500 | middle N | larger N |
 |---|---:|---:|---:|---:|---:|---:|
 | Shared-frailty Cox survival (500, 10,000, 100,000) | 1.25x<br><sub>180 x 1 (1)</sub> | 1.63x<br><sub>180 x 1 (8)</sub> | 3.04x<br><sub>180 x 1 (256)</sub> | 1.49x<br><sub>16 x 1 (1)</sub> | 1.43x<br><sub>16 x 1 (32)</sub> | 2.05x<br><sub>16 x 1 (128)</sub> |
 | Robust Student-t regression (500, 10,000, 100,000) | 1.38x<br><sub>180 x 1 (1)</sub> | 2.90x<br><sub>180 x 1 (32)</sub> | **6.86x**<br><sub>180 x 1 (128)</sub> | 1.72x<br><sub>16 x 1 (1)</sub> | 3.37x<br><sub>16 x 1 (32)</sub> | **5.18x**<br><sub>16 x 1 (256)</sub> |
@@ -2509,81 +2559,80 @@ without fused functions.
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-Stan's [`reduce_sum`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) splits a sum (e.g., the
-log likelihood) into chunks, each evaluated on its own autodiff tape, in parallel with
-[oneTBB](https://github.com/oneapi-src/oneTBB);
-this is the basis of tape chunking (i.e., chunks small enough that each one's tape fits in the CPU's caches;
-see *Cache-aware chunking dramatically improves parallel scaling for HMC: Application to multivariate probit
-model*, in preparation).
+Stan's built-in [`reduce_sum`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) splits a sum (e.g., a
+log-likelihood summed across $N$ observations) into chunks, evaluating each chunk on its own local autodiff tape in
+parallel via [oneTBB](https://github.com/oneapi-src/oneTBB). This provides the foundation for explicit chunking
+within a Stan model (making each chunk small enough that its autodiff tape fits inside the CPU's L2 or L3 caches).
 
+However, with Stan's standard `reduce_sum`, part of the work still runs outside the chunks on the main tape.
+Specifically, when a model contains a nuisance block (e.g., one or more latent variables per subject, group or time
+point), the main tape still stores one node per nuisance value, copies each chunk's slice of that block, and runs
+single-threaded bookkeeping loops (recording the node addresses of the sliced argument, zeroing their partial
+derivatives, and adding each chunk's partial derivatives back into them) across the whole block. At large $N$, those
+passes over the full nuisance block exceed the CPU caches and spill into main RAM.
 
-However, with Stan's `reduce_sum`, some of the work still happens outside the chunks, on the main tape.
-For a nuisance block with one or more values per unit (e.g., per individual, group or time point),
-the main tape still holds one node per value, and `reduce_sum` copies each chunk's slice of the block.
-Its bookkeeping (the list of the addresses of the sliced argument's nodes, the zeroing of their partial
-derivatives, and adding each chunk's partial derivatives back into them) also runs over every value of the
-block, on one thread.
-These passes over the whole block grow with N, and at large N they no longer fit in the caches.
+`nico_reduce_sum` eliminates that bottleneck by moving this work inside the chunks:
 
+- **Chunk-local bookkeeping:** the address list, zeroing and derivative accumulation for the sliced argument are
+  done inside each chunk, for that chunk's slice only.
+- **Nuisance blocks held by NicoStan inside the chunks:** the nuisance blocks named in `nuisance_params` are
+  taken out of the Stan parameters and stored by NicoStan in a flat array; each chunk reads only its own slice into
+  its local chunk tape, and adds its nuisance derivatives directly back into NicoStan's gradient array, so the main
+  tape holds no nodes per nuisance value.
 
-`nico_reduce_sum` moves this work inside the chunks:
-
-- **Chunk-local bookkeeping:** the bookkeeping of the sliced argument (the addresses, the zeroing and the adding
-back) is done inside each chunk, for that chunk's slice only.
-- **Nuisance blocks held by NicoStan inside the chunks:** the nuisance blocks named in `nuisance_params` are taken
-out of the Stan parameters and held by NicoStan in one array; each chunk reads only its own slice of the block,
-whose values become nodes of the chunk's own tape only, and the chunk's nuisance derivatives are added straight
-into NicoStan's array of the gradient, so that the main tape holds no node per nuisance value.
-
-
-`nico_map_rect` is the counterpart of Stan's
-[`map_rect`](https://mc-stan.org/docs/stan-users-guide/parallelization.html), for models whose jobs must each
-return a vector (rather than one sum).
-Stan's `map_rect` keeps every job's inputs and their Jacobian on the main tape, so that a nuisance block read by
-the jobs is first gathered into job arguments on the main tape; `nico_map_rect` reads the nuisance values of each
-job inside that job, on the job's own nested tape, instead.
+Similarly, `nico_map_rect` is the counterpart of Stan's
+[`map_rect`](https://mc-stan.org/docs/stan-users-guide/parallelization.html) for models whose parallel jobs must
+each return a vector rather than a single scalar sum. Whereas Stan's `map_rect` gathers every job's inputs and
+Jacobians onto the main tape, `nico_map_rect` reads each job's nuisance values directly inside that job's own
+local tape instead.
 
 
 ### What nico_reduce_sum gives
 
 
-For the stochastic volatility model (non-centred, with one latent innovation per time point as its nuisance block),
-`nico_reduce_sum` is faster than Stan's `reduce_sum` at every N, and its gain grows with N.
-The table gives the sampling speed (`TP_iter`, i.e., iterations per second over all chains) of the
-nico::math (AVX) version with `nico_reduce_sum` over that of the same version with Stan's `reduce_sum`, each at its
-own fastest layout of chains, threads per chain and chunks (from the saved layout timings):
+For the discrete-time AR(1) stochastic volatility model (non-centred, with one latent innovation per time point as
+its nuisance block), `nico_reduce_sum` is faster than Stan's `reduce_sum` at every $N$, and its gain rises with
+$N$.
 
-| N | Gain over Stan's `reduce_sum`: local-HPC (AVX-512) | Gain over Stan's `reduce_sum`: laptop (AVX2) |
+The table below reports the sampling speed (`TP_iter`, i.e., sampling iterations per second across all parallel
+chains) of the `nico::math` (AVX) version with `nico_reduce_sum` divided by that of the same version with Stan's
+`reduce_sum`, each timed at its own fastest layout of chains, threads per chain and chunks (on our AMD EPYC 9654
+workstation running AVX-512 and our AMD Ryzen 7 5800H laptop running AVX2):
+
+| N | Gain over Stan's `reduce_sum`: AMD EPYC 9654 (AVX-512) | Gain over Stan's `reduce_sum`: AMD Ryzen 7 5800H (AVX2) |
 |---:|---:|---:|
 | 500 | 1.13x | 1.17x |
 | 10,000 | 1.30x | 1.36x |
 | 50,000 | 2.11x | 2.54x |
 
-With `nico_reduce_sum`, the AVX-512 version of this model is 3.02x, 4.23x and 5.21x faster than its Stan::math
-version (local-HPC, N = 500, 10,000 and 50,000), and the AVX2 version 2.97x, 4.52x and 4.69x (laptop), i.e.,
-rising with N.
+With `nico_reduce_sum`, the AVX-512 version of this model is 3.02x, 4.23x and 5.21x faster than its `Stan::math`
+version on the AMD EPYC 9654 ($N = 500, 10,000$ and $50,000$), and the AVX2 version is 2.97x, 4.52x and 4.69x
+faster on the AMD Ryzen 7 5800H laptop - i.e., rising with $N$.
 
-
-The speed-ups of the nico::math (AVX) versions over Stan::math for every benchmark model are in [AVX-512 and AVX2 speed-ups over Stan::math](#avx-512-and-avx2-speed-ups-over-stanmath).
+The speed-ups of the `nico::math` (AVX) versions over `Stan::math` for every benchmark model are in
+[AVX-512 and AVX2 speed-ups over Stan::math](#avx-512-and-avx2-speed-ups-over-stanmath).
 
 
 ### nico_reduce_sum over the standard, non-chunked Stan model
 
-Each ratio is the sampling speed (`TP_iter`, i.e., iterations per second over all chains, per 10 leapfrog steps) of a
-NicoStan version over that of the standard (i.e., non-chunked) Stan model: the same model written as a normal Stan model and run with
-Stan::math only, with no chunking of any kind (no `reduce_sum`, no `map_rect`, no auto-chunking).
-Each version is timed at its own fastest layout; each side of a ratio is a median of repeated timings (3 for
-each NicoStan version, 2 or 3 for the standard (i.e., non-chunked) model).
-Below each ratio is its layout: chains x threads per chain (number of chunks).
-**Bold**: more than 5x.
-The middle and larger N are 10,000 and 100,000 (Graded response IRT and 4LC-MVOP: 5000 and 50,000).
-Comparisons 1 and 2, with auto-chunking, are in
-[Auto-chunking over the standard (i.e., non-chunked) Stan model](#auto-chunking-over-the-standard-non-chunked-stan-model).
 
-**Comparison 3:** the nico::math (AVX) model with the fused nico_ functions and `nico_reduce_sum` (the Shared-frailty
-Cox survival model also with `nico_map_rect`), auto-chunking off, over the faster of the two standard (i.e., non-chunked) Stan models.
+Each ratio below gives the sampling speed (`TP_iter`, i.e., sampling iterations per second across all parallel chains
+at 10 leapfrog steps per iteration) of a chunked NicoStan version divided by that of standard, non-chunked Stan
+(run with `Stan::math` only and no chunking of any kind).
 
-| Model (N) | local-HPC, N = 500 | middle N | larger N | laptop, N = 500 | middle N | larger N |
+Each version is timed at its own fastest layout (shown beneath each ratio as `chains x threads per chain (number of
+chunks)`), and each side is the median of repeated timings (3 repeats for NicoStan; 2 or 3 for standard Stan).
+**Bold** values denote speed-ups above 5x.
+
+For the first four models, the middle and larger dataset sizes are $N = 10,000$ and $N = 100,000$; for the IRT and
+4LC-MVOP models, they are $N = 5000$ and $N = 50,000$. Comparisons 1 and 2, with auto-chunking, are in
+[Auto-chunking over the standard, non-chunked Stan model](#auto-chunking-over-the-standard-non-chunked-stan-model).
+
+**Comparison 3:** `nico::math` (AVX) with the fused `nico_` functions and `nico_reduce_sum` (the Shared-frailty Cox
+survival model also uses `nico_map_rect`), auto-chunking off, relative to the faster of the two standard
+(non-chunked) Stan baselines.
+
+| Model (N) | AMD EPYC 9654, N = 500 | middle N | larger N | Ryzen 7 5800H, N = 500 | middle N | larger N |
 |---|---:|---:|---:|---:|---:|---:|
 | Shared-frailty Cox survival (500, 10,000, 100,000) | 1.62x<br><sub>180 x 1 (1)</sub> | 0.67x<br><sub>180 x 1 (2)</sub> | 2.23x<br><sub>180 x 1 (128)</sub> | 1.38x<br><sub>16 x 1 (1)</sub> | 0.85x<br><sub>16 x 1 (8)</sub> | 1.42x<br><sub>16 x 1 (128)</sub> |
 | Robust Student-t regression (500, 10,000, 100,000) | **5.40x**<br><sub>180 x 1 (1)</sub> | **5.50x**<br><sub>180 x 1 (2)</sub> | **20.84x**<br><sub>180 x 1 (8)</sub> | **5.40x**<br><sub>16 x 1 (1)</sub> | 4.53x<br><sub>16 x 1 (2)</sub> | **11.91x**<br><sub>16 x 1 (8)</sub> |
@@ -2592,10 +2641,11 @@ Cox survival model also with `nico_map_rect`), auto-chunking off, over the faste
 | Graded response IRT (500, 5000, 50,000) | **5.33x**<br><sub>180 x 1 (2)</sub> | **6.94x**<br><sub>180 x 1 (2)</sub> | **11.65x**<br><sub>180 x 1 (32)</sub> | 4.49x<br><sub>16 x 1 (2)</sub> | **5.16x**<br><sub>16 x 1 (4)</sub> | **7.35x**<br><sub>16 x 1 (32)</sub> |
 | Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP; 500, 5000, 50,000) | **10.86x**<br><sub>180 x 1 (2)</sub> | **15.92x**<br><sub>180 x 1 (8)</sub> | **21.07x**<br><sub>180 x 1 (128)</sub> | **7.79x**<br><sub>16 x 1 (2)</sub> | **10.41x**<br><sub>16 x 1 (32)</sub> | **14.96x**<br><sub>16 x 1 (512)</sub> |
 
-**Comparison 4:** the nico::math (AVX) model without fused functions, with `nico_reduce_sum` (the Shared-frailty Cox
-survival model also with `nico_map_rect`), auto-chunking off, over the standard (i.e., non-chunked) Stan model without fused functions.
+**Comparison 4:** `nico::math` (AVX) without fused functions and with `nico_reduce_sum` (plus `nico_map_rect` for
+Shared-frailty Cox survival), auto-chunking off, relative to the standard (non-chunked) Stan model without fused
+functions.
 
-| Model (N) | local-HPC, N = 500 | middle N | larger N | laptop, N = 500 | middle N | larger N |
+| Model (N) | AMD EPYC 9654, N = 500 | middle N | larger N | Ryzen 7 5800H, N = 500 | middle N | larger N |
 |---|---:|---:|---:|---:|---:|---:|
 | Shared-frailty Cox survival (500, 10,000, 100,000) | 1.13x<br><sub>180 x 1 (1)</sub> | 1.17x<br><sub>180 x 1 (4)</sub> | 2.60x<br><sub>180 x 1 (128)</sub> | 1.76x<br><sub>16 x 1 (1)</sub> | 1.07x<br><sub>16 x 1 (8)</sub> | 1.86x<br><sub>16 x 1 (256)</sub> |
 | Robust Student-t regression (500, 10,000, 100,000) | 0.95x<br><sub>180 x 1 (1)</sub> | 1.57x<br><sub>180 x 1 (8)</sub> | **7.17x**<br><sub>180 x 1 (64)</sub> | 1.16x<br><sub>16 x 1 (1)</sub> | 1.88x<br><sub>16 x 1 (4)</sub> | 4.74x<br><sub>8 x 2 (64)</sub> |
@@ -2608,100 +2658,85 @@ survival model also with `nico_map_rect`), auto-chunking off, over the standard 
 ### What it changes inside Stan's autodiff system
 
 
-`nico_reduce_sum` directly modifies Stan's internal automatic differentiation (autodiff) system, i.e., the part
-of the [Stan math library](https://github.com/stan-dev/math) that computes the gradient of the log density
-([Carpenter et al., 2015](https://arxiv.org/abs/1509.07164)), rather than only the Stan model.
-Stan uses reverse-mode autodiff ([Margossian, 2019](https://arxiv.org/abs/1811.05031)): each operation in the
-model is recorded as a node (a `vari`) on a tape (i.e., a list of every operation, in the order in which it was
-evaluated, kept in Stan's own block of memory, the "arena").
-The gradient is then computed by one sweep backwards over the tape, in which each node passes its adjoint (i.e.,
-the derivative of the log density with respect to that node's value) back to the nodes it was computed from.
+`nico_reduce_sum` directly modifies Stan's internal automatic differentiation (autodiff) engine - the part of the
+[Stan math library](https://github.com/stan-dev/math) that computes the gradient of the log density
+([Carpenter et al., 2015](https://arxiv.org/abs/1509.07164)) - rather than only transforming the `.stan` model file.
 
+Stan uses reverse-mode autodiff ([Margossian, 2019](https://arxiv.org/abs/1811.05031)): each mathematical
+operation in the forward evaluation is recorded as a node (called a `vari`) on an autodiff tape stored in Stan's
+memory allocator (the "arena"). The gradient is then computed in a single backwards sweep over that tape, in which
+each node passes its **adjoint** (the partial derivative of the log density with respect to that node's value) back
+to its input nodes.
 
-More specifically, for a model with nuisance blocks NicoStan changes these parts of this system:
+More specifically, for a model with nuisance blocks NicoStan modifies three parts of this system:
 
-- **Stan math's `reduce_sum`** (the C++ header file `stan/math/rev/functor/reduce_sum.hpp`): the bookkeeping of
-the sliced argument (the list of its nodes' addresses, the zeroing of their partial derivatives, and adding each
-chunk's partial derivatives back into its nodes) is done by each chunk, for its own slice only; furthermore, for a
-nuisance block held by NicoStan, each chunk makes the nodes of its own nuisance values on its own tape (from
-NicoStan's array of values), and their derivatives are added into NicoStan's array of the gradient, so that the
-main tape holds no node per nuisance value.
-- **Stan math's `map_rect`** (`stan/math/rev/functor/map_rect_concurrent.hpp`), for `nico_map_rect`: each job
-reads its own nuisance values on its own nested tape.
+- **Stan math's `reduce_sum`** (in `stan/math/rev/functor/reduce_sum.hpp`): the bookkeeping for the sliced argument
+  (listing node addresses, zeroing partial derivatives and adding chunk derivatives back) runs inside each chunk for
+  that chunk's slice only; furthermore, each chunk creates autodiff nodes only for its own slice of NicoStan's
+  nuisance array and writes its derivatives straight back into NicoStan's gradient array, leaving zero per-unit
+  nuisance nodes on the main tape.
+- **Stan math's `map_rect`** (in `stan/math/rev/functor/map_rect_concurrent.hpp`), for `nico_map_rect`: each job
+  reads and differentiates its own nuisance values on its own local tape.
 - **BridgeStan's gradient call** ([BridgeStan](https://github.com/roualdes/bridgestan)'s `src/model_rng.cpp` and
-`src/bridgestan.cpp`), so that the gradient of the nuisance block is returned from NicoStan's array, without extra
-copies.
+  `src/bridgestan.cpp`): returns the nuisance-block gradient directly from NicoStan's array without extra copies.
 
+On Linux, every NicoStan model is also compiled with an addition to Stan math's arena
+(`stan/math/memory/stack_alloc.hpp`) that lets NicoStan release the memory of each thread's tape cleanly once its
+sampling call finishes.
 
-On Linux, every NicoStan model is also compiled with a change to Stan math's arena
-(`stan/math/memory/stack_alloc.hpp`),
-which lets NicoStan release the memory of each thread's tape after its sampling call.
-
-
-The gradient is the same as that of the original model, up to the order of a few floating-point additions; we
-checked this for the stochastic volatility, hierarchical logistic regression, joint longitudinal and survival,
-population pharmacokinetic and IRT models (96 cases per model; largest relative difference 4.9e-16;
-see *NicoStan: between-chain adaptive hybrid diffusion-pathspace HMC for general Stan models*, in preparation).
+Because these changes affect only memory layout and where partial sums are accumulated, the resulting gradient matches
+the unmodified Stan model to machine precision (verified across stochastic volatility, hierarchical logistic
+regression, joint longitudinal-survival, population pharmacokinetic and IRT models across 96 cases per model;
+largest relative difference 4.9e-16).
 
 
 ### Why it does not change the existing Stan, BridgeStan or cmdstanr installation
 
 
-None of these changes are made to the existing installation of Stan.
-Stan's C++ code is "header-only" for the most part, i.e., it is not a library installed once and shared by every
-model, but source code that is compiled into each model's own library (the `.so` file) when that model is built;
-hence a change to Stan's code only affects the models that are compiled with the changed copy of it.
+None of these edits are made to any existing Stan, BridgeStan or CmdStan installation. Stan's C++ math code is
+largely header-only - i.e., rather than a shared system library, it is source code compiled directly into each
+model's own `.so` file when that model is built - so changes to it affect only models compiled against that
+copy.
 
+NicoStan therefore copies the BridgeStan installation (including its bundled Stan math library) into its own cache
+folder (`tools::R_user_dir("NicoStan", "cache")`), patches that private copy only, points BridgeStan at the cache
+copy only whilst compiling a NicoStan model, and restores the original path immediately afterwards. In other words:
 
-NicoStan therefore makes its own copy of the BridgeStan installation (which contains its own copy of
-the Stan math library), in R's cache folder for NicoStan (`tools::R_user_dir("NicoStan", "cache")`), makes its
-changes to that copy only, and points BridgeStan at the copy only whilst it compiles a NicoStan model, then points it
-back at the original installation straight away.
-In other words:
+- The original BridgeStan folder is only read (to be copied), never modified.
+- [CmdStan](https://github.com/stan-dev/cmdstan) (used by [cmdstanr](https://mc-stan.org/cmdstanr/) and
+  [CmdStanPy](https://mc-stan.org/cmdstanpy/)) and [rstan](https://mc-stan.org/rstan/) are never touched at all.
+- Any model compiled with cmdstanr, rstan or BridgeStan directly continues to build against its own unmodified copy
+  of Stan, exactly as before.
 
-- The original BridgeStan folder is only read (to be copied), never written;
-- [CmdStan](https://github.com/stan-dev/cmdstan) (which [cmdstanr](https://mc-stan.org/cmdstanr/) and
-[CmdStanPy](https://mc-stan.org/cmdstanpy/) use, and which has its own separate copy of the Stan math library)
-and [rstan](https://mc-stan.org/rstan/) are never written by NicoStan at all;
-- Any model compiled with cmdstanr, rstan or BridgeStan itself is compiled against its own, original copy of
-Stan, exactly as before.
-
-
-Note that each change is only made when the lines of the copied file are exactly those NicoStan expects; otherwise
-NicoStan stops with an error, rather than changing a file which differs from the one it expects (e.g., one from a
-newer version of Stan).
-Each private copy is named after the path of the original BridgeStan installation, its arena file and the content
-of NicoStan's changes, so that a new version of either makes a new copy (rather than reusing an old one); deleting
-the cache folder removes every copy, and NicoStan simply makes a new one the next time it is needed.
-These changes are currently made on Linux only.
+Each patch is applied only when the copied file matches the exact expected source lines; otherwise NicoStan stops
+with an error rather than patching a mismatched Stan version. Each cached copy is keyed by the BridgeStan path,
+arena file and patch contents, so deleting the cache folder simply causes NicoStan to build a fresh copy on the next
+run. These changes are currently available on Linux only.
 
 
 ### How to write a model for it
 
 
-1. Declare each nuisance block in the `parameters` block, as one of: `vector[E]`, `row_vector[E]`,
-`array[E] real`, `array[E] vector[K]`, `array[E] row_vector[K]`, `matrix[R, C]` (read whole where it is used),
-`array[A] matrix[R, C]`, or a tuple of these (each component of a tuple becomes a nuisance block of its own),
-with `E` its number of units.
-Each may have one constraint, `<lower = a>`, `<upper = b>`, `<lower = a, upper = b>`, `<offset = a>`,
-`<multiplier = b>` or `<offset = a, multiplier = b>`, with bounds that do not use a nuisance block: NicoStan then
-holds the block's unconstrained values, as Stan's own sampler does, and adds the log-Jacobian of the transform to
-the target once per value.
-Any other block (e.g., an array of tuples, or an array of more dimensions) stops with an error saying so.
-2. Make the nuisance block the **sliced** argument of `reduce_sum` or `reduce_sum_static` (which may also be
-written `nico_reduce_sum_static`), and put everything whose size grows with N (e.g., the nuisance block's prior,
-the likelihood terms) inside the partial-sum function.
-Note that `reduce_sum` slices arrays only, so a `vector[E]` block should be declared as `array[E] real` here
-(otherwise NicoStan stops with an error).
-A nuisance block that is a shared argument of the partial-sum function is also read inside the chunks.
-3. Give the names of the nuisance blocks with `nuisance_params` (see
-[Example 2](#example-2-several-nuisance-blocks)).
+1. Declare each nuisance block in the `parameters` block as one of `vector[E]`, `row_vector[E]`, `array[E] real`,
+   `array[E] vector[K]`, `array[E] row_vector[K]`, `matrix[R, C]` (read whole where used), `array[A] matrix[R, C]`,
+   or a tuple of these (each component of a tuple becomes its own nuisance block), where `E` is the number of units.
+   Each block may have one standard constraint (`<lower = a>`, `<upper = b>`, `<lower = a, upper = b>`,
+   `<offset = a>`, `<multiplier = b>` or `<offset = a, multiplier = b>`) whose bounds do not depend on a nuisance
+   block; NicoStan holds the unconstrained values and adds the log-Jacobian automatically. Any other container type
+   stops with a descriptive error.
+2. Make the nuisance block the **sliced** argument of `reduce_sum` or `reduce_sum_static` (also accepted as
+   `nico_reduce_sum_static`), and place the observation-level calculations (the nuisance prior and likelihood terms)
+   inside the partial-sum function. Note that Stan's `reduce_sum` slices arrays only, so a 1-D `vector[E]` block
+   must be declared as `array[E] real` here (otherwise NicoStan stops with an error). A nuisance block passed as a
+   shared argument is also read inside the chunks.
+3. Name the nuisance blocks in `Nico_model$new()` via `nuisance_params` (see
+   [Example 2](#example-2-several-nuisance-blocks)).
 
 
-For instance, for the hierarchical logistic regression (with a random intercept and a random slope for each
-group, in non-centred form), the nuisance block `beta_raw` is sliced by groups,
-and each chunk evaluates the prior of its groups' `beta_raw` and the likelihood of their observations
-(the data are sorted by group in `transformed data`, so that each chunk's observations are contiguous):
+For example, in the hierarchical logistic regression with a non-centred random intercept and random slope per group,
+the nuisance block `beta_raw` is sliced by group, and each chunk evaluates both the prior on its groups' `beta_raw`
+and the likelihood of their observations (with the data sorted by group in `transformed data` so each chunk's
+observations are contiguous):
 
 ```stan
 functions {
@@ -2738,17 +2773,15 @@ model {
 }
 ```
 
-(the full model, with its `data` and `transformed data` blocks, is
-`inst/examples/benchmark_models/hierarchical_logistic_regression_chunked.stan`), and it is fitted with
+The full model (with its `data` and `transformed data` blocks) is
+`inst/examples/benchmark_models/hierarchical_logistic_regression_chunked.stan`, and it is fitted with
 `nuisance_params = c("beta_raw")`.
 
-
-NicoStan then writes the `nico_reduce_sum` version of the model next to it: each nuisance block's declaration is
-kept as a comment, the `reduce_sum` call is given the block's term indices as its sliced argument, and a copy of
-the partial-sum function (named `<function>_nicostan_chunked_of_<block>`) reads the chunk's own values at its start,
-under the name of its sliced argument, so that the rest of the function is unchanged.
-Any other use of a nuisance block (outside `reduce_sum`) reads its values where it is used; these values are
-correct, but not chunked.
+When compiling, NicoStan writes the `nico_reduce_sum` version of the model next to the original: each nuisance block's
+declaration is kept as a comment, the `reduce_sum` call receives the block's indices as its sliced argument, and a
+copy of the partial-sum function (named `<function>_nicostan_chunked_of_<block>`) reads that chunk's own values at
+its start under the sliced argument's name, leaving the rest of the function unchanged. Any use of a nuisance block
+outside `reduce_sum` still evaluates correctly, though it is not chunked.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->

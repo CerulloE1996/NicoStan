@@ -150,8 +150,13 @@ readme = readme.replace("# NicoStan\n", '# NicoStan <img src="docs/assets/NicoSt
 markdown = readme
 
 
+PAGE_FILES = {file_name for file_name, _ in PAGES} | {EXAMPLE_PAGE}
+
+
 def url(text):
     if text.startswith(("https://", "http://", "#")):
+        return text
+    if text.split("#", 1)[0] in PAGE_FILES:
         return text
     if text.startswith("inst/examples/") and text.endswith((".stan", ".R")) and (ROOT / text).is_file():
         return EXAMPLE_PAGE + "#" + anchor_of_example_file(text)
@@ -163,11 +168,13 @@ def url(text):
 def inline(text):
     result = []
     position = 0
-    pattern = r"`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|<br>|<sub>.*?</sub>"
+    pattern = r"\$\$[^$]+\$\$|\$[^$\n]+\$|`[^`]+`|\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*|<br>|<sub>.*?</sub>"
     for match in re.finditer(pattern, text):
         result.append(escape(text[position:match.start()]))
         token = match.group()
-        if token.startswith("`"):
+        if token.startswith("$"):
+            result.append(escape(token))
+        elif token.startswith("`"):
             result.append("<code>" + escape(token[1:-1]) + "</code>")
         elif token == "<br>":
             ## (the line break and the small print of the table cells, as GitHub shows them)
@@ -178,9 +185,11 @@ def inline(text):
             ## Bold text is rendered recursively, so code and links inside it work ("**Specialised [BayesMVP](...) models:**"
             ## showed the raw link and its long URL pushed the page wider than a phone screen).
             result.append("<strong>" + inline(token[2:-2]) + "</strong>")
+        elif token.startswith("*"):
+            result.append("<em>" + inline(token[1:-1]) + "</em>")
         else:
             link = re.fullmatch(r"\[([^\]]+)\]\(([^)]+)\)", token)
-            result.append('<a href="' + escape(url(link[2]), quote=True) + '">' + escape(link[1]) + "</a>")
+            result.append('<a href="' + escape(url(link[2]), quote=True) + '">' + inline(link[1]) + "</a>")
         position = match.end()
     result.append(escape(text[position:]))
     return "".join(result)
@@ -271,8 +280,20 @@ def render(text):
             out.append("<ul>" + "".join(items) + "</ul>")
             continue
         if re.match(r"\d+\. ", line):
-            out.append('<p class="reference">' + inline(line) + "</p>")
-            i += 1
+            in_refs = any('<section class="doc-section" id="references">' in s for s in out[-30:])
+            if in_refs:
+                out.append('<p class="reference">' + inline(line) + "</p>")
+                i += 1
+            else:
+                items = []
+                while i < len(lines) and re.match(r"\d+\. ", lines[i]):
+                    item_lines = [re.sub(r"^\d+\. ", "", lines[i])]
+                    i += 1
+                    while i < len(lines) and lines[i].strip() and not re.match(r"(\d+\. |- |#|```|\||\{\{)", lines[i]):
+                        item_lines.append(lines[i].strip())
+                        i += 1
+                    items.append("<li>" + inline(" ".join(item_lines)) + "</li>")
+                out.append("<ol>" + "".join(items) + "</ol>")
             continue
         image = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line.strip())
         if image:
