@@ -40,19 +40,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (row i's adjoint a into operand o: a column's row, or the one var of a scalar)
-inline void add_into_the_operand_of_von_mises_cdf(const operand_run_by_chunks& o,
-                                                  const long i,
-                                                  const double a) {
-
-      if (o.is_a_column) {
-            o.add_to_the_adjoint(i, a);
-      } else {
-            o.node->adj_ += a;
-      }
-
-}
-
 template <typename T_x, typename T_mu, typename T_k>
 class node_of_von_mises_cdf_run_by_chunks final : public stan::math::vari {
 
@@ -113,9 +100,27 @@ public:
                   stan::math::grad();
                   for (long r = 0; r < m; r++) {
                         const long i = s + r;
-                        if constexpr (x_has_vars) add_into_the_operand_of_von_mises_cdf(*o_[0], i, vars_of_a_chunk_[0][r].adj());
-                        if constexpr (mu_has_vars) add_into_the_operand_of_von_mises_cdf(*o_[1], i, vars_of_a_chunk_[1][r].adj());
-                        if constexpr (k_has_vars) add_into_the_operand_of_von_mises_cdf(*o_[2], i, vars_of_a_chunk_[2][r].adj());
+                        if constexpr (x_has_vars) {
+                              if (o_[0]->is_a_column) {
+                                    o_[0]->add_to_the_adjoint(i, vars_of_a_chunk_[0][r].adj());
+                              } else {
+                                    o_[0]->node->adj_ += vars_of_a_chunk_[0][r].adj();
+                              }
+                        }
+                        if constexpr (mu_has_vars) {
+                              if (o_[1]->is_a_column) {
+                                    o_[1]->add_to_the_adjoint(i, vars_of_a_chunk_[1][r].adj());
+                              } else {
+                                    o_[1]->node->adj_ += vars_of_a_chunk_[1][r].adj();
+                              }
+                        }
+                        if constexpr (k_has_vars) {
+                              if (o_[2]->is_a_column) {
+                                    o_[2]->add_to_the_adjoint(i, vars_of_a_chunk_[2][r].adj());
+                              } else {
+                                    o_[2]->node->adj_ += vars_of_a_chunk_[2][r].adj();
+                              }
+                        }
                   }
                   adjoint_of_the_chunks_last_res = res_at_the_start.adj();
             }
