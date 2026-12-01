@@ -137,7 +137,13 @@ R gp_periodic_cov_of_the_lower_triangle_by_chunks(const std::vector<T_x>& x,
       const long n = static_cast<long>(x.size());
       const long pairs = std::max(n * (n - 1) / 2, 1L);
       //// (cut CC3: the calculator's elements of one chunk over n elements a column of the n x n result, as CC1)
-      const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n * n, 0) / std::max(1L, n));
+      //// (cut GP1: the tile from the calculator's bytes, those one element of it touches: its value and the mirror's,
+      ////  its adjoint, and l's and p's partials when they are made; 0 bytes split the rows by N_chunks)
+      // const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n * n, 0) / std::max(1L, n));
+      const long bytes_of_an_element_of_a_tile = 8L * (3L + (stan::is_constant_all<T_l>::value ? 0L : 1L)
+                                                       + (stan::is_constant_all<T_p>::value ? 0L : 1L));
+      const long cols_of_a_chunk
+          = std::max(1L, rows_of_a_chunk_by_the_calculator(n * n, bytes_of_an_element_of_a_tile) / std::max(1L, n));
       double* const theta = ac::numbers_of_the_evaluation(7);
       theta[0] = stan::math::value_of(sigma);
       theta[1] = stan::math::value_of(l);
