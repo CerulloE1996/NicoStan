@@ -204,7 +204,14 @@ struct state_of_a_chain {
             }
             block_of_the_state_of_the_engine = nullptr;
             state_of_the_engine = nullptr;
-            //// (cut NT1: the table lies in the workspace given back with this reset, so it is measured again)
+            //// (cut NT1: the table lies in the workspace given back with this reset, so it is measured again; cut NT1 d:
+            ////  one taken from the heap before the workspace was allocated is freed here, as release() frees it)
+            if (nt1_table != nullptr) {
+                  const char* const c = reinterpret_cast<const char*>(nt1_table);
+                  if (!(is_allocated && workspace != nullptr && c >= workspace && c < workspace + allocated_bytes)) {
+                        std::free(static_cast<void*>(nt1_table));
+                  }
+            }
             nt1_table = nullptr;
             nt1_capacity = 0;
             nt1_used = 0;
