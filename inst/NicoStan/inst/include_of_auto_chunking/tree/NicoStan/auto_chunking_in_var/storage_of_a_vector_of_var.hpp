@@ -278,6 +278,8 @@ inline void read_of_the_nuisance_block(V& x,
                                        const std::size_t position,
                                        const Eigen::Index rows,
                                        const Eigen::Index cols);
+inline std::uintptr_t hold_a_read_of_the_nuisance_block(const std::size_t position,
+                                                       const Eigen::Index m);
 inline stan::math::var_value<double> nuisance_value(const std::size_t position);
 inline stan::math::var_value<double>* values_of_a_nuisance_row(const std::size_t position,
                                                               const Eigen::Index cols);

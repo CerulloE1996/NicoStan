@@ -237,6 +237,14 @@ __attribute__((always_inline)) inline auto rvalue(
         return stan::math::var_value<double>(ptr[idx.n_ - 1]);
       } else if ((nico_data[0] & 1) != 0
                  && !::nico::auto_chunking::is_col_array_row_pos(nico_data[0] >> 3)) {
+        //// (cut NH1: a nuisance row cut by chunks in an evaluation, outside the engine, held once as the block's read
+        ////  through the row storage's own hold, then read as a held row above; otherwise nuisance_value, as before)
+        if (::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk()
+            && ::nico::auto_chunking::evaluation_runs()) {
+          const std::uintptr_t nico_read = ::nico::auto_chunking::hold_a_read_of_the_nuisance_block(nico_data[0] >> 3, v.size());
+          reinterpret_cast<::Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, ::Eigen::RowMajor>&>(const_cast<std::decay_t<Vec>&>(v)).nico_hold(nico_read, v.size());
+          return rvalue(v, name, idx);
+        }
         return ::nico::auto_chunking::nuisance_value((nico_data[0] >> 3) + static_cast<std::size_t>(idx.n_ - 1));
       }
     }
