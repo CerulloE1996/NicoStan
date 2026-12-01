@@ -116,8 +116,13 @@ inline Result quad_form_sym_by_columns(const TA& A,
       const long K = static_cast<long>(A.rows());
       const long M = static_cast<long>(B.cols());
       //// (cut CC3: the calculator's elements of one chunk over the longer line, B's K or res's M, as CC1)
-      const long columns_of_a_chunk
-          = std::max(1L, rows_of_a_chunk_by_the_calculator(std::max(K, M) * M, 0) / std::max(1L, std::max(K, M)));
+      //// (cut QF3: the columns of a chunk from the calculator's bytes, those one column of the chunk touches:
+      ////  a_times_b, work_1, work_2 and work_3, K numbers each, and res_values and res_adjoints, M each. Before it,
+      ////  0 bytes split the rows by N_chunks, so m was M / N_chunks, a GEMM a few columns wide that repacked all of B
+      ////  for every chunk)
+      // const long columns_of_a_chunk
+      //     = std::max(1L, rows_of_a_chunk_by_the_calculator(std::max(K, M) * M, 0) / std::max(1L, std::max(K, M)));
+      const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(M, 8L * (4L * K + 2L * M)));
       const long elements_of_a_read = rows_of_a_chunk_by_the_calculator(K * K, 0);
       matrix_operand_run_by_chunks a_o = matrix_operand_of(A);
       matrix_operand_run_by_chunks b_o = matrix_operand_of(B);
