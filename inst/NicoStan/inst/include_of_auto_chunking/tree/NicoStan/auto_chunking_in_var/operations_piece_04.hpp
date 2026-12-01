@@ -1579,15 +1579,23 @@ class node_of_one_row final : public stan::math::vari {
             vec_collapse_check_handed_owners_after_seal(stan::math::ChainableStack::instance_);
             st.reverse_ran = true;
             operation& op = st.pool[operation_];
+            //// (cut EB1 c: the parent of an element read, batched (element_of) or, as EB1 leaves it inside an open loop
+            ////  chunk, not batched (its one held operand))
+            const long seeded_parent
+                = op.element_of >= 0 ? op.element_of
+                  : (op.name == static_cast<int>(::nico::chunked_var::call::of_an_element) && op.n_operands == 1
+                     && op.operands[0].kind == held_operation)
+                        ? op.operands[0].operation
+                        : -1;
             //// (cut SA1 b, as NL2: a loop chunk's seeded pass never runs a closing of an operation taken before the chunk,
             ////  nor adds into the element reads of a parent taken before it (its first read runs them only after the
             ////  pass): nothing is run or counted, and a non-zero adjoint is noted for the slot the pass seeds)
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == st.evaluations, 0)
                 && (operation_ < off_tls_aux().c09_pool_at_open
-                    || (op.element_of >= 0 && op.element_of < off_tls_aux().c09_pool_at_open))) {
+                    || (seeded_parent >= 0 && seeded_parent < off_tls_aux().c09_pool_at_open))) {
                   if (adj_ != 0.0) {
-                        if (op.element_of >= 0) {
-                              c09_capture_a_seeded_element_read(op.element_of, op.winning_row, adj_);
+                        if (seeded_parent >= 0) {
+                              c09_capture_a_seeded_element_read(seeded_parent, op.winning_row, adj_);
                         } else {
                               off_tls_aux().c09_seeded_pass_reached_an_array = true;
                         }
