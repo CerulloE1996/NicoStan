@@ -648,24 +648,10 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lpdf_by_chunks(const
       constexpr bool sigma_is_a_column = !stan::is_stan_scalar<std::decay_t<T_scale>>::value;
       //// (a scalar sigma: 1 / sigma once, as Stan's inv(sigma_val) of a scalar)
       // const double inv_sigma_of_a_scalar = sigma_o.is_a_column ? 0.0 : inv(sigma_o.number);
-      //// (Stan's fabs and sign of a number or of a chunk's array: fabs of an array is Eigen's abs (Stan's prim fabs);
-      ////  sign is Stan's scalar sign on each element, as apply_scalar_unary runs it, (z == 0) ? 0 : z < 0 ? -1 : 1)
-      const auto fabs_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::fabs(static_cast<double>(e));
-            } else {
-                  return e.abs();
-            }
-      };
-      //// (cut SQ1g: a number's sign an int, as Stan's sign (prim/fun/sign.hpp :12), so int x double keeps stock's flags)
-      const auto sign_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  // return static_cast<double>((e == 0) ? 0 : e < 0 ? -1 : 1);
-                  return static_cast<int>((e == 0) ? 0 : e < 0 ? -1 : 1);
-            } else {
-                  return e.unaryExpr([](const double z) { return static_cast<double>((z == 0) ? 0 : z < 0 ? -1 : 1); });
-            }
-      };
+      //// (Stan's fabs and sign of a number or of a chunk's array are written in place below: fabs of an array is Eigen's
+      ////  abs (Stan's prim fabs); sign is Stan's scalar sign on each element, as apply_scalar_unary runs it,
+      ////  (z == 0) ? 0 : z < 0 ? -1 : 1; cut SQ1g: a number's sign an int, as Stan's sign (prim/fun/sign.hpp :12), so
+      ////  int x double keeps stock's flags)
       double sum_log_sigma = 0.0;
       double sum_scaled_diff = 0.0;
       bool every_row_checks = true;
@@ -685,7 +671,13 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lpdf_by_chunks(const
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, n);
             const auto y_m_mu = w_y_m_mu.hold(y_val - mu_val, n);
-            const auto scaled_diff = w_scaled_diff.hold(fabs_of(y_m_mu) * inv_sigma, n);
+            const auto scaled_diff = w_scaled_diff.hold([&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
+                        return std::fabs(static_cast<double>(y_m_mu));
+                  } else {
+                        return y_m_mu.abs();
+                  }
+            }() * inv_sigma, n);
             if constexpr (sigma_summand && sigma_is_a_column) {
                   sum_log_sigma += sum_of_the_chunk(log_of(sigma_val), n);
             }
@@ -696,19 +688,26 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lpdf_by_chunks(const
             ////  lazy sign(y - mu) * inv_sigma, int with doubles, no packets, so a one-number operand's sum of it
             ////  (broadcast_array :31-33) is sequential: stock's lazy expression then, through add_the_sum_of_the_chunk)
             if (y_takes_it_here || mu_takes_it_here) {
+                  const auto sign_of_y_m_mu = [&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
+                              return static_cast<int>((y_m_mu == 0) ? 0 : y_m_mu < 0 ? -1 : 1);
+                        } else {
+                              return y_m_mu.unaryExpr([](const double z) { return static_cast<double>((z == 0) ? 0 : z < 0 ? -1 : 1); });
+                        }
+                  }();
                   if constexpr (y_has_vars && mu_has_vars) {
-                        const auto rep_deriv = w_rep_deriv.hold(sign_of(y_m_mu) * inv_sigma, n);
+                        const auto rep_deriv = w_rep_deriv.hold(sign_of_y_m_mu * inv_sigma, n);
                         take_the_partials_of_the_chunk(y_o, s, n, -rep_deriv);
                         take_the_partials_of_the_chunk(mu_o, s, n, rep_deriv);
                   } else if constexpr (y_has_vars) {
-                        const auto rep_deriv = sign_of(y_m_mu) * inv_sigma;
+                        const auto rep_deriv = sign_of_y_m_mu * inv_sigma;
                         if (y_o.is_a_column) {
                               take_the_partials_of_the_chunk(y_o, s, n, -rep_deriv);
                         } else {
                               add_the_sum_of_the_chunk(y_o.partial_of_the_scalar, -rep_deriv, n);
                         }
                   } else if constexpr (mu_has_vars) {
-                        const auto rep_deriv = sign_of(y_m_mu) * inv_sigma;
+                        const auto rep_deriv = sign_of_y_m_mu * inv_sigma;
                         if (mu_o.is_a_column) {
                               take_the_partials_of_the_chunk(mu_o, s, n, rep_deriv);
                         } else {
@@ -801,13 +800,6 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lpdf_by_chunks(const
                         (void)r.value(s);
                         if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
                   };
-                  const auto sign_of = [](const auto& e) {
-                        if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                              return e == 0 ? 0.0 : (e < 0 ? -1.0 : 1.0);
-                        } else {
-                              return e.unaryExpr([](const double x) { return x == 0 ? 0.0 : (x < 0 ? -1.0 : 1.0); });
-                        }
-                  };
                   if (m > 0) {
                         view_of(y_r, [&](const auto& y_v) {
                               view_of(mu_r, [&](const auto& mu_v) {
@@ -816,14 +808,22 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lpdf_by_chunks(const
                                                           && std::is_arithmetic<std::decay_t<decltype(mu_v)>>::value
                                                           && std::is_arithmetic<std::decay_t<decltype(sigma_v)>>::value)) {
                                                 const auto y_m_mu = y_v - mu_v;
+                                                //// (Stan's sign of a number or of each element, 0 / -1 / 1, held once)
+                                                const auto sign_of_y_m_mu = [&]() {
+                                                      if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
+                                                            return y_m_mu == 0 ? 0.0 : (y_m_mu < 0 ? -1.0 : 1.0);
+                                                      } else {
+                                                            return y_m_mu.unaryExpr([](const double x) { return x == 0 ? 0.0 : (x < 0 ? -1.0 : 1.0); });
+                                                      }
+                                                }();
                                                 if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_v)>>::value) {
                                                       const double inv_sigma = 1.0 / sigma_v;
-                                                      if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(sign_of(y_m_mu) * inv_sigma);
-                                                      if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = sign_of(y_m_mu) * inv_sigma;
+                                                      if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(sign_of_y_m_mu * inv_sigma);
+                                                      if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = sign_of_y_m_mu * inv_sigma;
                                                 } else {
                                                       const auto inv_sigma = sigma_v.inverse();
-                                                      if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(sign_of(y_m_mu) * inv_sigma);
-                                                      if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = sign_of(y_m_mu) * inv_sigma;
+                                                      if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -(sign_of_y_m_mu * inv_sigma);
+                                                      if (mu_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = sign_of_y_m_mu * inv_sigma;
                                                       if (sigma_room != nullptr) {
                                                             if constexpr (std::is_arithmetic<std::decay_t<decltype(y_m_mu)>>::value) {
                                                                   Eigen::Map<Eigen::Array<double, -1, 1>>(sigma_room, m) = inv_sigma * (std::fabs(y_m_mu) * inv_sigma - 1.0);
