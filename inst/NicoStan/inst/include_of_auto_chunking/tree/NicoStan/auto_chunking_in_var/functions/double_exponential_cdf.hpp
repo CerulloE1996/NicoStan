@@ -222,13 +222,6 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_cdf_by_chunks(const 
       constexpr double infinity = std::numeric_limits<double>::infinity();
       constexpr bool y_or_mu_is_a_column
           = !stan::is_stan_scalar<std::decay_t<T_y>>::value || !stan::is_stan_scalar<std::decay_t<T_loc>>::value;
-      const auto product_of_the_chunk = [](const auto& e) -> double {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return e;
-            } else {
-                  return e.prod();
-            }
-      };
       workspace_of_a_chunk w_inv_sigma, w_scaled_diff, w_exp_scaled_diff, w_rep_deriv;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long m = std::min(R - s, rows_of_a_chunk);
@@ -247,7 +240,7 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_cdf_by_chunks(const 
             const auto exp_scaled_diff = w_exp_scaled_diff.hold(exp_of(scaled_diff), m);
             if constexpr (y_or_mu_is_a_column) {
                   const auto y_below_mu = (y_val < mu_val);
-                  cdf *= product_of_the_chunk(y_below_mu.select(exp_scaled_diff * 0.5, 1.0 - 0.5 / exp_scaled_diff));
+                  cdf *= y_below_mu.select(exp_scaled_diff * 0.5, 1.0 - 0.5 / exp_scaled_diff).prod();
                   if (an_operand_takes_it_here) {
                         const auto rep_deriv = w_rep_deriv.hold(y_below_mu.select(inv_sigma, inv_sigma / (2.0 * exp_scaled_diff - 1.0)),
                                                                 m);
@@ -257,7 +250,13 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_cdf_by_chunks(const 
                   }
             } else {
                   if (y_val < mu_val) {
-                        cdf *= product_of_the_chunk(exp_scaled_diff * 0.5);
+                        cdf *= [&]() -> double {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_scaled_diff)>>::value) {
+                                    return exp_scaled_diff * 0.5;
+                              } else {
+                                    return (exp_scaled_diff * 0.5).prod();
+                              }
+                        }();
                         if (an_operand_takes_it_here) {
                               const auto rep_deriv = inv_sigma;
                               if constexpr (y_has_vars) take_the_partials_of_the_chunk(y_o, s, m, rep_deriv);
@@ -267,7 +266,13 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_cdf_by_chunks(const 
                               }
                         }
                   } else {
-                        cdf *= product_of_the_chunk(1.0 - 0.5 / exp_scaled_diff);
+                        cdf *= [&]() -> double {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_scaled_diff)>>::value) {
+                                    return 1.0 - 0.5 / exp_scaled_diff;
+                              } else {
+                                    return (1.0 - 0.5 / exp_scaled_diff).prod();
+                              }
+                        }();
                         if (an_operand_takes_it_here) {
                               const auto rep_deriv = w_rep_deriv.hold(inv_sigma / (2.0 * exp_scaled_diff - 1.0), m);
                               if constexpr (y_has_vars) take_the_partials_of_the_chunk(y_o, s, m, rep_deriv);
@@ -306,21 +311,21 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_cdf_by_chunks(const 
                   const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, m);
                   const auto scaled_diff = w_scaled_diff.hold((y_val - mu_val) * inv_sigma, m);
                   const auto exp_scaled_diff = w_exp_scaled_diff.hold(exp_of(scaled_diff), m);
-                  const auto take_the_sums = [&](const auto& rep_deriv) {
-                        if (y_is_one_number) y_o.partial_of_the_scalar += sum_of_the_chunk(rep_deriv, m);
-                        if (mu_is_one_number) mu_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv, m);
-                        if (sigma_is_one_number) sigma_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv * scaled_diff, m);
-                  };
-                  if constexpr (y_or_mu_is_a_column) {
-                        const auto y_below_mu = (y_val < mu_val);
-                        take_the_sums(w_rep_deriv.hold(y_below_mu.select(cdf * inv_sigma, cdf * inv_sigma / (2.0 * exp_scaled_diff - 1.0)), m));
-                  } else {
-                        if (y_val < mu_val) {
-                              take_the_sums(w_rep_deriv.hold(cdf * inv_sigma, m));
+                  const auto rep_deriv = [&]() {
+                        if constexpr (y_or_mu_is_a_column) {
+                              const auto y_below_mu = (y_val < mu_val);
+                              return w_rep_deriv.hold(y_below_mu.select(cdf * inv_sigma, cdf * inv_sigma / (2.0 * exp_scaled_diff - 1.0)), m);
                         } else {
-                              take_the_sums(w_rep_deriv.hold(cdf * inv_sigma / (2.0 * exp_scaled_diff - 1.0), m));
+                              if (y_val < mu_val) {
+                                    return w_rep_deriv.hold(cdf * inv_sigma, m);
+                              } else {
+                                    return w_rep_deriv.hold(cdf * inv_sigma / (2.0 * exp_scaled_diff - 1.0), m);
+                              }
                         }
-                  }
+                  }();
+                  if (y_is_one_number) y_o.partial_of_the_scalar += sum_of_the_chunk(rep_deriv, m);
+                  if (mu_is_one_number) mu_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv, m);
+                  if (sigma_is_one_number) sigma_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv * scaled_diff, m);
             }
       }
       //// (the two passes of one element at a time this body replaces, kept; neither runs)
