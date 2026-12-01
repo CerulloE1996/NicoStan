@@ -202,7 +202,7 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
       //// (the small operands: alpha's C vars, then beta's K x C, each with the sum of its rows' partials)
       const long n_alpha = alpha_has_vars ? C : 0;
       const long n_beta = beta_has_vars ? KC : 0;
-      const auto small = [&](const long j) -> operand_run_by_chunks {
+      return the_node_with_its_small_operands(logp, nullptr, 0, n_alpha + n_beta, [&](const long j) -> operand_run_by_chunks {
             if constexpr (alpha_has_vars) {
                   if (j < n_alpha) {
                         return a_var_with_the_sum_of_its_partials(alpha.data()[j].vi_,
@@ -215,8 +215,7 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
                                                             sums_of_neg_softmax_of_beta[b] + sums_of_x_of_beta[b]);
             }
             return operand_run_by_chunks();
-      };
-      return the_node_with_its_small_operands(logp, nullptr, 0, n_alpha + n_beta, small, R, rows_of_a_chunk);
+      }, R, rows_of_a_chunk);
 
 }
 

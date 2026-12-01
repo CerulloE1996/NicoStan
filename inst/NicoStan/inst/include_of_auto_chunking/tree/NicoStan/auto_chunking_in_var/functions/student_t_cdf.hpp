@@ -43,12 +43,6 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_cdf_by_chunks(const T_
       constexpr bool nu_has_vars = !stan::is_constant_all<T_dof>::value;
       constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
       constexpr bool sigma_has_vars = !stan::is_constant_all<T_scale>::value;
-      //// (a row Stan leaves out: its partial is Stan's zero in each column of vars)
-      const auto a_row_left_out = [&](const long n) {
-            for (int k = 0; k < 4; k++) {
-                  if (o[k].has_vars && o[k].is_a_column) o[k].partials[n] = 0.0;
-            }
-      };
       //// (Stan's digammas: digamma(1 / 2) once; digamma(nu / 2) and digamma(1 / 2 + nu / 2) once for a scalar nu)
       T_partials_return digammaHalf = 0;
       T_partials_return digammaNu_of_a_scalar_nu = 0;
@@ -87,7 +81,9 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_cdf_by_chunks(const T_
                         continue;
                   }
                   if (y_dbl == stan::math::INFTY) {
-                        a_row_left_out(n);
+                        for (int k = 0; k < 4; k++) {
+                              if (o[k].has_vars && o[k].is_a_column) o[k].partials[n] = 0.0;
+                        }
                         continue;
                   }
 

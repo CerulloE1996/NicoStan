@@ -312,13 +312,6 @@ stan::return_type_t<T_y, T_low, T_high> uniform_lccdf_by_chunks(const T_y& y,
                         (void)r.value(s);
                         if (r.plain_values != nullptr) f(Eigen::Map<const Eigen::Array<double, -1, 1>>(r.plain_values + s, m));
                   };
-                  const auto inverse_of = [](const auto& e) {
-                        if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                              return 1.0 / static_cast<double>(e);
-                        } else {
-                              return e.inverse();
-                        }
-                  };
                   if (m > 0) {
                         view_of(y_r, [&](const auto& y_v) {
                               view_of(alpha_r, [&](const auto& alpha_v) {
@@ -328,14 +321,14 @@ stan::return_type_t<T_y, T_low, T_high> uniform_lccdf_by_chunks(const T_y& y,
                                                           && std::is_arithmetic<std::decay_t<decltype(beta_v)>>::value)) {
                                                 const auto b_minus_a = beta_v - alpha_v;
                                                 const auto ccdf_log_n = 1.0 - (y_v - alpha_v) / b_minus_a;
-                                                if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = inverse_of(-b_minus_a * ccdf_log_n);
+                                                if (y_room != nullptr) Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = (-b_minus_a * ccdf_log_n).inverse();
                                                 if (alpha_room != nullptr) {
                                                       Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m)
-                                                          = (beta_v - y_v) * inverse_of(b_minus_a * b_minus_a * ccdf_log_n);
+                                                          = (beta_v - y_v) * (b_minus_a * b_minus_a * ccdf_log_n).inverse();
                                                 }
                                                 if (beta_room != nullptr) {
                                                       Eigen::Map<Eigen::Array<double, -1, 1>>(beta_room, m)
-                                                          = (y_v - alpha_v) * inverse_of(b_minus_a * b_minus_a * ccdf_log_n);
+                                                          = (y_v - alpha_v) * (b_minus_a * b_minus_a * ccdf_log_n).inverse();
                                                 }
                                                 the_chunk_is_done = true;
                                           }

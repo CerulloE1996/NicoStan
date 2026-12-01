@@ -312,14 +312,6 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks_with_its_
       const bool eta_const_one = (eta_val == 1.0) && stan::is_constant_all<stan::scalar_type_t<T_shape>>::value;
       //// (Stan's c = 2.0 * eta - 2.0, the scalar of its multiply)
       const double c = 2.0 * eta_val - 2.0;
-      //// (the chunk's diagonal values L(k + 1, k + 1), a view of L, no copy)
-      const auto diagonal_of_the_chunk = [&](const long s, const long m) {
-            if constexpr (L_has_vars) {
-                  return L.diagonal().segment(s + 1, m).val().array();
-            } else {
-                  return L.diagonal().segment(s + 1, m).array();
-            }
-      };
       double sum_of_the_values = 0.0;
       double adjoint_of_c = 0.0;
       workspace_of_a_chunk w_log_diagonals, w_values, w_adjoint_of_the_log_diagonals;
@@ -329,7 +321,13 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks_with_its_
             if constexpr (L_has_vars) {
                   for (long i = 0; i < m; i++) L_o.nodes[s + i] = L.coeff(s + 1 + i, s + 1 + i).vi_;
             }
-            const auto diagonals = diagonal_of_the_chunk(s, m);
+            const auto diagonals = [&]() {
+                  if constexpr (L_has_vars) {
+                        return L.diagonal().segment(s + 1, m).val().array();
+                  } else {
+                        return L.diagonal().segment(s + 1, m).array();
+                  }
+            }();
             //// (forward, stock's order: log_diagonals = log(...) (Stan's prim log of numbers, Eigen's own array log);
             ////  values(k) = (Km1 - k - 1) * log_diagonals(k), k = s + i)
             const auto log_diagonals = w_log_diagonals.hold(log_of(diagonals), m);
