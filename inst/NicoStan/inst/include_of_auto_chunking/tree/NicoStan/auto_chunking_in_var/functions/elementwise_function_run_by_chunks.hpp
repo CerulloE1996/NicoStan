@@ -185,6 +185,18 @@ bool elementwise_runs_by_chunks(const T& x) {
       if constexpr (stan::is_eigen_col_vector<T>::value && stan::is_var<stan::value_type_t<T>>::value
                     && std::is_same<std::decay_t<T>, stan::plain_type_t<T>>::value) {
             const long R = static_cast<long>(x.size());
+            //// (cut EF_HELD1, of 4be88fe1's catch: a column that holds a computed engine operation (not a read of the
+            ////  nuisance block, not a read of the parameters, not an elementwise of an operand made here) is left to
+            ////  every_call_taken, the engine's fused closing, instead of this route's values and adjoints of R; the leaf
+            ////  reads keep this route)
+            namespace ac = ::nico::auto_chunking;
+            const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<T>&>(x));
+            if (storage_of_x.nico_holds_an_operation()) {
+                  const ac::operation& op = ac::state_of_this_thread().pool[static_cast<long>(storage_of_x.nico_operation()) - 1];
+                  const bool a_leaf = (op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
+                                      || is_a_read_of_the_parameters(op) || op.forward == &forward_of_an_elementwise_of_an_operand;
+                  if (!a_leaf) return false;
+            }
             return R > 0 && runs_by_chunks(R) && ::nico::auto_chunking::rows_are_cut(R) && rows_are_read_by_chunks(x);
       } else {
             return false;
