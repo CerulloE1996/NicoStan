@@ -113,6 +113,70 @@ public:
 
 };
 
+//// (cut SD16: streaming vari node for loglogistic_lpdf(y_const, alpha_scalar, beta_held) over a pure-numbers held beta
+////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_loglogistic_lpdf_beta final : public stan::math::vari {
+
+public:
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double alpha_val_;
+      stan::math::vari* const alpha_vi_;
+      const double d_alpha_;
+
+      node_of_streamed_loglogistic_lpdf_beta(const double value,
+                                             const long beta_place,
+                                             const long R,
+                                             const long rows_of_a_chunk,
+                                             const double* const y_ptr,
+                                             const double y_scalar,
+                                             const double alpha_val,
+                                             stan::math::vari* const alpha_vi,
+                                             const double d_alpha)
+          : stan::math::vari(value),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            alpha_val_(alpha_val),
+            alpha_vi_(alpha_vi),
+            d_alpha_(d_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (alpha_vi_ != nullptr) {
+                  alpha_vi_->adj_ += seed * d_alpha_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double inv_alpha = 1.0 / alpha_val_;
+            const double log_alpha = std::log(alpha_val_);
+            const double log_y_sc = y_ptr_ == nullptr ? std::log(y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(beta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double beta_k = vals[k];
+                                                         const double y_k = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         const double log_y_k = y_ptr_ != nullptr ? std::log(y_k) : log_y_sc;
+                                                         const double y_div_alpha = y_k * inv_alpha;
+                                                         const double pow_k = std::pow(y_div_alpha, beta_k);
+                                                         adjs[k] = seed * (1.0 / beta_k + log_y_k - log_alpha - (2.0 / (1.0 + pow_k)) * pow_k * std::log(y_div_alpha));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y& y,
                                                                       const T_scale& alpha,

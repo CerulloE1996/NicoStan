@@ -76,6 +76,69 @@ public:
 
 };
 
+//// (cut SD16: streaming vari node for frechet_lpdf(y_const, alpha_held, sigma_scalar) over a pure-numbers held alpha
+////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_frechet_lpdf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double sigma_val_;
+      stan::math::vari* const sigma_vi_;
+      const double d_sigma_;
+
+      node_of_streamed_frechet_lpdf_alpha(const double value,
+                                          const long alpha_place,
+                                          const long R,
+                                          const long rows_of_a_chunk,
+                                          const double* const y_ptr,
+                                          const double y_scalar,
+                                          const double sigma_val,
+                                          stan::math::vari* const sigma_vi,
+                                          const double d_sigma)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            sigma_val_(sigma_val),
+            sigma_vi_(sigma_vi),
+            d_sigma_(d_sigma) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (sigma_vi_ != nullptr) {
+                  sigma_vi_->adj_ += seed * d_sigma_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double sigma_v = sigma_val_;
+            const double log_sigma = std::log(sigma_v);
+            const double log_y_sc = y_ptr_ == nullptr ? std::log(y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double alpha_k = vals[k];
+                                                         const double y_k = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         const double log_y_k = y_ptr_ != nullptr ? std::log(y_k) : log_y_sc;
+                                                         const double pow_k = std::pow(sigma_v / y_k, alpha_k);
+                                                         adjs[k] = seed * (1.0 / alpha_k + (1.0 - pow_k) * (log_sigma - log_y_k));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_shape, typename T_scale>
 stan::return_type_t<T_y, T_shape, T_scale> frechet_lpdf_by_chunks(const T_y& y,
                                                                   const T_shape& alpha,

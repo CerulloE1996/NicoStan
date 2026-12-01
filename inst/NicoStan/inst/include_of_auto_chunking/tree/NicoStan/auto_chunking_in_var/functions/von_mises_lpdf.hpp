@@ -76,6 +76,66 @@ public:
 
 };
 
+//// (cut SD16: streaming vari node for von_mises_lpdf(y_const, mu_scalar, kappa_held) over a pure-numbers held kappa
+////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_von_mises_lpdf_kappa final : public stan::math::vari {
+
+public:
+      const long kappa_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double mu_val_;
+      stan::math::vari* const mu_vi_;
+      const double d_mu_;
+
+      node_of_streamed_von_mises_lpdf_kappa(const double value,
+                                            const long kappa_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const double* const y_ptr,
+                                            const double y_scalar,
+                                            const double mu_val,
+                                            stan::math::vari* const mu_vi,
+                                            const double d_mu)
+          : stan::math::vari(value),
+            kappa_place_(kappa_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            mu_val_(mu_val),
+            mu_vi_(mu_vi),
+            d_mu_(d_mu) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (mu_vi_ != nullptr) {
+                  mu_vi_->adj_ += seed * d_mu_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double mu_v = mu_val_;
+            const double y_sc = y_scalar_;
+            stream_pure_numbers_held_reverse(kappa_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double kappa_k = vals[k];
+                                                         const double y_k = y_ptr_ != nullptr ? y_ptr_[b + k] : y_sc;
+                                                         adjs[k] = seed * (std::cos(mu_v - y_k) - std::exp(stan::math::log_modified_bessel_first_kind(1, kappa_k) - stan::math::log_modified_bessel_first_kind(0, kappa_k)));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_loc, T_scale> von_mises_lpdf_by_chunks(const T_y& y,
                                                                   const T_loc& mu,

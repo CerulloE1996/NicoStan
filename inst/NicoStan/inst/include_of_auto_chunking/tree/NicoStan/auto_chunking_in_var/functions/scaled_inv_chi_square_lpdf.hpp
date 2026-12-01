@@ -75,6 +75,69 @@ public:
 
 };
 
+//// (cut SD16: streaming vari node for scaled_inv_chi_square_lpdf(y_const, nu_held, s_scalar) over a pure-numbers held
+////  nu DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_scaled_inv_chi_square_lpdf_nu final : public stan::math::vari {
+
+public:
+      const long nu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double s_val_;
+      stan::math::vari* const s_vi_;
+      const double d_s_;
+
+      node_of_streamed_scaled_inv_chi_square_lpdf_nu(const double value,
+                                                     const long nu_place,
+                                                     const long R,
+                                                     const long rows_of_a_chunk,
+                                                     const double* const y_ptr,
+                                                     const double y_scalar,
+                                                     const double s_val,
+                                                     stan::math::vari* const s_vi,
+                                                     const double d_s)
+          : stan::math::vari(value),
+            nu_place_(nu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            s_val_(s_val),
+            s_vi_(s_vi),
+            d_s_(d_s) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (s_vi_ != nullptr) {
+                  s_vi_->adj_ += seed * d_s_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double s2 = s_val_ * s_val_;
+            const double log_s = std::log(s_val_);
+            const double log_y_sc = y_ptr_ == nullptr ? std::log(y_scalar_) : 0.0;
+            const double inv_y_sc = y_ptr_ == nullptr ? (1.0 / y_scalar_) : 0.0;
+            stream_pure_numbers_held_reverse(nu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double half_nu = 0.5 * vals[k];
+                                                         const double log_y_k = y_ptr_ != nullptr ? std::log(y_ptr_[b + k]) : log_y_sc;
+                                                         const double inv_y_k = y_ptr_ != nullptr ? (1.0 / y_ptr_[b + k]) : inv_y_sc;
+                                                         adjs[k] = seed * (0.5 * std::log(half_nu) + 0.5 - stan::math::digamma(half_nu) * 0.5 + log_s - 0.5 * log_y_k - 0.5 * s2 * inv_y_k);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_dof, typename T_scale>
 stan::return_type_t<T_y, T_dof, T_scale> scaled_inv_chi_square_lpdf_by_chunks(const T_y& y,
                                                                                const T_dof& nu,
