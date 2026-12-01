@@ -213,42 +213,16 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
       ////  chunk after a failed check or one of Stan's LOG_ZERO returns takes no maths, as Stan throws or returns first)
       constexpr double infinity = std::numeric_limits<double>::infinity();
       constexpr bool lambda_is_a_column = !stan::is_stan_scalar<std::decay_t<T_rate>>::value;
-      const auto counts_of_the_chunk = [&](const long s, const long c) {
-            if constexpr (!n_is_a_column) {
-                  (void)s;
-                  (void)c;
-                  return static_cast<double>(n);
-            } else {
-                  using integer_of_n = std::decay_t<decltype(*n.data())>;
-                  return Eigen::Map<const Eigen::Array<integer_of_n, -1, 1>>(n.data() + s, c).template cast<double>();
-            }
-      };
-      const auto multiply_log_of = [](const auto& a, const auto& b) {
-            constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<decltype(a)>>::value;
-            constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<decltype(b)>>::value;
-            if constexpr (a_is_a_number && b_is_a_number) {
-                  return stan::math::multiply_log(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (a_is_a_number) {
-                  const double a_dbl = static_cast<double>(a);
-                  return b.unaryExpr([a_dbl](const double x) { return stan::math::multiply_log(a_dbl, x); });
-            } else if constexpr (b_is_a_number) {
-                  const double b_dbl = static_cast<double>(b);
-                  return a.unaryExpr([b_dbl](const double x) { return stan::math::multiply_log(x, b_dbl); });
-            } else {
-                  return a.binaryExpr(b, [](const double x, const double y) { return stan::math::multiply_log(x, y); });
-            }
-      };
-      const auto lgamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::lgamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-            }
-      };
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long c = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(lambda_o, lambda, s, c);
-            const auto n_val = counts_of_the_chunk(s, c);
+            const auto n_val = [&]() {
+                  if constexpr (!n_is_a_column) {
+                        return static_cast<double>(n);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<std::decay_t<decltype(*n.data())>, -1, 1>>(n.data() + s, c).template cast<double>();
+                  }
+            }();
             const auto lambda_val = values_of_the_chunk(lambda_o, lambda, s, c);
             //// (Stan's checks: n and lambda nonnegative)
             every_row_checks = every_row_checks && every_one_of(n_val >= 0.0) && every_one_of(lambda_val >= 0.0);
@@ -263,14 +237,24 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
             }
             if (an_infinite_lambda || a_lambda_of_0_with_a_count) continue;
             //// (cut SQ1: stock's sum(multiply_log(...)) has no packets, one sequential redux through every chunk)
-            // sum_of_multiply_log += sum_of_the_chunk(multiply_log_of(n_val, lambda_val), c);
-            add_the_sum_of_the_chunk(sum_of_multiply_log, multiply_log_of(n_val, lambda_val), c);
+            constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val)>>::value;
+            constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+            if constexpr (a_is_a_number && b_is_a_number) {
+                  add_the_sum_of_the_chunk(sum_of_multiply_log, stan::math::multiply_log(static_cast<double>(n_val), static_cast<double>(lambda_val)), c);
+            } else if constexpr (a_is_a_number) {
+                  const double a_dbl = static_cast<double>(n_val);
+                  add_the_sum_of_the_chunk(sum_of_multiply_log, lambda_val.unaryExpr([a_dbl](const double x) { return stan::math::multiply_log(a_dbl, x); }), c);
+            } else if constexpr (b_is_a_number) {
+                  const double b_dbl = static_cast<double>(lambda_val);
+                  add_the_sum_of_the_chunk(sum_of_multiply_log, n_val.unaryExpr([b_dbl](const double x) { return stan::math::multiply_log(x, b_dbl); }), c);
+            } else {
+                  add_the_sum_of_the_chunk(sum_of_multiply_log, n_val.binaryExpr(lambda_val, [](const double x, const double y) { return stan::math::multiply_log(x, y); }), c);
+            }
             //// (a column's own elements; a scalar is added once below, as Stan's sum over size(lambda) is)
             if (lambda_o.is_a_column) sum_of_lambda += sum_of_the_chunk(lambda_val, c);
             if constexpr (include_summand<propto>::value && n_is_a_column) {
                   //// (cut SQ1: stock's sum(lgamma(n + 1)) has no packets, one sequential redux through every chunk)
-                  // sum_of_lgamma += sum_of_the_chunk(lgamma_of(n_val + 1.0), c);
-                  add_the_sum_of_the_chunk(sum_of_lgamma, lgamma_of(n_val + 1.0), c);
+                  add_the_sum_of_the_chunk(sum_of_lgamma, (n_val + 1.0).unaryExpr([](const double x) { return stan::math::lgamma(x); }), c);
             }
             //// (a column of kind 3 takes no partial here: the reverse works it out again, chunk by chunk)
             if constexpr (lambda_has_vars) {

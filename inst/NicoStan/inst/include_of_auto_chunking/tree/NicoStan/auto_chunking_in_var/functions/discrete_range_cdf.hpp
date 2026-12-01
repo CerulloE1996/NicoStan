@@ -27,24 +27,21 @@ double discrete_range_cdf_by_chunks(const T_y& y,
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_lower>()
           + bytes_of_a_row_of<T_upper>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (Stan's scalar_seq_view of an int or an array of ints: element i, read in place)
-      const auto int_at = [](const auto& x, const long i) -> int {
-            if constexpr (std::is_integral<std::decay_t<decltype(x)>>::value) {
-                  (void)i;
-                  return x;
-            } else {
-                  return x[i];
-            }
-      };
       double cdf(1.0);
       bool every_row_checks = true;
       bool a_y_is_below_lower = false;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long m = std::min(R - s, rows_of_a_chunk);
             for (long n = s; n < s + m; n++) {
-                  const int y_int = int_at(y, n);
-                  const int lower_int = int_at(lower, n);
-                  const int upper_int = int_at(upper, n);
+                  const int y_int = [&]() -> int {
+                        if constexpr (std::is_integral<std::decay_t<T_y>>::value) { return y; } else { return y[n]; }
+                  }();
+                  const int lower_int = [&]() -> int {
+                        if constexpr (std::is_integral<std::decay_t<T_lower>>::value) { return lower; } else { return lower[n]; }
+                  }();
+                  const int upper_int = [&]() -> int {
+                        if constexpr (std::is_integral<std::decay_t<T_upper>>::value) { return upper; } else { return upper[n]; }
+                  }();
                   //// (Stan's check: upper >= lower. Stan's first loop: a y below lower returns 0)
                   every_row_checks = every_row_checks && upper_int >= lower_int;
                   a_y_is_below_lower = a_y_is_below_lower || y_int < lower_int;

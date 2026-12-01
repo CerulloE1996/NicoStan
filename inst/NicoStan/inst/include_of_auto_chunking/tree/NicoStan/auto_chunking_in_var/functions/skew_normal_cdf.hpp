@@ -52,52 +52,6 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
       constexpr bool mu_has_vars = !stan::is_constant_all<T_loc>::value;
       constexpr bool sigma_has_vars = !stan::is_constant_all<T_scale>::value;
       constexpr bool alpha_has_vars = !stan::is_constant_all<T_shape>::value;
-      //// (Stan's square, prod, erfc, erf and owens_t of numbers or of a chunk's arrays: square and prod Eigen's own, as
-      ////  Stan's prim square and prod of an array; erfc, erf and owens_t Stan's scalar functions on each element; a
-      ////  number is the same number on each of the chunk's m rows)
-      const auto square_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(e);
-            } else {
-                  return e.square();
-            }
-      };
-      const auto prod_of = [](const auto& e, const long m) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::pow(static_cast<double>(e), static_cast<double>(m));
-            } else {
-                  return static_cast<double>(e.prod());
-            }
-      };
-      const auto erfc_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::erfc(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return std::erfc(x); });
-            }
-      };
-      const auto erf_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::erf(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return std::erf(x); });
-            }
-      };
-      const auto owens_t_of = [](const auto& a, const auto& b) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_arithmetic<A>::value && std::is_arithmetic<B>::value) {
-                  return stan::math::owens_t(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (std::is_arithmetic<A>::value) {
-                  const double a_number = static_cast<double>(a);
-                  return b.unaryExpr([a_number](const double x) { return stan::math::owens_t(a_number, x); });
-            } else if constexpr (std::is_arithmetic<B>::value) {
-                  const double b_number = static_cast<double>(b);
-                  return a.unaryExpr([b_number](const double x) { return stan::math::owens_t(x, b_number); });
-            } else {
-                  return a.binaryExpr(b, [](const double x, const double z) { return stan::math::owens_t(x, z); });
-            }
-      };
       double cdf = 1.0;
       bool every_row_checks = true;
       constexpr double infinity = std::numeric_limits<double>::infinity();
@@ -121,8 +75,34 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
             //// (Stan's own values, the chunk's rows)
             const auto diff = w_diff.hold((y_val - mu_val) / sigma_val, n);
             const auto scaled_diff = w_scaled_diff.hold(diff / stan::math::SQRT_TWO, n);
-            const auto cdf_ = w_cdf_.hold(0.5 * erfc_of(-scaled_diff) - 2.0 * owens_t_of(diff, alpha_val), n);
-            cdf *= prod_of(cdf_, n);
+            const auto erfc_part = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                        return std::erfc(-static_cast<double>(scaled_diff));
+                  } else {
+                        return (-scaled_diff).unaryExpr([](const double x) { return std::erfc(x); });
+                  }
+            }();
+            const auto owens_part = [&]() {
+                  constexpr bool a_sc = std::is_arithmetic<std::decay_t<decltype(diff)>>::value;
+                  constexpr bool b_sc = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                  if constexpr (a_sc && b_sc) {
+                        return stan::math::owens_t(static_cast<double>(diff), static_cast<double>(alpha_val));
+                  } else if constexpr (a_sc) {
+                        const double a_number = static_cast<double>(diff);
+                        return alpha_val.unaryExpr([a_number](const double x) { return stan::math::owens_t(a_number, x); });
+                  } else if constexpr (b_sc) {
+                        const double b_number = static_cast<double>(alpha_val);
+                        return diff.unaryExpr([b_number](const double x) { return stan::math::owens_t(x, b_number); });
+                  } else {
+                        return diff.binaryExpr(alpha_val, [](const double x, const double z) { return stan::math::owens_t(x, z); });
+                  }
+            }();
+            const auto cdf_ = w_cdf_.hold(0.5 * erfc_part - 2.0 * owens_part, n);
+            if constexpr (std::is_arithmetic<std::decay_t<decltype(cdf_)>>::value) {
+                  cdf *= std::pow(static_cast<double>(cdf_), static_cast<double>(n));
+            } else {
+                  cdf *= static_cast<double>(cdf_.prod());
+            }
             //// (cut CF1s: the chunk's cdf_ into the store, for the second pass and the reverse; no partial here, as cdf
             ////  is not known yet. The partials taken before, kept, never compiled)
             if (cdf_of_the_rows != nullptr) {
@@ -253,11 +233,18 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
                   const auto scaled_diff = w_scaled_diff.hold(diff / stan::math::SQRT_TWO, n);
                   const auto cdf_quot
                       = w_one_over_cdf_.hold(cdf / Eigen::Map<const Eigen::Array<double, -1, 1>>(cdf_of_the_rows + c, n), n);
-                  const auto diff_square = w_diff_square.hold(square_of(diff), n);
+                  const auto diff_square = w_diff_square.hold(diff * diff, n);
                   if (y_is_one_number || mu_is_one_number || sigma_is_one_number) {
-                        const auto rep_deriv = w_rep_deriv.hold((erf_of(alpha_val * scaled_diff) + 1.0) * stan::math::INV_SQRT_TWO_PI
-                                                                    * cdf_quot / sigma_val * exp_of(-0.5 * diff_square),
-                                                                n);
+                        const auto erf_arg = alpha_val * scaled_diff;
+                        const auto rep_deriv = [&]() {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(erf_arg)>>::value) {
+                                    return w_rep_deriv.hold((std::erf(static_cast<double>(erf_arg)) + 1.0) * stan::math::INV_SQRT_TWO_PI
+                                                                * cdf_quot / sigma_val * exp_of(-0.5 * diff_square), n);
+                              } else {
+                                    return w_rep_deriv.hold((erf_arg.unaryExpr([](const double x) { return std::erf(x); }) + 1.0) * stan::math::INV_SQRT_TWO_PI
+                                                                * cdf_quot / sigma_val * exp_of(-0.5 * diff_square), n);
+                              }
+                        }();
                         if (mu_is_one_number) {
                               mu_o.partial_of_the_scalar += sum_of_the_chunk(-rep_deriv, n);
                         }
@@ -269,7 +256,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
                         }
                   }
                   if (alpha_is_one_number) {
-                        const auto alpha_square = square_of(alpha_val);
+                        const auto alpha_square = alpha_val * alpha_val;
                         alpha_o.partial_of_the_scalar += sum_of_the_chunk(-2.0 * exp_of(-0.5 * diff_square * (1.0 + alpha_square))
                                                                               / ((1.0 + alpha_square) * stan::math::TWO_PI) * cdf_quot,
                                                                           n);
@@ -310,20 +297,6 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
                   double* const room_of_rep_deriv = y_room != nullptr ? y_room : (mu_room != nullptr ? mu_room : sigma_room);
                   if (every_value_is_plain) {
                         const Eigen::Map<const Eigen::Array<double, -1, 1>> cdf_of_the_chunk(cdf_of_the_rows + s, m);
-                        const auto exp_on = [](const auto& e) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                                    return std::exp(static_cast<double>(e));
-                              } else {
-                                    return e.exp();
-                              }
-                        };
-                        const auto erf_on = [](const auto& e) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                                    return std::erf(static_cast<double>(e));
-                              } else {
-                                    return e.unaryExpr([](const double x) { return std::erf(x); });
-                              }
-                        };
                         const auto the_lines_of_the_chunk
                             = [&](const auto& y_val, const auto& mu_val, const auto& sigma_val, const auto& alpha_val) {
                                     const auto diff = (y_val - mu_val) / sigma_val;
@@ -332,8 +305,23 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
                                     const auto diff_square = diff * diff;
                                     if (room_of_rep_deriv != nullptr) {
                                           Eigen::Map<Eigen::Array<double, -1, 1>> rep_deriv(room_of_rep_deriv, m);
-                                          rep_deriv = (erf_on(alpha_val * scaled_diff) + 1.0) * stan::math::INV_SQRT_TWO_PI * cdf_quot
-                                                      / sigma_val * exp_on(-0.5 * diff_square);
+                                          const auto erf_arg = alpha_val * scaled_diff;
+                                          const auto erf_val = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(erf_arg)>>::value) {
+                                                      return std::erf(static_cast<double>(erf_arg));
+                                                } else {
+                                                      return erf_arg.unaryExpr([](const double x) { return std::erf(x); });
+                                                }
+                                          }();
+                                          const auto exp_arg = -0.5 * diff_square;
+                                          const auto exp_val = [&]() {
+                                                if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_arg)>>::value) {
+                                                      return std::exp(static_cast<double>(exp_arg));
+                                                } else {
+                                                      return exp_arg.exp();
+                                                }
+                                          }();
+                                          rep_deriv = (erf_val + 1.0) * stan::math::INV_SQRT_TWO_PI * cdf_quot / sigma_val * exp_val;
                                           if (mu_room != nullptr && mu_room != room_of_rep_deriv) {
                                                 Eigen::Map<Eigen::Array<double, -1, 1>>(mu_room, m) = -rep_deriv;
                                           }
@@ -348,9 +336,16 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_cdf_by_chunks(cons
                                     }
                                     if (alpha_room != nullptr) {
                                           const auto alpha_square = alpha_val * alpha_val;
-                                          Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m)
-                                              = -2.0 * exp_on(-0.5 * diff_square * (1.0 + alpha_square))
-                                                / ((1.0 + alpha_square) * stan::math::TWO_PI) * cdf_quot;
+                                          const auto exp_arg = -0.5 * diff_square * (1.0 + alpha_square);
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_arg)>>::value) {
+                                                Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m)
+                                                    = -2.0 * std::exp(static_cast<double>(exp_arg))
+                                                      / ((1.0 + alpha_square) * stan::math::TWO_PI) * cdf_quot;
+                                          } else {
+                                                Eigen::Map<Eigen::Array<double, -1, 1>>(alpha_room, m)
+                                                    = -2.0 * exp_arg.exp()
+                                                      / ((1.0 + alpha_square) * stan::math::TWO_PI) * cdf_quot;
+                                          }
                                     }
                               };
                         const auto with_alpha = [&](const auto& y_val, const auto& mu_val, const auto& sigma_val) {

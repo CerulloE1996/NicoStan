@@ -70,59 +70,6 @@ stan::return_type_t<T_x, T_alpha, T_beta> binomial_logit_glm_lpmf_by_chunks(cons
       const double* const x_values = x.data();
       stan::scalar_seq_view<T_n> n_seq(n);
       stan::scalar_seq_view<T_N> N_seq(N);
-      //// (the counts of a chunk, as Stan's as_value_column_array_or_scalar reads them: a scalar count its number, a
-      ////  column of counts an Eigen array of the chunk's counts, mapped where they are; and the counts as numbers)
-      const auto counts_of_the_chunk = [](const auto& v, const long s, const long rows) {
-            using V = std::decay_t<decltype(v)>;
-            if constexpr (std::is_integral<V>::value) {
-                  (void)s;
-                  (void)rows;
-                  return static_cast<int>(v);
-            } else {
-                  return Eigen::Map<const Eigen::Array<int, -1, 1>>(v.data() + s, rows);
-            }
-      };
-      const auto doubles_of = [](const auto& e) {
-            if constexpr (std::is_integral<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e);
-            } else {
-                  return e.template cast<double>();
-            }
-      };
-      //// (Stan's log_inv_logit, log1m_inv_logit and binomial_coefficient_log on each element, as apply_scalar_unary
-      ////  and apply_scalar_binary run them)
-      const auto log_inv_logit_of = [](const auto& e) {
-            return e.unaryExpr([](const double u) { return stan::math::log_inv_logit(u); });
-      };
-      const auto log1m_inv_logit_of = [](const auto& e) {
-            return e.unaryExpr([](const double u) { return stan::math::log1m_inv_logit(u); });
-      };
-      const auto binomial_coefficient_log_of = [](const auto& a, const auto& b) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_integral<A>::value && std::is_integral<B>::value) {
-                  return static_cast<double>(stan::math::binomial_coefficient_log(a, b));
-            } else if constexpr (std::is_integral<A>::value) {
-                  const int a_number = a;
-                  return b.unaryExpr(
-                      [a_number](const int z) { return static_cast<double>(stan::math::binomial_coefficient_log(a_number, z)); });
-            } else if constexpr (std::is_integral<B>::value) {
-                  const int b_number = b;
-                  return a.unaryExpr(
-                      [b_number](const int z) { return static_cast<double>(stan::math::binomial_coefficient_log(z, b_number)); });
-            } else {
-                  return a.binaryExpr(b, [](const int y, const int z) {
-                        return static_cast<double>(stan::math::binomial_coefficient_log(y, z));
-                  });
-            }
-      };
-      const auto sum_of_numbers_or_of_the_chunk = [](const auto& e, const long rows) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(rows);
-            } else {
-                  return static_cast<double>(e.sum());
-            }
-      };
       const Eigen::Map<const Eigen::Matrix<double, -1, 1>> beta_vector(beta_values, K);
       Eigen::Map<Eigen::Matrix<double, -1, 1>> sums_of_beta(sums_of_the_partials_of_beta, K);
       double logp = 0.0;
@@ -231,18 +178,15 @@ stan::return_type_t<T_x, T_alpha, T_beta> binomial_logit_glm_lpmf_by_chunks(cons
             }
       }
       if constexpr (beta_has_vars) {
-            const auto node_of_beta = [&](const long k) -> stan::math::vari* {
+            return the_node_with_its_small_operands(logp, first, 1, K, [&](const long k) {
+                  stan::math::vari* node = nullptr;
                   if constexpr (stan::is_stan_scalar<T_beta>::value) {
-                        return beta.vi_;
+                        node = beta.vi_;
                   } else {
-                        return beta.data()[k].vi_;
+                        node = beta.data()[k].vi_;
                   }
-            };
-            return the_node_with_its_small_operands(
-                logp, first, 1, K,
-                [&](const long k) { return a_var_with_the_sum_of_its_partials(node_of_beta(k),
-                                                                              sums_of_the_partials_of_beta[k]); },
-                R, rows_of_a_chunk);
+                  return a_var_with_the_sum_of_its_partials(node, sums_of_the_partials_of_beta[k]);
+            }, R, rows_of_a_chunk);
       } else {
             return the_node_with_its_small_operands(
                 logp, first, 1, 0, [&](const long) { return operand_run_by_chunks(); }, R, rows_of_a_chunk);

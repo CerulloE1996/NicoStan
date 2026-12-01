@@ -23,35 +23,51 @@ double discrete_range_lpmf_by_chunks(const T_y& y,
       constexpr long bytes_of_a_row
           = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_lower>() + bytes_of_a_row_of<T_upper>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (the ints of a chunk, as Stan's scalar_seq_view reads them: a scalar its number, an array of ints an Eigen map
-      ////  of the chunk's ints, where they are)
-      const auto ints_of_the_chunk = [](const auto& x, const long s, const long m) {
-            if constexpr (std::is_integral<std::decay_t<decltype(x)>>::value) {
-                  return static_cast<int>(x);
-            } else {
-                  return Eigen::Map<const Eigen::Array<int, -1, 1>>(x.data() + s, m);
-            }
-      };
-      const auto as_numbers = [](const auto& x) {
-            if constexpr (std::is_integral<std::decay_t<decltype(x)>>::value) {
-                  return static_cast<double>(x);
-            } else {
-                  return x.template cast<double>();
-            }
-      };
       bool every_row_checks = true;
       bool a_row_is_outside = false;
       double logp = 0.0;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long m = std::min(R - s, rows_of_a_chunk);
-            const auto y_c = ints_of_the_chunk(y, s, m);
-            const auto lower_c = ints_of_the_chunk(lower, s, m);
-            const auto upper_c = ints_of_the_chunk(upper, s, m);
+            const auto y_c = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<T_y>>::value) {
+                        return static_cast<int>(y);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(y.data() + s, m);
+                  }
+            }();
+            const auto lower_c = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<T_lower>>::value) {
+                        return static_cast<int>(lower);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(lower.data() + s, m);
+                  }
+            }();
+            const auto upper_c = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<T_upper>>::value) {
+                        return static_cast<int>(upper);
+                  } else {
+                        return Eigen::Map<const Eigen::Array<int, -1, 1>>(upper.data() + s, m);
+                  }
+            }();
             //// (Stan's check_greater_or_equal(upper, lower), then its test of y in [lower, upper])
             every_row_checks = every_row_checks && every_one_of(upper_c >= lower_c);
             a_row_is_outside = a_row_is_outside || any_one_of((y_c < lower_c) || (y_c > upper_c));
             //// (Stan's logp -= log(upper - lower + 1) for each row)
-            logp -= sum_of_the_chunk(log_of(as_numbers(upper_c) - as_numbers(lower_c) + 1.0), m);
+            const auto upper_dbl = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<decltype(upper_c)>>::value) {
+                        return static_cast<double>(upper_c);
+                  } else {
+                        return upper_c.template cast<double>();
+                  }
+            }();
+            const auto lower_dbl = [&]() {
+                  if constexpr (std::is_integral<std::decay_t<decltype(lower_c)>>::value) {
+                        return static_cast<double>(lower_c);
+                  } else {
+                        return lower_c.template cast<double>();
+                  }
+            }();
+            logp -= sum_of_the_chunk(log_of(upper_dbl - lower_dbl + 1.0), m);
       }
       if (!every_row_checks) {
             //// (a row out of bounds: Stan's own check on the whole operands throws Stan's message)
