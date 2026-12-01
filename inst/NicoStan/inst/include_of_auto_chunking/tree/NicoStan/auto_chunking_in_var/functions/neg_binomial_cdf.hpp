@@ -23,6 +23,74 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX40: Task 20b streaming node of neg_binomial_cdf over a pure-numbers held alpha, beta a number, the EX23 form
+////  (neg_binomial_2_cdf.hpp): 8 scalar and pointer fields on Stan's arena, nothing of R. Alpha's partial, stock's
+////  partials<0>[i] += inc_beta_dda(...) / P_i, then *= P after the rows (prim/prob/neg_binomial_cdf.hpp); at the first
+////  row with n of INT_MAX stock returns build(1.0) before its *= P loops, the rows before it keeping their partial
+////  unscaled (stop_row_, R when none; factor_ 1.0 there, P otherwise); worked out again in the reverse row by row)
+class node_of_streamed_neg_binomial_cdf final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const double beta_value_;
+      const long stop_row_;
+      const double factor_;
+
+      node_of_streamed_neg_binomial_cdf(const double value,
+                                        const long alpha_place,
+                                        const long R,
+                                        const long rows_of_a_chunk,
+                                        const int* const n_ptr,
+                                        const int n_scalar,
+                                        const double beta_value,
+                                        const long stop_row,
+                                        const double factor)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            beta_value_(beta_value),
+            stop_row_(stop_row),
+            factor_(factor) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double beta_dbl = beta_value_;
+            const double factor = factor_;
+            const double inv_beta_p1 = stan::math::inv(beta_dbl + 1);
+            const double p_dbl = beta_dbl * inv_beta_p1;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         if (b + k >= stop_row_) {
+                                                               adjs[k] = 0.0;
+                                                               continue;
+                                                         }
+                                                         const double n_dbl = static_cast<double>(n_ptr_ != nullptr ? n_ptr_[b + k] : n_scalar_);
+                                                         const double alpha_dbl = vals[k];
+                                                         const double P_i = stan::math::inc_beta(alpha_dbl, n_dbl + 1.0, p_dbl);
+                                                         const double dda_i = stan::math::inc_beta_dda(alpha_dbl, n_dbl + 1, p_dbl, stan::math::digamma(alpha_dbl), stan::math::digamma(n_dbl + alpha_dbl + 1)) / P_i;
+                                                         adjs[k] = seed * (dda_i * factor);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_n, typename T_shape, typename T_inv_scale>
 stan::return_type_t<T_shape, T_inv_scale> neg_binomial_cdf_by_chunks(const T_n& n,
                                                                      const T_shape& alpha,
@@ -32,6 +100,86 @@ stan::return_type_t<T_shape, T_inv_scale> neg_binomial_cdf_by_chunks(const T_n& 
       stan::math::check_consistent_sizes(function, "Failures variable", n, "Shape parameter", alpha,
                                          "Inverse scale parameter", beta);
       const long R = static_cast<long>(stan::math::max_size(n, alpha, beta));
+      //// (cut EX40: Task 20b streaming when alpha is a pure-numbers held DAG, beta a number in bounds and n ints that
+      ////  persist (guard 1); a beta with an adjoint needs P before its sum, so it takes the path below, as do any other
+      ////  operands, or a stream the helper does not take)
+      if constexpr (std::is_same<std::decay_t<T_shape>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_inv_scale>>::value
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool ex40_n_is_a_number = std::is_integral<std::decay_t<T_n>>::value;
+            const double beta_dbl = static_cast<double>(beta);
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (ex40_n_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && std::isfinite(beta_dbl) && beta_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (ex40_n_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (ex40_n_is_a_number) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  //// (stock's inv_beta_p1 = inv(beta_dbl + 1), p_dbl = beta_dbl * inv_beta_p1, the one beta)
+                  const double inv_beta_p1 = stan::math::inv(beta_dbl + 1);
+                  const double p_dbl = beta_dbl * inv_beta_p1;
+                  double P = 1.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool an_n_below_0 = false;
+                  bool an_n_of_int_max = false;
+                  long first_int_max = R;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   if (!(vals[k] > 0.0 && std::isfinite(vals[k])) && !has_bad_alpha) {
+                                                                         has_bad_alpha = true;
+                                                                         first_bad_alpha = vals[k];
+                                                                   }
+                                                                   const int n_k = n_ptr != nullptr ? n_ptr[b + k] : n_sc;
+                                                                   if (n_k < 0) an_n_below_0 = true;
+                                                                   if (n_k == std::numeric_limits<int>::max() && !an_n_of_int_max) {
+                                                                         an_n_of_int_max = true;
+                                                                         first_int_max = b + k;
+                                                                   }
+                                                             }
+                                                             if (has_bad_alpha || an_n_below_0 || an_n_of_int_max) return;
+                                                             //// (stock's loop, row after row in its order: P *= P_i, P_i = inc_beta(alpha, n + 1.0, p))
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double n_dbl = static_cast<double>(n_ptr != nullptr ? n_ptr[b + k] : n_sc);
+                                                                   P *= stan::math::inc_beta(vals[k], n_dbl + 1.0, p_dbl);
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: alpha, then beta (in bounds here))
+                        if (has_bad_alpha) stan::math::check_positive_finite(function, "Shape parameter", first_bad_alpha);
+                        //// (stock: any n below 0 returns ops_partials.build(0.0), every partial 0)
+                        if (an_n_below_0) return stan::math::var(0.0);
+                        //// (stock: the first row with n of INT_MAX returns ops_partials.build(1.0) before its *= P loops, the
+                        ////  rows before it keeping their partial unscaled)
+                        if (an_n_of_int_max) {
+                              return stan::math::var(new node_of_streamed_neg_binomial_cdf(1.0, held_place, R, stream_chunk, n_ptr, n_sc, beta_dbl, first_int_max, 1.0));
+                        }
+                        return stan::math::var(new node_of_streamed_neg_binomial_cdf(P, held_place, R, stream_chunk, n_ptr, n_sc, beta_dbl, R, P));
+                  }
+            }
+      }
       //// (was: const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R); now the recipe's calculator call)
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_shape>()
           + bytes_of_a_row_of<T_inv_scale>();
