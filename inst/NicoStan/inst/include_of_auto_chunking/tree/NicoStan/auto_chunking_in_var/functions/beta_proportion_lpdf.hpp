@@ -10,39 +10,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's lgamma, digamma and log1m of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each
-////  element; a number takes the scalar function)
-template <typename E>
-inline auto lgamma_of_beta_proportion_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::lgamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-      }
-
-}
-template <typename E>
-inline auto digamma_of_beta_proportion_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::digamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-      }
-
-}
-template <typename E>
-inline auto log1m_of_beta_proportion_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::log1m(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::log1m(x); });
-      }
-
-}
-
 //// (cut SD7: streaming vari node for beta_proportion_lpdf(y_const, mu_held, kappa_scalar) over a pure-numbers held mu
 ////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, O(chunk_size) scratch 2811281640L, zero O(R) stores)
 class node_of_streamed_beta_proportion_lpdf_mu final : public stan::math::vari {
@@ -355,7 +322,8 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                                                              mukappa = mu_v * kappa_val;
                                                              if constexpr (sd7_mu_kappa_summand) {
                                                                    add_the_sum_of_the_chunk(sum_lgamma_mukappa,
-                                                                                            lgamma_of_beta_proportion_lpdf(mukappa) + lgamma_of_beta_proportion_lpdf(kappa_val - mukappa),
+                                                                                            mukappa.unaryExpr([](const double x) { return stan::math::lgamma(x); })
+                                                                                                + (kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::lgamma(x); }),
                                                                                             m);
                                                              }
                                                              if constexpr (sd7_y_is_scalar) {
@@ -365,8 +333,8 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                                                                    if constexpr (sd7_kappa_has_vars) {
                                                                          add_the_sum_of_the_chunk(d_kappa,
                                                                                                   digamma_kappa
-                                                                                                      + mu_v * (log_y_scalar - digamma_of_beta_proportion_lpdf(mukappa))
-                                                                                                      + (1 - mu_v) * (log1m_y_scalar - digamma_of_beta_proportion_lpdf(kappa_val - mukappa)),
+                                                                                                      + mu_v * (log_y_scalar - mukappa.unaryExpr([](const double x) { return stan::math::digamma(x); }))
+                                                                                                      + (1 - mu_v) * (log1m_y_scalar - (kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::digamma(x); })),
                                                                                                   m);
                                                                    }
                                                              } else {
@@ -374,15 +342,15 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                                                                    Eigen::Map<Eigen::Array<double, -1, 1>> log_y(log_y_buf, m);
                                                                    Eigen::Map<Eigen::Array<double, -1, 1>> log1m_y(log1m_y_buf, m);
                                                                    log_y = y_v.log();
-                                                                   log1m_y = log1m_of_beta_proportion_lpdf(y_v);
+                                                                   log1m_y = y_v.unaryExpr([](const double x) { return stan::math::log1m(x); });
                                                                    add_the_sum_of_the_chunk(sum_of_the_y_terms,
                                                                                             (mukappa - 1) * log_y + (kappa_val - mukappa - 1) * log1m_y,
                                                                                             m);
                                                                    if constexpr (sd7_kappa_has_vars) {
                                                                          add_the_sum_of_the_chunk(d_kappa,
                                                                                                   digamma_kappa
-                                                                                                      + mu_v * (log_y - digamma_of_beta_proportion_lpdf(mukappa))
-                                                                                                      + (1 - mu_v) * (log1m_y - digamma_of_beta_proportion_lpdf(kappa_val - mukappa)),
+                                                                                                      + mu_v * (log_y - mukappa.unaryExpr([](const double x) { return stan::math::digamma(x); }))
+                                                                                                      + (1 - mu_v) * (log1m_y - (kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::digamma(x); })),
                                                                                                   m);
                                                                    }
                                                              }
@@ -789,10 +757,12 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                   }
             }();
             const auto log1m_y = [&]() {
-                  if constexpr (mu_has_vars || kappa_has_vars) {
-                        return w_log1m_y.hold(log1m_of_beta_proportion_lpdf(y_val), m);
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
+                        return stan::math::log1m(static_cast<double>(y_val));
+                  } else if constexpr (mu_has_vars || kappa_has_vars) {
+                        return w_log1m_y.hold(y_val.unaryExpr([](const double x) { return stan::math::log1m(x); }), m);
                   } else {
-                        return log1m_of_beta_proportion_lpdf(y_val);
+                        return y_val.unaryExpr([](const double x) { return stan::math::log1m(x); });
                   }
             }();
             const auto mukappa = w_mukappa.hold(mu_val * kappa_val, m);
@@ -800,16 +770,31 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
             ////  each one sequential redux through every chunk; before, sum_of_the_chunk, kept)
             if constexpr (kappa_summand) {
                   // if (kappa_o.is_a_column) sum_lgamma_kappa += sum_of_the_chunk(lgamma_of_beta_proportion_lpdf(kappa_val), m);
-                  if (kappa_o.is_a_column) add_the_sum_of_the_chunk(sum_lgamma_kappa, lgamma_of_beta_proportion_lpdf(kappa_val), m);
+                  if (kappa_o.is_a_column) {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(kappa_val)>>::value) {
+                              add_the_sum_of_the_chunk(sum_lgamma_kappa, stan::math::lgamma(static_cast<double>(kappa_val)), m);
+                        } else {
+                              add_the_sum_of_the_chunk(sum_lgamma_kappa, kappa_val.unaryExpr([](const double x) { return stan::math::lgamma(x); }), m);
+                        }
+                  }
             }
             if constexpr (mu_kappa_summand) {
                   if (!mu_kappa_are_numbers) {
                         // sum_lgamma_mukappa += sum_of_the_chunk(lgamma_of_beta_proportion_lpdf(mukappa)
                         //                                            + lgamma_of_beta_proportion_lpdf(kappa_val - mukappa),
                         //                                        m);
-                        add_the_sum_of_the_chunk(sum_lgamma_mukappa,
-                                                 lgamma_of_beta_proportion_lpdf(mukappa) + lgamma_of_beta_proportion_lpdf(kappa_val - mukappa),
-                                                 m);
+                        const auto k_m_mk = kappa_val - mukappa;
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(mukappa)>>::value) {
+                              add_the_sum_of_the_chunk(sum_lgamma_mukappa,
+                                                       stan::math::lgamma(static_cast<double>(mukappa))
+                                                           + stan::math::lgamma(static_cast<double>(k_m_mk)),
+                                                       m);
+                        } else {
+                              add_the_sum_of_the_chunk(sum_lgamma_mukappa,
+                                                       mukappa.unaryExpr([](const double x) { return stan::math::lgamma(x); })
+                                                           + k_m_mk.unaryExpr([](const double x) { return stan::math::lgamma(x); }),
+                                                       m);
+                        }
                   }
             }
             //// (cut SQ1l: stock's own expression (:83-86, :95): its int 1 (no packets with an array mukappa, Stan's
@@ -819,8 +804,13 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
             if constexpr (mu_has_vars || kappa_has_vars) {
                   add_the_sum_of_the_chunk(sum_of_the_y_terms, (mukappa - 1) * log_y + (kappa_val - mukappa - 1) * log1m_y, m);
             } else {
-                  add_the_sum_of_the_chunk(sum_of_the_y_terms,
-                                           (mukappa - 1) * log_of(y_val) + (kappa_val - mukappa - 1) * log1m_of_beta_proportion_lpdf(y_val), m);
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
+                        add_the_sum_of_the_chunk(sum_of_the_y_terms,
+                                                 (mukappa - 1) * log_of(y_val) + (kappa_val - mukappa - 1) * stan::math::log1m(static_cast<double>(y_val)), m);
+                  } else {
+                        add_the_sum_of_the_chunk(sum_of_the_y_terms,
+                                                 (mukappa - 1) * log_of(y_val) + (kappa_val - mukappa - 1) * y_val.unaryExpr([](const double x) { return stan::math::log1m(x); }), m);
+                  }
             }
             if (y_takes_it_here) {
                   //// (cut SQ1l b: stock :102-103's int 1s, so a one-number y's sum follows stock's flags (no packets with an
@@ -837,17 +827,21 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                   // const auto digamma_kappa_mukappa
                   //     = w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
                   const auto digamma_mukappa = [&]() {
-                        if constexpr (mu_has_vars && kappa_has_vars) {
-                              return w_digamma_mukappa.hold(digamma_of_beta_proportion_lpdf(mukappa), m);
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(mukappa)>>::value) {
+                              return stan::math::digamma(static_cast<double>(mukappa));
+                        } else if constexpr (mu_has_vars && kappa_has_vars) {
+                              return w_digamma_mukappa.hold(mukappa.unaryExpr([](const double x) { return stan::math::digamma(x); }), m);
                         } else {
-                              return digamma_of_beta_proportion_lpdf(mukappa);
+                              return mukappa.unaryExpr([](const double x) { return stan::math::digamma(x); });
                         }
                   }();
                   const auto digamma_kappa_mukappa = [&]() {
-                        if constexpr (mu_has_vars && kappa_has_vars) {
-                              return w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(kappa_val - mukappa)>>::value) {
+                              return stan::math::digamma(static_cast<double>(kappa_val - mukappa));
+                        } else if constexpr (mu_has_vars && kappa_has_vars) {
+                              return w_digamma_kappa_mukappa.hold((kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::digamma(x); }), m);
                         } else {
-                              return digamma_of_beta_proportion_lpdf(kappa_val - mukappa);
+                              return (kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::digamma(x); });
                         }
                   }();
                   if (mu_takes_it_here) {
@@ -857,24 +851,47 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lpdf_by_chunks(const T_y
                   }
                   if (kappa_takes_it_here) {
                         //// (cut SQ1l b: stock :117's int 1 in (1 - mu_val); before, 1.0)
-                        take_the_partials_of_the_chunk(kappa_o, s, m,
-                                                       digamma_of_beta_proportion_lpdf(kappa_val)
-                                                           + mu_val * (log_y - digamma_mukappa)
-                                                           + (1 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(kappa_val)>>::value) {
+                              take_the_partials_of_the_chunk(kappa_o, s, m,
+                                                             stan::math::digamma(static_cast<double>(kappa_val))
+                                                                 + mu_val * (log_y - digamma_mukappa)
+                                                                 + (1 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        } else {
+                              take_the_partials_of_the_chunk(kappa_o, s, m,
+                                                             kappa_val.unaryExpr([](const double x) { return stan::math::digamma(x); })
+                                                                 + mu_val * (log_y - digamma_mukappa)
+                                                                 + (1 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        }
                   }
             }
             //// (cut FWP1-FW: the one column's own partials of the chunk into the block's gradient, Stan's lines above)
             if (column_added_in_the_forward == &y_o) {
                   y_o.add_the_partials_of_the_rows(s, m, (mukappa - 1.0) / y_val + (kappa_val - mukappa - 1.0) / (y_val - 1.0));
             } else if (column_added_in_the_forward != nullptr) {
-                  const auto digamma_mukappa = w_digamma_mukappa.hold(digamma_of_beta_proportion_lpdf(mukappa), m);
-                  const auto digamma_kappa_mukappa
-                      = w_digamma_kappa_mukappa.hold(digamma_of_beta_proportion_lpdf(kappa_val - mukappa), m);
+                  const auto digamma_mukappa = [&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(mukappa)>>::value) {
+                              return stan::math::digamma(static_cast<double>(mukappa));
+                        } else {
+                              return w_digamma_mukappa.hold(mukappa.unaryExpr([](const double x) { return stan::math::digamma(x); }), m);
+                        }
+                  }();
+                  const auto digamma_kappa_mukappa = [&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(kappa_val - mukappa)>>::value) {
+                              return stan::math::digamma(static_cast<double>(kappa_val - mukappa));
+                        } else {
+                              return w_digamma_kappa_mukappa.hold((kappa_val - mukappa).unaryExpr([](const double x) { return stan::math::digamma(x); }), m);
+                        }
+                  }();
                   if (column_added_in_the_forward == &mu_o) {
                         mu_o.add_the_partials_of_the_rows(s, m, kappa_val * (digamma_kappa_mukappa - digamma_mukappa + log_y - log1m_y));
                   } else {
-                        kappa_o.add_the_partials_of_the_rows(s, m, digamma_of_beta_proportion_lpdf(kappa_val) + mu_val * (log_y - digamma_mukappa)
-                                                                       + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(kappa_val)>>::value) {
+                              kappa_o.add_the_partials_of_the_rows(s, m, stan::math::digamma(static_cast<double>(kappa_val)) + mu_val * (log_y - digamma_mukappa)
+                                                                             + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        } else {
+                              kappa_o.add_the_partials_of_the_rows(s, m, kappa_val.unaryExpr([](const double x) { return stan::math::digamma(x); }) + mu_val * (log_y - digamma_mukappa)
+                                                                             + (1.0 - mu_val) * (log1m_y - digamma_kappa_mukappa));
+                        }
                   }
             }
       }

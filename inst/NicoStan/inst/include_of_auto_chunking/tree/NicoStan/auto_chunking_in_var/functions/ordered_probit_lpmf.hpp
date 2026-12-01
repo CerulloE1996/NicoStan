@@ -29,113 +29,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (cut OP1: exact Stock stan/math/prim/prob/std_normal_lcdf.hpp:49-194 scalar value and piecewise derivative,
-////  term-for-term including * INV_SQRT_TWO, for O(chunk_size) zero-scratch zero-nested-tape ordered_probit_lpmf)
-template <bool compute_deriv>
-inline void ordered_probit_std_normal_lcdf_val_deriv(const double y_dbl,
-                                                     double& lcdf_out,
-                                                     double& deriv_out) {
-
-      const double scaled_y = y_dbl * stan::math::INV_SQRT_TWO;
-      const double x2 = scaled_y * scaled_y;
-      static const double log_max_dbl = std::log(std::numeric_limits<double>::max());
-      if (scaled_y > 0.0) {
-            lcdf_out = stan::math::log1p(-0.5 * stan::math::erfc(scaled_y));
-            if (std::isnan(lcdf_out)) {
-                  lcdf_out = 0.0;
-            }
-      } else if (scaled_y > -20.0) {
-            lcdf_out = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
-      } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
-            const double x4 = std::pow(scaled_y, 4);
-            const double x6 = std::pow(scaled_y, 6);
-            const double x8 = std::pow(scaled_y, 8);
-            const double x10 = std::pow(scaled_y, 10);
-            const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
-                                  + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
-                                  + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
-            const double temp_q = -0.00233520497626869185443 - 0.0605183413124413191178 / x2
-                                  - 0.527905102951428412248 / x4 - 1.87295284992346047209 / x6
-                                  - 2.56852019228982242072 / x8 - 1.0 / x10;
-            lcdf_out = stan::math::LOG_HALF + std::log(stan::math::INV_SQRT_PI + (temp_p / temp_q) / x2)
-                       - std::log(-scaled_y) - x2;
-      } else {
-            lcdf_out = stan::math::negative_infinity();
-      }
-      if constexpr (compute_deriv) {
-            double dnlcdf = 0.0;
-            if (scaled_y > 2.9) {
-                  const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = stan::math::INV_SQRT_PI
-                           / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
-                              + 1.453152027 * t2 * t - 1.061405429 * t4);
-            } else if (scaled_y > 2.5) {
-                  const double t = scaled_y - 2.7;
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
-                           - 0.008029540137 * t2 * t + 0.008232190507 * t4
-                           - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
-            } else if (scaled_y > 2.1) {
-                  const double t = scaled_y - 2.3;
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
-                           - 0.03326906904 * t2 * t + 0.02482478940 * t4
-                           - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
-            } else if (scaled_y > 1.5) {
-                  const double t = scaled_y - 1.85;
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
-                           - 0.09274533184 * t2 * t + 0.03543327418 * t4
-                           + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
-            } else if (scaled_y > 0.8) {
-                  const double t = scaled_y - 1.15;
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
-                           - 0.09748053605 * t2 * t - 0.04347986191 * t4
-                           + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
-            } else if (scaled_y > 0.1) {
-                  const double t = scaled_y - 0.45;
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
-                           + 0.04700850676 * t2 * t - 0.03478651979 * t4
-                           - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
-            } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
-                  const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
-                  const double t2 = t * t;
-                  const double t4 = std::pow(t, 4);
-                  dnlcdf = 2.0 * stan::math::INV_SQRT_PI
-                           / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
-                              - 1.453152027 * t4 + 1.061405429 * t4 * t);
-                  if (scaled_y < -29.0) {
-                        dnlcdf += 0.0015065154280332 * x2 - 0.3993154819705530 * scaled_y - 4.2919418242931700;
-                  } else if (scaled_y < -17.0) {
-                        dnlcdf += 0.0001263257217272 * x2 * scaled_y + 0.0123586859488623 * x2
-                                  - 0.0860505264736028 * scaled_y - 1.252783383752970;
-                  } else if (scaled_y < -7.0) {
-                        dnlcdf += 0.000471585349920831 * x2 * scaled_y + 0.0296839305424034 * x2
-                                  + 0.207402143352332 * scaled_y + 0.425316974683324;
-                  } else if (scaled_y < -3.9) {
-                        dnlcdf += -0.0006972280656443 * x2 * scaled_y + 0.0068218494628567 * x2
-                                  + 0.0585761964460277 * scaled_y + 0.1034397670201370;
-                  } else if (scaled_y < -2.1) {
-                        dnlcdf += -0.0018742199480885 * x2 * scaled_y - 0.0097119598291202 * x2
-                                  - 0.0170137970924080 * scaled_y - 0.0100428567412041;
-                  }
-            } else {
-                  dnlcdf = stan::math::positive_infinity();
-            }
-            deriv_out = dnlcdf * stan::math::INV_SQRT_TWO;
-      }
-
-}
-
 //// (cut OP1: streaming vari node for ordered_probit_lpmf(y_const, lambda_held, c) over a pure-numbers held lambda DAG,
 ////  Task 20b: zero chain scratch, zero nested tape, zero O(N) stores; cutpoint partials applied before c09_seeded_pass)
 class node_of_streamed_ordered_probit_lpmf final : public stan::math::vari {
@@ -195,26 +88,124 @@ public:
                                              N_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   static const double log_max_dbl = std::log(std::numeric_limits<double>::max());
                                                    for (long k = 0; k < m; k++) {
                                                          const long y_i = y_ptr_ != nullptr ? static_cast<long>(y_ptr_[b + k]) : static_cast<long>(y_sc);
                                                          const double lam_i = vals[k];
+                                                         const double x0 = (y_i == 1) ? (cv[0] - lam_i) : ((y_i == K_v) ? (lam_i - cv[K_v - 2]) : (cv[y_i - 1] - lam_i));
+                                                         const double x1 = (y_i == 1 || y_i == K_v) ? 0.0 : (cv[y_i - 2] - lam_i);
+                                                         const int n_args = (y_i == 1 || y_i == K_v) ? 1 : 2;
+                                                         double a = 0.0;
+                                                         double b_val = 0.0;
+                                                         double g_a = 0.0;
+                                                         double g_b = 0.0;
+                                                         for (int t_idx = 0; t_idx < n_args; t_idx++) {
+                                                               const double scaled_y = ((t_idx == 0) ? x0 : x1) * stan::math::INV_SQRT_TWO;
+                                                               const double x2 = scaled_y * scaled_y;
+                                                               double lcdf_cur = 0.0;
+                                                               if (scaled_y > 0.0) {
+                                                                     lcdf_cur = stan::math::log1p(-0.5 * stan::math::erfc(scaled_y));
+                                                                     if (std::isnan(lcdf_cur)) lcdf_cur = 0.0;
+                                                               } else if (scaled_y > -20.0) {
+                                                                     lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
+                                                               } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                                                                     const double x4 = std::pow(scaled_y, 4);
+                                                                     const double x6 = std::pow(scaled_y, 6);
+                                                                     const double x8 = std::pow(scaled_y, 8);
+                                                                     const double x10 = std::pow(scaled_y, 10);
+                                                                     const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
+                                                                                           + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
+                                                                                           + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
+                                                                     const double temp_q = -0.00233520497626869185443 - 0.0605183413124413191178 / x2
+                                                                                           - 0.527905102951428412248 / x4 - 1.87295284992346047209 / x6
+                                                                                           - 2.56852019228982242072 / x8 - 1.0 / x10;
+                                                                     lcdf_cur = stan::math::LOG_HALF + std::log(stan::math::INV_SQRT_PI + (temp_p / temp_q) / x2)
+                                                                                - std::log(-scaled_y) - x2;
+                                                               } else {
+                                                                     lcdf_cur = stan::math::negative_infinity();
+                                                               }
+                                                               double dnlcdf = 0.0;
+                                                               if (scaled_y > 2.9) {
+                                                                     const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = stan::math::INV_SQRT_PI
+                                                                              / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
+                                                                                 + 1.453152027 * t2 * t - 1.061405429 * t4);
+                                                               } else if (scaled_y > 2.5) {
+                                                                     const double t = scaled_y - 2.7;
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
+                                                                              - 0.008029540137 * t2 * t + 0.008232190507 * t4
+                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                                                               } else if (scaled_y > 2.1) {
+                                                                     const double t = scaled_y - 2.3;
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
+                                                                              - 0.03326906904 * t2 * t + 0.02482478940 * t4
+                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                                                               } else if (scaled_y > 1.5) {
+                                                                     const double t = scaled_y - 1.85;
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
+                                                                              - 0.09274533184 * t2 * t + 0.03543327418 * t4
+                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                                                               } else if (scaled_y > 0.8) {
+                                                                     const double t = scaled_y - 1.15;
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
+                                                                              - 0.09748053605 * t2 * t - 0.04347986191 * t4
+                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                                                               } else if (scaled_y > 0.1) {
+                                                                     const double t = scaled_y - 0.45;
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
+                                                                              + 0.04700850676 * t2 * t - 0.03478651979 * t4
+                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                                                               } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                                                                     const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
+                                                                     const double t2 = t * t;
+                                                                     const double t4 = std::pow(t, 4);
+                                                                     dnlcdf = 2.0 * stan::math::INV_SQRT_PI
+                                                                              / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
+                                                                                 - 1.453152027 * t4 + 1.061405429 * t4 * t);
+                                                                     if (scaled_y < -29.0) {
+                                                                           dnlcdf += 0.0015065154280332 * x2 - 0.3993154819705530 * scaled_y - 4.2919418242931700;
+                                                                     } else if (scaled_y < -17.0) {
+                                                                           dnlcdf += 0.0001263257217272 * x2 * scaled_y + 0.0123586859488623 * x2
+                                                                                     - 0.0860505264736028 * scaled_y - 1.252783383752970;
+                                                                     } else if (scaled_y < -7.0) {
+                                                                           dnlcdf += 0.000471585349920831 * x2 * scaled_y + 0.0296839305424034 * x2
+                                                                                     + 0.207402143352332 * scaled_y + 0.425316974683324;
+                                                                     } else if (scaled_y < -3.9) {
+                                                                           dnlcdf += -0.0006972280656443 * x2 * scaled_y + 0.0068218494628567 * x2
+                                                                                     + 0.0585761964460277 * scaled_y + 0.1034397670201370;
+                                                                     } else if (scaled_y < -2.1) {
+                                                                           dnlcdf += -0.0018742199480885 * x2 * scaled_y - 0.0097119598291202 * x2
+                                                                                     - 0.0170137970924080 * scaled_y - 0.0100428567412041;
+                                                                     }
+                                                               } else {
+                                                                     dnlcdf = stan::math::positive_infinity();
+                                                               }
+                                                               const double deriv_cur = dnlcdf * stan::math::INV_SQRT_TWO;
+                                                               if (t_idx == 0) {
+                                                                     a = lcdf_cur;
+                                                                     g_a = deriv_cur;
+                                                               } else {
+                                                                     b_val = lcdf_cur;
+                                                                     g_b = deriv_cur;
+                                                               }
+                                                         }
                                                          if (y_i == 1) {
-                                                               double a = 0.0;
-                                                               double g = 0.0;
-                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[0] - lam_i, a, g);
-                                                               adjs[k] = seed * (-g);
+                                                               adjs[k] = seed * (-g_a);
                                                          } else if (y_i == K_v) {
-                                                               double a = 0.0;
-                                                               double g = 0.0;
-                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(lam_i - cv[K_v - 2], a, g);
-                                                               adjs[k] = seed * g;
+                                                               adjs[k] = seed * g_a;
                                                          } else {
-                                                               double a = 0.0;
-                                                               double g_a = 0.0;
-                                                               double b_val = 0.0;
-                                                               double g_b = 0.0;
-                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[y_i - 1] - lam_i, a, g_a);
-                                                               ordered_probit_std_normal_lcdf_val_deriv<true>(cv[y_i - 2] - lam_i, b_val, g_b);
                                                                const double d_a = -1.0 / stan::math::expm1(b_val - a);
                                                                const double d_b = -1.0 / stan::math::expm1(a - b_val);
                                                                adjs[k] = seed * (-d_a * g_a - d_b * g_b);
@@ -367,29 +358,130 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                                                                    }
                                                              }
                                                              if (!chunk_ok || !lambda_ok) return;
+                                                             static const double log_max_dbl = std::log(std::numeric_limits<double>::max());
                                                              double chunk_lp = 0.0;
                                                              for (long k = 0; k < m; k++) {
                                                                    const long y_i = y_ptr != nullptr ? static_cast<long>(y_ptr[b + k]) : static_cast<long>(y_sc);
                                                                    const double lam_i = vals[k];
+                                                                   const double x0 = (y_i == 1) ? (cut_vals[0] - lam_i) : ((y_i == K) ? (lam_i - cut_vals[K - 2]) : (cut_vals[y_i - 1] - lam_i));
+                                                                   const double x1 = (y_i == 1 || y_i == K) ? 0.0 : (cut_vals[y_i - 2] - lam_i);
+                                                                   const int n_args = (y_i == 1 || y_i == K) ? 1 : 2;
+                                                                   double a = 0.0;
+                                                                   double b_val = 0.0;
+                                                                   double g_a = 0.0;
+                                                                   double g_b = 0.0;
+                                                                   for (int t_idx = 0; t_idx < n_args; t_idx++) {
+                                                                         const double scaled_y = ((t_idx == 0) ? x0 : x1) * stan::math::INV_SQRT_TWO;
+                                                                         const double x2 = scaled_y * scaled_y;
+                                                                         double lcdf_cur = 0.0;
+                                                                         if (scaled_y > 0.0) {
+                                                                               lcdf_cur = stan::math::log1p(-0.5 * stan::math::erfc(scaled_y));
+                                                                               if (std::isnan(lcdf_cur)) lcdf_cur = 0.0;
+                                                                         } else if (scaled_y > -20.0) {
+                                                                               lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
+                                                                         } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                                                                               const double x4 = std::pow(scaled_y, 4);
+                                                                               const double x6 = std::pow(scaled_y, 6);
+                                                                               const double x8 = std::pow(scaled_y, 8);
+                                                                               const double x10 = std::pow(scaled_y, 10);
+                                                                               const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
+                                                                                                     + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
+                                                                                                     + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
+                                                                               const double temp_q = -0.00233520497626869185443 - 0.0605183413124413191178 / x2
+                                                                                                     - 0.527905102951428412248 / x4 - 1.87295284992346047209 / x6
+                                                                                                     - 2.56852019228982242072 / x8 - 1.0 / x10;
+                                                                               lcdf_cur = stan::math::LOG_HALF + std::log(stan::math::INV_SQRT_PI + (temp_p / temp_q) / x2)
+                                                                                          - std::log(-scaled_y) - x2;
+                                                                         } else {
+                                                                               lcdf_cur = stan::math::negative_infinity();
+                                                                         }
+                                                                         double deriv_cur = 0.0;
+                                                                         if constexpr (cut_has_vars) {
+                                                                               double dnlcdf = 0.0;
+                                                                               if (scaled_y > 2.9) {
+                                                                                     const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = stan::math::INV_SQRT_PI
+                                                                                              / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
+                                                                                                 + 1.453152027 * t2 * t - 1.061405429 * t4);
+                                                                               } else if (scaled_y > 2.5) {
+                                                                                     const double t = scaled_y - 2.7;
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
+                                                                                              - 0.008029540137 * t2 * t + 0.008232190507 * t4
+                                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                                                                               } else if (scaled_y > 2.1) {
+                                                                                     const double t = scaled_y - 2.3;
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
+                                                                                              - 0.03326906904 * t2 * t + 0.02482478940 * t4
+                                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                                                                               } else if (scaled_y > 1.5) {
+                                                                                     const double t = scaled_y - 1.85;
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
+                                                                                              - 0.09274533184 * t2 * t + 0.03543327418 * t4
+                                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                                                                               } else if (scaled_y > 0.8) {
+                                                                                     const double t = scaled_y - 1.15;
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
+                                                                                              - 0.09748053605 * t2 * t - 0.04347986191 * t4
+                                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                                                                               } else if (scaled_y > 0.1) {
+                                                                                     const double t = scaled_y - 0.45;
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
+                                                                                              + 0.04700850676 * t2 * t - 0.03478651979 * t4
+                                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                                                                               } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                                                                                     const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
+                                                                                     const double t2 = t * t;
+                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     dnlcdf = 2.0 * stan::math::INV_SQRT_PI
+                                                                                              / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
+                                                                                                 - 1.453152027 * t4 + 1.061405429 * t4 * t);
+                                                                                     if (scaled_y < -29.0) {
+                                                                                           dnlcdf += 0.0015065154280332 * x2 - 0.3993154819705530 * scaled_y - 4.2919418242931700;
+                                                                                     } else if (scaled_y < -17.0) {
+                                                                                           dnlcdf += 0.0001263257217272 * x2 * scaled_y + 0.0123586859488623 * x2
+                                                                                                     - 0.0860505264736028 * scaled_y - 1.252783383752970;
+                                                                                     } else if (scaled_y < -7.0) {
+                                                                                           dnlcdf += 0.000471585349920831 * x2 * scaled_y + 0.0296839305424034 * x2
+                                                                                                     + 0.207402143352332 * scaled_y + 0.425316974683324;
+                                                                                     } else if (scaled_y < -3.9) {
+                                                                                           dnlcdf += -0.0006972280656443 * x2 * scaled_y + 0.0068218494628567 * x2
+                                                                                                     + 0.0585761964460277 * scaled_y + 0.1034397670201370;
+                                                                                     } else if (scaled_y < -2.1) {
+                                                                                           dnlcdf += -0.0018742199480885 * x2 * scaled_y - 0.0097119598291202 * x2
+                                                                                                     - 0.0170137970924080 * scaled_y - 0.0100428567412041;
+                                                                                     }
+                                                                               } else {
+                                                                                     dnlcdf = stan::math::positive_infinity();
+                                                                               }
+                                                                               deriv_cur = dnlcdf * stan::math::INV_SQRT_TWO;
+                                                                         }
+                                                                         if (t_idx == 0) {
+                                                                               a = lcdf_cur;
+                                                                               g_a = deriv_cur;
+                                                                         } else {
+                                                                               b_val = lcdf_cur;
+                                                                               g_b = deriv_cur;
+                                                                         }
+                                                                   }
                                                                    if (y_i == 1) {
-                                                                         double a = 0.0;
-                                                                         double g = 0.0;
-                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[0] - lam_i, a, g);
                                                                          chunk_lp += a;
-                                                                         if constexpr (cut_has_vars) cut_o.partials[0] += g;
+                                                                         if constexpr (cut_has_vars) cut_o.partials[0] += g_a;
                                                                    } else if (y_i == K) {
-                                                                         double a = 0.0;
-                                                                         double g = 0.0;
-                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(lam_i - cut_vals[K - 2], a, g);
                                                                          chunk_lp += a;
-                                                                         if constexpr (cut_has_vars) cut_o.partials[K - 2] -= g;
+                                                                         if constexpr (cut_has_vars) cut_o.partials[K - 2] -= g_a;
                                                                    } else {
-                                                                         double a = 0.0;
-                                                                         double g_a = 0.0;
-                                                                         double b_val = 0.0;
-                                                                         double g_b = 0.0;
-                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[y_i - 1] - lam_i, a, g_a);
-                                                                         ordered_probit_std_normal_lcdf_val_deriv<cut_has_vars>(cut_vals[y_i - 2] - lam_i, b_val, g_b);
                                                                          chunk_lp += stan::math::log_diff_exp(a, b_val);
                                                                          if constexpr (cut_has_vars) {
                                                                                const double d_a = -1.0 / stan::math::expm1(b_val - a);
@@ -433,33 +525,134 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
       //// (cut OP2 / SD23: pure-double chunk loop using exact Stock std_normal_lcdf + log_diff_exp callbacks, zero
       ////  nested tape and zero per-chunk variable-node room carves; old nested-tape loop kept below under #if 0)
       constexpr bool op2_need_deriv = lambda_has_vars || cut_has_vars;
+      static const double log_max_dbl = std::log(std::numeric_limits<double>::max());
       for (long s = 0; s < N; s += rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
             for (long i = s; i < e; i++) {
                   const long y_i = y_vec[i];
                   const long j = C_l > 1 ? i : 0;
                   const double lambda_i = lambda_o.value(i);
+                  const double x0 = (y_i == 1) ? (cut_of(j, 0) - lambda_i) : ((y_i == K) ? (lambda_i - cut_of(j, K - 2)) : (cut_of(j, y_i - 1) - lambda_i));
+                  const double x1 = (y_i == 1 || y_i == K) ? 0.0 : (cut_of(j, y_i - 2) - lambda_i);
+                  const int n_args = (y_i == 1 || y_i == K) ? 1 : 2;
+                  double a = 0.0;
+                  double b_val = 0.0;
+                  double g_a = 0.0;
+                  double g_b = 0.0;
+                  for (int t_idx = 0; t_idx < n_args; t_idx++) {
+                        const double scaled_y = ((t_idx == 0) ? x0 : x1) * stan::math::INV_SQRT_TWO;
+                        const double x2 = scaled_y * scaled_y;
+                        double lcdf_cur = 0.0;
+                        if (scaled_y > 0.0) {
+                              lcdf_cur = stan::math::log1p(-0.5 * stan::math::erfc(scaled_y));
+                              if (std::isnan(lcdf_cur)) lcdf_cur = 0.0;
+                        } else if (scaled_y > -20.0) {
+                              lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
+                        } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                              const double x4 = std::pow(scaled_y, 4);
+                              const double x6 = std::pow(scaled_y, 6);
+                              const double x8 = std::pow(scaled_y, 8);
+                              const double x10 = std::pow(scaled_y, 10);
+                              const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
+                                                    + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
+                                                    + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
+                              const double temp_q = -0.00233520497626869185443 - 0.0605183413124413191178 / x2
+                                                    - 0.527905102951428412248 / x4 - 1.87295284992346047209 / x6
+                                                    - 2.56852019228982242072 / x8 - 1.0 / x10;
+                              lcdf_cur = stan::math::LOG_HALF + std::log(stan::math::INV_SQRT_PI + (temp_p / temp_q) / x2)
+                                         - std::log(-scaled_y) - x2;
+                        } else {
+                              lcdf_cur = stan::math::negative_infinity();
+                        }
+                        double deriv_cur = 0.0;
+                        if constexpr (op2_need_deriv) {
+                              double dnlcdf = 0.0;
+                              if (scaled_y > 2.9) {
+                                    const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = stan::math::INV_SQRT_PI
+                                             / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
+                                                + 1.453152027 * t2 * t - 1.061405429 * t4);
+                              } else if (scaled_y > 2.5) {
+                                    const double t = scaled_y - 2.7;
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
+                                             - 0.008029540137 * t2 * t + 0.008232190507 * t4
+                                             - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                              } else if (scaled_y > 2.1) {
+                                    const double t = scaled_y - 2.3;
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
+                                             - 0.03326906904 * t2 * t + 0.02482478940 * t4
+                                             - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                              } else if (scaled_y > 1.5) {
+                                    const double t = scaled_y - 1.85;
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
+                                             - 0.09274533184 * t2 * t + 0.03543327418 * t4
+                                             + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                              } else if (scaled_y > 0.8) {
+                                    const double t = scaled_y - 1.15;
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
+                                             - 0.09748053605 * t2 * t - 0.04347986191 * t4
+                                             + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                              } else if (scaled_y > 0.1) {
+                                    const double t = scaled_y - 0.45;
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
+                                             + 0.04700850676 * t2 * t - 0.03478651979 * t4
+                                             - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                              } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
+                                    const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
+                                    const double t2 = t * t;
+                                    const double t4 = std::pow(t, 4);
+                                    dnlcdf = 2.0 * stan::math::INV_SQRT_PI
+                                             / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
+                                                - 1.453152027 * t4 + 1.061405429 * t4 * t);
+                                    if (scaled_y < -29.0) {
+                                          dnlcdf += 0.0015065154280332 * x2 - 0.3993154819705530 * scaled_y - 4.2919418242931700;
+                                    } else if (scaled_y < -17.0) {
+                                          dnlcdf += 0.0001263257217272 * x2 * scaled_y + 0.0123586859488623 * x2
+                                                    - 0.0860505264736028 * scaled_y - 1.252783383752970;
+                                    } else if (scaled_y < -7.0) {
+                                          dnlcdf += 0.000471585349920831 * x2 * scaled_y + 0.0296839305424034 * x2
+                                                    + 0.207402143352332 * scaled_y + 0.425316974683324;
+                                    } else if (scaled_y < -3.9) {
+                                          dnlcdf += -0.0006972280656443 * x2 * scaled_y + 0.0068218494628567 * x2
+                                                    + 0.0585761964460277 * scaled_y + 0.1034397670201370;
+                                    } else if (scaled_y < -2.1) {
+                                          dnlcdf += -0.0018742199480885 * x2 * scaled_y - 0.0097119598291202 * x2
+                                                    - 0.0170137970924080 * scaled_y - 0.0100428567412041;
+                                    }
+                              } else {
+                                    dnlcdf = stan::math::positive_infinity();
+                              }
+                              deriv_cur = dnlcdf * stan::math::INV_SQRT_TWO;
+                        }
+                        if (t_idx == 0) {
+                              a = lcdf_cur;
+                              g_a = deriv_cur;
+                        } else {
+                              b_val = lcdf_cur;
+                              g_b = deriv_cur;
+                        }
+                  }
                   if (y_i == 1) {
-                        double a = 0.0;
-                        double g = 0.0;
-                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, 0) - lambda_i, a, g);
                         logp_n += a;
-                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, -g);
-                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1)] += g;
+                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, -g_a);
+                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1)] += g_a;
                   } else if (y_i == K) {
-                        double a = 0.0;
-                        double g = 0.0;
-                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(lambda_i - cut_of(j, K - 2), a, g);
                         logp_n += a;
-                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, g);
-                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1) + K - 2] -= g;
+                        if constexpr (lambda_has_vars) lambda_o.take_the_partial(i, g_a);
+                        if constexpr (cut_has_vars) cut_o.partials[j * (K - 1) + K - 2] -= g_a;
                   } else {
-                        double a = 0.0;
-                        double g_a = 0.0;
-                        double b_val = 0.0;
-                        double g_b = 0.0;
-                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, y_i - 1) - lambda_i, a, g_a);
-                        ordered_probit_std_normal_lcdf_val_deriv<op2_need_deriv>(cut_of(j, y_i - 2) - lambda_i, b_val, g_b);
                         logp_n += stan::math::log_diff_exp(a, b_val);
                         if constexpr (op2_need_deriv) {
                               const double d_a = -1.0 / stan::math::expm1(b_val - a);

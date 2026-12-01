@@ -192,15 +192,9 @@ public:
                         const double diff = y_k - mu_vals[k];
                         const double inv_s = 1.0 / sigma_vals[k];
                         const double z = diff * inv_s;
-                        double t = 0.0;
-                        if (z > 0.0) {
-                              const double ez = std::exp(-z);
-                              t = 2.0 * ez / (1.0 + ez) - 1.0;
-                        } else {
-                              t = 2.0 / (1.0 + std::exp(z)) - 1.0;
-                        }
-                        const double y_deriv = t * inv_s;
-                        mu_adjs[k] = seed * (-y_deriv);
+                        const double y_deriv = (2.0 / (1.0 + std::exp(z)) - 1.0) * inv_s;
+                        const double exp_mu_div_s = std::exp(mu_vals[k] * inv_s);
+                        mu_adjs[k] = seed * ((1.0 - 2.0 * exp_mu_div_s / (exp_mu_div_s + std::exp(y_k * inv_s))) * inv_s);
                         sigma_adjs[k] = seed * ((-y_deriv * diff - 1.0) * inv_s);
                   }
             };

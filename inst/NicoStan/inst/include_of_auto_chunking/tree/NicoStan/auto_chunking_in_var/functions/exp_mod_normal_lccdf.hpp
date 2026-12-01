@@ -14,32 +14,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's erf of a chunk, as apply_scalar_unary runs it: Stan's scalar erf on each element; a number takes the scalar
-////  function)
-template <typename E>
-inline auto erf_of_exp_mod_normal_lccdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::erf(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::erf(x); });
-      }
-
-}
-//// (the first infinite y of a chunk, as Stan's loop over y finds it: a number is itself; a chunk is read in order)
-template <typename E>
-inline double first_infinite_y_of_exp_mod_normal_lccdf(const E& y) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return static_cast<double>(y);
-      } else {
-            for (long i = 0; i < static_cast<long>(y.size()); i++) {
-                  if (std::isinf(y[i])) return y[i];
-            }
-            return 0.0;
-      }
-
-}
 //// (cut EX10: Task 20b streaming node of exp_mod_normal_lccdf over a pure-numbers held mu, sigma and lambda numbers,
 ////  the WB1 form (weibull_lccdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Mu's partial, stock's
 ////  partials<1> = (deriv_1 - deriv_2 + deriv_3) / ccdf_n (prim/prob/exp_mod_normal_lccdf.hpp), worked out again in
@@ -104,10 +78,10 @@ public:
                                                    }
                                                    scaled_diff = diff * stan::math::INV_SQRT_TWO * inv_sigma;
                                                    scaled_diff_diff = scaled_diff - v * stan::math::INV_SQRT_TWO;
-                                                   erf_calc = erf_of_exp_mod_normal_lccdf(scaled_diff_diff);
+                                                   erf_calc = scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
                                                    erf_calc = 0.5 * (1 + erf_calc);
                                                    exp_term = (0.5 * (v * v) - lambda_dbl * diff).exp();
-                                                   ccdf_n = erf_of_exp_mod_normal_lccdf(scaled_diff);
+                                                   ccdf_n = scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
                                                    ccdf_n = 0.5 - 0.5 * ccdf_n + exp_term * erf_calc;
                                                    //// (stock's deriv_1 - deriv_2 + deriv_3, over ccdf_n)
                                                    Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
@@ -228,10 +202,10 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lccdf_by_ch
                                                              //// (stock's body: scaled_diff, scaled_diff_diff, erf_calc, exp_term, ccdf_n, sum(log(ccdf_n)))
                                                              scaled_diff = diff * stan::math::INV_SQRT_TWO * inv_sigma;
                                                              scaled_diff_diff = scaled_diff - v * stan::math::INV_SQRT_TWO;
-                                                             erf_calc = erf_of_exp_mod_normal_lccdf(scaled_diff_diff);
+                                                             erf_calc = scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
                                                              erf_calc = 0.5 * (1 + erf_calc);
                                                              exp_term = (0.5 * (v * v) - lambda_dbl * diff).exp();
-                                                             ccdf_n = erf_of_exp_mod_normal_lccdf(scaled_diff);
+                                                             ccdf_n = scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
                                                              ccdf_n = 0.5 - 0.5 * ccdf_n + exp_term * erf_calc;
                                                              add_the_sum_of_the_chunk(ccdf_log, ccdf_n.log(), c);
                                                        })) {
@@ -309,8 +283,18 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lccdf_by_ch
                                && every_one_of((lambda_val > 0.0) && (lambda_val < infinity));
             if (!a_y_is_infinite && any_one_of((y_val == infinity) || (y_val == -infinity))) {
                   a_y_is_infinite = true;
+                  const double first_inf_y = [&]() {
+                        if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
+                              return static_cast<double>(y_val);
+                        } else {
+                              for (long i = 0; i < static_cast<long>(y_val.size()); i++) {
+                                    if (std::isinf(y_val[i])) return y_val[i];
+                              }
+                              return 0.0;
+                        }
+                  }();
                   value_of_the_first_infinite_y
-                      = first_infinite_y_of_exp_mod_normal_lccdf(y_val) > 0 ? stan::math::negative_infinity() : 0;
+                      = first_inf_y > 0 ? stan::math::negative_infinity() : 0;
             }
             if (!(every_row_checks && !a_y_is_infinite)) continue;
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, m);
@@ -318,10 +302,21 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lccdf_by_ch
             const auto v = w_v.hold(lambda_val * sigma_val, m);
             const auto scaled_diff = w_scaled_diff.hold(diff * INV_SQRT_TWO * inv_sigma, m);
             const auto scaled_diff_diff = w_scaled_diff_diff.hold(scaled_diff - v * INV_SQRT_TWO, m);
-            const auto erf_calc = w_erf_calc.hold(0.5 * (1.0 + erf_of_exp_mod_normal_lccdf(scaled_diff_diff)), m);
+            const auto erf_calc = w_erf_calc.hold(0.5 * (1.0 + [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff_diff)>>::value) {
+                        return stan::math::erf(static_cast<double>(scaled_diff_diff));
+                  } else {
+                        return scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                  }
+            }()), m);
             const auto exp_term = w_exp_term.hold(exp_of(0.5 * (v * v) - lambda_val * diff), m);
-            const auto ccdf_n
-                = w_ccdf_n.hold(0.5 - 0.5 * erf_of_exp_mod_normal_lccdf(scaled_diff) + exp_term * erf_calc, m);
+            const auto ccdf_n = w_ccdf_n.hold(0.5 - 0.5 * [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                        return stan::math::erf(static_cast<double>(scaled_diff));
+                  } else {
+                        return scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                  }
+            }() + exp_term * erf_calc, m);
             ccdf_log += sum_of_the_chunk(log_of(ccdf_n), m);
             //// (cut KL1emnc: under kind 3 stock's deriv_1 is held, so the lines have its room)
             if (kind_of_the_partials == 3) {
@@ -501,9 +496,21 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lccdf_by_ch
                                     const auto v = into_its_piece(piece_of_v, lambda_val * sigma_val);
                                     const auto scaled_diff = into_its_piece(piece_of_scaled_diff, diff * stan::math::INV_SQRT_TWO * inv_sigma);
                                     const auto scaled_diff_diff = into_its_piece(piece_of_scaled_diff_diff, scaled_diff - v * stan::math::INV_SQRT_TWO);
-                                    const auto erf_calc = into_its_piece(piece_of_erf_calc, 0.5 * (1.0 + erf_of_exp_mod_normal_lccdf(scaled_diff_diff)));
+                                    const auto erf_calc = into_its_piece(piece_of_erf_calc, 0.5 * (1.0 + [&]() {
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff_diff)>>::value) {
+                                                return stan::math::erf(static_cast<double>(scaled_diff_diff));
+                                          } else {
+                                                return scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                          }
+                                    }()));
                                     const auto exp_term = into_its_piece(piece_of_exp_term, exp_of(0.5 * (v * v) - lambda_val * diff));
-                                    const auto ccdf_n = into_its_piece(piece_of_ccdf_n, 0.5 - 0.5 * erf_of_exp_mod_normal_lccdf(scaled_diff) + exp_term * erf_calc);
+                                    const auto ccdf_n = into_its_piece(piece_of_ccdf_n, 0.5 - 0.5 * [&]() {
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                                                return stan::math::erf(static_cast<double>(scaled_diff));
+                                          } else {
+                                                return scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                                          }
+                                    }() + exp_term * erf_calc);
                                     const auto deriv_1 = into_its_piece(piece_of_deriv_1, lambda_val * exp_term * erf_calc);
                                     const auto exp_term_2 = into_its_piece(piece_of_scaled_diff_diff, exp_of(-(scaled_diff_diff * scaled_diff_diff)));
                                     const auto deriv_2 = stan::math::INV_SQRT_TWO_PI * exp_term * exp_term_2 * inv_sigma;

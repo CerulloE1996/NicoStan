@@ -12,28 +12,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's pow of a chunk, as apply_scalar_binary runs it: std::pow on each pair of elements, a number paired with
-////  every element; two numbers take std::pow)
-template <typename A, typename B>
-inline auto pow_of_loglogistic_lpdf(const A& a,
-                                    const B& b) {
-
-      constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<A>>::value;
-      constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<B>>::value;
-      if constexpr (a_is_a_number && b_is_a_number) {
-            return std::pow(static_cast<double>(a), static_cast<double>(b));
-      } else if constexpr (b_is_a_number) {
-            const double p = static_cast<double>(b);
-            return a.unaryExpr([p](const double x) { return std::pow(x, p); });
-      } else if constexpr (a_is_a_number) {
-            const double base = static_cast<double>(a);
-            return b.unaryExpr([base](const double x) { return std::pow(base, x); });
-      } else {
-            return a.binaryExpr(b, [](const double x, const double p) { return std::pow(x, p); });
-      }
-
-}
-
 //// (cut SD9: streaming vari node for loglogistic_lpdf(y_const, alpha_held, beta_scalar) over a pure-numbers held alpha
 ////  DAG, Task 20b: 8 scalar/pointer fields on Stan's arena, O(chunk_size) scratch 2811281642L same size in forward &
 ////  reverse, zero O(R) stores)
@@ -729,8 +707,21 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                                && every_one_of((beta_val > 0.0) && (beta_val < infinity));
             const auto inv_alpha = w_inv_alpha.hold(1.0 / alpha_val, n);
             const auto y_div_alpha = w_y_div_alpha.hold(y_val * inv_alpha, n);
-            const auto y_div_alpha_pow_beta
-                = w_y_div_alpha_pow_beta.hold(pow_of_loglogistic_lpdf(y_div_alpha, beta_val), n);
+            const auto y_div_alpha_pow_beta = w_y_div_alpha_pow_beta.hold([&]() {
+                  constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(y_div_alpha)>>::value;
+                  constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                  if constexpr (a_num && b_num) {
+                        return std::pow(static_cast<double>(y_div_alpha), static_cast<double>(beta_val));
+                  } else if constexpr (b_num) {
+                        const double p = static_cast<double>(beta_val);
+                        return y_div_alpha.unaryExpr([p](const double x) { return std::pow(x, p); });
+                  } else if constexpr (a_num) {
+                        const double base = static_cast<double>(y_div_alpha);
+                        return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                  } else {
+                        return y_div_alpha.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                  }
+            }(), n);
             const auto log1_arg = w_log1_arg.hold(1.0 + y_div_alpha_pow_beta, n);
             const auto log_y = w_log_y.hold(log_of(y_val), n);
             const auto log_alpha = w_log_alpha.hold(log_of(alpha_val), n);
@@ -746,17 +737,51 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                         const auto two_inv_log1_arg = w_two_inv_log1_arg.hold(2.0 * (1.0 / log1_arg), n);
                         if constexpr (y_has_vars || alpha_has_vars) {
                               if (y_takes_it_here || alpha_takes_it_here) {
-                                    const auto y_pow_beta = w_y_pow_beta.hold(pow_of_loglogistic_lpdf(y_val, beta_val), n);
+                                    const auto y_pow_beta = w_y_pow_beta.hold([&]() {
+                                          constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(y_val)>>::value;
+                                          constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                                          if constexpr (a_num && b_num) {
+                                                return std::pow(static_cast<double>(y_val), static_cast<double>(beta_val));
+                                          } else if constexpr (b_num) {
+                                                const double p = static_cast<double>(beta_val);
+                                                return y_val.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                          } else if constexpr (a_num) {
+                                                const double base = static_cast<double>(y_val);
+                                                return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                          } else {
+                                                return y_val.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                                          }
+                                    }(), n);
                                     //// (cut SQ1p: stock's to_ref_if (:113-115), the hold only when y and alpha have vars,
                                     ////  else pow's lazy lambda (no packets: a one-number y's or alpha's sum is sequential).
                                     ////  Before, the hold always, kept)
                                     // const auto inv_alpha_pow_beta
                                     //     = w_inv_alpha_pow_beta.hold(pow_of_loglogistic_lpdf(inv_alpha, beta_val), n);
                                     const auto inv_alpha_pow_beta = [&]() {
-                                          if constexpr (y_has_vars && alpha_has_vars) {
-                                                return w_inv_alpha_pow_beta.hold(pow_of_loglogistic_lpdf(inv_alpha, beta_val), n);
+                                          constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(inv_alpha)>>::value;
+                                          constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                                          if constexpr (a_num && b_num) {
+                                                return std::pow(static_cast<double>(inv_alpha), static_cast<double>(beta_val));
+                                          } else if constexpr (b_num) {
+                                                const double p = static_cast<double>(beta_val);
+                                                if constexpr (y_has_vars && alpha_has_vars) {
+                                                      return w_inv_alpha_pow_beta.hold(inv_alpha.unaryExpr([p](const double x) { return std::pow(x, p); }), n);
+                                                } else {
+                                                      return inv_alpha.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                                }
+                                          } else if constexpr (a_num) {
+                                                const double base = static_cast<double>(inv_alpha);
+                                                if constexpr (y_has_vars && alpha_has_vars) {
+                                                      return w_inv_alpha_pow_beta.hold(beta_val.unaryExpr([base](const double x) { return std::pow(base, x); }), n);
+                                                } else {
+                                                      return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                                }
                                           } else {
-                                                return pow_of_loglogistic_lpdf(inv_alpha, beta_val);
+                                                if constexpr (y_has_vars && alpha_has_vars) {
+                                                      return w_inv_alpha_pow_beta.hold(inv_alpha.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); }), n);
+                                                } else {
+                                                      return inv_alpha.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                                                }
                                           }
                                     }();
                                     if constexpr (y_has_vars) {
@@ -921,7 +946,21 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                               } else {
                                     const auto inv_alpha = into_its_piece(piece_of_inv_alpha, 1.0 / alpha_val);
                                     const auto y_div_alpha = into_its_piece(piece_of_y_div_alpha, y_val * inv_alpha);
-                                    const auto y_div_alpha_pow_beta = into_its_piece(piece_of_y_div_alpha_pow_beta, pow_of_loglogistic_lpdf(y_div_alpha, beta_val));
+                                    const auto y_div_alpha_pow_beta = into_its_piece(piece_of_y_div_alpha_pow_beta, [&]() {
+                                          constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(y_div_alpha)>>::value;
+                                          constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                                          if constexpr (a_num && b_num) {
+                                                return std::pow(static_cast<double>(y_div_alpha), static_cast<double>(beta_val));
+                                          } else if constexpr (b_num) {
+                                                const double p = static_cast<double>(beta_val);
+                                                return y_div_alpha.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                          } else if constexpr (a_num) {
+                                                const double base = static_cast<double>(y_div_alpha);
+                                                return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                          } else {
+                                                return y_div_alpha.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                                          }
+                                    }());
                                     const auto log1_arg = into_its_piece(piece_of_log1_arg, 1.0 + y_div_alpha_pow_beta);
                                     const auto two_inv_log1_arg = 2.0 * (1.0 / log1_arg);
                                     //// (cut KL1llp b: log_y and log_alpha held before any room is written, as a held y or
@@ -940,8 +979,36 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                                     const auto log_y = into_its_piece_if(beta_takes_its_line, piece_of_log_y, log_of(y_val));
                                     const auto log_alpha = into_its_piece_if(beta_takes_its_line, piece_of_log_alpha, log_of(alpha_val));
                                     if (y_room != nullptr || alpha_room != nullptr) {
-                                          const auto y_pow_beta = pow_of_loglogistic_lpdf(y_val, beta_val);
-                                          const auto inv_alpha_pow_beta = pow_of_loglogistic_lpdf(inv_alpha, beta_val);
+                                          const auto y_pow_beta = [&]() {
+                                                constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(y_val)>>::value;
+                                                constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                                                if constexpr (a_num && b_num) {
+                                                      return std::pow(static_cast<double>(y_val), static_cast<double>(beta_val));
+                                                } else if constexpr (b_num) {
+                                                      const double p = static_cast<double>(beta_val);
+                                                      return y_val.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                                } else if constexpr (a_num) {
+                                                      const double base = static_cast<double>(y_val);
+                                                      return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                                } else {
+                                                      return y_val.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                                                }
+                                          }();
+                                          const auto inv_alpha_pow_beta = [&]() {
+                                                constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(inv_alpha)>>::value;
+                                                constexpr bool b_num = std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value;
+                                                if constexpr (a_num && b_num) {
+                                                      return std::pow(static_cast<double>(inv_alpha), static_cast<double>(beta_val));
+                                                } else if constexpr (b_num) {
+                                                      const double p = static_cast<double>(beta_val);
+                                                      return inv_alpha.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                                } else if constexpr (a_num) {
+                                                      const double base = static_cast<double>(inv_alpha);
+                                                      return beta_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                                } else {
+                                                      return inv_alpha.binaryExpr(beta_val, [](const double x, const double p) { return std::pow(x, p); });
+                                                }
+                                          }();
                                           //// (cut KL1llp c: alpha's line first, as it reads y_pow_beta of y, which a held y has
                                           ////  in its own room until y's line writes it)
                                           if (alpha_room != nullptr) {
