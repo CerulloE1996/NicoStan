@@ -53,6 +53,51 @@ public:
 
 };
 
+//// (cut SD33: TH2 streaming vari node for dot_product(v1_held, v2_held) over two pure-numbers held column DAGs,
+////  4 scalar fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_dot_product_two_held final : public stan::math::vari {
+
+public:
+      const long v1_place_;
+      const long v2_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_streamed_dot_product_two_held(const double value,
+                                            const long v1_place,
+                                            const long v2_place,
+                                            const long R,
+                                            const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            v1_place_(v1_place),
+            v2_place_(v2_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const auto on_chunk = [seed](const long,
+                                         const long m,
+                                         const double* const v1_vals,
+                                         double* const v1_adjs,
+                                         const double* const v2_vals,
+                                         double* const v2_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        v1_adjs[k] = seed * v2_vals[k];
+                        v2_adjs[k] = seed * v1_vals[k];
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(v1_place_, v2_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <typename T_v1, typename T_v2>
 stan::math::var dot_product_by_chunks(const T_v1& v1,
                                       const T_v2& v2) {
@@ -110,6 +155,26 @@ stan::math::var dot_product_by_chunks(const T_v1& v1,
                                                              value += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(other_ptr + b, m).dot(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(vals, m));
                                                        })) {
                         return stan::math::var(new node_of_streamed_dot_product(value, held_place, R, stream_chunk, other_ptr));
+                  }
+            }
+      } else if constexpr (!stan::is_constant_all<T_v1>::value && !stan::is_constant_all<T_v2>::value) {
+            //// (cut SD33: TH2 O(chunk_size) zero-scratch streaming path for dot_product(v1_held, v2_held))
+            long v1_place = -1;
+            long v2_place = -1;
+            if (R > 0
+                && can_stream_pure_numbers_held_operand(v1, R, v1_place)
+                && can_stream_pure_numbers_held_operand(v2, R, v2_place)
+                && v1_place != v2_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double value = 0.0;
+                  const auto on_chunk = [&](const long,
+                                            const long m,
+                                            const double* const v1_vals,
+                                            const double* const v2_vals) {
+                        value += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(v1_vals, m).dot(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(v2_vals, m));
+                  };
+                  if (stream_pure_numbers_two_held_forward(v1_place, v2_place, R, stream_chunk, on_chunk)) {
+                        return stan::math::var(new node_of_streamed_dot_product_two_held(value, v1_place, v2_place, R, stream_chunk));
                   }
             }
       }
