@@ -174,7 +174,10 @@ inline Result mdivide_left_tri_low_by_columns(const TA& A,
       const long K = static_cast<long>(A.rows());
       const long M = static_cast<long>(B.cols());
       //// (cut CC3: the calculator's elements of one chunk over K elements a column of B, as CC1)
-      const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(K * M, 0) / std::max(1L, K));
+      //// (cut MD1, as QF3: size column chunks by exact per-column stores x_values, x_adjoints, work_of_a_chunk = 3*K
+      ////  doubles = 24*K bytes instead of 0 bytes, avoiding thin-panel TRSM/GEMM repacking)
+      // const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(K * M, 0) / std::max(1L, K));
+      const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(M, 24L * std::max(1L, K)));
       const long m_of_a_chunk = std::min(M, columns_of_a_chunk);
       const long elements_of_a_read = rows_of_a_chunk_by_the_calculator(K * K, 0);
       matrix_operand_run_by_chunks a_o = matrix_operand_of(A);

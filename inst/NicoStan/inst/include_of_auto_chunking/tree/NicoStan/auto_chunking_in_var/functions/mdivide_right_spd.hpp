@@ -99,7 +99,12 @@ inline result_of_rows_solved_t<Plain> mdivide_right_spd_by_chunks(const TB& b,
             namespace ac = ::nico::auto_chunking;
             const long R = static_cast<long>(b.rows());
             const long K = static_cast<long>(A.rows());
-            const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+            //// (cut MD1, as QF3: size slice chunks by exact per-slice stores x_values, x_adjoints, work, plus xt_values
+            ////  when A has stan::math::var entries = (3 or 4)*K doubles instead of 0 bytes, avoiding thin-panel TRSM/GEMM)
+            constexpr bool a_has_vars = !stan::is_constant_all<TA>::value;
+            // const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+            const long rows_of_a_chunk
+                = std::max(1L, rows_of_a_chunk_by_the_calculator(R, std::max(1L, K) * (a_has_vars ? 32L : 24L)));
             const long m_of_a_chunk = std::min(R, rows_of_a_chunk);
             const long elements_of_a_read = rows_of_a_chunk_by_the_calculator(K * K, 0);
             rows_solved_through_a_matrix_held_once h;
