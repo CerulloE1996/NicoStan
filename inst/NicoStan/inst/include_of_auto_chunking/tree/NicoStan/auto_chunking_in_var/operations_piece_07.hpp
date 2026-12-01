@@ -2107,6 +2107,20 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
             const std::uintptr_t old_bits = reinterpret_cast<std::uintptr_t>(old_ptr);
             if ((old_bits & 1U) != 0 && (old_bits & bit_of_a_node) == 0
                 && operation_of_a_handle(old_bits) < aux.c09_pool_at_open) {
+                  //// (cut TH1c: the vari is in the open chunk (the test above returned for any other); one not in
+                  ////  this row is an earlier cycle's, from a cache of var_of_a_handle, which a holder no flush repoints
+                  ////  must not take (XR1): this read takes a fresh node of the row instead, made now in this row and
+                  ////  written into the holder's p_, which TH1 reads as the resolved vari before it puts the handle back)
+                  const bool in_this_row
+                      = tape->memalloc_.c09_arena_in_window(aux.c09_row_cp, new_ptr)
+                        || lies_in_the_numbers_since_with_aux(aux, aux.c09_row_cp.numbers_evaluation,
+                                                              aux.c09_row_cp.numbers_current, aux.c09_row_cp.numbers_used,
+                                                              aux.c09_row_cp.numbers_big_current, new_ptr);
+                  if (!in_this_row) {
+                        const stan::math::var fresh = one_row_of_an_operand(operand_of_an_operation(operation_of_a_handle(old_bits)),
+                                                                            row_of_a_handle(old_bits));
+                        *static_cast<stan::math::vari**>(const_cast<void*>(slot_addr)) = fresh.vi_.get();
+                  }
                   return old_ptr;
             }
       }
