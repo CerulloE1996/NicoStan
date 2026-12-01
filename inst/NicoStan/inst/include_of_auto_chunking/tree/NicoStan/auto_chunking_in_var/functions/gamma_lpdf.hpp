@@ -983,15 +983,6 @@ stan::return_type_t<T_y, T_shape, T_inv_scale> gamma_lpdf_by_chunks(const T_y& y
                         const double* const values_of_y = y_is_held_here ? y_room : y_r.plain_values + (y_r.is_a_column ? s : 0);
                         const double* const values_of_alpha = alpha_is_held_here ? alpha_room : alpha_r.plain_values + (alpha_r.is_a_column ? s : 0);
                         const double* const values_of_beta = beta_is_held_here ? beta_room : beta_r.plain_values + (beta_r.is_a_column ? s : 0);
-                        //// (Stan's digamma of a container, apply_scalar_unary: its scalar digamma on each element; a number its
-                        ////  digamma)
-                        const auto digamma_of = [](const auto& e) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                                    return stan::math::digamma(static_cast<double>(e));
-                              } else {
-                                    return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-                              }
-                        };
                         //// (a piece of the forward of at least m numbers, else a stop by name)
                         const auto place_of_the_piece = [m](const workspace_of_a_chunk& piece) -> double* {
                               if (piece.place == nullptr || piece.room < m) {
@@ -1000,6 +991,15 @@ stan::return_type_t<T_y, T_shape, T_inv_scale> gamma_lpdf_by_chunks(const T_y& y
                               return piece.place;
                         };
                         const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& alpha_val, const auto& beta_val) {
+                              //// (Stan's digamma of alpha, apply_scalar_unary: its scalar digamma on each element; a number
+                              ////  its digamma)
+                              const auto digamma_of_alpha = [&]() {
+                                    if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                                          return stan::math::digamma(static_cast<double>(alpha_val));
+                                    } else {
+                                          return alpha_val.unaryExpr([](const double x) { return stan::math::digamma(x); });
+                                    }
+                              }();
                               if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val * alpha_val + beta_val)>>::value) {
                                     ::nico::auto_chunking::never_run_unchunked("gamma_lpdf's lines with every operand a number", m);
                               } else if constexpr (std::is_arithmetic<std::decay_t<decltype(y_val)>>::value) {
@@ -1009,7 +1009,7 @@ stan::return_type_t<T_y, T_shape, T_inv_scale> gamma_lpdf_by_chunks(const T_y& y
                                     if constexpr (std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value) {
                                           if (beta_room != nullptr) partials_of_a_chunk(beta_room, m) = alpha_val / beta_val - y_val;
                                           if (alpha_room != nullptr) {
-                                                partials_of_a_chunk(alpha_room, m) = std::log(static_cast<double>(beta_val)) + std::log(static_cast<double>(y_val)) - digamma_of(alpha_val);
+                                                partials_of_a_chunk(alpha_room, m) = std::log(static_cast<double>(beta_val)) + std::log(static_cast<double>(y_val)) - digamma_of_alpha;
                                           }
                                     } else {
                                           double* place_of_alpha_line = nullptr;
@@ -1017,7 +1017,7 @@ stan::return_type_t<T_y, T_shape, T_inv_scale> gamma_lpdf_by_chunks(const T_y& y
                                                 place_of_alpha_line = place_of_the_piece(piece_of_log_beta);
                                                 partials_of_a_chunk log_beta(place_of_alpha_line, m);
                                                 log_beta = log_of(beta_val);
-                                                log_beta = log_beta + std::log(static_cast<double>(y_val)) - digamma_of(alpha_val);
+                                                log_beta = log_beta + std::log(static_cast<double>(y_val)) - digamma_of_alpha;
                                           }
                                           if (beta_room != nullptr) partials_of_a_chunk(beta_room, m) = alpha_val / beta_val - y_val;
                                           if (alpha_room != nullptr) partials_of_a_chunk(alpha_room, m) = array_of_a_chunk(place_of_alpha_line, m);
@@ -1029,12 +1029,12 @@ stan::return_type_t<T_y, T_shape, T_inv_scale> gamma_lpdf_by_chunks(const T_y& y
                                     if (alpha_room != nullptr) {
                                           if constexpr (std::is_arithmetic<std::decay_t<decltype(beta_val)>>::value) {
                                                 place_of_alpha_line = place_of_the_piece(piece_of_log_y);
-                                                partials_of_a_chunk(place_of_alpha_line, m) = std::log(static_cast<double>(beta_val)) + log_of(y_val) - digamma_of(alpha_val);
+                                                partials_of_a_chunk(place_of_alpha_line, m) = std::log(static_cast<double>(beta_val)) + log_of(y_val) - digamma_of_alpha;
                                           } else {
                                                 place_of_alpha_line = place_of_the_piece(piece_of_log_beta);
                                                 partials_of_a_chunk log_beta(place_of_alpha_line, m);
                                                 log_beta = log_of(beta_val);
-                                                log_beta = log_beta + log_of(y_val) - digamma_of(alpha_val);
+                                                log_beta = log_beta + log_of(y_val) - digamma_of_alpha;
                                           }
                                     }
                                     double* place_of_beta_line = nullptr;
