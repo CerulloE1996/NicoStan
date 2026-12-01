@@ -10,16 +10,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (stock's cdf_n of one row, its four branches in its order (prim/prob/normal_cdf.hpp))
-inline double cdf_n_of_normal_cdf(const double scaled_diff) {
-
-      if (scaled_diff < -37.5 * stan::math::INV_SQRT_TWO) return 0.0;
-      if (scaled_diff < -5.0 * stan::math::INV_SQRT_TWO) return 0.5 * stan::math::erfc(-scaled_diff);
-      if (scaled_diff > 8.25 * stan::math::INV_SQRT_TWO) return 1;
-      return 0.5 * (1.0 + stan::math::erf(scaled_diff));
-
-}
-
 //// (cut EX68: the streaming node of normal_cdf over two pure-numbers held columns, mu and sigma, through TH2, the EX45
 ////  product form (beta_cdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R. Stock's partials<1>[n] -=
 ////  rep_deriv and partials<2>[n] -= rep_deriv * scaled_diff * SQRT_TWO, then each *= cdf after the rows
@@ -69,7 +59,17 @@ public:
                                                              const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
                                                              const double sigma_dbl = sigma_vals[k];
                                                              const double scaled_diff = (y_dbl - mu_vals[k]) / (sigma_dbl * stan::math::SQRT_TWO);
-                                                             const double cdf_n = cdf_n_of_normal_cdf(scaled_diff);
+                                                             //// (stock's cdf_n, its four branches in its order)
+                                                             double cdf_n;
+                                                             if (scaled_diff < -37.5 * stan::math::INV_SQRT_TWO) {
+                                                                   cdf_n = 0.0;
+                                                             } else if (scaled_diff < -5.0 * stan::math::INV_SQRT_TWO) {
+                                                                   cdf_n = 0.5 * stan::math::erfc(-scaled_diff);
+                                                             } else if (scaled_diff > 8.25 * stan::math::INV_SQRT_TWO) {
+                                                                   cdf_n = 1;
+                                                             } else {
+                                                                   cdf_n = 0.5 * (1.0 + stan::math::erf(scaled_diff));
+                                                             }
                                                              const bool under_the_lowest_branch = scaled_diff < -37.5 * stan::math::INV_SQRT_TWO;
                                                              const double rep_deriv = under_the_lowest_branch ? 0.0 : stan::math::INV_SQRT_TWO_PI * std::exp(-scaled_diff * scaled_diff) / (cdf_n * sigma_dbl);
                                                              mu_adjs[k] = seed * ((-rep_deriv) * cdf);
@@ -159,7 +159,19 @@ stan::return_type_t<T_y, T_loc, T_scale> normal_cdf_by_chunks(const T_y& y,
                                                                  //// (stock's loop, row after row in its order: cdf *= cdf_n)
                                                                  for (long k = 0; k < c; k++) {
                                                                        const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
-                                                                       cdf *= cdf_n_of_normal_cdf((y_dbl - mu_vals[k]) / (sigma_vals[k] * SQRT_TWO));
+                                                                       const double scaled_diff = (y_dbl - mu_vals[k]) / (sigma_vals[k] * SQRT_TWO);
+                                                                       //// (stock's cdf_n, its four branches in its order)
+                                                                       double cdf_n;
+                                                                       if (scaled_diff < -37.5 * INV_SQRT_TWO) {
+                                                                             cdf_n = 0.0;
+                                                                       } else if (scaled_diff < -5.0 * INV_SQRT_TWO) {
+                                                                             cdf_n = 0.5 * stan::math::erfc(-scaled_diff);
+                                                                       } else if (scaled_diff > 8.25 * INV_SQRT_TWO) {
+                                                                             cdf_n = 1;
+                                                                       } else {
+                                                                             cdf_n = 0.5 * (1.0 + stan::math::erf(scaled_diff));
+                                                                       }
+                                                                       cdf *= cdf_n;
                                                                  }
                                                            })) {
                         //// (guard 3: Stan's checks in stock's order: y not NaN, mu finite, then sigma positive)
