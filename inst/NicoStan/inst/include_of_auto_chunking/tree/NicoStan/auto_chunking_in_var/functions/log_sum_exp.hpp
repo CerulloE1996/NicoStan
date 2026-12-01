@@ -142,6 +142,47 @@ template <typename T_v>
 stan::math::var log_sum_exp_by_chunks(const T_v& v) {
 
       const long R = static_cast<long>(stan::math::size(v));
+      //// (cut SD18: Task 20b O(chunk_size) 2-pass streaming path for log_sum_exp(v_held) with explicit NaN propagation)
+      if constexpr (!stan::is_constant_all<T_v>::value && !stan::is_stan_scalar<std::decay_t<T_v>>::value) {
+            long held_place = -1;
+            if (R > 0 && can_stream_pure_numbers_held_operand(v, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double max_val = -std::numeric_limits<double>::infinity();
+                  bool has_nan = false;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long, const long m, const double* const vals) {
+                                                             if (has_nan) return;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   if (std::isnan(vals[k])) {
+                                                                         has_nan = true;
+                                                                         max_val = vals[k];
+                                                                         return;
+                                                                   }
+                                                                   if (vals[k] > max_val) {
+                                                                         max_val = vals[k];
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!std::isfinite(max_val)) {
+                              return stan::math::var(new node_of_streamed_log_sum_exp(max_val, held_place, R, stream_chunk));
+                        }
+                        double sum_exp = 0.0;
+                        if (stream_pure_numbers_held_forward(held_place,
+                                                             R,
+                                                             stream_chunk,
+                                                             [&](const long, const long m, const double* const vals) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         sum_exp += std::exp(vals[k] - max_val);
+                                                                   }
+                                                             })) {
+                              const double value = max_val + std::log(sum_exp);
+                              return stan::math::var(new node_of_streamed_log_sum_exp(value, held_place, R, stream_chunk));
+                        }
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_v>());
       //// (operand 0: v, a column of vars; cut LS1: kind 1, no store of partials, its node pointers in the store)
       operand_run_by_chunks v_o = operand_of(v, R, 1);

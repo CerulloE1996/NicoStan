@@ -117,6 +117,35 @@ stan::math::var variance_by_chunks(const T_m& m) {
       if (R == 1) {
             return stan::math::var{0.0};
       }
+      //// (cut SD18: Task 20b O(chunk_size) 2-pass streaming path for variance(m_held) over a pure-numbers held column DAG)
+      if constexpr (!stan::is_constant_all<T_m>::value && !stan::is_stan_scalar<std::decay_t<T_m>>::value) {
+            long held_place = -1;
+            if (R > 1 && can_stream_pure_numbers_held_operand(m, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double sum_vals = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long, const long m_len, const double* const vals) {
+                                                             sum_vals += Eigen::Map<const Eigen::Array<double, -1, 1>>(vals, m_len).sum();
+                                                       })) {
+                        const double mean_v = sum_vals / static_cast<double>(R);
+                        double sum_sq = 0.0;
+                        if (stream_pure_numbers_held_forward(held_place,
+                                                             R,
+                                                             stream_chunk,
+                                                             [&](const long, const long m_len, const double* const vals) {
+                                                                   for (long k = 0; k < m_len; k++) {
+                                                                         const double d = vals[k] - mean_v;
+                                                                         sum_sq += d * d;
+                                                                   }
+                                                             })) {
+                              const double value = sum_sq / static_cast<double>(R - 1);
+                              return stan::math::var(new node_of_streamed_variance(value, held_place, R, stream_chunk, mean_v));
+                        }
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_m>());
       //// (cut VR2: kind 3, the partials worked out again in the reverse by the node's lines; no partials stored)
       operand_run_by_chunks m_o = operand_of(m, R, 3);
@@ -175,6 +204,35 @@ stan::math::var sd_by_chunks(const T_m& m) {
       const long R = static_cast<long>(m.size());
       if (R == 1) {
             return stan::math::var{0.0};
+      }
+      //// (cut SD18: Task 20b O(chunk_size) 2-pass streaming path for sd(m_held) over a pure-numbers held column DAG)
+      if constexpr (!stan::is_constant_all<T_m>::value && !stan::is_stan_scalar<std::decay_t<T_m>>::value) {
+            long held_place = -1;
+            if (R > 1 && can_stream_pure_numbers_held_operand(m, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  double sum_vals = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long, const long m_len, const double* const vals) {
+                                                             sum_vals += Eigen::Map<const Eigen::Array<double, -1, 1>>(vals, m_len).sum();
+                                                       })) {
+                        const double mean_v = sum_vals / static_cast<double>(R);
+                        double sum_sq = 0.0;
+                        if (stream_pure_numbers_held_forward(held_place,
+                                                             R,
+                                                             stream_chunk,
+                                                             [&](const long, const long m_len, const double* const vals) {
+                                                                   for (long k = 0; k < m_len; k++) {
+                                                                         const double d = vals[k] - mean_v;
+                                                                         sum_sq += d * d;
+                                                                   }
+                                                             })) {
+                              const double sd_val = std::sqrt(sum_sq / static_cast<double>(R - 1));
+                              return stan::math::var(new node_of_streamed_sd(sd_val, held_place, R, stream_chunk, mean_v, sum_sq < 1e-20));
+                        }
+                  }
+            }
       }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_m>());
       //// (cut VR2: kind 3, the partials worked out again in the reverse by the node's lines; no partials stored)

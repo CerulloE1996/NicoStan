@@ -59,6 +59,60 @@ stan::math::var dot_product_by_chunks(const T_v1& v1,
 
       stan::math::check_matching_sizes("dot_product", "v1", v1, "v2", v2);
       const long R = static_cast<long>(stan::math::size(v1));
+      //// (cut SD18: Task 20b O(chunk_size) streaming path for dot_product(v_held, y_const) or dot_product(y_const, v_held))
+      constexpr bool sd18_v1_contig_double
+          = std::is_same<std::decay_t<T_v1>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_v1>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      constexpr bool sd18_v2_contig_double
+          = std::is_same<std::decay_t<T_v2>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_v2>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr (!stan::is_constant_all<T_v1>::value && sd18_v2_contig_double) {
+            const bool v2_persists = static_cast<long>(v2.size()) == R
+                                     && !::nico::auto_chunking::is_on_the_stack(&v2)
+                                     && !::nico::auto_chunking::is_on_the_stack(v2.data());
+            long held_place = -1;
+            if (R > 0 && v2_persists && can_stream_pure_numbers_held_operand(v1, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const other_ptr = v2.data();
+                  double value = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             value += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(vals, m).dot(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(other_ptr + b, m));
+                                                       })) {
+                        return stan::math::var(new node_of_streamed_dot_product(value, held_place, R, stream_chunk, other_ptr));
+                  }
+            }
+      } else if constexpr (sd18_v1_contig_double && !stan::is_constant_all<T_v2>::value) {
+            const bool v1_persists = static_cast<long>(v1.size()) == R
+                                     && !::nico::auto_chunking::is_on_the_stack(&v1)
+                                     && !::nico::auto_chunking::is_on_the_stack(v1.data());
+            long held_place = -1;
+            if (R > 0 && v1_persists && can_stream_pure_numbers_held_operand(v2, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const other_ptr = v1.data();
+                  double value = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             value += Eigen::Map<const Eigen::Matrix<double, -1, 1>>(other_ptr + b, m).dot(Eigen::Map<const Eigen::Matrix<double, -1, 1>>(vals, m));
+                                                       })) {
+                        return stan::math::var(new node_of_streamed_dot_product(value, held_place, R, stream_chunk, other_ptr));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_v1>() + bytes_of_a_row_of<T_v2>());
       //// (cut DP2: kind 3 for the columns of vars when they outnumber the number columns kind 3 copies (KD1's count) and
       ////  their partials of R would take more bytes than a chunk of the calculator, the densities' own test: the reverse
