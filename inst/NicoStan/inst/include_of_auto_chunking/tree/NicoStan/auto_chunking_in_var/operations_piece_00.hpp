@@ -2774,9 +2774,11 @@ inline void arm_scalar_vec_loop(
     const long row,
     const long rows) noexcept {
 
+      //// (cut SV2: only a vec_collapse fill (flag & 2) stops the arm; an open add chunk (flag & 1) records the
+      ////  vector loop as with none open, its operations held by the vector deferring the flush (cut F1 d))
       if (!chunking_is_on()
           || pointer_to_the_state_of_this_chain() == nullptr
-          || c09_chunk_active_of_this_chain() != 0
+          || (c09_chunk_active_of_this_chain() & 2) != 0
           || row < 0
           || row + 1 >= rows
           || !rows_are_cut(rows)) {
@@ -2812,7 +2814,8 @@ inline void advance_scalar_vec_loop(
       if (scalar_vec_loop_armed_of_this_chain() == 0) {
             return;
       }
-      if (pointer_to_the_state_of_this_chain() == nullptr || c09_chunk_active_of_this_chain() != 0) {
+      //// (cut SV2: as at the arm, a fill only)
+      if (pointer_to_the_state_of_this_chain() == nullptr || (c09_chunk_active_of_this_chain() & 2) != 0) {
             disarm_scalar_vec_loop();
             return;
       }

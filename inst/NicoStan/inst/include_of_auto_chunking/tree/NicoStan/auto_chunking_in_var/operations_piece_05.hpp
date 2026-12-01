@@ -6274,17 +6274,6 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
       own_vector_row_written_last = i;
       constexpr bool is_col = is_a_column_of_var<V>::value;
       constexpr bool is_row = std::is_same<std::decay_t<V>, Eigen::Matrix<stan::math::var, 1, -1>>::value;
-      //// (cut OW1 b: rows 0 to 2 of each written vector, with the report on: which exit the write takes)
-      if (i <= 2 && reports()) {
-            bool pending = false;
-            if constexpr (is_col || is_row) {
-                  pending = vec_collapse_is_pending_target(self, i);
-            }
-            std::fprintf(stderr, "OWN VECTOR WRITE: row %ld of %ld, y is a handle %d, in turn %d, pending fill %d, chunk flag %d\n",
-                         static_cast<long>(i), static_cast<long>(x.size()), (y.vi_.raw() & bit_of_a_handle) != 0 ? 1 : 0,
-                         in_turn ? 1 : 0, pending ? 1 : 0,
-                         ::nico::made_once_per_chain::this_thread_has_a_chain() ? static_cast<int>(c09_chunk_active_of_this_chain()) : -1);
-      }
       //// (cut RV2 e: a row vector's fill is the column's, through the row overloads)
       if constexpr (is_col || is_row) {
             if (vec_collapse_is_pending_target(self, i)) {
