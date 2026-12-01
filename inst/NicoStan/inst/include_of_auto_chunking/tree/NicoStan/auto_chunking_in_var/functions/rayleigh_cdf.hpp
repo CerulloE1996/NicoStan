@@ -200,22 +200,8 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
       operand_run_by_chunks& sigma_o = o[1];
       constexpr bool y_has_vars = !stan::is_constant_all<T_y>::value;
       constexpr bool sigma_has_vars = !stan::is_constant_all<T_scale>::value;
-      //// (Stan's square and prod of a number or of a chunk's array: Eigen's own square and prod, as Stan's prim square
-      ////  and prod of an array; a number is the same number on each of the chunk's m rows)
-      const auto square_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(e);
-            } else {
-                  return e.square();
-            }
-      };
-      const auto prod_of = [](const auto& e, const long m) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::pow(static_cast<double>(e), static_cast<double>(m));
-            } else {
-                  return static_cast<double>(e.prod());
-            }
-      };
+      //// (Stan's square of a number or of a chunk's array is e * e in place, as Eigen's own square (x * x on each
+      ////  element); Stan's prod of one number on each of the chunk's n rows is its pow n, in place)
       double cdf = 1.0;
       bool every_row_checks = true;
       workspace_of_a_chunk w_inv_sigma, w_inv_sigma_square, w_exp_val, w_common_deriv;
@@ -228,13 +214,13 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
             //// (Stan's checks: y nonnegative; sigma positive)
             every_row_checks = every_row_checks && every_one_of(y_val >= 0.0) && every_one_of(sigma_val > 0.0);
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, n);
-            const auto inv_sigma_square = w_inv_sigma_square.hold(square_of(inv_sigma), n);
-            const auto exp_val = w_exp_val.hold(exp_of(-0.5 * square_of(y_val) * inv_sigma_square), n);
+            const auto inv_sigma_square = w_inv_sigma_square.hold(inv_sigma * inv_sigma, n);
+            const auto exp_val = w_exp_val.hold(exp_of(-0.5 * (y_val * y_val) * inv_sigma_square), n);
             //// (cut IL1b: stock's prod(1 - exp_val) (:55), int 1 with doubles, no packets: one sequential product over
             ////  every row, each element multiplied in turn, carried through the chunks. Before, a chunk's packet prod)
             // cdf *= prod_of(1.0 - exp_val, n);
             if constexpr (std::is_arithmetic<std::decay_t<decltype(exp_val)>>::value) {
-                  cdf *= prod_of(1 - exp_val, n);
+                  cdf *= std::pow(static_cast<double>(1 - exp_val), static_cast<double>(n));
             } else {
                   const auto one_minus_exp_val = 1 - exp_val;
                   for (long i = 0; i < n; i++) cdf *= one_minus_exp_val.coeff(i, 0);
@@ -308,8 +294,8 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
                   const auto y_val = values_of_the_chunk(y_o, y, s, m);
                   const auto sigma_val = values_of_the_chunk(sigma_o, sigma, s, m);
                   const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, m);
-                  const auto inv_sigma_square = w_inv_sigma_square.hold(square_of(inv_sigma), m);
-                  const auto exp_val = w_exp_val.hold(exp_of(-0.5 * square_of(y_val) * inv_sigma_square), m);
+                  const auto inv_sigma_square = w_inv_sigma_square.hold(inv_sigma * inv_sigma, m);
+                  const auto exp_val = w_exp_val.hold(exp_of(-0.5 * (y_val * y_val) * inv_sigma_square), m);
                   const auto common_deriv = w_common_deriv.hold(y_val * inv_sigma_square * exp_val / (1.0 - exp_val) * cdf, m);
                   if (y_is_one_number) {
                         y_o.partial_of_the_scalar += sum_of_the_chunk(common_deriv, m);
@@ -369,13 +355,6 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
                         const double* const values_of_y = y_is_held_here ? room_of_a_held_y : y_r.plain_values + (y_r.is_a_column ? s : 0);
                         const double* const values_of_sigma
                             = sigma_is_held_here ? room_of_inv_sigma : sigma_r.plain_values + (sigma_r.is_a_column ? s : 0);
-                        const auto square_of = [](const auto& e) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                                    return static_cast<double>(e) * static_cast<double>(e);
-                              } else {
-                                    return e.square();
-                              }
-                        };
                         const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& sigma_val) {
                               const auto inv_sigma = [&]() {
                                     if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {
@@ -393,11 +372,11 @@ stan::return_type_t<T_y, T_scale> rayleigh_cdf_by_chunks(const T_y& y,
                                           return Eigen::Map<const Eigen::Array<double, -1, 1>>(room_of_inv_sigma_square, m);
                                     }
                               }();
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(-0.5 * square_of(y_val) * inv_sigma_square)>>::value) {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(-0.5 * (y_val * y_val) * inv_sigma_square)>>::value) {
                                     ::nico::auto_chunking::never_run_unchunked("rayleigh_cdf's lines with every operand a number", m);
                               } else {
                                     Eigen::Map<Eigen::Array<double, -1, 1>> exp_val(room_of_exp_val, m);
-                                    exp_val = (-0.5 * square_of(y_val) * inv_sigma_square).exp();
+                                    exp_val = (-0.5 * (y_val * y_val) * inv_sigma_square).exp();
                                     Eigen::Map<Eigen::Array<double, -1, 1>> common_deriv(room_of_common_deriv, m);
                                     common_deriv = y_val * inv_sigma_square * exp_val / (1.0 - exp_val) * cdf;
                                     if (sigma_room != nullptr) {
