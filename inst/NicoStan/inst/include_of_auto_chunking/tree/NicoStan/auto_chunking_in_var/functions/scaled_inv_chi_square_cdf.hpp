@@ -12,6 +12,77 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX66: the streaming node of scaled_inv_chi_square_cdf over two pure-numbers held columns, nu and s, through
+////  TH2, EX64's form as a product (EX45, beta_cdf.hpp): 7 scalar and pointer fields on Stan's arena, nothing of R.
+////  Stock's partials<1>[n] and partials<2>[n] as in scaled_inv_chi_square_lcdf, then each *= P after the rows
+////  (prim/prob/scaled_inv_chi_square_cdf.hpp); a row with y == INFTY is skipped by stock (continue), its partials 0;
+////  P kept from the forward, the rest worked out again in the reverse row by row)
+class node_of_streamed_scaled_inv_chi_square_cdf final : public stan::math::vari {
+
+public:
+      const long nu_place_;
+      const long s_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double P_;
+
+      node_of_streamed_scaled_inv_chi_square_cdf(const double value,
+                                                 const long nu_place,
+                                                 const long s_place,
+                                                 const long R,
+                                                 const long rows_of_a_chunk,
+                                                 const double* const y_ptr,
+                                                 const double y_scalar)
+          : stan::math::vari(value),
+            nu_place_(nu_place),
+            s_place_(s_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            P_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double P = P_;
+            stream_pure_numbers_two_held_reverse(nu_place_,
+                                                 s_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const nu_vals, double* const nu_adjs,
+                                                     const double* const s_vals, double* const s_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             if (y_dbl == stan::math::INFTY) {
+                                                                   nu_adjs[k] = 0.0;
+                                                                   s_adjs[k] = 0.0;
+                                                                   continue;
+                                                             }
+                                                             const double y_inv_dbl = 1.0 / y_dbl;
+                                                             const double half_nu_dbl = 0.5 * nu_vals[k];
+                                                             const double s_dbl = s_vals[k];
+                                                             const double half_s2_overx_dbl = 0.5 * s_dbl * s_dbl * y_inv_dbl;
+                                                             const double half_nu_s2_overx_dbl = 2.0 * half_nu_dbl * half_s2_overx_dbl;
+                                                             const double Pn = stan::math::gamma_q(half_nu_dbl, half_nu_s2_overx_dbl);
+                                                             const double tgamma_half_nu = stan::math::tgamma(half_nu_dbl);
+                                                             const double gamma_p_deriv = std::exp(-half_nu_s2_overx_dbl) * std::pow(half_nu_s2_overx_dbl, half_nu_dbl - 1) / tgamma_half_nu;
+                                                             const double grad_nu = stan::math::grad_reg_inc_gamma(half_nu_dbl, half_nu_s2_overx_dbl, tgamma_half_nu, stan::math::digamma(half_nu_dbl));
+                                                             nu_adjs[k] = seed * (((0.5 * grad_nu - half_s2_overx_dbl * gamma_p_deriv) / Pn) * P);
+                                                             s_adjs[k] = seed * ((-2.0 * half_nu_dbl * s_dbl * y_inv_dbl * gamma_p_deriv / Pn) * P);
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_dof, typename T_scale>
 stan::return_type_t<T_y, T_dof, T_scale> scaled_inv_chi_square_cdf_by_chunks(const T_y& y,
                                                                               const T_dof& nu,
@@ -22,6 +93,90 @@ stan::return_type_t<T_y, T_dof, T_scale> scaled_inv_chi_square_cdf_by_chunks(con
       stan::math::check_consistent_sizes(function, "Random variable", y, "Degrees of freedom parameter", nu,
                                          "Scale parameter", s);
       const long R = static_cast<long>(stan::math::max_size(y, nu, s));
+      //// (cut EX66: TH2 streaming when nu and s are both pure-numbers held DAGs (two places) and y numbers that persist
+      ////  (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_dof>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_scale>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex66_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex66_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long nu_place = -1;
+            long s_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(nu, R, nu_place)
+                && can_stream_pure_numbers_held_operand(s, R, s_place) && nu_place != s_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex66_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex66_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double P = 1.0;
+                  bool a_y_negative = false;
+                  bool has_bad_nu = false;
+                  double first_bad_nu = 0.0;
+                  bool has_bad_s = false;
+                  double first_bad_s = 0.0;
+                  bool a_y_is_zero = false;
+                  if (stream_pure_numbers_two_held_forward(nu_place,
+                                                           s_place,
+                                                           R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const nu_vals, const double* const s_vals) {
+                                                                 //// (guard 3: Stan's checks and stock's early return on the chunk; a chunk that meets one is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (!(y_dbl >= 0.0)) a_y_negative = true;
+                                                                       if (!(nu_vals[k] > 0.0 && std::isfinite(nu_vals[k])) && !has_bad_nu) {
+                                                                             has_bad_nu = true;
+                                                                             first_bad_nu = nu_vals[k];
+                                                                       }
+                                                                       if (!(s_vals[k] > 0.0 && std::isfinite(s_vals[k])) && !has_bad_s) {
+                                                                             has_bad_s = true;
+                                                                             first_bad_s = s_vals[k];
+                                                                       }
+                                                                       if (y_dbl == 0) a_y_is_zero = true;
+                                                                 }
+                                                                 if (a_y_negative || has_bad_nu || has_bad_s || a_y_is_zero) return;
+                                                                 //// (stock's loop, row after row in its order: a y of INFTY skipped, else P *= Pn)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (y_dbl == stan::math::INFTY) continue;
+                                                                       const double half_nu_dbl = 0.5 * nu_vals[k];
+                                                                       const double half_s2_overx_dbl = 0.5 * s_vals[k] * s_vals[k] * (1.0 / y_dbl);
+                                                                       P *= stan::math::gamma_q(half_nu_dbl, 2.0 * half_nu_dbl * half_s2_overx_dbl);
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: y non-negative, nu, then s positive finite)
+                        if (a_y_negative) stan::math::check_nonnegative(function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_nu) stan::math::check_positive_finite(function, "Degrees of freedom parameter", first_bad_nu);
+                        if (has_bad_s) stan::math::check_positive_finite(function, "Scale parameter", first_bad_s);
+                        //// (stock's early return, every partial 0: any y of 0 -> 0)
+                        if (a_y_is_zero) return stan::math::var(0.0);
+                        return stan::math::var(new node_of_streamed_scaled_inv_chi_square_cdf(P, nu_place, s_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_dof>() + bytes_of_a_row_of<T_scale>());
       //// (operands 0, 1, 2: y, nu, s)
       operand_run_by_chunks o[3] = {operand_of(y, R), operand_of(nu, R), operand_of(s, R)};
