@@ -177,6 +177,65 @@ public:
 
 };
 
+//// (cut SD30: TH2 streaming vari node for loglogistic_lpdf(y_const, alpha_held, beta_held) over two pure-numbers held
+////  DAGs, zero chain scratch, zero O(R) stores)
+class node_of_streamed_loglogistic_lpdf_alpha_beta final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long beta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_loglogistic_lpdf_alpha_beta(const double value,
+                                                   const long alpha_place,
+                                                   const long beta_place,
+                                                   const long R,
+                                                   const long rows_of_a_chunk,
+                                                   const double* const y_ptr,
+                                                   const double y_scalar)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            beta_place_(beta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double* const y_ptr = y_ptr_;
+            const double y_sc = y_scalar_;
+            const double log_y_sc = y_ptr == nullptr ? std::log(y_sc) : 0.0;
+            const auto on_chunk = [seed, y_ptr, y_sc, log_y_sc](const long b,
+                                                                const long m,
+                                                                const double* const alpha_vals,
+                                                                double* const alpha_adjs,
+                                                                const double* const beta_vals,
+                                                                double* const beta_adjs) {
+                  for (long k = 0; k < m; k++) {
+                        const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                        const double log_y_k = y_ptr != nullptr ? std::log(y_k) : log_y_sc;
+                        const double a_k = alpha_vals[k];
+                        const double b_k = beta_vals[k];
+                        const double inv_a = 1.0 / a_k;
+                        const double y_div_a = y_k * inv_a;
+                        const double pow_k = std::pow(y_div_a, b_k);
+                        const double two_inv_log1 = 2.0 / (1.0 + pow_k);
+                        alpha_adjs[k] = seed * (-b_k * inv_a - two_inv_log1 * std::pow(y_k, b_k) * (-b_k) * std::pow(inv_a, b_k) * inv_a);
+                        beta_adjs[k] = seed * (1.0 / b_k + log_y_k - std::log(a_k) - two_inv_log1 * pow_k * std::log(y_div_a));
+                  }
+            };
+            stream_pure_numbers_two_held_reverse(alpha_place_, beta_place_, R_, rows_of_a_chunk_, on_chunk);
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y& y,
                                                                       const T_scale& alpha,
@@ -481,6 +540,132 @@ stan::return_type_t<T_y, T_scale, T_shape> loglogistic_lpdf_by_chunks(const T_y&
                               logp += sum_alpha_beta;
                         }
                         return stan::math::var(new node_of_streamed_loglogistic_lpdf_beta(logp, held_place, R, stream_chunk, y_ptr, y_sc, alpha_val, alpha_vi, d_alpha));
+                  }
+            }
+      } else if constexpr ((sd9_y_is_scalar || sd9_y_is_contig_double)
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && !stan::is_constant_all<T_shape>::value && !stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            //// (cut SD30: TH2 O(chunk_size) zero-scratch streaming path for loglogistic_lpdf(y_const, alpha_held, beta_held))
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd9_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long alpha_place = -1;
+            long beta_place = -1;
+            if (R > 0 && y_persists
+                && can_stream_pure_numbers_held_operand(alpha, R, alpha_place)
+                && can_stream_pure_numbers_held_operand(beta, R, beta_place)
+                && alpha_place != beta_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd9_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd9_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  const double log_y_scalar = (sd9_y_is_scalar && y_sc > 0.0 && std::isfinite(y_sc)) ? std::log(y_sc) : 0.0;
+                  constexpr bool sd30_alpha_beta_summand = include_summand<propto, T_scale, T_shape>::value;
+                  double sum_body = 0.0;
+                  double sum_alpha_beta = 0.0;
+                  bool every_row_checks = true;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  const auto on_chunk = [&](const long b,
+                                            const long m,
+                                            const double* const alpha_vals,
+                                            const double* const beta_vals) {
+                        bool chunk_ok = true;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd9_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double a_k = alpha_vals[k];
+                              const double b_k = beta_vals[k];
+                              if (!(y_k > 0.0 && std::isfinite(y_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_y) {
+                                          has_bad_y = true;
+                                          first_bad_y = y_k;
+                                    }
+                              }
+                              if (!(a_k > 0.0 && std::isfinite(a_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_alpha) {
+                                          has_bad_alpha = true;
+                                          first_bad_alpha = a_k;
+                                    }
+                              }
+                              if (!(b_k > 0.0 && std::isfinite(b_k))) {
+                                    chunk_ok = false;
+                                    if (!has_bad_beta) {
+                                          has_bad_beta = true;
+                                          first_bad_beta = b_k;
+                                    }
+                              }
+                        }
+                        if (!chunk_ok) {
+                              every_row_checks = false;
+                              return;
+                        }
+                        double chunk_body = 0.0;
+                        double chunk_ab = 0.0;
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd9_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double log_y_k = sd9_y_is_scalar ? log_y_scalar : std::log(y_k);
+                              const double a_k = alpha_vals[k];
+                              const double b_k = beta_vals[k];
+                              const double pow_k = std::pow(y_k / a_k, b_k);
+                              const double b_m1 = b_k - 1.0;
+                              chunk_body += b_m1 * log_y_k - 2.0 * std::log(1.0 + pow_k);
+                              if constexpr (sd30_alpha_beta_summand) {
+                                    const double log_a = std::log(a_k);
+                                    chunk_ab += std::log(b_k) - log_a - b_m1 * log_a;
+                              }
+                        }
+                        sum_body += chunk_body;
+                        if constexpr (sd30_alpha_beta_summand) sum_alpha_beta += chunk_ab;
+                  };
+                  if (stream_pure_numbers_two_held_forward(alpha_place, beta_place, R, stream_chunk, on_chunk)) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_positive_finite(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_alpha);
+                              }
+                              if (has_bad_beta) {
+                                    stan::math::check_positive_finite(function, "Shape parameter", first_bad_beta);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_scale, T_shape>::value) {
+                              return 0.0;
+                        }
+                        double logp = sum_body;
+                        if constexpr (sd30_alpha_beta_summand) {
+                              logp += sum_alpha_beta;
+                        }
+                        return stan::math::var(new node_of_streamed_loglogistic_lpdf_alpha_beta(logp,
+                                                                                                alpha_place,
+                                                                                                beta_place,
+                                                                                                R,
+                                                                                                stream_chunk,
+                                                                                                y_ptr,
+                                                                                                y_sc));
                   }
             }
       }
