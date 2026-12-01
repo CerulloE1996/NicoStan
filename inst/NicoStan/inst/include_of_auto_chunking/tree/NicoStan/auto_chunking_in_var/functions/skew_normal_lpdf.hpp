@@ -176,6 +176,81 @@ public:
 
 };
 
+//// (cut SD20: streaming vari node for skew_normal_lpdf(y_const, mu_scalar, sigma_scalar, alpha_held) over a
+////  pure-numbers held alpha DAG, Task 20b: 11 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_skew_normal_lpdf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double mu_val_;
+      const double inv_sigma_;
+      stan::math::vari* const mu_vi_;
+      const double d_mu_;
+      stan::math::vari* const sigma_vi_;
+      const double d_sigma_;
+
+      node_of_streamed_skew_normal_lpdf_alpha(const double value,
+                                              const long alpha_place,
+                                              const long R,
+                                              const long rows_of_a_chunk,
+                                              const double* const y_ptr,
+                                              const double y_scalar,
+                                              const double mu_val,
+                                              const double inv_sigma,
+                                              stan::math::vari* const mu_vi,
+                                              const double d_mu,
+                                              stan::math::vari* const sigma_vi,
+                                              const double d_sigma)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            mu_val_(mu_val),
+            inv_sigma_(inv_sigma),
+            mu_vi_(mu_vi),
+            d_mu_(d_mu),
+            sigma_vi_(sigma_vi),
+            d_sigma_(d_sigma) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            if (mu_vi_ != nullptr) {
+                  mu_vi_->adj_ += seed * d_mu_;
+            }
+            if (sigma_vi_ != nullptr) {
+                  sigma_vi_->adj_ += seed * d_sigma_;
+            }
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double mu_v = mu_val_;
+            const double inv_s = inv_sigma_;
+            const double y_sc = y_scalar_;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double z = ((y_ptr_ != nullptr ? y_ptr_[b + k] : y_sc) - mu_v) * inv_s;
+                                                         const double az = vals[k] * z * stan::math::INV_SQRT_TWO;
+                                                         const double log_erfc = std::log(stan::math::erfc(-az));
+                                                         const double deriv_logerf = stan::math::SQRT_TWO_OVER_SQRT_PI * std::exp(-(az * az) - log_erfc);
+                                                         adjs[k] = seed * (deriv_logerf * z);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <bool propto, typename T_y, typename T_loc, typename T_scale, typename T_shape>
 stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(const T_y& y,
                                                                               const T_loc& mu,
@@ -533,6 +608,175 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
                               logp -= sum_square_z * 0.5;
                         }
                         return stan::math::var(new node_of_streamed_skew_normal_lpdf_sigma(logp, held_place, R, stream_chunk, y_ptr, y_sc, mu_val, alpha_val, mu_vi, d_mu, alpha_vi, d_alpha));
+                  }
+            }
+      } else if constexpr ((sd10_y_is_scalar || sd10_y_is_contig_double)
+                           && stan::is_stan_scalar<std::decay_t<T_loc>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && !stan::is_constant_all<T_shape>::value && !stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd10_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd10_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd10_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd20_mu_has_vars = !stan::is_constant_all<T_loc>::value;
+                  constexpr bool sd20_sigma_has_vars = !stan::is_constant_all<T_scale>::value;
+                  const double mu_val = static_cast<double>(stan::math::value_of(mu));
+                  const double sigma_val = static_cast<double>(stan::math::value_of(sigma));
+                  stan::math::vari* const mu_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd20_mu_has_vars) {
+                              return mu.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  stan::math::vari* const sigma_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd20_sigma_has_vars) {
+                              return sigma.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd20_mu_has_vars || sd20_sigma_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              const ::nico::made_once_per_chain::state_of_a_chain& st = ::nico::made_once_per_chain::state_of_this_chain();
+                              if constexpr (sd20_mu_has_vars) note_outer_ptr_if_chunk_open(st, mu_vi);
+                              if constexpr (sd20_sigma_has_vars) note_outer_ptr_if_chunk_open(st, sigma_vi);
+                        }
+                  }
+                  const bool mu_ok = std::isfinite(mu_val);
+                  const bool sigma_ok = sigma_val > 0.0;
+                  const double inv_sigma = sigma_ok ? (1.0 / sigma_val) : 0.0;
+                  const double log_sigma = sigma_ok ? std::log(sigma_val) : 0.0;
+                  constexpr bool sd20_const_summand = include_summand<propto>::value;
+                  constexpr bool sd20_sigma_summand = include_summand<propto, T_scale>::value;
+                  constexpr bool sd20_y_mu_sigma_summand = include_summand<propto, T_y, T_loc, T_scale>::value;
+                  double sum_log_erfc = 0.0;
+                  double sum_square_z = 0.0;
+                  double d_mu = 0.0;
+                  double d_sigma = 0.0;
+                  bool every_row_checks = mu_ok && sigma_ok;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = mu_ok && sigma_ok;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   if (std::isnan(y_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   }
+                                                                   const double a_k = vals[k];
+                                                                   if (!std::isfinite(a_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_alpha) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = a_k;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             double chunk_log_erfc = 0.0;
+                                                             double chunk_sq_z = 0.0;
+                                                             double chunk_d_mu = 0.0;
+                                                             double chunk_d_sigma = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double z = ((y_ptr != nullptr ? y_ptr[b + k] : y_sc) - mu_val) * inv_sigma;
+                                                                   const double a_k = vals[k];
+                                                                   const double az = a_k * z * stan::math::INV_SQRT_TWO;
+                                                                   const double log_erfc = std::log(erfc(-az));
+                                                                   chunk_log_erfc += log_erfc;
+                                                                   if constexpr (sd20_y_mu_sigma_summand) {
+                                                                         chunk_sq_z += z * z;
+                                                                   }
+                                                                   if constexpr (sd20_mu_has_vars || sd20_sigma_has_vars) {
+                                                                         const double deriv_logerf = stan::math::SQRT_TWO_OVER_SQRT_PI * std::exp(-(az * az) - log_erfc);
+                                                                         if constexpr (sd20_mu_has_vars) {
+                                                                               chunk_d_mu += (z - deriv_logerf * a_k) * inv_sigma;
+                                                                         }
+                                                                         if constexpr (sd20_sigma_has_vars) {
+                                                                               chunk_d_sigma += ((z - deriv_logerf * a_k) * z - 1.0) * inv_sigma;
+                                                                         }
+                                                                   }
+                                                             }
+                                                             sum_log_erfc += chunk_log_erfc;
+                                                             if constexpr (sd20_y_mu_sigma_summand) sum_square_z += chunk_sq_z;
+                                                             if constexpr (sd20_mu_has_vars) d_mu += chunk_d_mu;
+                                                             if constexpr (sd20_sigma_has_vars) d_sigma += chunk_d_sigma;
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (!mu_ok) {
+                                    stan::math::check_finite(function, "Location parameter", mu_val);
+                              }
+                              if (has_bad_alpha) {
+                                    stan::math::check_finite(function, "Shape parameter", first_bad_alpha);
+                              }
+                              if (!sigma_ok) {
+                                    stan::math::check_positive(function, "Scale parameter", sigma_val);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_loc, T_scale, T_shape>::value) {
+                              return 0.0;
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        double logp = sum_log_erfc;
+                        if constexpr (sd20_const_summand) {
+                              logp -= stan::math::HALF_LOG_TWO_PI * N_rows;
+                        }
+                        if constexpr (sd20_sigma_summand) {
+                              logp -= log_sigma * N_rows;
+                        }
+                        if constexpr (sd20_y_mu_sigma_summand) {
+                              logp -= sum_square_z * 0.5;
+                        }
+                        return stan::math::var(new node_of_streamed_skew_normal_lpdf_alpha(logp,
+                                                                                           held_place,
+                                                                                           R,
+                                                                                           stream_chunk,
+                                                                                           y_ptr,
+                                                                                           y_sc,
+                                                                                           mu_val,
+                                                                                           inv_sigma,
+                                                                                           mu_vi,
+                                                                                           d_mu,
+                                                                                           sigma_vi,
+                                                                                           d_sigma));
                   }
             }
       }
