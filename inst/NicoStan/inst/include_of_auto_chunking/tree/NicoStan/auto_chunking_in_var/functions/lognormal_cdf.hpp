@@ -11,6 +11,72 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX60: the streaming node of lognormal_cdf over a pure-numbers held mu, sigma a scalar with an adjoint or a
+////  number, the EX1b form (weibull_lcdf.hpp): 9 scalar and pointer fields on Stan's arena, nothing of R. Sigma's
+////  partial, stock's sum of rep_deriv * scaled_diff * SQRT_TWO, summed in the forward; mu's, stock's partials<1> =
+////  rep_deriv = -cdf * INV_SQRT_TWO_PI * exp_m_sq_diff / (sigma * cdf_n) (prim/prob/lognormal_cdf.hpp), worked out
+////  again in the reverse row by row; cdf kept from the forward)
+class node_of_streamed_lognormal_cdf_held_mu final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      stan::math::vari* const sigma_vi_;
+      const double sigma_value_;
+      const double d_sigma_;
+      const double cdf_;
+
+      node_of_streamed_lognormal_cdf_held_mu(const double value,
+                                             const long mu_place,
+                                             const long R,
+                                             const long rows_of_a_chunk,
+                                             const double* const y_ptr,
+                                             const double y_scalar,
+                                             stan::math::vari* const sigma_vi,
+                                             const double sigma_value,
+                                             const double d_sigma)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            sigma_vi_(sigma_vi),
+            sigma_value_(sigma_value),
+            d_sigma_(d_sigma),
+            cdf_(value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            //// (guard 2: sigma's add before the seeded pass returns, so that pass sees it)
+            if (sigma_vi_ != nullptr) sigma_vi_->adj_ += adj_ * d_sigma_;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double cdf = cdf_;
+            const double sigma_dbl = sigma_value_;
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         const double scaled_diff = (std::log(y_dbl) - vals[k]) / (sigma_dbl * stan::math::SQRT_TWO);
+                                                         const double cdf_n = 0.5 * stan::math::erfc(-scaled_diff);
+                                                         const double exp_m_sq_diff = std::exp(-scaled_diff * scaled_diff);
+                                                         adjs[k] = seed * (-cdf * stan::math::INV_SQRT_TWO_PI * exp_m_sq_diff / (sigma_dbl * cdf_n));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_y, typename T_loc, typename T_scale>
 stan::return_type_t<T_y, T_loc, T_scale> lognormal_cdf_by_chunks(const T_y& y,
                                                                  const T_loc& mu,
@@ -27,6 +93,104 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_cdf_by_chunks(const T_y& y,
       stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu, "Scale parameter",
                                          sigma);
       const long R = static_cast<long>(stan::math::max_size(y, mu, sigma));
+      //// (cut EX60: streaming when mu is a pure-numbers held DAG, y numbers that persist (guard 1), sigma a scalar with
+      ////  an adjoint or a number; any other operands, a sigma out of bounds, or a stream the helper does not take, take
+      ////  the path below)
+      if constexpr (std::is_same<std::decay_t<T_loc>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_scale>>::value || stan::is_var<std::decay_t<T_scale>>::value)
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex60_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            constexpr bool ex60_sigma_has_vars = stan::is_var<std::decay_t<T_scale>>::value;
+            const double sigma_dbl = stan::math::value_of(sigma);
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex60_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && std::isfinite(sigma_dbl) && sigma_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex60_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex60_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  //// (guard 2: sigma's node noted when a chunk is open)
+                  if constexpr (ex60_sigma_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), sigma.vi_);
+                        }
+                  }
+                  double cdf = 1.0;
+                  double sum_for_sigma = 0.0;
+                  bool a_y_negative = false;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  bool a_y_is_zero = false;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             //// (guard 3: Stan's checks and stock's early return on the chunk; a chunk that meets one is not computed)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   if (!(y_dbl >= 0.0)) a_y_negative = true;
+                                                                   if (!std::isfinite(vals[k]) && !has_bad_mu) {
+                                                                         has_bad_mu = true;
+                                                                         first_bad_mu = vals[k];
+                                                                   }
+                                                                   if (y_dbl == 0) a_y_is_zero = true;
+                                                             }
+                                                             if (a_y_negative || has_bad_mu || a_y_is_zero) return;
+                                                             //// (stock's cdf = prod(cdf_n), row by row; sigma's factor of each row's rep_deriv * scaled_diff
+                                                             ////  * SQRT_TWO, the -cdf taken out, summed for the one sigma)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   const double scaled_diff = (std::log(y_dbl) - vals[k]) / (sigma_dbl * SQRT_TWO);
+                                                                   const double cdf_n = 0.5 * stan::math::erfc(-scaled_diff);
+                                                                   cdf *= cdf_n;
+                                                                   if constexpr (ex60_sigma_has_vars) {
+                                                                         const double exp_m_sq_diff = std::exp(-scaled_diff * scaled_diff);
+                                                                         sum_for_sigma += INV_SQRT_TWO_PI * exp_m_sq_diff / (sigma_dbl * cdf_n) * scaled_diff * SQRT_TWO;
+                                                                   }
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: y non-negative, then mu finite (sigma already in bounds here))
+                        if (a_y_negative) stan::math::check_nonnegative(function, "Random variable", stan::math::value_of(y));
+                        if (has_bad_mu) stan::math::check_finite(function, "Location parameter", first_bad_mu);
+                        //// (stock's early return, every partial 0: any y of 0 -> 0)
+                        if (a_y_is_zero) return stan::math::var(0.0);
+                        stan::math::vari* const sigma_vi = [&]() -> stan::math::vari* {
+                              if constexpr (ex60_sigma_has_vars) {
+                                    return sigma.vi_;
+                              } else {
+                                    return nullptr;
+                              }
+                        }();
+                        return stan::math::var(new node_of_streamed_lognormal_cdf_held_mu(cdf, held_place, R, stream_chunk, y_ptr, y_sc, sigma_vi,
+                                                                                         sigma_dbl, -cdf * sum_for_sigma));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>()
           + bytes_of_a_row_of<T_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
