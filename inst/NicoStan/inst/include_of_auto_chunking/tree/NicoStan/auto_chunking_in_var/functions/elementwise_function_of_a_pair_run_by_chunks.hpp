@@ -369,11 +369,42 @@ bool elementwise_of_a_pair_runs_by_chunks(const A& a,
       if constexpr (is_an_operand_of_a_function_of_a_pair<A>() && is_an_operand_of_a_function_of_a_pair<B>()
                     && !stan::is_constant_all<A, B>::value
                     && !(stan::is_stan_scalar<std::decay_t<A>>::value && stan::is_stan_scalar<std::decay_t<B>>::value)) {
+            namespace ac = ::nico::auto_chunking;
+            //// (cut EFP_HELD1, of 4be88fe1's Bug #5: inside an open c09 loop chunk, or when either operand holds a
+            ////  non-leaf engine operation (not a read of the real nuisance block, not a read of the parameters, not an
+            ////  elementwise of an operand made here), this route is not taken and the call goes on to every_call_taken)
+            if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                && (ac::c09_chunk_active_of_this_chain() & 1) != 0) {
+                  return false;
+            }
+            const auto is_non_leaf_held = [](const auto& x) -> bool {
+                  if constexpr (stan::is_eigen_col_vector<std::decay_t<decltype(x)>>::value
+                                && stan::is_var<stan::value_type_t<std::decay_t<decltype(x)>>>::value
+                                && std::is_same<std::decay_t<decltype(x)>, stan::plain_type_t<std::decay_t<decltype(x)>>>::value) {
+                        const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<decltype(x)>&>(x));
+                        if (storage_of_x.nico_holds_an_operation()) {
+                              const ac::operation& op
+                                  = ac::state_of_this_thread().pool[static_cast<long>(storage_of_x.nico_operation()) - 1];
+                              const auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                              const bool reads_the_real_block
+                                  = op.reads_the_nuisance_block && op.nuisance_values != nullptr
+                                    && op.nuisance_gradient != nullptr && block != nullptr
+                                    && block->values != nullptr && block->size > 0
+                                    && op.nuisance_values >= block->values
+                                    && op.nuisance_values < block->values + block->size;
+                              const bool a_leaf = reads_the_real_block || is_a_read_of_the_parameters(op)
+                                                  || op.forward == &forward_of_an_elementwise_of_an_operand;
+                              if (!a_leaf) return true;
+                        }
+                  }
+                  return false;
+            };
+            if (is_non_leaf_held(a) || is_non_leaf_held(b)) return false;
             const long ra = rows_of_an_operand_of_a_pair(a);
             const long rb = rows_of_an_operand_of_a_pair(b);
             const long R = ra >= 0 ? ra : rb;
             if (ra >= 0 && rb >= 0 && ra != rb) return false;
-            return R > 0 && runs_by_chunks(R) && ::nico::auto_chunking::rows_are_cut(R) && rows_are_read_by_chunks(a)
+            return R > 0 && runs_by_chunks(R) && ac::rows_are_cut(R) && rows_are_read_by_chunks(a)
                    && rows_are_read_by_chunks(b);
       } else {
             return false;

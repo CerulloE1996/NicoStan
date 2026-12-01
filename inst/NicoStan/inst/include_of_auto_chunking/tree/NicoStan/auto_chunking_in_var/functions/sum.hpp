@@ -92,13 +92,19 @@ stan::math::var sum_by_chunks(const T_v& v) {
                         return stan::math::var(new node_of_streamed_sum(value, held_place, R, stream_chunk));
                   }
             }
-            //// (cut SU_HELD1: any other non-leaf held engine operation that SD17 could not stream as pure numbers
-            ////  delegates to the engine's chunked closing instead of operand_of(v, R, 1) which allocates 6*N replay
-            ////  buffers in numbers_of_the_evaluation)
+            //// (cut SU_HELD1 + SU_HELD1b: any other non-leaf held engine operation that SD17 could not stream as pure
+            ////  numbers delegates to the engine's chunked closing instead of operand_of(v, R, 1) which allocates 6*N
+            ////  replay buffers in numbers_of_the_evaluation; a read of the nuisance block counts as a leaf only when its
+            ////  values lie inside the real block itself, as EF_HELD1b / EFP_HELD1)
             if (rep_op_idx >= 0) {
                   namespace ac = ::nico::auto_chunking;
                   const ac::operation& op = ac::state_of_this_thread().pool[rep_op_idx];
-                  if (!(op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr)
+                  const auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                  const bool reads_the_real_block
+                      = op.reads_the_nuisance_block && op.nuisance_values != nullptr && op.nuisance_gradient != nullptr
+                        && block != nullptr && block->values != nullptr && block->size > 0
+                        && op.nuisance_values >= block->values && op.nuisance_values < block->values + block->size;
+                  if (!reads_the_real_block
                       && !is_a_read_of_the_parameters(op)
                       && op.forward != &forward_of_an_elementwise_of_an_operand
                       && ::nico::chunked_var::every_call_is_taken<stan::math::var, ::nico::chunked_var::call::of_sum>(v)) {
