@@ -10,6 +10,69 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX46: the streaming node of beta_proportion_lcdf over two pure-numbers held columns, mu and kappa, through
+////  TH2, the EX43 form (beta_lcdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Stock's
+////  partials<1>[n] += kappa * (g1 - g2) * inv_Pn and partials<2>[n] += (g1 * mu + g2 * (1 - mu)) * inv_Pn, g1 and g2
+////  from grad_reg_inc_beta (prim/prob/beta_proportion_lcdf.hpp), worked out again in the reverse row by row)
+class node_of_streamed_beta_proportion_lcdf final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long kappa_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+
+      node_of_streamed_beta_proportion_lcdf(const double value,
+                                            const long mu_place,
+                                            const long kappa_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const double* const y_ptr,
+                                            const double y_scalar)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            kappa_place_(kappa_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            stream_pure_numbers_two_held_reverse(mu_place_,
+                                                 kappa_place_,
+                                                 R_,
+                                                 rows_of_a_chunk_,
+                                                 [&](const long b, const long m, const double* const mu_vals, double* const mu_adjs,
+                                                     const double* const kappa_vals, double* const kappa_adjs) {
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             const double mu_dbl = mu_vals[k];
+                                                             const double kappa_dbl = kappa_vals[k];
+                                                             const double mukappa_dbl = mu_dbl * kappa_dbl;
+                                                             const double kappa_mukappa_dbl = kappa_dbl - mukappa_dbl;
+                                                             const double betafunc_dbl = stan::math::beta(mukappa_dbl, kappa_mukappa_dbl);
+                                                             const double inv_Pn = stan::math::inv(stan::math::inc_beta(mukappa_dbl, kappa_mukappa_dbl, y_dbl));
+                                                             double g1 = 0;
+                                                             double g2 = 0;
+                                                             stan::math::grad_reg_inc_beta(g1, g2, mukappa_dbl, kappa_mukappa_dbl, y_dbl, stan::math::digamma(mukappa_dbl),
+                                                                                           stan::math::digamma(kappa_mukappa_dbl), stan::math::digamma(kappa_dbl), betafunc_dbl);
+                                                             mu_adjs[k] = seed * (kappa_dbl * (g1 - g2) * inv_Pn);
+                                                             kappa_adjs[k] = seed * ((g1 * mu_dbl + g2 * (1 - mu_dbl)) * inv_Pn);
+                                                       }
+                                                 });
+
+      }
+
+};
+
 template <typename T_y, typename T_loc, typename T_prec>
 stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lcdf_by_chunks(const T_y& y,
                                                                        const T_loc& mu,
@@ -25,6 +88,91 @@ stan::return_type_t<T_y, T_loc, T_prec> beta_proportion_lcdf_by_chunks(const T_y
       stan::math::check_consistent_sizes(function, "Random variable", y, "Location parameter", mu,
                                          "Precision parameter", kappa);
       const long R = static_cast<long>(stan::math::max_size(y, mu, kappa));
+      //// (cut EX46: TH2 streaming when mu and kappa are both pure-numbers held DAGs (two places) and y numbers that
+      ////  persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_loc>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_same<std::decay_t<T_prec>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex46_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex46_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long mu_place = -1;
+            long kappa_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(mu, R, mu_place)
+                && can_stream_pure_numbers_held_operand(kappa, R, kappa_place) && mu_place != kappa_place) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex46_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex46_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double cdf_log = 0.0;
+                  bool has_mu_not_positive = false;
+                  double first_mu_not_positive = 0.0;
+                  bool has_mu_not_below_1 = false;
+                  double first_mu_not_below_1 = 0.0;
+                  bool has_bad_kappa = false;
+                  double first_bad_kappa = 0.0;
+                  bool a_y_out_of_0_1 = false;
+                  if (stream_pure_numbers_two_held_forward(mu_place,
+                                                           kappa_place,
+                                                           R,
+                                                           stream_chunk,
+                                                           [&](const long b, const long c, const double* const mu_vals, const double* const kappa_vals) {
+                                                                 //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       if (!(mu_vals[k] > 0.0) && !has_mu_not_positive) {
+                                                                             has_mu_not_positive = true;
+                                                                             first_mu_not_positive = mu_vals[k];
+                                                                       }
+                                                                       if (!(mu_vals[k] < 1.0) && !has_mu_not_below_1) {
+                                                                             has_mu_not_below_1 = true;
+                                                                             first_mu_not_below_1 = mu_vals[k];
+                                                                       }
+                                                                       if (!(kappa_vals[k] > 0.0 && std::isfinite(kappa_vals[k])) && !has_bad_kappa) {
+                                                                             has_bad_kappa = true;
+                                                                             first_bad_kappa = kappa_vals[k];
+                                                                       }
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       if (!(y_dbl >= 0.0 && y_dbl <= 1.0)) a_y_out_of_0_1 = true;
+                                                                 }
+                                                                 if (has_mu_not_positive || has_mu_not_below_1 || has_bad_kappa || a_y_out_of_0_1) return;
+                                                                 //// (stock's loop, row after row in its order: cdf_log += log(Pn))
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       const double mukappa_dbl = mu_vals[k] * kappa_vals[k];
+                                                                       cdf_log += log(stan::math::inc_beta(mukappa_dbl, kappa_vals[k] - mukappa_dbl, y_dbl));
+                                                                 }
+                                                           })) {
+                        //// (guard 3: Stan's checks in stock's order: mu positive, mu below 1, kappa, then y in [0, 1])
+                        if (has_mu_not_positive) stan::math::check_positive(function, "Location parameter", first_mu_not_positive);
+                        if (has_mu_not_below_1) stan::math::check_less(function, "Location parameter", first_mu_not_below_1, 1.0);
+                        if (has_bad_kappa) stan::math::check_positive_finite(function, "Precision parameter", first_bad_kappa);
+                        if (a_y_out_of_0_1) stan::math::check_bounded(function, "Random variable", stan::math::value_of(y), 0.0, 1.0);
+                        return stan::math::var(new node_of_streamed_beta_proportion_lcdf(cdf_log, mu_place, kappa_place, R, stream_chunk, y_ptr, y_sc));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_prec>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (operands 0, 1, 2: y, mu, kappa)
