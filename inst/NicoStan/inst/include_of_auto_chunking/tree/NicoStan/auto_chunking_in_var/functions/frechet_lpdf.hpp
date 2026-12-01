@@ -694,23 +694,6 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lpdf_by_chunks(const T_y& y,
       const double log_y_of_a_scalar = y_o.is_a_column ? 0.0 : std::log(y_o.number);
       const double log_sigma_of_a_scalar = sigma_o.is_a_column ? 0.0 : std::log(sigma_o.number);
       // const double inv_alpha_of_a_scalar = (alpha_has_vars && !alpha_o.is_a_column) ? inv(alpha_o.number) : 0.0;
-      //// (Stan's pow of numbers or of a chunk's arrays: Stan's prim pow of containers is apply_scalar_binary of the
-      ////  scalar pow, std::pow, on each element)
-      const auto pow_of = [](const auto& a, const auto& b) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_arithmetic<A>::value && std::is_arithmetic<B>::value) {
-                  return std::pow(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (std::is_arithmetic<A>::value) {
-                  const double a_number = static_cast<double>(a);
-                  return b.unaryExpr([a_number](const double x) { return std::pow(a_number, x); });
-            } else if constexpr (std::is_arithmetic<B>::value) {
-                  const double b_number = static_cast<double>(b);
-                  return a.unaryExpr([b_number](const double x) { return std::pow(x, b_number); });
-            } else {
-                  return a.binaryExpr(b, [](const double x, const double z) { return std::pow(x, z); });
-            }
-      };
       double sum_pow = 0.0;
       double sum_log_alpha = 0.0;
       double sum_alpha_log_y = 0.0;
@@ -744,7 +727,20 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lpdf_by_chunks(const T_y& y,
                                && every_one_of((alpha_val > 0.0) && (alpha_val < infinity))
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
             const auto log_y = w_log_y.hold(log_of(y_val), n);
-            const auto sigma_div_y_pow_alpha = w_sigma_div_y_pow_alpha.hold(pow_of(sigma_val / y_val, alpha_val), n);
+            const auto sigma_div_y_pow_alpha = w_sigma_div_y_pow_alpha.hold([&]() {
+                  const auto a = sigma_val / y_val;
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(a)>>::value && std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                        return std::pow(static_cast<double>(a), static_cast<double>(alpha_val));
+                  } else if constexpr (std::is_arithmetic<std::decay_t<decltype(a)>>::value) {
+                        const double a_number = static_cast<double>(a);
+                        return alpha_val.unaryExpr([a_number](const double x) { return std::pow(a_number, x); });
+                  } else if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                        const double b_number = static_cast<double>(alpha_val);
+                        return a.unaryExpr([b_number](const double x) { return std::pow(x, b_number); });
+                  } else {
+                        return a.binaryExpr(alpha_val, [](const double x, const double z) { return std::pow(x, z); });
+                  }
+            }(), n);
             sum_pow += sum_of_the_chunk(sigma_div_y_pow_alpha, n);
             if constexpr (alpha_summand && alpha_is_a_column) {
                   sum_log_alpha += sum_of_the_chunk(log_of(alpha_val), n);
@@ -873,7 +869,7 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lpdf_by_chunks(const T_y& y,
             ////  sigma_div_y_pow_alpha (Stan's std::pow on each element), log_sigma (Eigen's log) when alpha's room is asked;
             ////  then y, sigma and alpha, in that order, each into its own room, a held column copied first into its own
             ////  room. The row loop of std::log before, kept below, no longer reached)
-            const auto lines = [pow_of, piece_of_log_y = w_log_y, piece_of_sigma_div_y_pow_alpha = w_sigma_div_y_pow_alpha, piece_of_log_sigma = w_log_sigma](const operand_run_by_chunks* operands,
+            const auto lines = [piece_of_log_y = w_log_y, piece_of_sigma_div_y_pow_alpha = w_sigma_div_y_pow_alpha, piece_of_log_sigma = w_log_sigma](const operand_run_by_chunks* operands,
                                                                                                              const long s,
                                                                                                              const long n,
                                                                                                              double* const* rooms) {
@@ -929,7 +925,20 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lpdf_by_chunks(const T_y& y,
                                     ::nico::auto_chunking::never_run_unchunked("frechet_lpdf's lines with every operand a number", m);
                               } else {
                                     const auto log_y = into_its_piece(piece_of_log_y, log_of(y_val));
-                                    const auto sigma_div_y_pow_alpha = into_its_piece(piece_of_sigma_div_y_pow_alpha, pow_of(sigma_val / y_val, alpha_val));
+                                    const auto sigma_div_y_pow_alpha = into_its_piece(piece_of_sigma_div_y_pow_alpha, [&]() {
+                                          const auto a = sigma_val / y_val;
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(a)>>::value && std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                                                return std::pow(static_cast<double>(a), static_cast<double>(alpha_val));
+                                          } else if constexpr (std::is_arithmetic<std::decay_t<decltype(a)>>::value) {
+                                                const double a_number = static_cast<double>(a);
+                                                return alpha_val.unaryExpr([a_number](const double x) { return std::pow(a_number, x); });
+                                          } else if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                                                const double b_number = static_cast<double>(alpha_val);
+                                                return a.unaryExpr([b_number](const double x) { return std::pow(x, b_number); });
+                                          } else {
+                                                return a.binaryExpr(alpha_val, [](const double x, const double z) { return std::pow(x, z); });
+                                          }
+                                    }());
                                     //// (cut KL1fr b: log_sigma held before any room is written, as a held sigma is read from
                                     ////  its own room; stock's to_ref_if, taken at run time as hold_if: written into its
                                     ////  piece only when alpha's line is asked; a number stays a number)
