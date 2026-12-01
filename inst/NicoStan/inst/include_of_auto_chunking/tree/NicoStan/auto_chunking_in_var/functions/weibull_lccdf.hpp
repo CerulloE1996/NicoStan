@@ -12,28 +12,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's pow of a chunk, as apply_scalar_binary runs it: std::pow on each pair of elements, a number paired with
-////  every element; two numbers take std::pow)
-template <typename A, typename B>
-inline auto pow_of_weibull_lccdf(const A& a,
-                                 const B& b) {
-
-      constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<A>>::value;
-      constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<B>>::value;
-      if constexpr (a_is_a_number && b_is_a_number) {
-            return std::pow(static_cast<double>(a), static_cast<double>(b));
-      } else if constexpr (b_is_a_number) {
-            const double p = static_cast<double>(b);
-            return a.unaryExpr([p](const double x) { return std::pow(x, p); });
-      } else if constexpr (a_is_a_number) {
-            const double base = static_cast<double>(a);
-            return b.unaryExpr([base](const double x) { return std::pow(base, x); });
-      } else {
-            return a.binaryExpr(b, [](const double x, const double p) { return std::pow(x, p); });
-      }
-
-}
-
 //// (cut WB1: Task 20b streaming of weibull_lccdf over a pure-numbers held sigma DAG, y numbers, alpha a scalar with an
 ////  adjoint or a number: stock prim/prob/weibull_lccdf.hpp term for term; 8 scalar and pointer fields on the arena,
 ////  nothing of N. Alpha's partial, stock's partials<1> = -log(y / sigma) pow_n summed, is taken in the forward from the
@@ -407,7 +385,22 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lccdf_by_chunks(const T_y& y,
             every_row_checks = every_row_checks && every_one_of(y_val >= 0.0)
                                && every_one_of((alpha_val > 0.0) && (alpha_val < infinity))
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
-            const auto pow_n = w_pow_n.hold(pow_of_weibull_lccdf(y_val / sigma_val, alpha_val), m);
+            const auto ratio = y_val / sigma_val;
+            const auto pow_n = w_pow_n.hold([&]() {
+                  constexpr bool r_num = std::is_arithmetic<std::decay_t<decltype(ratio)>>::value;
+                  constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                  if constexpr (r_num && a_num) {
+                        return std::pow(static_cast<double>(ratio), static_cast<double>(alpha_val));
+                  } else if constexpr (a_num) {
+                        const double p = static_cast<double>(alpha_val);
+                        return ratio.unaryExpr([p](const double x) { return std::pow(x, p); });
+                  } else if constexpr (r_num) {
+                        const double base = static_cast<double>(ratio);
+                        return alpha_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                  } else {
+                        return ratio.binaryExpr(alpha_val, [](const double x, const double p) { return std::pow(x, p); });
+                  }
+            }(), m);
             ccdf_log -= sum_of_the_chunk(pow_n, m);
             //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in the
             ////  reverse, from the lines below)
@@ -492,11 +485,22 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lccdf_by_chunks(const T_y& y,
                                                     && (!sigma_r.is_a_column || sigma_r.plain_values != nullptr);
                   if (m > 0 && every_value_is_plain && room_of_pow_n != nullptr) {
                         const auto the_lines_of_the_chunk = [&](const auto& y_val, const auto& alpha_val, const auto& sigma_val) {
-                              if constexpr (std::is_arithmetic<std::decay_t<decltype(pow_of_weibull_lccdf(y_val / sigma_val, alpha_val))>>::value) {
+                              const auto ratio = y_val / sigma_val;
+                              constexpr bool r_num = std::is_arithmetic<std::decay_t<decltype(ratio)>>::value;
+                              constexpr bool a_num = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                              if constexpr (r_num && a_num) {
                                     ::nico::auto_chunking::never_run_unchunked("weibull_lccdf's lines with every operand a number", m);
                               } else {
                                     Eigen::Map<Eigen::Array<double, -1, 1>> pow_n(room_of_pow_n, m);
-                                    pow_n = pow_of_weibull_lccdf(y_val / sigma_val, alpha_val);
+                                    if constexpr (a_num) {
+                                          const double p = static_cast<double>(alpha_val);
+                                          pow_n = ratio.unaryExpr([p](const double x) { return std::pow(x, p); });
+                                    } else if constexpr (r_num) {
+                                          const double base = static_cast<double>(ratio);
+                                          pow_n = alpha_val.unaryExpr([base](const double x) { return std::pow(base, x); });
+                                    } else {
+                                          pow_n = ratio.binaryExpr(alpha_val, [](const double x, const double p) { return std::pow(x, p); });
+                                    }
                                     if (y_room != nullptr) {
                                           Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m) = -alpha_val / y_val * pow_n;
                                     }

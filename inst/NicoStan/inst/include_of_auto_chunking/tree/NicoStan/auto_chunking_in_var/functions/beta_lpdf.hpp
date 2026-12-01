@@ -12,29 +12,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's lgamma and digamma of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each element; a
-////  number takes the scalar function)
-template <typename E>
-inline auto lgamma_of_beta_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::lgamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-      }
-
-}
-template <typename E>
-inline auto digamma_of_beta_lpdf(const E& e) {
-
-      if constexpr (std::is_arithmetic<std::decay_t<E>>::value) {
-            return stan::math::digamma(static_cast<double>(e));
-      } else {
-            return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-      }
-
-}
-
 //// (cut SD11: streaming vari node for beta_lpdf(y_const, alpha_held, beta_scalar) over a pure-numbers held alpha DAG,
 ////  Task 20b: 8 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
 class node_of_streamed_beta_lpdf_alpha final : public stan::math::vari {
@@ -842,11 +819,11 @@ stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T
             ////  through every chunk; before, sum_of_the_chunk, kept)
             if constexpr (alpha_summand && alpha_is_a_column) {
                   // sum_lgamma_alpha += sum_of_the_chunk(lgamma_of_beta_lpdf(alpha_val), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_alpha, lgamma_of_beta_lpdf(alpha_val), n);
+                  add_the_sum_of_the_chunk(sum_lgamma_alpha, alpha_val.unaryExpr([](const double x) { return stan::math::lgamma(x); }), n);
             }
             if constexpr (beta_summand && beta_is_a_column) {
                   // sum_lgamma_beta += sum_of_the_chunk(lgamma_of_beta_lpdf(beta_val), n);
-                  add_the_sum_of_the_chunk(sum_lgamma_beta, lgamma_of_beta_lpdf(beta_val), n);
+                  add_the_sum_of_the_chunk(sum_lgamma_beta, beta_val.unaryExpr([](const double x) { return stan::math::lgamma(x); }), n);
             }
             if constexpr (y_alpha_summand && (y_is_a_column || alpha_is_a_column)) {
                   sum_alpha_log_y += sum_of_the_chunk((alpha_val - 1.0) * log_y, n);
@@ -864,20 +841,37 @@ stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T
                         //// (cut SQ1: stock's sum(lgamma(alpha_beta)) has no packets, one sequential redux through every
                         ////  chunk; before, sum_of_the_chunk, kept)
                         // sum_lgamma_alpha_beta += sum_of_the_chunk(lgamma_of_beta_lpdf(alpha_val + beta_val), n);
-                        add_the_sum_of_the_chunk(sum_lgamma_alpha_beta, lgamma_of_beta_lpdf(alpha_val + beta_val), n);
+                        add_the_sum_of_the_chunk(sum_lgamma_alpha_beta, (alpha_val + beta_val).unaryExpr([](const double x) { return stan::math::lgamma(x); }), n);
                   }
                   if (alpha_takes_it_here || beta_takes_it_here) {
-                        const auto digamma_alpha_beta
-                            = w_digamma_alpha_beta.hold(digamma_of_beta_lpdf(alpha_val + beta_val), n);
+                        const auto digamma_alpha_beta = [&]() {
+                              if constexpr (alpha_is_a_column || beta_is_a_column) {
+                                    return w_digamma_alpha_beta.hold((alpha_val + beta_val).unaryExpr([](const double x) { return stan::math::digamma(x); }), n);
+                              } else {
+                                    return stan::math::digamma(static_cast<double>(alpha_val + beta_val));
+                              }
+                        }();
                         if (alpha_takes_it_here) {
-                              take_the_partials_of_the_chunk(alpha_o, s, n,
-                                                             log_y + digamma_alpha_beta
-                                                                 - digamma_of_beta_lpdf(alpha_val));
+                              if constexpr (alpha_is_a_column) {
+                                    take_the_partials_of_the_chunk(alpha_o, s, n,
+                                                                   log_y + digamma_alpha_beta
+                                                                       - alpha_val.unaryExpr([](const double x) { return stan::math::digamma(x); }));
+                              } else {
+                                    take_the_partials_of_the_chunk(alpha_o, s, n,
+                                                                   log_y + digamma_alpha_beta
+                                                                       - stan::math::digamma(static_cast<double>(alpha_val)));
+                              }
                         }
                         if (beta_takes_it_here) {
-                              take_the_partials_of_the_chunk(beta_o, s, n,
-                                                             log1m_y + digamma_alpha_beta
-                                                                 - digamma_of_beta_lpdf(beta_val));
+                              if constexpr (beta_is_a_column) {
+                                    take_the_partials_of_the_chunk(beta_o, s, n,
+                                                                   log1m_y + digamma_alpha_beta
+                                                                       - beta_val.unaryExpr([](const double x) { return stan::math::digamma(x); }));
+                              } else {
+                                    take_the_partials_of_the_chunk(beta_o, s, n,
+                                                                   log1m_y + digamma_alpha_beta
+                                                                       - stan::math::digamma(static_cast<double>(beta_val)));
+                              }
                         }
                   }
             }
@@ -890,12 +884,25 @@ stan::return_type_t<T_y, T_scale_succ, T_scale_fail> beta_lpdf_by_chunks(const T
                   if (&c == &y_o) {
                         c.add_the_partials_of_the_rows(s, n, (alpha_val - 1.0) / y_val + (beta_val - 1.0) / (y_val - 1.0));
                   } else {
-                        const auto digamma_alpha_beta
-                            = w_digamma_alpha_beta.hold(digamma_of_beta_lpdf(alpha_val + beta_val), n);
+                        const auto digamma_alpha_beta = [&]() {
+                              if constexpr (alpha_is_a_column || beta_is_a_column) {
+                                    return w_digamma_alpha_beta.hold((alpha_val + beta_val).unaryExpr([](const double x) { return stan::math::digamma(x); }), n);
+                              } else {
+                                    return stan::math::digamma(static_cast<double>(alpha_val + beta_val));
+                              }
+                        }();
                         if (&c == &alpha_o) {
-                              c.add_the_partials_of_the_rows(s, n, log_y + digamma_alpha_beta - digamma_of_beta_lpdf(alpha_val));
+                              if constexpr (alpha_is_a_column) {
+                                    c.add_the_partials_of_the_rows(s, n, log_y + digamma_alpha_beta - alpha_val.unaryExpr([](const double x) { return stan::math::digamma(x); }));
+                              } else {
+                                    c.add_the_partials_of_the_rows(s, n, log_y + digamma_alpha_beta - stan::math::digamma(static_cast<double>(alpha_val)));
+                              }
                         } else {
-                              c.add_the_partials_of_the_rows(s, n, log1m_y + digamma_alpha_beta - digamma_of_beta_lpdf(beta_val));
+                              if constexpr (beta_is_a_column) {
+                                    c.add_the_partials_of_the_rows(s, n, log1m_y + digamma_alpha_beta - beta_val.unaryExpr([](const double x) { return stan::math::digamma(x); }));
+                              } else {
+                                    c.add_the_partials_of_the_rows(s, n, log1m_y + digamma_alpha_beta - stan::math::digamma(static_cast<double>(beta_val)));
+                              }
                         }
                   }
             }
