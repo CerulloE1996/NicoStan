@@ -1753,14 +1753,30 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
             ////  is (a_vector_holds_the_operation, F1 d) until it is next written (above), so no flush gives the
             ////  operation back under it, whichever of the slot and the vector lives longer; with the 32 places full, it
             ////  is resolved as before)
+            //// (cut SV4: and a node of the ring written while the scalar loop is armed, whose vector holds an operation:
+            ////  the slot is then a holder of that operation, the one those nodes are folded into; a vector that holds
+            ////  none yet, at the loop's first steps, has its nodes resolved as before)
             bool of_an_open_recurrence = false;
-            if (of_the_window && (new_bits & bit_of_a_node) == 0 && (chain_of_the_write.c09_chunk_active & 1) != 0
+            if (of_the_window && (chain_of_the_write.c09_chunk_active & 1) != 0
                 && !is_callee_stack_local
                 && self_addr > stack_anchor
                 && self_addr < reinterpret_cast<std::uintptr_t>(thread_of_the_write.evaluation_frame)
                 && chain_of_the_write.c09_n_kept_row_slots < 32) {
-                  const long k = operation_of_a_handle(new_bits);
-                  if (k >= 0 && k < thread_of_the_write.taken && is_open_recurrence(thread_of_the_write.pool[k])) {
+                  long k = -1;
+                  if ((new_bits & bit_of_a_node) == 0) {
+                        const long k_of_the_row = operation_of_a_handle(new_bits);
+                        if (k_of_the_row >= 0 && k_of_the_row < thread_of_the_write.taken
+                            && is_open_recurrence(thread_of_the_write.pool[k_of_the_row])) {
+                              k = k_of_the_row;
+                        }
+                  } else if (chain_of_the_write.scalar_vec_loop_armed != 0 && aux.scalar_vec_loop_target != nullptr) {
+                        const std::uintptr_t vector_bits = *reinterpret_cast<const std::uintptr_t*>(aux.scalar_vec_loop_target);
+                        if ((vector_bits & 1) != 0 && vector_bits != 1) {
+                              const long k_of_the_vector = static_cast<long>(vector_bits >> 3) - 1;
+                              if (k_of_the_vector >= 0 && k_of_the_vector < thread_of_the_write.taken) k = k_of_the_vector;
+                        }
+                  }
+                  if (k >= 0) {
                         of_an_open_recurrence = true;
                         const int place = chain_of_the_write.c09_n_kept_row_slots++;
                         chain_of_the_write.c09_kept_row_slots[place] = self_addr;
