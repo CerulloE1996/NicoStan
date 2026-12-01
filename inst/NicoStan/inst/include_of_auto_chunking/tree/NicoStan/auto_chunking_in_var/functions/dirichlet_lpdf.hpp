@@ -10,6 +10,92 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD23: streaming vari node for dirichlet_lpdf(theta_const, alpha_held) over a pure-numbers held alpha DAG,
+////  Task 20b: 5 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_dirichlet_lpdf_alpha final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const theta_ptr_;
+      const double digamma_sum_alpha_;
+
+      node_of_streamed_dirichlet_lpdf_alpha(const double value,
+                                            const long alpha_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const double* const theta_ptr,
+                                            const double digamma_sum_alpha)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            theta_ptr_(theta_ptr),
+            digamma_sum_alpha_(digamma_sum_alpha) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double dg_sum = digamma_sum_alpha_;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * (dg_sum - stan::math::digamma(vals[k]) + std::log(theta_ptr_[b + k]));
+                                                   }
+                                             });
+
+      }
+
+};
+
+//// (cut SD23: streaming vari node for dirichlet_lpdf(theta_held, alpha_const) over a pure-numbers held theta DAG,
+////  Task 20b: 4 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_dirichlet_lpdf_theta final : public stan::math::vari {
+
+public:
+      const long theta_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const alpha_ptr_;
+
+      node_of_streamed_dirichlet_lpdf_theta(const double value,
+                                            const long theta_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const double* const alpha_ptr)
+          : stan::math::vari(value),
+            theta_place_(theta_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            alpha_ptr_(alpha_ptr) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(theta_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * ((alpha_ptr_[b + k] - 1.0) / vals[k]);
+                                                   }
+                                             });
+
+      }
+
+};
+
 //// (Stan's lgamma and digamma of a chunk, as apply_scalar_unary runs them: Stan's scalar function on each element; a
 ////  number takes the scalar function)
 template <typename E>
@@ -43,6 +129,154 @@ stan::return_type_t<T_prob, T_prior_size> dirichlet_lpdf_by_chunks(const T_prob&
       static constexpr const char* function = "dirichlet_lpdf";
       stan::math::check_consistent_sizes(function, "probabilities", theta, "prior sample sizes", alpha);
       const long R = static_cast<long>(theta.size());
+      //// (cut SD23: Task 20b O(chunk_size) 1-pass zero-scratch streaming for dirichlet_lpdf(theta_const, alpha_held)
+      ////  and dirichlet_lpdf(theta_held, alpha_const); falls through to exact Stock checks on any domain failure)
+      constexpr bool sd23_theta_is_contig_double
+          = std::is_same<std::decay_t<T_prob>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_prob>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      constexpr bool sd23_alpha_is_contig_double
+          = std::is_same<std::decay_t<T_prior_size>, std::vector<double>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Matrix<double, -1, 1>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Matrix<double, 1, -1>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Map<const Eigen::Matrix<double, 1, -1>>>::value
+            || std::is_same<std::decay_t<T_prior_size>, Eigen::Map<Eigen::Matrix<double, 1, -1>>>::value;
+      if constexpr (sd23_theta_is_contig_double
+                    && !stan::is_constant_all<T_prior_size>::value && !stan::is_stan_scalar<std::decay_t<T_prior_size>>::value) {
+            const bool theta_persists = static_cast<long>(theta.size()) == R
+                                        && !::nico::auto_chunking::is_on_the_stack(&theta)
+                                        && !::nico::auto_chunking::is_on_the_stack(theta.data());
+            long held_place = -1;
+            if (R > 0 && theta_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const theta_ptr = theta.data();
+                  constexpr bool sd23_alpha_summand = include_summand<propto, T_prior_size>::value;
+                  constexpr bool sd23_both_summand = include_summand<propto, T_prob, T_prior_size>::value;
+                  double sum_alpha = 0.0;
+                  double sum_theta = 0.0;
+                  double sum_lgamma_alpha = 0.0;
+                  double sum_log_theta_alpha_m_1 = 0.0;
+                  bool every_ok = true;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   if (!(vals[k] > 0.0) || !(theta_ptr[b + k] >= 0.0)) {
+                                                                         chunk_ok = false;
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_ok = false;
+                                                                   return;
+                                                             }
+                                                             double chunk_a = 0.0;
+                                                             double chunk_th = 0.0;
+                                                             double chunk_lg = 0.0;
+                                                             double chunk_lt = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double a_k = vals[k];
+                                                                   const double th_k = theta_ptr[b + k];
+                                                                   chunk_a += a_k;
+                                                                   chunk_th += th_k;
+                                                                   if constexpr (sd23_alpha_summand) chunk_lg += lgamma(a_k);
+                                                                   if constexpr (sd23_both_summand) chunk_lt += std::log(th_k) * (a_k - 1.0);
+                                                             }
+                                                             sum_alpha += chunk_a;
+                                                             sum_theta += chunk_th;
+                                                             if constexpr (sd23_alpha_summand) sum_lgamma_alpha += chunk_lg;
+                                                             if constexpr (sd23_both_summand) sum_log_theta_alpha_m_1 += chunk_lt;
+                                                       })) {
+                        if (every_ok && std::isfinite(sum_theta) && std::fabs(1.0 - sum_theta) <= stan::math::CONSTRAINT_TOLERANCE) {
+                              if constexpr (!sd23_both_summand) {
+                                    return 0.0;
+                              }
+                              double lp = 0.0;
+                              if constexpr (sd23_alpha_summand) {
+                                    lp += lgamma(sum_alpha) - sum_lgamma_alpha;
+                              }
+                              lp += sum_log_theta_alpha_m_1;
+                              return stan::math::var(new node_of_streamed_dirichlet_lpdf_alpha(lp,
+                                                                                               held_place,
+                                                                                               R,
+                                                                                               stream_chunk,
+                                                                                               theta_ptr,
+                                                                                               digamma(sum_alpha)));
+                        }
+                  }
+            }
+      } else if constexpr (sd23_alpha_is_contig_double
+                           && !stan::is_constant_all<T_prob>::value && !stan::is_stan_scalar<std::decay_t<T_prob>>::value) {
+            const bool alpha_persists = static_cast<long>(alpha.size()) == R
+                                        && !::nico::auto_chunking::is_on_the_stack(&alpha)
+                                        && !::nico::auto_chunking::is_on_the_stack(alpha.data());
+            long held_place = -1;
+            if (R > 0 && alpha_persists && can_stream_pure_numbers_held_operand(theta, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const alpha_ptr = alpha.data();
+                  constexpr bool sd23_alpha_summand = include_summand<propto, T_prior_size>::value;
+                  constexpr bool sd23_both_summand = include_summand<propto, T_prob, T_prior_size>::value;
+                  double sum_alpha = 0.0;
+                  double sum_theta = 0.0;
+                  double sum_lgamma_alpha = 0.0;
+                  double sum_log_theta_alpha_m_1 = 0.0;
+                  bool every_ok = true;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   if (!(alpha_ptr[b + k] > 0.0) || !(vals[k] >= 0.0)) {
+                                                                         chunk_ok = false;
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_ok = false;
+                                                                   return;
+                                                             }
+                                                             double chunk_a = 0.0;
+                                                             double chunk_th = 0.0;
+                                                             double chunk_lg = 0.0;
+                                                             double chunk_lt = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double th_k = vals[k];
+                                                                   const double a_k = alpha_ptr[b + k];
+                                                                   chunk_a += a_k;
+                                                                   chunk_th += th_k;
+                                                                   if constexpr (sd23_alpha_summand) chunk_lg += lgamma(a_k);
+                                                                   if constexpr (sd23_both_summand) chunk_lt += std::log(th_k) * (a_k - 1.0);
+                                                             }
+                                                             sum_alpha += chunk_a;
+                                                             sum_theta += chunk_th;
+                                                             if constexpr (sd23_alpha_summand) sum_lgamma_alpha += chunk_lg;
+                                                             if constexpr (sd23_both_summand) sum_log_theta_alpha_m_1 += chunk_lt;
+                                                       })) {
+                        if (every_ok && std::isfinite(sum_theta) && std::fabs(1.0 - sum_theta) <= stan::math::CONSTRAINT_TOLERANCE) {
+                              if constexpr (!sd23_both_summand) {
+                                    return 0.0;
+                              }
+                              double lp = 0.0;
+                              if constexpr (sd23_alpha_summand) {
+                                    lp += lgamma(sum_alpha) - sum_lgamma_alpha;
+                              }
+                              lp += sum_log_theta_alpha_m_1;
+                              return stan::math::var(new node_of_streamed_dirichlet_lpdf_theta(lp,
+                                                                                               held_place,
+                                                                                               R,
+                                                                                               stream_chunk,
+                                                                                               alpha_ptr));
+                        }
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_prob>() + bytes_of_a_row_of<T_prior_size>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the

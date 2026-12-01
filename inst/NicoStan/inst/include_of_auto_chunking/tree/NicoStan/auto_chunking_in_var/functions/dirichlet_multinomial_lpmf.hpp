@@ -24,6 +24,92 @@ stan::return_type_t<T_prior_size> dirichlet_multinomial_lpmf_by_chunks(const std
       stan::math::check_size_match(function, "Size of number of trials variable", ns.size(),
                                    "rows of prior size parameter", alpha.rows());
       const long R = static_cast<long>(ns.size());
+      //// (cut SD23: Task 20b O(chunk_size) 1-pass zero-scratch streaming for dirichlet_multinomial_lpmf(ns_const, alpha_held))
+      if constexpr (!stan::is_constant_all<T_prior_size>::value && !stan::is_stan_scalar<std::decay_t<T_prior_size>>::value) {
+            const bool ns_persists = static_cast<long>(ns.size()) == R
+                                     && !::nico::auto_chunking::is_on_the_stack(&ns)
+                                     && !::nico::auto_chunking::is_on_the_stack(ns.data());
+            long held_place = -1;
+            if (R > 0 && ns_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const ns_ptr = ns.data();
+                  constexpr bool sd23_const_summand = include_summand<propto>::value;
+                  int n_sum = 0;
+                  double a_sum = 0.0;
+                  double sum_log_ns = 0.0;
+                  double sum_lbeta = 0.0;
+                  bool every_count_ok = true;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   if (ns_ptr[b + k] < 0) {
+                                                                         chunk_ok = false;
+                                                                         every_count_ok = false;
+                                                                   }
+                                                                   if (!(std::isfinite(vals[k]) && vals[k] > 0.0)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_alpha) {
+                                                                               has_bad_alpha = true;
+                                                                               first_bad_alpha = vals[k];
+                                                                         }
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) return;
+                                                             int chunk_n = 0;
+                                                             double chunk_a = 0.0;
+                                                             double chunk_log_n = 0.0;
+                                                             double chunk_lb = 0.0;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const int n_k = ns_ptr[b + k];
+                                                                   const double a_k = vals[k];
+                                                                   chunk_n += n_k;
+                                                                   chunk_a += a_k;
+                                                                   if (n_k > 0) {
+                                                                         const double n_d = static_cast<double>(n_k);
+                                                                         if constexpr (sd23_const_summand) {
+                                                                               chunk_log_n += std::log(n_d);
+                                                                         }
+                                                                         chunk_lb += lbeta(a_k, n_d);
+                                                                   }
+                                                             }
+                                                             n_sum += chunk_n;
+                                                             a_sum += chunk_a;
+                                                             if constexpr (sd23_const_summand) sum_log_ns += chunk_log_n;
+                                                             sum_lbeta += chunk_lb;
+                                                       })) {
+                        if (!every_count_ok) {
+                              stan::math::check_nonnegative(function, "Number of trials variable", ns);
+                        }
+                        if (has_bad_alpha) {
+                              stan::math::check_positive_finite(function, "Prior size parameter", first_bad_alpha);
+                        }
+                        if constexpr (!include_summand<propto, T_prior_size>::value) {
+                              return 0.0;
+                        }
+                        if (n_sum == 0) {
+                              return 0.0;
+                        }
+                        const double n_sum_d = static_cast<double>(n_sum);
+                        double lp = 0.0;
+                        if constexpr (sd23_const_summand) {
+                              lp += std::log(n_sum_d) - sum_log_ns;
+                        }
+                        lp += lbeta(a_sum, n_sum_d) - sum_lbeta;
+                        const double dig_diff = digamma(a_sum) - digamma(a_sum + n_sum_d);
+                        return stan::math::var(new node_of_streamed_dirichlet_multinomial_lpmf(lp,
+                                                                                               held_place,
+                                                                                               R,
+                                                                                               stream_chunk,
+                                                                                               ns_ptr,
+                                                                                               dig_diff));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<std::vector<int>>() + bytes_of_a_row_of<T_prior_size>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
       //// (operand 0: alpha; ns is integer data, read in place)

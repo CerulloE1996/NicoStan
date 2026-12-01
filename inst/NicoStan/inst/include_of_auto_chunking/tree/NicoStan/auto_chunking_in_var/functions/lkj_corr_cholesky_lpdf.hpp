@@ -140,11 +140,58 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
             operand_run_by_chunks& L_o = o[0];
             operand_run_by_chunks& eta_o = o[1];
             const double eta_val = stan::math::value_of(eta);
-            using eta_t = std::conditional_t<eta_has_vars, stan::math::var, double>;
             double lp = 0.0;
             double d_eta = 0.0;
-            //// (the chunk's diagonal vars: one room of the store, taken once, reused for every chunk, as
-            ////  categorical_logit_lpmf.hpp:134-135)
+            //// (cut LCC1: evaluate scalar do_lkj_constant(eta, K) once, then replace the per-chunk nested tape & d room
+            ////  over the K - 1 diagonals with exact Stock rev/fun/log.hpp + multiply callbacks on doubles; old loop under #if 0)
+            if constexpr (include_summand<propto, T_shape>::value) {
+                  if constexpr (eta_has_vars) {
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        stan::math::var eta_v = eta_val;
+                        stan::math::var c_val = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                              return stan::math::do_lkj_constant(eta_v, static_cast<unsigned int>(K));
+                        });
+                        lp += c_val.val();
+                        c_val.grad();
+                        d_eta += eta_v.adj();
+                  } else {
+                        lp += stan::math::do_lkj_constant(eta_val, static_cast<unsigned int>(K));
+                  }
+            }
+            const bool eta_const_one = (eta_val == 1.0) && stan::is_constant_all<stan::scalar_type_t<T_shape>>::value;
+            const double two_eta_m_2 = eta_const_one ? 0.0 : (2.0 * eta_val - 2.0);
+            for (long s = 0; s < R; s += rows_of_a_chunk) {
+                  const long m = std::min(R - s, rows_of_a_chunk);
+                  const long rows_of_the_diagonal = (Km1 > 0) ? m : 0;
+                  double chunk_lp = 0.0;
+                  double chunk_d_eta = 0.0;
+                  for (long i = 0; i < rows_of_the_diagonal; i++) {
+                        const long k = s + i;
+                        const double L_kk = L_val_at(k + 1, k + 1);
+                        if constexpr (L_has_vars) {
+                              if (!L_is_held) L_o.nodes[k] = L.coeff(k + 1, k + 1).vi_;
+                        }
+                        const double log_diag = std::log(L_kk);
+                        const double w_base = static_cast<double>(Km1 - k - 1);
+                        double row_lp = w_base * log_diag;
+                        if (!eta_const_one) row_lp += two_eta_m_2 * log_diag;
+                        chunk_lp += row_lp;
+                        if constexpr (L_has_vars) {
+                              L_o.partials[k] = (w_base + two_eta_m_2) / L_kk;
+                        }
+                        if constexpr (eta_has_vars) {
+                              if (!eta_const_one) chunk_d_eta += 2.0 * log_diag;
+                        }
+                  }
+                  if constexpr (L_has_vars) {
+                        for (long i = rows_of_the_diagonal; i < m; i++) L_o.partials[s + i] = 0.0;
+                  }
+                  lp += chunk_lp;
+                  if constexpr (eta_has_vars) d_eta += chunk_d_eta;
+            }
+#if 0
+            //// (old per-chunk nested tape replaced by LCC1, kept under #if 0)
             stan::math::var* const d
                 = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk > 0 ? rows_of_a_chunk : 1));
             for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -152,10 +199,8 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
                   const bool first_chunk = (s == 0);
                   const long rows_of_the_diagonal = (Km1 > 0) ? m : 0;
                   ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
-                  eta_t eta_v = eta_val;
-                  //// new_vars d(rows_of_the_diagonal > 0 ? rows_of_the_diagonal : 1);
+                  std::conditional_t<eta_has_vars, stan::math::var, double> eta_v = eta_val;
                   for (long i = 0; i < rows_of_the_diagonal; i++) {
-                        //// new (&d.coeffRef(i)) stan::math::var(stan::math::value_of(L.coeff(s + 1 + i, s + 1 + i)));
                         new (d + i) stan::math::var(L_val_at(s + 1 + i, s + 1 + i));
                         if constexpr (L_has_vars) {
                               if (!L_is_held) L_o.nodes[s + i] = L.coeff(s + 1 + i, s + 1 + i).vi_;
@@ -166,8 +211,6 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
                         if constexpr (include_summand<propto, T_shape>::value) {
                               if (first_chunk) lp_v += stan::math::do_lkj_constant(eta_v, static_cast<unsigned int>(K));
                         }
-                        //// (stock: log_diagonals = log(L.diagonal().tail(Km1)); values(k) = (Km1 - k - 1) log_diagonals(k);
-                        ////  values += multiply(2.0 * eta - 2.0, log_diagonals) unless eta is the constant 1; lp += sum(values))
                         const bool eta_const_one = (eta_val == 1.0) && stan::is_constant_all<stan::scalar_type_t<T_shape>>::value;
                         const auto c = 2.0 * eta_v - 2.0;
                         for (long i = 0; i < rows_of_the_diagonal; i++) {
@@ -187,6 +230,7 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
                         for (long i = rows_of_the_diagonal; i < m; i++) L_o.partials[s + i] = 0.0;
                   }
             }
+#endif
             if (L_is_held) {
                   stan::math::vari* eta_vi = nullptr;
                   if constexpr (eta_has_vars) eta_vi = eta.vi_;

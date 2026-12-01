@@ -974,6 +974,191 @@ inline bool stream_pure_numbers_held_reverse(const long place,
       return true;
 
 }
+//// (cut TH2: the Task 20b pair for two held pure-numbers DAGs in one stream. One dag list, collected for place_a then
+////  place_b into the same buffer: collect_pure_numbers_held_dag skips an operation already in it and appends in
+////  post-order, so the list is the union of the two DAGs, each operation once, in topological order. Each chunk runs
+////  the union's forward once; in the reverse both roots' adjoints are filled by the caller, then the union's reverse
+////  runs once from the last back, so an operation of both DAGs takes the adjoints of both. The bodies are the single
+////  helpers' lines; the same one place twice returns false)
+template <typename ChunkFn>
+inline bool stream_pure_numbers_two_held_forward(const long place_a,
+                                                 const long place_b,
+                                                 const long rows,
+                                                 const long chunk_n,
+                                                 ChunkFn&& on_chunk) {
+
+      namespace ac = ::nico::auto_chunking;
+      if (place_a == place_b) return false;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281624L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place_a, rows, dag, dag_n, 32)) return false;
+      if (!collect_pure_numbers_held_dag(th, place_b, rows, dag, dag_n, 32)) return false;
+      const bool chunk_open = ::nico::made_once_per_chain::this_thread_has_a_chain()
+                              && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
+      if (chunk_open) {
+            ac::off_tls_aux().c09_replay_record_in_the_open_chunk = true;
+            const ::nico::made_once_per_chain::state_of_a_chain& state
+                = ::nico::made_once_per_chain::state_of_this_chain();
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        const ac::operand& o = dop.operands[j];
+                        if (o.kind == ac::one_var && o.node != nullptr) {
+                              note_outer_ptr_if_chunk_open(state, o.node);
+                        } else if (o.kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
+                        }
+                  }
+            }
+      }
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = false;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root_a = th.pool[place_a];
+      ac::operation& root_b = th.pool[place_b];
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  if (chunk_open) {
+                        for (int j = 0; j < dop.n_operands; j++) {
+                              const ac::operand& o = dop.operands[j];
+                              if ((o.kind == ac::cut_vars || o.kind == ac::small_vars) && o.vars != nullptr) {
+                                    if (dop.gathers && j == dop.source) {
+                                          const long* const sr_list = dop.rows_of_the_source;
+                                          const long sr_first = dop.first_of_the_source;
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = sr_list != nullptr ? sr_list[i] : sr_first + i;
+                                                if (sr >= 0 && sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    } else {
+                                          for (long i = 0; i < n; i++) {
+                                                const long sr = b + i;
+                                                if (sr < o.rows) {
+                                                      const stan::math::var& v = o.vars[sr * o.stride];
+                                                      const std::uintptr_t raw = v.vi_.raw();
+                                                      if (raw != 0) {
+                                                            if ((raw & 1U) == 0) v.vi_.note_the_read_in_an_open_chunk();
+                                                            else (void)v.vi_.get();
+                                                      }
+                                                }
+                                          }
+                                    }
+                              }
+                        }
+                  }
+                  dop.forward(dop, b, n);
+            }
+            on_chunk(b, n, static_cast<const double*>(root_a.values.data()), static_cast<const double*>(root_b.values.data()));
+      });
+      return true;
+
+}
+template <typename ChunkFn>
+inline bool stream_pure_numbers_two_held_reverse(const long place_a,
+                                                 const long place_b,
+                                                 const long rows,
+                                                 const long chunk_n,
+                                                 ChunkFn&& on_chunk) {
+
+      namespace ac = ::nico::auto_chunking;
+      if (place_a == place_b) return false;
+      ac::state_of_the_thread& th = ac::state_of_this_thread();
+      if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return true;
+      long* const dag
+          = ::nico::made_once_per_chain::vector_of_the_chain<long, std::integral_constant<long, 2811281625L>>(32).data();
+      int dag_n = 0;
+      if (!collect_pure_numbers_held_dag(th, place_a, rows, dag, dag_n, 32)) return false;
+      if (!collect_pure_numbers_held_dag(th, place_b, rows, dag, dag_n, 32)) return false;
+      if (__builtin_expect(ac::off_tls_aux().c09_probe_pass_of_the_evaluation == th.evaluations, 0)) {
+            for (int di = 0; di < dag_n; di++) {
+                  const ac::operation& dop = th.pool[dag[di]];
+                  for (int j = 0; j < dop.n_operands; j++) {
+                        if (dop.operands[j].kind == ac::cut_numbers_with_adjoints) {
+                              ac::off_tls_aux().c09_probe_reached_an_unmirrored_site = true;
+                              break;
+                        }
+                  }
+            }
+      }
+      ac::inside_the_engine inside;
+      ac::connected_workspace_scope ws_scope;
+      const int d = th.inside;
+      if (d >= 1 && d < ac::shared_closing_temps_of_the_thread::max_depths) {
+            ac::shared_closing_temps().with_adjoints[d] = true;
+      }
+      for (int di = 0; di < dag_n; di++) {
+            ac::operation& dop = th.pool[dag[di]];
+            ac::size_the_workspace(dop, 0, chunk_n);
+            ac::bind_the_connected_workspace(dop, chunk_n);
+            dop.rows = nullptr;
+            dop.count_of_the_rows = &dop.requested_rows;
+            dop.reads_its_kept_values = false;
+            dop.source_rows_given_once = false;
+            dop.its_one_numbers_wait_for_the_seed = false;
+            dop.one_numbers_waiting_for_the_seed = 0u;
+            for (int j = 0; j < ac::operands_in_the_first_lines; j++) {
+                  dop.columns_in_the_plan[j] = nullptr;
+                  dop.helds_in_the_plan[j] = nullptr;
+            }
+      }
+      ac::operation& root_a = th.pool[place_a];
+      ac::operation& root_b = th.pool[place_b];
+      ac::for_each_chunk_of(rows, chunk_n, [&](const long b, const long n) {
+            ac::chunks_begun_in_the_thread++;
+            for (int di = 0; di < dag_n; di++) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.requested_rows = n;
+                  if (dop.gathers) {
+                        dop.rows_of_the_source = dop.list_of_the_source;
+                        dop.source_rows_of(dop, b, n);
+                  }
+                  dop.forward(dop, b, n);
+                  std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  dop.written = true;
+            }
+            on_chunk(b, n, static_cast<const double*>(root_a.values.data()), root_a.adjoints.data(),
+                     static_cast<const double*>(root_b.values.data()), root_b.adjoints.data());
+            for (int di = dag_n; di-- > 0;) {
+                  ac::operation& dop = th.pool[dag[di]];
+                  dop.reverse(dop, b, n);
+            }
+      });
+      return true;
+
+}
 class node_that_replays_a_held_operand final : public stan::math::vari {
 
 public:
