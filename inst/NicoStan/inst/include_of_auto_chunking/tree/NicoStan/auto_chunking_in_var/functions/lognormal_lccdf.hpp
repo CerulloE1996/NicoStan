@@ -249,13 +249,6 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_lccdf_by_chunks(const T_y& y,
       const bool sigma_takes_it_here = sigma_has_vars && !(sigma_o.is_a_column && sigma_o.kind_of_the_partial == 3);
       //// (Stan's erfc of a number or of a chunk's array: Stan's scalar erfc, std::erfc, on each element, as
       ////  apply_scalar_unary runs it)
-      const auto erfc_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::erfc(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return std::erfc(x); });
-            }
-      };
       double sum_log_erfc_calc = 0.0;
       bool every_row_checks = true;
       bool a_y_is_zero = false;
@@ -276,7 +269,13 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_lccdf_by_chunks(const T_y& y,
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity));
             a_y_is_zero = a_y_is_zero || any_one_of(y_val == 0.0);
             const auto scaled_diff = w_scaled_diff.hold((log_of(y_val) - mu_val) / (sigma_val * SQRT_TWO), n);
-            const auto erfc_calc = w_erfc_calc.hold(erfc_of(scaled_diff), n);
+            const auto erfc_calc = w_erfc_calc.hold([&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                        return std::erfc(static_cast<double>(scaled_diff));
+                  } else {
+                        return scaled_diff.unaryExpr([](const double x) { return std::erfc(x); });
+                  }
+            }(), n);
             sum_log_erfc_calc += sum_of_the_chunk(log_of(erfc_calc), n);
             //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in the
             ////  reverse, from the lines below)
@@ -346,7 +345,7 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_lccdf_by_chunks(const T_y& y,
             ////  erfc_calc's piece (its last read); then y, mu and sigma, each into its own room, every operand read before
             ////  any room is written but y in its own line at its own index. The row loop of std::log and std::exp before,
             ////  kept below, no longer reached)
-            const auto lines = [erfc_of, piece_of_scaled_diff = w_scaled_diff, piece_of_erfc_calc = w_erfc_calc](const operand_run_by_chunks* operands,
+            const auto lines = [piece_of_scaled_diff = w_scaled_diff, piece_of_erfc_calc = w_erfc_calc](const operand_run_by_chunks* operands,
                                                                                                              const long s,
                                                                                                              const long m,
                                                                                                              double* const* rooms) {
@@ -401,7 +400,13 @@ stan::return_type_t<T_y, T_loc, T_scale> lognormal_lccdf_by_chunks(const T_y& y,
                                     ::nico::auto_chunking::never_run_unchunked("lognormal_lccdf's lines with every operand a number", m);
                               } else {
                                     const auto scaled_diff = into_its_piece(piece_of_scaled_diff, (log_of(y_val) - mu_val) / (sigma_val * stan::math::SQRT_TWO));
-                                    const auto erfc_calc = into_its_piece(piece_of_erfc_calc, erfc_of(scaled_diff));
+                                    const auto erfc_calc = into_its_piece(piece_of_erfc_calc, [&]() {
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                                                return std::erfc(static_cast<double>(scaled_diff));
+                                          } else {
+                                                return scaled_diff.unaryExpr([](const double x) { return std::erfc(x); });
+                                          }
+                                    }());
                                     const auto rep_deriv = into_its_piece(piece_of_erfc_calc, stan::math::SQRT_TWO_OVER_SQRT_PI * exp_of(-scaled_diff * scaled_diff) / (sigma_val * erfc_calc));
                                     if (y_room != nullptr) partials_of_a_chunk(y_room, m) = -rep_deriv / y_val;
                                     if (mu_room != nullptr) partials_of_a_chunk(mu_room, m) = rep_deriv;
