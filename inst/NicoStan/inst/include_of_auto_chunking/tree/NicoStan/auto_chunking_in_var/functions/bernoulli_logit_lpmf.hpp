@@ -192,16 +192,6 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
       //       }
       // };
       static constexpr double cutoff = 20.0;
-      //// (Stan's select(c, a, b) on a chunk: an Eigen select of the chunk's test; when every operand is a number (a
-      ////  case the gate compiles but never runs, its one row being no more than min(50, chunk_size)) the test is one
-      ////  bool and the select of two numbers)
-      const auto select_of = [](const auto& c, const auto& a, const auto& b) {
-            if constexpr (std::is_same<std::decay_t<decltype(c)>, bool>::value) {
-                  return c ? static_cast<double>(a) : static_cast<double>(b);
-            } else {
-                  return c.select(a, b);
-            }
-      };
       //// (Stan's logp = sum(select(...)) over the rows)
       double logp = 0.0;
       bool every_row_checks = true;
@@ -236,18 +226,28 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
             const auto exp_m_ntheta = w_exp_m_ntheta.hold(exp_of(-ntheta), m);
             //// (cut IL1e: stock's sum of Eigen's member select (:70-73) has no packets, one sequential redux through every
             ////  chunk into logp, that sum's own total. Before, sum_of_the_chunk, kept)
-            // logp += sum_of_the_chunk(
-            //     select_of(ntheta > cutoff, -exp_m_ntheta,
-            //               select_of(ntheta < -cutoff, ntheta, -log1p_of(exp_m_ntheta))), m);
-            add_the_sum_of_the_chunk(logp,
-                                     select_of(ntheta > cutoff, -exp_m_ntheta,
-                                               select_of(ntheta < -cutoff, ntheta, -log1p_of(exp_m_ntheta))), m);
+            if constexpr (std::is_arithmetic<std::decay_t<decltype(ntheta)>>::value) {
+                  add_the_sum_of_the_chunk(logp,
+                                           (ntheta > cutoff) ? (-exp_m_ntheta)
+                                                             : ((ntheta < -cutoff) ? ntheta : (-log1p_of(exp_m_ntheta))),
+                                           m);
+            } else {
+                  add_the_sum_of_the_chunk(logp,
+                                           (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                    (ntheta < -cutoff).select(ntheta, -log1p_of(exp_m_ntheta))),
+                                           m);
+            }
             //// (a column of kind 3 takes no partial here: the reverse works it out again, chunk by chunk)
             if (theta_has_vars && !(theta_o.is_a_column && kind_of_the_partials == 3)) {
-                  take_the_partials_of_the_chunk(
-                      theta_o, s, m,
-                      select_of(ntheta > cutoff, -exp_m_ntheta,
-                                select_of(ntheta >= -cutoff, signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs)));
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(ntheta)>>::value) {
+                        take_the_partials_of_the_chunk(theta_o, s, m,
+                                                       (ntheta > cutoff) ? (-exp_m_ntheta)
+                                                                         : ((ntheta >= -cutoff) ? (signs * exp_m_ntheta / (exp_m_ntheta + 1.0)) : signs));
+                  } else {
+                        take_the_partials_of_the_chunk(theta_o, s, m,
+                                                       (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                                (ntheta >= -cutoff).select(signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs)));
+                  }
             }
       }
       //// (the loop of one element at a time this body replaces, kept)

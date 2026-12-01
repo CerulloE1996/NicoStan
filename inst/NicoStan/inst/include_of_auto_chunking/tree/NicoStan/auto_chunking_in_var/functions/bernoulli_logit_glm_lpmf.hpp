@@ -173,18 +173,15 @@ stan::return_type_t<T_x, T_alpha, T_beta> bernoulli_logit_glm_lpmf_by_chunks(con
             }
       }
       if constexpr (beta_has_vars) {
-            const auto node_of_beta = [&](const long k) -> stan::math::vari* {
+            return the_node_with_its_small_operands(logp, first, 1, K, [&](const long k) {
+                  stan::math::vari* node = nullptr;
                   if constexpr (stan::is_stan_scalar<T_beta>::value) {
-                        return beta.vi_;
+                        node = beta.vi_;
                   } else {
-                        return beta.data()[k].vi_;
+                        node = beta.data()[k].vi_;
                   }
-            };
-            return the_node_with_its_small_operands(
-                logp, first, 1, K,
-                [&](const long k) { return a_var_with_the_sum_of_its_partials(node_of_beta(k),
-                                                                              sums_of_the_partials_of_beta[k]); },
-                R, rows_of_a_chunk);
+                  return a_var_with_the_sum_of_its_partials(node, sums_of_the_partials_of_beta[k]);
+            }, R, rows_of_a_chunk);
       } else {
             return the_node_with_its_small_operands(
                 logp, first, 1, 0, [&](const long) { return operand_run_by_chunks(); }, R, rows_of_a_chunk);

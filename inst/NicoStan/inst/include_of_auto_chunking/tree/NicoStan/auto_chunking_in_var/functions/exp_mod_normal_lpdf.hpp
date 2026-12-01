@@ -1576,20 +1576,6 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
       // const double sigma_sq_of_a_scalar = sigma_o.is_a_column ? 0.0 : square(sigma_o.number);
       //// (Stan's square and erfc of a number or of a chunk's array: square of an array is Eigen's square (Stan's prim
       ////  square); erfc is Stan's scalar erfc, std::erfc, on each element, as apply_scalar_unary runs it)
-      const auto square_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return static_cast<double>(e) * static_cast<double>(e);
-            } else {
-                  return e.square();
-            }
-      };
-      const auto erfc_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return std::erfc(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return std::erfc(x); });
-            }
-      };
       double sum_log_lambda = 0.0;
       double sum_of_the_rows = 0.0;
       bool every_row_checks = true;
@@ -1612,11 +1598,17 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
                                && every_one_of((sigma_val > 0.0) && (sigma_val < infinity))
                                && every_one_of((lambda_val > 0.0) && (lambda_val < infinity));
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, n);
-            const auto sigma_sq = w_sigma_sq.hold(square_of(sigma_val), n);
+            const auto sigma_sq = w_sigma_sq.hold(sigma_val * sigma_val, n);
             const auto lambda_sigma_sq = w_lambda_sigma_sq.hold(lambda_val * sigma_sq, n);
             const auto mu_minus_y = w_mu_minus_y.hold(mu_val - y_val, n);
             const auto inner_term = w_inner_term.hold((mu_minus_y + lambda_sigma_sq) * INV_SQRT_TWO * inv_sigma, n);
-            const auto erfc_calc = w_erfc_calc.hold(erfc_of(inner_term), n);
+            const auto erfc_calc = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(inner_term)>>::value) {
+                        return w_erfc_calc.hold(std::erfc(static_cast<double>(inner_term)), n);
+                  } else {
+                        return w_erfc_calc.hold(inner_term.unaryExpr([](const double x) { return std::erfc(x); }), n);
+                  }
+            }();
             if constexpr (lambda_summand && lambda_is_a_column) {
                   sum_log_lambda += sum_of_the_chunk(log_of(lambda_val), n);
             }
@@ -1627,7 +1619,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
             if constexpr (y_has_vars || mu_has_vars || sigma_has_vars || lambda_has_vars) {
                   if (y_takes_it_here || mu_takes_it_here || sigma_takes_it_here || lambda_takes_it_here) {
                         const auto deriv_logerfc
-                            = w_deriv_logerfc.hold(-SQRT_TWO_OVER_SQRT_PI * exp_of(-square_of(inner_term)) / erfc_calc, n);
+                            = w_deriv_logerfc.hold(-SQRT_TWO_OVER_SQRT_PI * exp_of(-(inner_term * inner_term)) / erfc_calc, n);
                         if constexpr (y_has_vars || mu_has_vars) {
                               if (y_takes_it_here || mu_takes_it_here) {
                                     const auto deriv = w_deriv.hold(lambda_val + deriv_logerfc * inv_sigma, n);
@@ -1640,13 +1632,11 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
                               }
                         }
                         if constexpr (sigma_has_vars) {
-                              take_the_partials_of_the_chunk(
-                                  sigma_o, s, n,
-                                  sigma_val * square_of(lambda_val) + deriv_logerfc * (lambda_val - mu_minus_y / sigma_sq));
+                              take_the_partials_of_the_chunk(sigma_o, s, n,
+                                                             sigma_val * (lambda_val * lambda_val) + deriv_logerfc * (lambda_val - mu_minus_y / sigma_sq));
                         }
                         if constexpr (lambda_has_vars) {
-                              take_the_partials_of_the_chunk(
-                                  lambda_o, s, n, 1.0 / lambda_val + lambda_sigma_sq + mu_minus_y + deriv_logerfc * sigma_val);
+                              take_the_partials_of_the_chunk(lambda_o, s, n, 1.0 / lambda_val + lambda_sigma_sq + mu_minus_y + deriv_logerfc * sigma_val);
                         }
                   }
             }
@@ -1728,7 +1718,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
             ////  square(lambda)) and lambda, in that order, each into its own room, a held column copied first into its own
             ////  room and a held sigma kept for lambda's line in erfc_calc's piece (no longer read). The row loop of
             ////  std::exp before, kept below, no longer reached)
-            const auto lines = [square_of, erfc_of, piece_of_inv_sigma = w_inv_sigma, piece_of_sigma_sq = w_sigma_sq, piece_of_lambda_sigma_sq = w_lambda_sigma_sq, piece_of_mu_minus_y = w_mu_minus_y, piece_of_inner_term = w_inner_term, piece_of_erfc_calc = w_erfc_calc](const operand_run_by_chunks* operands,
+            const auto lines = [piece_of_inv_sigma = w_inv_sigma, piece_of_sigma_sq = w_sigma_sq, piece_of_lambda_sigma_sq = w_lambda_sigma_sq, piece_of_mu_minus_y = w_mu_minus_y, piece_of_inner_term = w_inner_term, piece_of_erfc_calc = w_erfc_calc](const operand_run_by_chunks* operands,
                                                                                                              const long s,
                                                                                                              const long m,
                                                                                                              double* const* rooms) {
@@ -1792,12 +1782,18 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
                                     ::nico::auto_chunking::never_run_unchunked("exp_mod_normal_lpdf's lines with every operand a number", m);
                               } else {
                                     const auto inv_sigma = into_its_piece(piece_of_inv_sigma, 1.0 / sigma_val);
-                                    const auto sigma_sq = into_its_piece(piece_of_sigma_sq, square_of(sigma_val));
+                                    const auto sigma_sq = into_its_piece(piece_of_sigma_sq, sigma_val * sigma_val);
                                     const auto lambda_sigma_sq = into_its_piece(piece_of_lambda_sigma_sq, lambda_val * sigma_sq);
                                     const auto mu_minus_y = into_its_piece(piece_of_mu_minus_y, mu_val - y_val);
                                     const auto inner_term = into_its_piece(piece_of_inner_term, (mu_minus_y + lambda_sigma_sq) * stan::math::INV_SQRT_TWO * inv_sigma);
-                                    const auto erfc_calc = into_its_piece(piece_of_erfc_calc, erfc_of(inner_term));
-                                    const auto deriv_logerfc = into_its_piece(piece_of_inner_term, -stan::math::SQRT_TWO_OVER_SQRT_PI * exp_of(-square_of(inner_term)) / erfc_calc);
+                                    const auto erfc_calc = [&]() {
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(inner_term)>>::value) {
+                                                return into_its_piece(piece_of_erfc_calc, std::erfc(static_cast<double>(inner_term)));
+                                          } else {
+                                                return into_its_piece(piece_of_erfc_calc, inner_term.unaryExpr([](const double x) { return std::erfc(x); }));
+                                          }
+                                    }();
+                                    const auto deriv_logerfc = into_its_piece(piece_of_inner_term, -stan::math::SQRT_TWO_OVER_SQRT_PI * exp_of(-(inner_term * inner_term)) / erfc_calc);
                                     if (y_room != nullptr) {
                                           partials_of_a_chunk(y_room, m) = -(lambda_val + deriv_logerfc * inv_sigma);
                                     }
@@ -1811,7 +1807,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lpdf_by_chu
                                           if (sigma_is_kept_apart) partials_of_a_chunk(piece_of_erfc_calc.place, m) = sigma_val;
                                     }
                                     if (sigma_room != nullptr) {
-                                          partials_of_a_chunk(sigma_room, m) = sigma_val * square_of(lambda_val) + deriv_logerfc * (lambda_val - mu_minus_y / sigma_sq);
+                                          partials_of_a_chunk(sigma_room, m) = sigma_val * (lambda_val * lambda_val) + deriv_logerfc * (lambda_val - mu_minus_y / sigma_sq);
                                     }
                                     if (lambda_room != nullptr) {
                                           if constexpr (std::is_arithmetic<std::decay_t<decltype(sigma_val)>>::value) {

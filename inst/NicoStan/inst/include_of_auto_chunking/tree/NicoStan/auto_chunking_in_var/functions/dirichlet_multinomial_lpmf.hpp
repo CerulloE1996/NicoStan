@@ -211,15 +211,11 @@ stan::return_type_t<T_prior_size> dirichlet_multinomial_lpmf_by_chunks(const std
             ////  the scalar lbeta and digamma on each element; on a chunk they are those same scalar functions through
             ////  Eigen's binaryExpr / unaryExpr, so the containers' own route (whose stop fires above min(50,
             ////  chunk_size)) is never called)
-            const auto lbeta_of = [](const double a, const double b) { return lbeta(a, b); };
-            const auto digamma_of = [](const double a) { return digamma(a); };
-            add_the_sum_of_the_chunk(sum_lbeta, (ns_array > 0).select(alpha_val.binaryExpr(ns_array, lbeta_of), 0.0), m);
+            add_the_sum_of_the_chunk(sum_lbeta, (ns_array > 0).select(alpha_val.binaryExpr(ns_array, [](const double a, const double b) { return lbeta(a, b); }), 0.0), m);
             if constexpr (alpha_has_vars) {
-                  take_the_partials_of_the_chunk(
-                      alpha_o, s, m,
-                      (ns_array > 0).select((alpha_val + ns_array).unaryExpr(digamma_of) - alpha_val.unaryExpr(digamma_of),
-                                            0.0)
-                          + dig_diff);
+                  take_the_partials_of_the_chunk(alpha_o, s, m,
+                                                 (ns_array > 0).select((alpha_val + ns_array).unaryExpr([](const double a) { return digamma(a); }) - alpha_val.unaryExpr([](const double a) { return digamma(a); }), 0.0)
+                                                     + dig_diff);
             }
       }
       //// (Stan's lp, in its order: log(n_sum) - sum(select(log(ns))), then + lbeta(a_sum, n_sum) - sum(select(lbeta)))

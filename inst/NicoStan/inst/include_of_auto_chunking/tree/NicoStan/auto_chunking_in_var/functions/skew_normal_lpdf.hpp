@@ -1540,13 +1540,6 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
       ////  workspace of the chunks, taken once and reused for every chunk. Stan's erfc is its scalar erfc on each
       ////  element, as apply_scalar_unary runs it. A chunk that fails Stan's checks takes no maths, as Stan's checks
       ////  throw first)
-      const auto erfc_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::erfc(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::erfc(x); });
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_inv_sigma, w_z, w_log_erfc_alpha_z, w_deriv_logerf, w_deriv_y_loc;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -1567,8 +1560,14 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
             if (!every_row_checks) continue;
             const auto inv_sigma = w_inv_sigma.hold(1.0 / sigma_val, n);
             const auto y_minus_mu_over_sigma = w_z.hold((y_val - mu_val) * inv_sigma, n);
-            const auto log_erfc_alpha_z = w_log_erfc_alpha_z.hold(
-                log_of(erfc_of(-alpha_val * y_minus_mu_over_sigma * stan::math::INV_SQRT_TWO)), n);
+            const auto erfc_arg = -alpha_val * y_minus_mu_over_sigma * stan::math::INV_SQRT_TWO;
+            const auto log_erfc_alpha_z = [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(erfc_arg)>>::value) {
+                        return w_log_erfc_alpha_z.hold(log_of(stan::math::erfc(static_cast<double>(erfc_arg))), n);
+                  } else {
+                        return w_log_erfc_alpha_z.hold(log_of(erfc_arg.unaryExpr([](const double x) { return stan::math::erfc(x); })), n);
+                  }
+            }();
             sum_log_erfc_alpha_z += sum_of_the_chunk(log_erfc_alpha_z, n);
             if constexpr (sigma_summand) {
                   if (sigma_o.is_a_column) sum_log_sigma += sum_of_the_chunk(log_of(sigma_val), n);
@@ -1717,7 +1716,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
             ////  apply_scalar_unary's erfc); deriv_logerf with Eigen's exp into log_erfc_alpha_z's piece (its last read);
             ////  then y, mu, sigma and alpha, in that order, each into its own room, a held column copied first into its own
             ////  room. The row loop of std::exp before, kept below, no longer reached)
-            const auto lines = [erfc_of, piece_of_inv_sigma = w_inv_sigma, piece_of_z = w_z, piece_of_log_erfc_alpha_z = w_log_erfc_alpha_z](const operand_run_by_chunks* operands,
+            const auto lines = [piece_of_inv_sigma = w_inv_sigma, piece_of_z = w_z, piece_of_log_erfc_alpha_z = w_log_erfc_alpha_z](const operand_run_by_chunks* operands,
                                                                                                              const long s,
                                                                                                              const long m,
                                                                                                              double* const* rooms) {
@@ -1782,7 +1781,14 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> skew_normal_lpdf_by_chunks(con
                               } else {
                                     const auto inv_sigma = into_its_piece(piece_of_inv_sigma, 1.0 / sigma_val);
                                     const auto y_minus_mu_over_sigma = into_its_piece(piece_of_z, (y_val - mu_val) * inv_sigma);
-                                    const auto log_erfc_alpha_z = into_its_piece(piece_of_log_erfc_alpha_z, log_of(erfc_of(-alpha_val * y_minus_mu_over_sigma * stan::math::INV_SQRT_TWO)));
+                                    const auto erfc_arg = -alpha_val * y_minus_mu_over_sigma * stan::math::INV_SQRT_TWO;
+                                    const auto log_erfc_alpha_z = [&]() {
+                                          if constexpr (std::is_arithmetic<std::decay_t<decltype(erfc_arg)>>::value) {
+                                                return into_its_piece(piece_of_log_erfc_alpha_z, log_of(stan::math::erfc(static_cast<double>(erfc_arg))));
+                                          } else {
+                                                return into_its_piece(piece_of_log_erfc_alpha_z, log_of(erfc_arg.unaryExpr([](const double x) { return stan::math::erfc(x); })));
+                                          }
+                                    }();
                                     const auto alpha_z_over_sqrt_two = alpha_val * y_minus_mu_over_sigma * stan::math::INV_SQRT_TWO;
                                     const auto deriv_logerf = into_its_piece(piece_of_log_erfc_alpha_z, stan::math::SQRT_TWO_OVER_SQRT_PI * exp_of(-(alpha_z_over_sqrt_two * alpha_z_over_sqrt_two) - log_erfc_alpha_z));
                                     if (y_room != nullptr) {
