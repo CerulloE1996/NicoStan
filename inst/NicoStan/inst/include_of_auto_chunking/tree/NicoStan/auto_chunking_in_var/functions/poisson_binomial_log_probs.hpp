@@ -153,7 +153,9 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(theta.size());
       const long y_max = static_cast<long>(y);
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(K);
+      //// (cut MW2-10: size the checkpoint loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(K);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(K, 24L + std::max(1L, y_max) * 8L);
       const long chunks = (K + rows_of_a_chunk - 1) / rows_of_a_chunk;
       //// (cut PB2: the reverse reads theta's values and adds to its nodes, never its partials: kind 1 for vars, kind 3
       ////  for numbers, so no K-long partials store)
@@ -263,7 +265,9 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(theta.size());
       const long y_max = static_cast<long>(y);
-      const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(K);
+      //// (cut MW2-10: size the checkpoint loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(K);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(K, 24L + std::max(1L, y_max) * 8L);
       operand_run_by_chunks theta_o = operand_of(theta, K);
       double* const table = ac::numbers_of_the_evaluation((K + 1) * (y_max + 1));
       if (!fill_the_table_of_poisson_binomial(theta_o, theta, K, y_max, rows_of_a_chunk, table)) {

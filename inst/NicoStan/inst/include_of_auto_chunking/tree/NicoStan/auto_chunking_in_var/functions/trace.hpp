@@ -16,7 +16,9 @@ stan::math::var trace_by_chunks(const T_m& m) {
 
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(std::min(m.rows(), m.cols()));
-      const long rows_of_a_chunk = ac::chunk_size_of(K);
+      //// (cut MW2-11: size the diagonal chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      // const long rows_of_a_chunk = ac::chunk_size_of(K);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(K, 16L);
       const long stride = static_cast<long>(m.rows()) + 1;
       //// (the one operand: the diagonal, a column of K nodes in the store of the evaluation, and its K partials)
       operand_run_by_chunks d_o;
@@ -50,7 +52,9 @@ stan::math::var trace_of_a_var_value_by_chunks(const T_m& m) {
 
       namespace ac = ::nico::auto_chunking;
       const long K = static_cast<long>(std::min(m.rows(), m.cols()));
-      const long rows_of_a_chunk = ac::chunk_size_of(K);
+      //// (cut MW2-11: size the diagonal chunk loop via the calculator so bytes_of_one_chunk governs it uniformly)
+      // const long rows_of_a_chunk = ac::chunk_size_of(K);
+      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(K, 8L);
       operand_run_by_chunks d_o;
       //// (cut BC1: its adjoints written in place; one made before the open loop chunk is outer and not in the chunk's
       ////  reads, so flagged)
