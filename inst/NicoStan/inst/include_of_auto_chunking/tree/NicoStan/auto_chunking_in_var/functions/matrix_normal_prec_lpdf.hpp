@@ -14,10 +14,10 @@
 ////   log_determinant_ldlt_of_the_held_factor; the maths are the same)
 ////  - the two log determinants through agent 097's log_determinant_ldlt_held_once (reverse: Stan's
 ////    rev/fun/log_determinant_ldlt.hpp), times 0.5 N and 0.5 P;
-////  - each (I, J, Pb, Qb) chunk: its blocks of y, Mu, Sigma and D new vars; Stan's own subtract (B's two blocks),
-////    multiply, transpose and trace on them: -0.5 trace(D[Pb, Qb] B[I, Qb]' Sigma[I, J] B[J, Pb]).
-//// The block lengths come from the calculator's chunk length (six blocks of b x b at most in a chunk); with one chunk
-//// the blocks are the whole matrices. Terms summed in stock's order; one node an operand length (y, Mu, Sigma, D).
+////  - the trace (cut MN5): stock's trace_gen_quad_form(D, Sigma, subtract(y, Mu)) of rev/fun/trace_gen_quad_form.hpp,
+////    by column blocks whose width comes from the calculator's chunk length (trace_forms_by_blocks::columns_of_a_block);
+////    its forward and stock's computeAdjoints (:45-60), each room of the store taken once before the blocks.
+//// Terms summed in stock's order; one node an operand length (y, Mu, Sigma, D).
 #include <NicoStan/auto_chunking_in_var/functions/lkj_corr_lpdf.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/matrix_normal_prec_lpdf_declared.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/trace_gen_quad_form.hpp>
@@ -52,7 +52,6 @@ stan::return_type_t<T_y, T_Mu, T_Sigma, T_D> matrix_normal_prec_lpdf_by_chunks(c
       const long P = static_cast<long>(y.cols());
       const long total = N * N + 2 * N * P + P * P;
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(total, bytes_of_a_row_of<T_y>());
-      const long b = std::max(1L, static_cast<long>(std::floor(std::sqrt(static_cast<double>(rows_of_a_chunk) / 6.0))));
       operand_run_by_chunks o[4] = {y_has_vars ? one_operand_of_the_vars(N * P) : operand_run_by_chunks{},
                                     Mu_has_vars ? one_operand_of_the_vars(N * P) : operand_run_by_chunks{},
                                     Sigma_has_vars ? one_operand_of_the_vars(N * N) : operand_run_by_chunks{},
@@ -219,65 +218,6 @@ stan::return_type_t<T_y, T_Mu, T_Sigma, T_D> matrix_normal_prec_lpdf_by_chunks(c
                   }
             }
       }
-      //// (the (I, J, Pb, Qb) loop under nested autodiff before cut MN5, another chain than stock's: kept, never compiled)
-#if 0
-      //// (- 0.5 trace(D B' Sigma B), B = y - Mu, block by block; the numbers of a data block in one room of the store)
-      if constexpr (include_summand<propto, T_y, T_Mu, T_Sigma, T_D>::value) {
-            const long r = std::min(N, b);
-            const long c = std::min(P, b);
-            double* const room = ::nico::auto_chunking::numbers_of_the_evaluation(6 * b * b);
-            for (long i0 = 0; i0 < N; i0 += r) {
-                  const long ri = std::min(N - i0, r);
-                  for (long j0 = 0; j0 < N; j0 += r) {
-                        const long rj = std::min(N - j0, r);
-                        for (long p0 = 0; p0 < P; p0 += c) {
-                              const long cp = std::min(P - p0, c);
-                              for (long q0 = 0; q0 < P; q0 += c) {
-                                    const long cq = std::min(P - q0, c);
-                                    ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                                    const stan::math::nested_rev_autodiff nested;
-                                    //// (each block through its operand, so a held matrix is read in its store, design (B))
-                                    auto S_IJ = p103::own_block_of_the_chunk<Sigma_t>(Sigma, Sigma_o, i0, j0, ri, rj, room);
-                                    auto D_PQ = p103::own_block_of_the_chunk<D_t>(D, D_o, p0, q0, cp, cq, room + b * b);
-                                    auto y_IQ = p103::own_block_of_the_chunk<y_t>(y, y_o, i0, q0, ri, cq, room + 2 * b * b);
-                                    auto Mu_IQ = p103::own_block_of_the_chunk<Mu_t>(Mu, Mu_o, i0, q0, ri, cq, room + 3 * b * b);
-                                    auto y_JP = p103::own_block_of_the_chunk<y_t>(y, y_o, j0, p0, rj, cp, room + 4 * b * b);
-                                    auto Mu_JP = p103::own_block_of_the_chunk<Mu_t>(Mu, Mu_o, j0, p0, rj, cp, room + 5 * b * b);
-                                    //// (Stan's subtract, multiply and transpose make whole blocks of their results: above
-                                    ////  min(48, chunk_size - 1) elements of a block it stops by name, inside the chunk too)
-                                    //// (the block's five results: B_IQ ri x cq, B_JP rj x cp, S_IJ B_JP ri x cp, B_IQ' S_IJ
-                                    ////  B_JP cq x cp, D_PQ times it cp x cp)
-                                    const long largest_result_of_the_block = std::max({static_cast<long>(ri * cq),
-                                                                                       static_cast<long>(rj * cp),
-                                                                                       static_cast<long>(ri * cp),
-                                                                                       static_cast<long>(cq * cp),
-                                                                                       static_cast<long>(cp * cp)});
-                                    if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(largest_result_of_the_block)) {
-                                          ::nico::auto_chunking::never_run_unchunked("matrix operations of a block in matrix_normal_prec_lpdf",
-                                                                                     largest_result_of_the_block);
-                                    }
-                                    stan::math::var lp_v = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                                          const auto B_IQ = stan::math::subtract(y_IQ, Mu_IQ);
-                                          const auto B_JP = stan::math::subtract(y_JP, Mu_JP);
-                                          return -0.5
-                                                 * stan::math::trace(stan::math::multiply(
-                                                     D_PQ, stan::math::multiply(stan::math::transpose(B_IQ),
-                                                                                stan::math::multiply(S_IJ, B_JP))));
-                                    });
-                                    lp_of_the_trace += lp_v.val();
-                                    lp_v.grad();
-                                    p103::add_the_adjoints_of_the_block(S_IJ, Sigma_o, N, i0, j0);
-                                    p103::add_the_adjoints_of_the_block(D_PQ, D_o, P, p0, q0);
-                                    p103::add_the_adjoints_of_the_block(y_IQ, y_o, N, i0, q0);
-                                    p103::add_the_adjoints_of_the_block(Mu_IQ, Mu_o, N, i0, q0);
-                                    p103::add_the_adjoints_of_the_block(y_JP, y_o, N, j0, p0);
-                                    p103::add_the_adjoints_of_the_block(Mu_JP, Mu_o, N, j0, p0);
-                              }
-                        }
-                  }
-            }
-      }
-#endif  //// (end of the loop before cut MN5)
       const double lp = lp_constant + lp_of_Sigma + lp_of_D + lp_of_the_trace;
       const long rows[4] = {N * P, N * P, N * N, P * P};
       return p103::value_and_nodes_of_the_density(lp, o, rows, 4);
