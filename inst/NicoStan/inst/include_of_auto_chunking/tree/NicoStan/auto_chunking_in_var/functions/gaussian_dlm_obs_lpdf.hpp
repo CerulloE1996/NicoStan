@@ -89,145 +89,6 @@ inline void stans_half_of_C_plus_its_transpose_in_place(S* C,
 
 }
 
-//// (one column i of y in numbers, stock's loop body (:285-302) with the numbers of Stan's reverse functions, each an
-////  Eigen expression on Maps of rooms of the store; m, C the state in place; a, GC, ret, CF rooms; F (n by r), G and
-////  its transpose Gt (n by n), W (n by n) column-major, V (r), y_column (r); quad_form_sym's check_symmetric of C and
-////  the Q0 check as stock makes them)
-inline void one_column_of_stans_filter_in_numbers(const char* function,
-                                                  const long n,
-                                                  const long r,
-                                                  const bool the_first_column,
-                                                  double* m,
-                                                  double* C,
-                                                  double* a,
-                                                  double* GC,
-                                                  double* ret,
-                                                  double* CF,
-                                                  const double* F,
-                                                  const double* G,
-                                                  const double* Gt,
-                                                  const double* V,
-                                                  const double* W,
-                                                  const double* y_column,
-                                                  double& lp) {
-
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m, n);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(a, n);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> CF_m(CF, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(GC, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(ret, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W, n, n);
-      //// m = multiply(G_ref, m): rev multiply's G * m.val()
-      a_m.noalias() = G_m * m_m;
-      m_m = a_m;
-      //// C = quad_form_sym(C, transpose(G_ref)) + W_ref: its check_symmetric; rev quad_form's B' A B with B = G',
-      //// left product first; M = 0.5 (Cd + Cd'); then + W
-      stan::math::check_symmetric("quad_form_sym", "A", C_m);
-      GC_m.noalias() = Gt_m.transpose() * C_m;
-      ret_m.noalias() = GC_m * Gt_m;
-      C_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
-      for (long j = 0; j < r; j++) {
-            const Eigen::Map<const Eigen::Matrix<double, -1, 1>> Fj(F + j * n, n);
-            //// f = dot_product(Fj, m): rev dot_product's Fj.dot(m.val())
-            const double f = Fj.dot(m_m);
-            //// Q = trace_quad_form(C, Fj) + V_ref.coeff(j): B.cwiseProduct(A * B).sum()
-            CF_m.noalias() = C_m * Fj;
-            const double Q = Fj.cwiseProduct(CF_m).sum() + V[j];
-            if (the_first_column) stan::math::check_positive(function, "Q0", Q);
-            const double Q_inv = 1.0 / Q;
-            //// e = y_ref.coeff(j, i) - f
-            const double e = y_column[j] - f;
-            //// A = multiply(multiply(C, Fj), Q_inv): C.val() * Fj made again, then times Q_inv
-            CF_m.noalias() = C_m * Fj;
-            a_m = CF_m * Q_inv;
-            //// m += multiply(A, e)
-            m_m += a_m * e;
-            //// C -= multiply(Q, multiply(A, transpose(A))): the outer product A A', then Q times it
-            GC_m.noalias() = a_m * a_m.transpose();
-            C_m -= Q * GC_m;
-            //// C = 0.5 * (C + transpose(C))
-            stans_half_of_C_plus_its_transpose_in_place(C, n);
-            //// lp -= 0.5 * (log(Q) + square(e) * Q_inv)
-            lp -= 0.5 * (stan::math::log(Q) + stan::math::square(e) * Q_inv);
-      }
-
-}
-
-//// (the same column on vars for the reverse: Stan's own operations on stan::math::var, one coefficient at a go, in
-////  the rooms m, C, a, GC, ret, CF; F, G, V, W, y_column vars or numbers)
-template <typename SF, typename SG, typename SV, typename SW, typename SY>
-inline void one_column_of_stans_filter_on_vars(const long n,
-                                               const long r,
-                                               stan::math::var* m,
-                                               stan::math::var* C,
-                                               stan::math::var* a,
-                                               stan::math::var* GC,
-                                               stan::math::var* ret,
-                                               stan::math::var* CF,
-                                               const SF* F,
-                                               const SG* G,
-                                               const SV* V,
-                                               const SW* W,
-                                               const SY* y_column,
-                                               stan::math::var& lp) {
-
-      //// m = G m
-      for (long k = 0; k < n; k++) {
-            stan::math::var sum = G[k] * m[0];
-            for (long l = 1; l < n; l++) sum += G[k + l * n] * m[l];
-            a[k] = sum;
-      }
-      for (long k = 0; k < n; k++) m[k] = a[k];
-      //// C = 0.5 (ret + ret') + W with ret = (G C) G'
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = G[k] * C[l * n];
-                  for (long q = 1; q < n; q++) sum += G[k + q * n] * C[q + l * n];
-                  GC[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = GC[k] * G[l];
-                  for (long q = 1; q < n; q++) sum += GC[k + q * n] * G[l + q * n];
-                  ret[k + l * n] = sum;
-            }
-      }
-      for (long l = 0; l < n; l++) {
-            for (long k = 0; k < n; k++) C[k + l * n] = 0.5 * (ret[k + l * n] + ret[l + k * n]) + W[k + l * n];
-      }
-      for (long j = 0; j < r; j++) {
-            const SF* const Fj = F + j * n;
-            stan::math::var f = Fj[0] * m[0];
-            for (long k = 1; k < n; k++) f += Fj[k] * m[k];
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = C[k] * Fj[0];
-                  for (long l = 1; l < n; l++) sum += C[k + l * n] * Fj[l];
-                  CF[k] = sum;
-            }
-            stan::math::var trace = Fj[0] * CF[0];
-            for (long k = 1; k < n; k++) trace += Fj[k] * CF[k];
-            const stan::math::var Q = trace + V[j];
-            const stan::math::var Q_inv = 1.0 / Q;
-            const stan::math::var e = y_column[j] - f;
-            for (long k = 0; k < n; k++) {
-                  stan::math::var sum = C[k] * Fj[0];
-                  for (long l = 1; l < n; l++) sum += C[k + l * n] * Fj[l];
-                  a[k] = sum * Q_inv;
-            }
-            for (long k = 0; k < n; k++) m[k] += a[k] * e;
-            for (long l = 0; l < n; l++) {
-                  for (long k = 0; k < n; k++) C[k + l * n] -= Q * (a[k] * a[l]);
-            }
-            stans_half_of_C_plus_its_transpose_in_place(C, n);
-            lp -= 0.5 * (stan::math::log(Q) + stan::math::square(e) * Q_inv);
-      }
-
-}
-
 }  // namespace pieces_of_gaussian_dlm_obs
 
 template <bool propto, typename T_y, typename T_F, typename T_G, typename T_V, typename T_W, typename T_m0,
@@ -359,9 +220,51 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_b
                   for (long k = 0; k < n; k++) kept[c * state + k] = m_d[k];
                   for (long e = 0; e < n * n; e++) kept[c * state + n + e] = C_d[e];
                   for (long i = s; i < s + nc; i++) {
-                        pg::one_column_of_stans_filter_in_numbers(function, n, r, i == 0, m_d, C_d, a_d, GC_d, ret_d, CF_d,
-                                                                  F_values, G_values, Gt_values, V_values, W_values,
-                                                                  y_values + i * r, lp);
+                        //// (one column i of y in numbers, stock's loop body (:285-302) with the numbers of Stan's reverse
+                        ////  functions, each an Eigen expression on Maps of the rooms; m_d, C_d the state in place)
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(a_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> CF_m(CF_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C_d, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(GC_d, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(ret_d, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W_values, n, n);
+                        const double* const y_column = y_values + i * r;
+                        //// m = multiply(G_ref, m): rev multiply's G * m.val()
+                        a_m.noalias() = G_m * m_m;
+                        m_m = a_m;
+                        //// C = quad_form_sym(C, transpose(G_ref)) + W_ref: its check_symmetric; rev quad_form's B' A B with
+                        //// B = G', left product first; M = 0.5 (Cd + Cd'); then + W
+                        stan::math::check_symmetric("quad_form_sym", "A", C_m);
+                        GC_m.noalias() = Gt_m.transpose() * C_m;
+                        ret_m.noalias() = GC_m * Gt_m;
+                        C_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
+                        for (long j = 0; j < r; j++) {
+                              const Eigen::Map<const Eigen::Matrix<double, -1, 1>> Fj(F_values + j * n, n);
+                              //// f = dot_product(Fj, m): rev dot_product's Fj.dot(m.val())
+                              const double f = Fj.dot(m_m);
+                              //// Q = trace_quad_form(C, Fj) + V_ref.coeff(j): B.cwiseProduct(A * B).sum()
+                              CF_m.noalias() = C_m * Fj;
+                              const double Q = Fj.cwiseProduct(CF_m).sum() + V_values[j];
+                              if (i == 0) stan::math::check_positive(function, "Q0", Q);
+                              const double Q_inv = 1.0 / Q;
+                              //// e = y_ref.coeff(j, i) - f
+                              const double e = y_column[j] - f;
+                              //// A = multiply(multiply(C, Fj), Q_inv): C.val() * Fj made again, then times Q_inv
+                              CF_m.noalias() = C_m * Fj;
+                              a_m = CF_m * Q_inv;
+                              //// m += multiply(A, e)
+                              m_m += a_m * e;
+                              //// C -= multiply(Q, multiply(A, transpose(A))): the outer product A A', then Q times it
+                              GC_m.noalias() = a_m * a_m.transpose();
+                              C_m -= Q * GC_m;
+                              //// C = 0.5 * (C + transpose(C))
+                              pg::stans_half_of_C_plus_its_transpose_in_place(C_d, n);
+                              //// lp -= 0.5 * (log(Q) + square(e) * Q_inv)
+                              lp -= 0.5 * (stan::math::log(Q) + stan::math::square(e) * Q_inv);
+                        }
                   }
             }
             //// (the reverse, chunks from the last; the rooms of vars taken once, as categorical_logit_lpmf.hpp:134-135)
@@ -428,8 +331,60 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_b
                   stan::math::var seeded = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
                         stan::math::var lp_of_the_chunk = 0.0;
                         for (long q = 0; q < nc; q++) {
-                              pg::one_column_of_stans_filter_on_vars(n, r, m_v, C_v, a_v, GC_v, ret_v, CF_v, F_p, G_p, V_p,
-                                                                     W_p, y_p + q * r, lp_of_the_chunk);
+                              //// (the same column on vars for the reverse: Stan's own operations on stan::math::var, one
+                              ////  coefficient at a go, in the rooms m_v, C_v, a_v, GC_v, ret_v, CF_v)
+                              const auto* const y_column = y_p + q * r;
+                              //// m = G m
+                              for (long k = 0; k < n; k++) {
+                                    stan::math::var sum = G_p[k] * m_v[0];
+                                    for (long l = 1; l < n; l++) sum += G_p[k + l * n] * m_v[l];
+                                    a_v[k] = sum;
+                              }
+                              for (long k = 0; k < n; k++) m_v[k] = a_v[k];
+                              //// C = 0.5 (ret + ret') + W with ret = (G C) G'
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = G_p[k] * C_v[l * n];
+                                          for (long u = 1; u < n; u++) sum += G_p[k + u * n] * C_v[u + l * n];
+                                          GC_v[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = GC_v[k] * G_p[l];
+                                          for (long u = 1; u < n; u++) sum += GC_v[k + u * n] * G_p[l + u * n];
+                                          ret_v[k + l * n] = sum;
+                                    }
+                              }
+                              for (long l = 0; l < n; l++) {
+                                    for (long k = 0; k < n; k++) C_v[k + l * n] = 0.5 * (ret_v[k + l * n] + ret_v[l + k * n]) + W_p[k + l * n];
+                              }
+                              for (long j = 0; j < r; j++) {
+                                    const auto* const Fj = F_p + j * n;
+                                    stan::math::var f = Fj[0] * m_v[0];
+                                    for (long k = 1; k < n; k++) f += Fj[k] * m_v[k];
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = C_v[k] * Fj[0];
+                                          for (long l = 1; l < n; l++) sum += C_v[k + l * n] * Fj[l];
+                                          CF_v[k] = sum;
+                                    }
+                                    stan::math::var trace = Fj[0] * CF_v[0];
+                                    for (long k = 1; k < n; k++) trace += Fj[k] * CF_v[k];
+                                    const stan::math::var Q = trace + V_p[j];
+                                    const stan::math::var Q_inv = 1.0 / Q;
+                                    const stan::math::var e = y_column[j] - f;
+                                    for (long k = 0; k < n; k++) {
+                                          stan::math::var sum = C_v[k] * Fj[0];
+                                          for (long l = 1; l < n; l++) sum += C_v[k + l * n] * Fj[l];
+                                          a_v[k] = sum * Q_inv;
+                                    }
+                                    for (long k = 0; k < n; k++) m_v[k] += a_v[k] * e;
+                                    for (long l = 0; l < n; l++) {
+                                          for (long k = 0; k < n; k++) C_v[k + l * n] -= Q * (a_v[k] * a_v[l]);
+                                    }
+                                    pg::stans_half_of_C_plus_its_transpose_in_place(C_v, n);
+                                    lp_of_the_chunk -= 0.5 * (stan::math::log(Q) + stan::math::square(e) * Q_inv);
+                              }
                         }
                         stan::math::var dotted = lp_of_the_chunk;
                         for (long k = 0; k < n; k++) dotted += adjoint_of_m[k] * m_v[k];
@@ -517,148 +472,6 @@ struct rooms_of_a_column_with_a_matrix_V {
       long mc;
 
 };
-
-//// (one column i of y in numbers, V a matrix, stock's loop body (:131-158) with the numbers of Stan's reverse functions,
-////  each an Eigen expression on Maps of the rooms; m, C the state in place; F (n by r) and its copy Ft (r by n), G and
-////  Gt (n by n), V (r by r), W (n by n) column-major, y_column (r))
-inline void one_column_of_stans_filter_with_a_matrix_V_in_numbers(const long n,
-                                                                  const long r,
-                                                                  double* m,
-                                                                  double* C,
-                                                                  rooms_of_a_column_with_a_matrix_V& w,
-                                                                  const double* F,
-                                                                  const double* Ft,
-                                                                  const double* G,
-                                                                  const double* Gt,
-                                                                  const double* V,
-                                                                  const double* W,
-                                                                  const double* y_column,
-                                                                  double& lp) {
-
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(w.a, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> R_m(w.R, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(w.GC, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(w.ret, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> f_m(w.f, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> FR_m(w.FR, r, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> Qd_m(w.Qd, r, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_m(w.Q, r, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_inv_m(w.Q_inv, r, r);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> e_m(w.e, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> RF_m(w.RF, n, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> A_m(w.A, n, r);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> Ae_m(w.Ae, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> At_m(w.At, r, n);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> AQ_m(w.AQ, n, r);
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> AQAt_m(w.AQAt, n, n);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> Qe_m(w.Qe, r);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> F_m(F, n, r);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ft_m(Ft, r, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> V_m(V, r, r);
-      const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W, n, n);
-      const Eigen::Map<const Eigen::Matrix<double, -1, 1>> y_m(y_column, r);
-      //// a = multiply(G_ref, m): rev multiply's G * m.val()
-      a_m.noalias() = G_m * m_m;
-      //// R = quad_form_sym(C, transpose(G_ref)) + W_ref: check_symmetric; rev quad_form's B' A B, B = G', left first;
-      //// M = 0.5 (Cd + Cd'); then + W
-      stan::math::check_symmetric("quad_form_sym", "A", C_m);
-      GC_m.noalias() = Gt_m.transpose() * C_m;
-      ret_m.noalias() = GC_m * Gt_m;
-      R_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
-      //// f = multiply(transpose(F_ref), a): rev multiply's plain copy of F' times a.val()
-      f_m.noalias() = Ft_m * a_m;
-      //// Q = quad_form_sym(R, F_ref) + V_ref: check_symmetric; B' A B with B = F, left first; M = 0.5 (Cd + Cd'); + V
-      stan::math::check_symmetric("quad_form_sym", "A", R_m);
-      FR_m.noalias() = F_m.transpose() * R_m;
-      Qd_m.noalias() = FR_m * F_m;
-      Q_m = 0.5 * (Qd_m + Qd_m.transpose()) + V_m;
-      //// Q_inv = inverse_spd(Q): stock's prim body on stan::math::var, as functions/inverse_spd.hpp IS3 :587-666 runs
-      //// it in numbers: check_symmetric; mmt = 0.5 (m + m'); the LDLT; its three checks; then ldlt.solve(I)
-      stan::math::check_symmetric("inverse_spd", "m", Q_m);
-      for (long q = 0; q < r; q++) {
-            for (long p = 0; p < q; p++) {
-                  const double v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
-                  w.factor[p + q * r] = v;
-                  w.factor[q + p * r] = v;
-            }
-            const double d = w.Q[q + q * r];
-            w.factor[q + q * r] = 0.5 * (d + d);
-      }
-      Eigen::Map<Eigen::Matrix<double, -1, -1>> mat(w.factor, r, r);
-      Eigen::Map<Eigen::Matrix<double, -1, 1>> temp(w.temp, r);
-      Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
-      const bool ret = ldlt_steps_in_the_store_as_stock_on_vars(w.factor, nullptr, w.temp, w.transpositions, r, sign);
-      if (!ret) {
-            stan::math::throw_domain_error("invese_spd", "LDLT factor failed", "", "");
-      }
-      if (!(sign == Eigen::internal::PositiveSemiDef || sign == Eigen::internal::ZeroSign)) {
-            stan::math::throw_domain_error("invese_spd", "matrix not positive definite", "", "");
-      }
-      for (long k = 0; k < r; k++) {
-            if (!(mat.coeff(k, k) > 0.0)) {
-                  temp = mat.diagonal();
-                  stan::math::check_positive("inverse_spd", "matrix not positive definite", temp);
-            }
-      }
-      const double tolerance = (std::numeric_limits<double>::min)();
-      Q_inv_m.setZero();
-      for (long j = 0; j < r; j++) Q_inv_m.coeffRef(j, j) = 1.0;
-      transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, true);
-      unit_lower_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
-      for (long i = 0; i < r; i++) {
-            const double d = mat.coeff(i, i);
-            if (std::abs(d) > tolerance) {
-                  Q_inv_m.row(i) /= d;
-            } else {
-                  Q_inv_m.row(i).setZero();
-            }
-      }
-      unit_upper_of_the_transpose_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
-      transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, false);
-      //// e = y_ref.col(i) - f
-      e_m = y_m - f_m;
-      //// A = multiply(multiply(R, F_ref), Q_inv): R.val() * F, then times Q_inv.val()
-      RF_m.noalias() = R_m * F_m;
-      A_m.noalias() = RF_m * Q_inv_m;
-      //// m = a + multiply(A, e)
-      Ae_m.noalias() = A_m * e_m;
-      m_m = a_m + Ae_m;
-      //// C = R - quad_form_sym(Q, transpose(A)): check_symmetric; B' A B with B = A' (rev quad_form's copy of it), left
-      //// first; M = 0.5 (Cd + Cd'); R minus it
-      stan::math::check_symmetric("quad_form_sym", "A", Q_m);
-      At_m = A_m.transpose();
-      AQ_m.noalias() = At_m.transpose() * Q_m;
-      AQAt_m.noalias() = AQ_m * At_m;
-      C_m = R_m - 0.5 * (AQAt_m + AQAt_m.transpose());
-      //// lp -= 0.5 * (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): rev log_determinant_spd on Q's numbers, its
-      //// own LDLT of Q (not of mmt), its checks and messages, sum(log(vectorD)); prim trace_quad_form :31
-      stan::math::check_symmetric("log_determinant", "M", Q_m);
-      for (long q = 0; q < r * r; q++) w.factor_of_the_log_determinant[q] = w.Q[q];
-      Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
-      const bool factored = ldlt_steps_in_the_store(w.factor_of_the_log_determinant, nullptr, w.temp,
-                                                    w.transpositions_of_the_log_determinant, r, sign_of_the_log_determinant);
-      if (!factored) {
-            stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "failed LDLT factorization");
-      }
-      bool a_number_of_D_is_too_small = false;
-      for (long k = 0; k < r; k++) {
-            if (w.factor_of_the_log_determinant[k + k * r] <= 1e-16) a_number_of_D_is_too_small = true;
-      }
-      if (sign_of_the_log_determinant == Eigen::internal::NegativeSemiDef
-          || sign_of_the_log_determinant == Eigen::internal::ZeroSign || a_number_of_D_is_too_small) {
-            stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "matrix is negative definite");
-      }
-      double log_determinant = stan::math::log(w.factor_of_the_log_determinant[0]);
-      for (long k = 1; k < r; k++) log_determinant += stan::math::log(w.factor_of_the_log_determinant[k + k * r]);
-      Qe_m.noalias() = Q_inv_m * e_m;
-      const double trace = e_m.cwiseProduct(Qe_m).sum();
-      lp -= 0.5 * (log_determinant + trace);
-
-}
 
 //// (the rooms of one column with V a matrix on vars, for the reverse)
 struct rooms_of_a_column_with_a_matrix_V_on_vars {
@@ -1024,9 +837,136 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_w
                   for (long k = 0; k < n; k++) kept[c * state + k] = m_d[k];
                   for (long e = 0; e < n * n; e++) kept[c * state + n + e] = C_d[e];
                   for (long i = s; i < s + nc; i++) {
-                        pg::one_column_of_stans_filter_with_a_matrix_V_in_numbers(n, r, m_d, C_d, w, F_values, Ft_values, G_values,
-                                                                                  Gt_values, V_values, W_values, y_values + i * r,
-                                                                                  lp);
+                        //// (one column i of y in numbers, V a matrix, stock's loop body (:131-158) with the numbers of
+                        ////  Stan's reverse functions, each an Eigen expression on Maps of the rooms; m_d, C_d the state in
+                        ////  place)
+                        const double* const y_column = y_values + i * r;
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C_d, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(w.a, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> R_m(w.R, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(w.GC, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(w.ret, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> f_m(w.f, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> FR_m(w.FR, r, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> Qd_m(w.Qd, r, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_m(w.Q, r, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_inv_m(w.Q_inv, r, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> e_m(w.e, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> RF_m(w.RF, n, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> A_m(w.A, n, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> Ae_m(w.Ae, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> At_m(w.At, r, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> AQ_m(w.AQ, n, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> AQAt_m(w.AQAt, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> Qe_m(w.Qe, r);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> F_m(F_values, n, r);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ft_m(Ft_values, r, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> V_m(V_values, r, r);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, 1>> y_m(y_column, r);
+                        //// a = multiply(G_ref, m): rev multiply's G * m.val()
+                        a_m.noalias() = G_m * m_m;
+                        //// R = quad_form_sym(C, transpose(G_ref)) + W_ref: check_symmetric; rev quad_form's B' A B, B = G',
+                        //// left first; M = 0.5 (Cd + Cd'); then + W
+                        stan::math::check_symmetric("quad_form_sym", "A", C_m);
+                        GC_m.noalias() = Gt_m.transpose() * C_m;
+                        ret_m.noalias() = GC_m * Gt_m;
+                        R_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
+                        //// f = multiply(transpose(F_ref), a): rev multiply's plain copy of F' times a.val()
+                        f_m.noalias() = Ft_m * a_m;
+                        //// Q = quad_form_sym(R, F_ref) + V_ref: check_symmetric; B' A B with B = F, left first;
+                        //// M = 0.5 (Cd + Cd'); + V
+                        stan::math::check_symmetric("quad_form_sym", "A", R_m);
+                        FR_m.noalias() = F_m.transpose() * R_m;
+                        Qd_m.noalias() = FR_m * F_m;
+                        Q_m = 0.5 * (Qd_m + Qd_m.transpose()) + V_m;
+                        //// Q_inv = inverse_spd(Q): stock's prim body on stan::math::var, as functions/inverse_spd.hpp IS3
+                        //// :587-666 runs it in numbers: check_symmetric; mmt = 0.5 (m + m'); the LDLT; its three checks;
+                        //// then ldlt.solve(I)
+                        stan::math::check_symmetric("inverse_spd", "m", Q_m);
+                        for (long q = 0; q < r; q++) {
+                              for (long p = 0; p < q; p++) {
+                                    const double v = 0.5 * (w.Q[p + q * r] + w.Q[q + p * r]);
+                                    w.factor[p + q * r] = v;
+                                    w.factor[q + p * r] = v;
+                              }
+                              const double d = w.Q[q + q * r];
+                              w.factor[q + q * r] = 0.5 * (d + d);
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> mat(w.factor, r, r);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> temp(w.temp, r);
+                        Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
+                        const bool ret = ldlt_steps_in_the_store_as_stock_on_vars(w.factor, nullptr, w.temp, w.transpositions, r, sign);
+                        if (!ret) {
+                              stan::math::throw_domain_error("invese_spd", "LDLT factor failed", "", "");
+                        }
+                        if (!(sign == Eigen::internal::PositiveSemiDef || sign == Eigen::internal::ZeroSign)) {
+                              stan::math::throw_domain_error("invese_spd", "matrix not positive definite", "", "");
+                        }
+                        for (long k = 0; k < r; k++) {
+                              if (!(mat.coeff(k, k) > 0.0)) {
+                                    temp = mat.diagonal();
+                                    stan::math::check_positive("inverse_spd", "matrix not positive definite", temp);
+                              }
+                        }
+                        const double tolerance = (std::numeric_limits<double>::min)();
+                        Q_inv_m.setZero();
+                        for (long j = 0; j < r; j++) Q_inv_m.coeffRef(j, j) = 1.0;
+                        transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, true);
+                        unit_lower_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
+                        for (long k = 0; k < r; k++) {
+                              const double d = mat.coeff(k, k);
+                              if (std::abs(d) > tolerance) {
+                                    Q_inv_m.row(k) /= d;
+                              } else {
+                                    Q_inv_m.row(k).setZero();
+                              }
+                        }
+                        unit_upper_of_the_transpose_solved_as_stock_on_vars(w.factor, r, w.Q_inv, r, 0, w.kc, w.mc);
+                        transpositions_of_the_ldlt_on_rows(Q_inv_m, w.transpositions, false);
+                        //// e = y_ref.col(i) - f
+                        e_m = y_m - f_m;
+                        //// A = multiply(multiply(R, F_ref), Q_inv): R.val() * F, then times Q_inv.val()
+                        RF_m.noalias() = R_m * F_m;
+                        A_m.noalias() = RF_m * Q_inv_m;
+                        //// m = a + multiply(A, e)
+                        Ae_m.noalias() = A_m * e_m;
+                        m_m = a_m + Ae_m;
+                        //// C = R - quad_form_sym(Q, transpose(A)): check_symmetric; B' A B with B = A' (rev quad_form's
+                        //// copy of it), left first; M = 0.5 (Cd + Cd'); R minus it
+                        stan::math::check_symmetric("quad_form_sym", "A", Q_m);
+                        At_m = A_m.transpose();
+                        AQ_m.noalias() = At_m.transpose() * Q_m;
+                        AQAt_m.noalias() = AQ_m * At_m;
+                        C_m = R_m - 0.5 * (AQAt_m + AQAt_m.transpose());
+                        //// lp -= 0.5 * (log_determinant_spd(Q) + trace_quad_form(Q_inv, e)): rev log_determinant_spd on
+                        //// Q's numbers, its own LDLT of Q (not of mmt), its checks and messages, sum(log(vectorD)); prim
+                        //// trace_quad_form :31
+                        stan::math::check_symmetric("log_determinant", "M", Q_m);
+                        for (long q = 0; q < r * r; q++) w.factor_of_the_log_determinant[q] = w.Q[q];
+                        Eigen::internal::SignMatrix sign_of_the_log_determinant = Eigen::internal::ZeroSign;
+                        const bool factored = ldlt_steps_in_the_store(w.factor_of_the_log_determinant, nullptr, w.temp,
+                                                                      w.transpositions_of_the_log_determinant, r,
+                                                                      sign_of_the_log_determinant);
+                        if (!factored) {
+                              stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "failed LDLT factorization");
+                        }
+                        bool a_number_of_D_is_too_small = false;
+                        for (long k = 0; k < r; k++) {
+                              if (w.factor_of_the_log_determinant[k + k * r] <= 1e-16) a_number_of_D_is_too_small = true;
+                        }
+                        if (sign_of_the_log_determinant == Eigen::internal::NegativeSemiDef
+                            || sign_of_the_log_determinant == Eigen::internal::ZeroSign || a_number_of_D_is_too_small) {
+                              stan::math::throw_domain_error("log_determinant_spd", "matrix argument", 0.0, "matrix is negative definite");
+                        }
+                        double log_determinant = stan::math::log(w.factor_of_the_log_determinant[0]);
+                        for (long k = 1; k < r; k++) log_determinant += stan::math::log(w.factor_of_the_log_determinant[k + k * r]);
+                        Qe_m.noalias() = Q_inv_m * e_m;
+                        const double trace = e_m.cwiseProduct(Qe_m).sum();
+                        lp -= 0.5 * (log_determinant + trace);
                   }
             }
             //// (the reverse, chunks from the last, as GD1; every room of vars filled before it is read)
