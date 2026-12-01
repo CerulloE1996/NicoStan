@@ -99,6 +99,45 @@ public:
 
 };
 
+//// (cut SD18: streaming vari node for log_sum_exp(v_held) over a pure-numbers held column DAG, Task 20b: 3 scalar
+////  fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_log_sum_exp final : public stan::math::vari {
+
+public:
+      const long v_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+
+      node_of_streamed_log_sum_exp(const double value,
+                                   const long v_place,
+                                   const long R,
+                                   const long rows_of_a_chunk)
+          : stan::math::vari(value),
+            v_place_(v_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double res_val = val_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(v_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * std::exp(vals[k] - res_val);
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_v>
 stan::math::var log_sum_exp_by_chunks(const T_v& v) {
 

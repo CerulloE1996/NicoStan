@@ -12,6 +12,47 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD18: streaming vari node for dot_product(v_held, y_const) or dot_product(y_const, v_held) over a pure-numbers
+////  held column DAG, Task 20b: 4 scalar/pointer fields on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_dot_product final : public stan::math::vari {
+
+public:
+      const long held_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const other_ptr_;
+
+      node_of_streamed_dot_product(const double value,
+                                   const long held_place,
+                                   const long R,
+                                   const long rows_of_a_chunk,
+                                   const double* const other_ptr)
+          : stan::math::vari(value),
+            held_place_(held_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            other_ptr_(other_ptr) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(held_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * other_ptr_[b + k];
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_v1, typename T_v2>
 stan::math::var dot_product_by_chunks(const T_v1& v1,
                                       const T_v2& v2) {

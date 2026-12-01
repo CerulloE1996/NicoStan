@@ -11,6 +11,104 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut SD18: streaming vari node for variance(m_held) over a pure-numbers held column DAG, Task 20b: 4 scalar fields
+////  on Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_variance final : public stan::math::vari {
+
+public:
+      const long m_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double mean_;
+
+      node_of_streamed_variance(const double value,
+                                const long m_place,
+                                const long R,
+                                const long rows_of_a_chunk,
+                                const double mean)
+          : stan::math::vari(value),
+            m_place_(m_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            mean_(mean) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double mean_v = mean_;
+            const double size_m1 = static_cast<double>(R_ - 1);
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(m_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = seed * ((2.0 * (vals[k] - mean_v)) / size_m1);
+                                                   }
+                                             });
+
+      }
+
+};
+
+//// (cut SD18: streaming vari node for sd(m_held) over a pure-numbers held column DAG, Task 20b: 5 scalar fields on
+////  Stan's arena, zero chain scratch, zero O(R) stores)
+class node_of_streamed_sd final : public stan::math::vari {
+
+public:
+      const long m_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double mean_;
+      const bool tiny_sum_of_squares_;
+
+      node_of_streamed_sd(const double value,
+                          const long m_place,
+                          const long R,
+                          const long rows_of_a_chunk,
+                          const double mean,
+                          const bool tiny_sum_of_squares)
+          : stan::math::vari(value),
+            m_place_(m_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            mean_(mean),
+            tiny_sum_of_squares_(tiny_sum_of_squares) {}
+
+      void chain() final {
+
+            if (adj_ == 0.0) return;
+            const double seed = adj_;
+            const double mean_v = mean_;
+            const double sd_times_size_m1 = val_ * static_cast<double>(R_ - 1);
+            const double inv_sqrt_n = 1.0 / std::sqrt(static_cast<double>(R_));
+            const bool tiny = tiny_sum_of_squares_;
+            namespace ac = ::nico::auto_chunking;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            stream_pure_numbers_held_reverse(m_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long, const long m, const double* const vals, double* const adjs) {
+                                                   if (tiny) {
+                                                         const double c = seed * inv_sqrt_n;
+                                                         for (long k = 0; k < m; k++) {
+                                                               adjs[k] = c;
+                                                         }
+                                                   } else {
+                                                         for (long k = 0; k < m; k++) {
+                                                               adjs[k] = seed * ((vals[k] - mean_v) / sd_times_size_m1);
+                                                         }
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_m>
 stan::math::var variance_by_chunks(const T_m& m) {
 

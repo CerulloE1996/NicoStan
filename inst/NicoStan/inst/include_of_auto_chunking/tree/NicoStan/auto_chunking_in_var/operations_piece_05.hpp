@@ -2014,6 +2014,13 @@ inline stan::math::vari_value<double>* var_of_a_handle(const std::uintptr_t hand
                             = h.position
                               + static_cast<std::size_t>(i) * static_cast<std::size_t>(h.nuisance_stride);
                         if (pos < static_cast<std::size_t>(blk->size)) {
+                              //// (cut TH1d: with a loop chunk open, a fresh node of the value, as the replay branch
+                              ////  above makes, so no leaf of an earlier cycle is taken from the block's node table)
+                              if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                                  && (c09_chunk_active_of_this_chain() & 1) != 0 && blk->gradient != nullptr) {
+                                    zero_the_nuisance_gradient_first_written(blk->gradient + pos, 1);
+                                    return new nuisance_row_vari(blk->values[pos], blk->gradient + pos);
+                              }
                               return nuisance_value(pos).vi_.get();
                         }
                   }

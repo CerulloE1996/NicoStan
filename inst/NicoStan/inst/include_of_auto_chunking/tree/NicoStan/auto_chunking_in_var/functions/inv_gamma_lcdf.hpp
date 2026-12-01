@@ -6,9 +6,73 @@
 //// Nothing bigger than min(50, chunk_size) is made.
 #include <NicoStan/auto_chunking_in_var/functions/operands_of_a_function_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/inv_gamma_lcdf_declared.hpp>
+#include <stan/math/prim/fun/constants.hpp>
+#include <stan/math/prim/fun/digamma.hpp>
+#include <stan/math/prim/fun/gamma_q.hpp>
+#include <stan/math/prim/fun/grad_reg_inc_gamma.hpp>
+#include <stan/math/prim/fun/tgamma.hpp>
 
 namespace nico {
 namespace chunked_functions {
+
+//// (cut EX36: Task 20b streaming node of inv_gamma_lcdf over a pure-numbers held alpha, beta a number, the EX30 form
+////  (inv_chi_square_lcdf.hpp): 6 scalar and pointer fields on Stan's arena, nothing of R. Alpha's partial, stock's
+////  partials<1>[n] += grad_reg_inc_gamma(alpha_dbl, beta_dbl * y_inv_dbl, gamma_vec[n], digamma_vec[n]) / Pn
+////  (prim/prob/inv_gamma_lcdf.hpp); a row with y of INFTY is skipped by stock (continue), its partial 0; worked out
+////  again in the reverse row by row)
+class node_of_streamed_inv_gamma_lcdf final : public stan::math::vari {
+
+public:
+      const long alpha_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const double* const y_ptr_;
+      const double y_scalar_;
+      const double beta_value_;
+
+      node_of_streamed_inv_gamma_lcdf(const double value,
+                                      const long alpha_place,
+                                      const long R,
+                                      const long rows_of_a_chunk,
+                                      const double* const y_ptr,
+                                      const double y_scalar,
+                                      const double beta_value)
+          : stan::math::vari(value),
+            alpha_place_(alpha_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            y_ptr_(y_ptr),
+            y_scalar_(y_scalar),
+            beta_value_(beta_value) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            const double beta_dbl = beta_value_;
+            stream_pure_numbers_held_reverse(alpha_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         if (y_dbl == stan::math::INFTY) {
+                                                               adjs[k] = 0.0;
+                                                               continue;
+                                                         }
+                                                         const double y_inv_dbl = 1.0 / y_dbl;
+                                                         const double alpha_dbl = vals[k];
+                                                         const double Pn = stan::math::gamma_q(alpha_dbl, beta_dbl * y_inv_dbl);
+                                                         adjs[k] = seed * (stan::math::grad_reg_inc_gamma(alpha_dbl, beta_dbl * y_inv_dbl, stan::math::tgamma(alpha_dbl), stan::math::digamma(alpha_dbl)) / Pn);
+                                                   }
+                                             });
+
+      }
+
+};
 
 template <typename T_y, typename T_shape, typename T_scale>
 stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lcdf_by_chunks(const T_y& y,
@@ -26,6 +90,81 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lcdf_by_chunks(const T_y& y
       stan::math::check_consistent_sizes(function, "Random variable", y, "Shape parameter", alpha, "Scale Parameter",
                                          beta);
       const long R = static_cast<long>(stan::math::max_size(y, alpha, beta));
+      //// (cut EX36: Task 20b streaming when alpha is a pure-numbers held DAG, beta a number in bounds and y numbers that
+      ////  persist (guard 1); any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_shape>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && std::is_arithmetic<std::decay_t<T_scale>>::value
+                    && (std::is_arithmetic<std::decay_t<T_y>>::value
+                        || std::is_same<std::decay_t<T_y>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_y>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)) {
+            constexpr bool ex36_y_is_a_number = std::is_arithmetic<std::decay_t<T_y>>::value;
+            const double beta_dbl = static_cast<double>(beta);
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (ex36_y_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && std::isfinite(beta_dbl) && beta_dbl > 0.0
+                && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (ex36_y_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (ex36_y_is_a_number) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double P = 0.0;
+                  bool has_bad_alpha = false;
+                  double first_bad_alpha = 0.0;
+                  bool a_y_below_0 = false;
+                  bool a_y_of_0 = false;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   if (!(vals[k] > 0.0 && std::isfinite(vals[k])) && !has_bad_alpha) {
+                                                                         has_bad_alpha = true;
+                                                                         first_bad_alpha = vals[k];
+                                                                   }
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   if (!(y_dbl >= 0.0)) a_y_below_0 = true;
+                                                                   if (y_dbl == 0) a_y_of_0 = true;
+                                                             }
+                                                             if (has_bad_alpha || a_y_below_0 || a_y_of_0) return;
+                                                             //// (stock's loop, row after row in its order: a y of INFTY skipped, else P += log(Pn),
+                                                             ////  Pn = gamma_q(alpha, beta / y))
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   if (y_dbl == stan::math::INFTY) continue;
+                                                                   P += std::log(stan::math::gamma_q(vals[k], beta_dbl * (1.0 / y_dbl)));
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: alpha, then beta (in bounds here), then y)
+                        if (has_bad_alpha) stan::math::check_positive_finite(function, "Shape parameter", first_bad_alpha);
+                        if (a_y_below_0) stan::math::check_nonnegative(function, "Random variable", y);
+                        //// (stock: any y of 0 returns ops_partials.build(negative_infinity()), every partial 0)
+                        if (a_y_of_0) return stan::math::var(stan::math::NEGATIVE_INFTY);
+                        return stan::math::var(new node_of_streamed_inv_gamma_lcdf(P, held_place, R, stream_chunk, y_ptr, y_sc, beta_dbl));
+                  }
+            }
+      }
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_shape>()
           + bytes_of_a_row_of<T_scale>();
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
