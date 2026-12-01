@@ -167,7 +167,8 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                                                                                           theta_us_vec_ref,
                                                                                           y_ref,
                                                                                           grad_option,
-                                                                                          Model_args_as_cpp_struct);
+                                                                                          Model_args_as_cpp_struct,
+                                                                                          LC_MVP_ws_structs);
                           ////  #endif
                                          
                         } else if ((Model_type == "LC_MVOP") || (Model_type == "MVOP")) {
@@ -236,23 +237,25 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                                        //// #if COMPILE_LATENT_TRAIT
                                        if (force_PartialLog == true) {
                                                 
-                                                fn_lp_grad_LT_LC_PartialLog_MD_and_AD_InPlace_process(  lp_and_grad_outs, 
+                                                fn_lp_grad_LT_LC_PartialLog_MD_and_AD_InPlace_process(  lp_and_grad_outs,
                                                                                                         theta_main_vec_ref,
-                                                                                                        theta_us_vec_ref, 
-                                                                                                        y_ref, 
-                                                                                                        grad_option, 
-                                                                                                        Model_args_as_cpp_struct);
+                                                                                                        theta_us_vec_ref,
+                                                                                                        y_ref,
+                                                                                                        grad_option,
+                                                                                                        Model_args_as_cpp_struct,
+                                                                                                        LC_MVP_ws_structs);
                                                //// bookmark
                                                //  std::cout << "ERROR: For the latent_trait model, the MANUAL-LOG-SCALE lp_grad function isn't yet working fully, so set force_PartialLog = FALSE" << std::endl;
                                               
                                        } else {
                                          
                                                fn_lp_grad_LT_LC_NoLog_MD_and_AD_InPlace_process(  lp_and_grad_outs,
-                                                                                                  theta_main_vec_ref, 
-                                                                                                  theta_us_vec_ref, 
-                                                                                                  y_ref, 
+                                                                                                  theta_main_vec_ref,
+                                                                                                  theta_us_vec_ref,
+                                                                                                  y_ref,
                                                                                                   grad_option,
-                                                                                                  Model_args_as_cpp_struct);
+                                                                                                  Model_args_as_cpp_struct,
+                                                                                                  LC_MVP_ws_structs);
                                          
                                        }
                                        //// #endif

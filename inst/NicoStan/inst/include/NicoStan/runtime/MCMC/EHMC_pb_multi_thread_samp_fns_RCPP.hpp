@@ -833,6 +833,33 @@ public:
                                            //// (the dense metric's product vector: only a dense metric reads it)
                                            // fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
                                            if (metric_of_every_chain.metric_shape_main == "dense") fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
+                                           //// (a built-in model: the chain's workspace sized by gradients at the starting state, the
+                                           ////  PartialLog form first when multi_attempts can fall back to it, the call's own form last,
+                                           ////  then sealed before the first iteration; anything made or sized after the seal throws, Rule 0)
+                                           if (Model_type != "Stan") {
+                                                 if (multi_attempts && !force_PartialLog) {
+                                                       fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
+                                                                          Model_type,
+                                                                          force_autodiff,
+                                                                          true,
+                                                                          multi_attempts,
+                                                                          HMC_inputs[i].main_theta_vec(),
+                                                                          HMC_inputs[i].us_theta_vec(),
+                                                                          y_copies[i],
+                                                                          "all",
+                                                                          Model_args_as_cpp_struct_copies[i],
+                                                                          Stan_model_as_cpp_struct,
+                                                                          LC_MVP_ws_structs_double_vec[i],
+                                                                          n_threads_WCP);
+                                                 }
+                                                 fn_lp_grad_at_the_current_state();
+                                                 for (LC_MVP_workspace_struct &ws_of_the_chain : LC_MVP_ws_structs_double_vec[i]) {
+                                                       ws_of_the_chain.sealed = true;
+                                                       #ifdef NICOSTAN_WITH_BUILTINS
+                                                       if (ws_of_the_chain.ws_of_the_last_chunk) ws_of_the_chain.ws_of_the_last_chunk->sealed = true;
+                                                       #endif
+                                                 }
+                                           }
                                            if ((n_untimed_iterations > 0) && (n_untimed_iterations < n_iter)) {
                                                  // fn_run_iterations(n_untimed_iterations);
                                                  fn_run_untimed_iterations_at_their_own_L( EHMC_args_as_cpp_struct_copies[i],

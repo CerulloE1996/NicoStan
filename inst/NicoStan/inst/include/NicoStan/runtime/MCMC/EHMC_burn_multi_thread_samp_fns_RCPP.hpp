@@ -1116,7 +1116,33 @@ public:
         } else {
           
               Stan_model_struct Stan_model_as_cpp_struct; //// dummy
-          
+              //// (a built-in model: the chain's workspace sized by gradients at the current state, the PartialLog form
+              ////  first when multi_attempts can fall back to it, the call's own form last, then sealed, once, at the first
+              ////  interval of burn-in; every later interval finds it sealed; anything made or sized after the seal throws, Rule 0)
+              if (LC_MVP_ws_structs_double_vec[i].empty() || !LC_MVP_ws_structs_double_vec[i][0].sealed) {
+                    for (int sizing = ((multi_attempts && !force_PartialLog) ? 0 : 1); sizing < 2; sizing++) {
+                          fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
+                                             Model_type,
+                                             force_autodiff,
+                                             (sizing == 0) ? true : force_PartialLog,
+                                             multi_attempts,
+                                             HMC_inputs[i].main_theta_vec(),
+                                             HMC_inputs[i].us_theta_vec(),
+                                             y_copies[i],
+                                             "all",
+                                             Model_args_copies[i],
+                                             Stan_model_as_cpp_struct,
+                                             LC_MVP_ws_structs_double_vec[i],
+                                             n_threads_WCP);
+                    }
+                    for (LC_MVP_workspace_struct &ws_of_the_chain : LC_MVP_ws_structs_double_vec[i]) {
+                          ws_of_the_chain.sealed = true;
+                          #ifdef NICOSTAN_WITH_BUILTINS
+                          if (ws_of_the_chain.ws_of_the_last_chunk) ws_of_the_chain.ws_of_the_last_chunk->sealed = true;
+                          #endif
+                    }
+              }
+
               fn_sample_HMC_multi_iter_single_thread( HMC_outputs[i],
                                                       HMC_inputs[i],
                                                       burnin_indicator,

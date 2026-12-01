@@ -208,19 +208,9 @@ static std::atomic<long long> g_n_load{0};
 #include "MVP_functions/CLC_MVOP_lp_grad_decl.hpp"
 
 
-//// --------- BayesMVP includes - Latent trait model fns
-#include "LC_LT_functions/LC_LT_manual_grad_calc_fns.hpp"
-#include "LC_LT_functions/LC_LT_log_scale_grad_calc_fns.hpp"
-#include "LC_LT_functions/LC_LT_lp_grad_AD_fns.hpp"
-#include "LC_LT_functions/LC_LT_lp_grad_MD_AD_fns.hpp" 
-// #include "LC_LT_functions/LC_LT_lp_grad_log_scale_MD_AD_fns.hpp" //// bookmark - (LT_b's not currently working)
-////
-#pragma GCC push_options
-#pragma GCC optimize ("O1")
-#include "LC_LT_functions/LC_LT_lp_grad_log_scale_MD_AD_fns.hpp"
-#pragma GCC pop_options
-////
-#include "LC_LT_functions/LT_LC_lp_grad_multi_attempts.hpp"
+//// --------- BayesMVP includes - Latent trait model fns (their bodies compile in their own unit, BayesMVP's
+//// src/LC_LT_lp_grad.cpp, as the CLC_MVOP bodies do in CLC_MVOP_lp_grad.cpp)
+#include "LC_LT_functions/LC_LT_lp_grad_decl.hpp"
 
     
 #endif

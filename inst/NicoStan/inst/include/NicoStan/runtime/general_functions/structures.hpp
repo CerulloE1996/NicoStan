@@ -943,6 +943,7 @@ inline ChunkSizeInfo calculate_chunk_sizes(const int N,
 //// Preserve the established evaluator signature and worker ownership contract.
 struct LC_MVP_workspace_struct {
     chain_runtime_workspace_holder_t chain_runtime_ws;
+    bool sealed = false;
     LC_MVP_workspace_struct() = default;
     LC_MVP_workspace_struct(int, int, int, int, int, int) {}
     void allocate(int, int, int, int, int, int) {}
