@@ -297,9 +297,21 @@ stan::return_type_t<T_y, T_loc, T_scale, T_inv_scale> exp_mod_normal_lcdf_by_chu
             const auto v = w_v.hold(lambda_val * sigma_val, m);
             const auto scaled_diff = w_scaled_diff.hold(diff * INV_SQRT_TWO * inv_sigma, m);
             const auto scaled_diff_diff = w_scaled_diff_diff.hold(scaled_diff - v * INV_SQRT_TWO, m);
-            const auto erf_calc = w_erf_calc.hold(0.5 * (1.0 + erf_of(scaled_diff_diff)), m);
-            const auto exp_term = w_exp_term.hold(exp_of(0.5 * square_of(v) - lambda_val * diff), m);
-            const auto cdf_n = w_cdf_n.hold(0.5 + 0.5 * erf_of(scaled_diff) - exp_term * erf_calc, m);
+            const auto erf_calc = w_erf_calc.hold(0.5 * (1.0 + [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff_diff)>>::value) {
+                        return stan::math::erf(static_cast<double>(scaled_diff_diff));
+                  } else {
+                        return scaled_diff_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                  }
+            }()), m);
+            const auto exp_term = w_exp_term.hold(exp_of(0.5 * (v * v) - lambda_val * diff), m);
+            const auto cdf_n = w_cdf_n.hold(0.5 + 0.5 * [&]() {
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(scaled_diff)>>::value) {
+                        return stan::math::erf(static_cast<double>(scaled_diff));
+                  } else {
+                        return scaled_diff.unaryExpr([](const double x) { return stan::math::erf(x); });
+                  }
+            }() - exp_term * erf_calc, m);
             cdf_log += sum_of_the_chunk(log_of(cdf_n), m);
             //// (cut KL1emnl: under kind 3 stock's deriv_1 is held, so the lines have its room)
             if (kind_of_the_partials == 3) {
