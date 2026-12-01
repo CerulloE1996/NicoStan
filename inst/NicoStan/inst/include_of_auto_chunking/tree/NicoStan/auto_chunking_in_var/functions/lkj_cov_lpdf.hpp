@@ -262,6 +262,36 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
                   d_values[i] = 1.0 / stan::math::sqrt(values[i + i * K]);
                   sums_of_the_adjoints_of_d[i] = 0.0;
             }
+            //// (cut LKC2: each block's nested tape below on numbers. Every node of it has one consumer, so its grad() is
+            ////  multiply_vv_vari::chain (rev/core/operator_multiplication.hpp:26-29, avi->adj_ += bvi->val_ * adj_;
+            ////  bvi->adj_ += avi->val_ * adj_) in reverse creation order: the element (t * d_j) then t = d_i * Y_ij, from
+            ////  the block's last element back. The same numbers in the same order of the adds; d's adjoints of the block in
+            ////  the `diagonal` room (unused until the last step) read as numbers, no node made)
+            double* const adjoints_of_d_of_the_block = reinterpret_cast<double*>(diagonal);
+            for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
+                  const long m = std::min(K - c0, columns_of_a_chunk);
+                  //// (y's block of numbers through its operand, so a held y is read in its store, design (B))
+                  const auto Yn = p103::own_block_of_the_chunk<double>(y, y_o, 0, c0, K, m, room_of_Y);
+                  for (long i = 0; i < K; i++) adjoints_of_d_of_the_block[i] = 0.0;
+                  for (long j = m - 1; j >= 0; j--) {
+                        for (long i = K - 1; i >= 0; i--) {
+                              const double A = corr_adjoints[i + (c0 + j) * K];
+                              const double d_i = d_values[i];
+                              const double Y_ij = Yn.coeff(i, j);
+                              //// (the element's node: t's adjoint d_j * A, d_j's t * A, t = d_i * Y_ij)
+                              const double t = d_i * Y_ij;
+                              const double adjoint_of_t = d_values[c0 + j] * A;
+                              adjoints_of_d_of_the_block[c0 + j] += t * A;
+                              //// (t's node: d_i's Y_ij * t's adjoint, Y_ij's d_i * t's adjoint, one add an element as
+                              ////  add_the_adjoints_of_the_block gave it)
+                              adjoints_of_d_of_the_block[i] += Y_ij * adjoint_of_t;
+                              y_o.partials[i + (c0 + j) * K] += d_i * adjoint_of_t;
+                        }
+                  }
+                  for (long i = 0; i < K; i++) sums_of_the_adjoints_of_d[i] += adjoints_of_d_of_the_block[i];
+            }
+#if 0
+            //// (each block's nested tape of before LKC2, kept, never compiled)
             for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                   const long m = std::min(K - c0, columns_of_a_chunk);
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
@@ -290,6 +320,7 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
                   // for (long i = 0; i < K; i++) y_o.partials[i + i * K] += diagonal[i].adj();
                   for (long i = 0; i < K; i++) sums_of_the_adjoints_of_d[i] += d[i].adj();
             }
+#endif
             //// (cut LKC1: Stan's own d = 1 / sqrt(diagonal) once, each d's adjoint seeded with its sum over the blocks)
             {
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
