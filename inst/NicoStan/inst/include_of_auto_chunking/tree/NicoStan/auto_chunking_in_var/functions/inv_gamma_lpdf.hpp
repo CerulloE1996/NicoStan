@@ -720,20 +720,6 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
       ////  workspace of the chunks, taken once and reused for every chunk. Stan's lgamma and digamma are its scalar
       ////  functions on each element, as apply_scalar_unary runs them. A chunk that fails Stan's checks takes no maths,
       ////  as Stan's checks throw first)
-      const auto lgamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::lgamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-            }
-      };
-      const auto digamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::digamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::digamma(x); });
-            }
-      };
       constexpr double infinity = std::numeric_limits<double>::infinity();
       workspace_of_a_chunk w_log_y, w_log_beta, w_inv_y;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
@@ -755,7 +741,15 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                   //// (cut SQ1: stock's sum(lgamma(alpha)) has no packets, one sequential redux through every chunk; before,
                   ////  sum_of_the_chunk, kept)
                   // if (alpha_o.is_a_column) sum_lgamma_alpha += sum_of_the_chunk(lgamma_of(alpha_val), n);
-                  if (alpha_o.is_a_column) add_the_sum_of_the_chunk(sum_lgamma_alpha, lgamma_of(alpha_val), n);
+                  if (alpha_o.is_a_column) {
+                        add_the_sum_of_the_chunk(sum_lgamma_alpha, [&]() {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                                    return stan::math::lgamma(static_cast<double>(alpha_val));
+                              } else {
+                                    return alpha_val.unaryExpr([](const double x) { return stan::math::lgamma(x); });
+                              }
+                        }(), n);
+                  }
             }
             if constexpr (alpha_beta_summand) {
                   const auto log_beta = w_log_beta.hold(log_of(beta_val), n);
@@ -763,7 +757,13 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                         sum_alpha_log_beta += sum_of_the_chunk(alpha_val * log_beta, n);
                   }
                   if constexpr (alpha_has_vars) {
-                        take_the_partials_of_the_chunk(alpha_o, s, n, log_beta - digamma_of(alpha_val) - log_y);
+                        take_the_partials_of_the_chunk(alpha_o, s, n, log_beta - [&]() {
+                              if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
+                                    return stan::math::digamma(static_cast<double>(alpha_val));
+                              } else {
+                                    return alpha_val.unaryExpr([](const double x) { return stan::math::digamma(x); });
+                              }
+                        }() - log_y);
                   }
             }
             if constexpr (y_alpha_summand) {
