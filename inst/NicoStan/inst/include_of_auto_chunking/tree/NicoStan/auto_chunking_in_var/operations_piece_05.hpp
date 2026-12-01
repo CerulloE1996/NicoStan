@@ -2046,6 +2046,15 @@ inline stan::math::vari_value<double>* var_of_a_handle(const std::uintptr_t hand
                       && (c09_chunk_active_of_this_chain() & 2) != 0) {
                         return vec_collapse_eval_held_row(k, i).vi_.get();
                   }
+                  //// (cut TH1d: a row of an operation made before an open loop chunk is made now, in this row, by the
+                  ////  tail below: a window entry or h.whole made in an earlier cycle of the chunk is no node a later
+                  ////  cycle may take (XR1), and h.whole filled inside the chunk would be gone after its flush)
+                  if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                      && (c09_chunk_active_of_this_chain() & 1) != 0
+                      && k < off_tls_aux().c09_pool_at_open) {
+                        const stan::math::var x = one_row_of_an_operand(operand_of_an_operation(k), i);
+                        return x.vi_.get();
+                  }
                   if (rows_are_cut(h.R)) {
                         const long chunk_len = std::max(1L, chunk_size_of(h.R));
                         const long b = (i / chunk_len) * chunk_len;
