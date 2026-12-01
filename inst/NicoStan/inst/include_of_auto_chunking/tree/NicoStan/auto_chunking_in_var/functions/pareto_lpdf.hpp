@@ -309,6 +309,142 @@ stan::return_type_t<T_y, T_scale, T_shape> pareto_lpdf_by_chunks(const T_y& y,
                                                                                       d_y_min));
                   }
             }
+      } else if constexpr ((sd9_y_is_scalar || sd9_y_is_contig_double)
+                           && !stan::is_constant_all<T_scale>::value && !stan::is_stan_scalar<std::decay_t<T_scale>>::value
+                           && stan::is_stan_scalar<std::decay_t<T_shape>>::value) {
+            const bool y_persists = [&]() -> bool {
+                  if constexpr (sd9_y_is_scalar) {
+                        return true;
+                  } else {
+                        return static_cast<long>(y.size()) == R
+                               && !::nico::auto_chunking::is_on_the_stack(&y)
+                               && !::nico::auto_chunking::is_on_the_stack(y.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(y_min, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const double* const y_ptr = [&]() -> const double* {
+                        if constexpr (sd9_y_is_scalar) {
+                              return nullptr;
+                        } else {
+                              return y.data();
+                        }
+                  }();
+                  const double y_sc = [&]() -> double {
+                        if constexpr (sd9_y_is_scalar) {
+                              return static_cast<double>(y);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  constexpr bool sd19_alpha_has_vars = !stan::is_constant_all<T_shape>::value;
+                  const double alpha_val = static_cast<double>(stan::math::value_of(alpha));
+                  stan::math::vari* const alpha_vi = [&]() -> stan::math::vari* {
+                        if constexpr (sd19_alpha_has_vars) {
+                              return alpha.vi_;
+                        } else {
+                              return nullptr;
+                        }
+                  }();
+                  if constexpr (sd19_alpha_has_vars) {
+                        if (::nico::made_once_per_chain::this_thread_has_a_chain()
+                            && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+                              note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), alpha_vi);
+                        }
+                  }
+                  const bool alpha_ok = alpha_val > 0.0 && std::isfinite(alpha_val);
+                  const double log_alpha = alpha_ok ? std::log(alpha_val) : 0.0;
+                  const double inv_alpha = alpha_ok ? (1.0 / alpha_val) : 0.0;
+                  const double log_y_scalar = (sd9_y_is_scalar && y_sc > 0.0) ? std::log(y_sc) : 0.0;
+                  constexpr bool sd19_alpha_summand = include_summand<propto, T_shape>::value;
+                  constexpr bool sd19_y_alpha_summand = include_summand<propto, T_y, T_shape>::value;
+                  constexpr bool sd19_y_min_alpha_summand = include_summand<propto, T_scale, T_shape>::value;
+                  double sum_log_y = 0.0;
+                  double sum_log_y_min = 0.0;
+                  double d_alpha = 0.0;
+                  bool every_row_checks = alpha_ok;
+                  bool a_y_below_its_y_min = false;
+                  bool has_bad_y = false;
+                  double first_bad_y = 0.0;
+                  bool has_bad_y_min = false;
+                  double first_bad_y_min = 0.0;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long m, const double* const vals) {
+                                                             bool chunk_ok = true;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double ym_k = vals[k];
+                                                                   if (!(ym_k > 0.0 && std::isfinite(ym_k))) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y_min) {
+                                                                               has_bad_y_min = true;
+                                                                               first_bad_y_min = ym_k;
+                                                                         }
+                                                                   }
+                                                                   const double y_k = sd9_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   if (std::isnan(y_k)) {
+                                                                         chunk_ok = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_k;
+                                                                         }
+                                                                   } else if (y_k < ym_k) {
+                                                                         a_y_below_its_y_min = true;
+                                                                   }
+                                                             }
+                                                             if (!chunk_ok) {
+                                                                   every_row_checks = false;
+                                                             }
+                                                             if (!alpha_ok || has_bad_y || has_bad_y_min || a_y_below_its_y_min) {
+                                                                   return;
+                                                             }
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double log_ym_k = std::log(vals[k]);
+                                                                   const double log_y_k = sd9_y_is_scalar ? log_y_scalar : std::log(y_ptr[b + k]);
+                                                                   if constexpr (sd19_y_alpha_summand) {
+                                                                         sum_log_y += log_y_k;
+                                                                   }
+                                                                   if constexpr (sd19_y_min_alpha_summand) {
+                                                                         sum_log_y_min += log_ym_k;
+                                                                   }
+                                                                   if constexpr (sd19_alpha_has_vars) {
+                                                                         d_alpha += inv_alpha + log_ym_k - log_y_k;
+                                                                   }
+                                                             }
+                                                       })) {
+                        if (!every_row_checks) {
+                              if (has_bad_y) {
+                                    stan::math::check_not_nan(function, "Random variable", first_bad_y);
+                              }
+                              if (has_bad_y_min) {
+                                    stan::math::check_positive_finite(function, "Scale parameter", first_bad_y_min);
+                              }
+                              if (!alpha_ok) {
+                                    stan::math::check_positive_finite(function, "Shape parameter", alpha_val);
+                              }
+                        }
+                        if constexpr (!include_summand<propto, T_y, T_scale, T_shape>::value) {
+                              return 0.0;
+                        }
+                        if (a_y_below_its_y_min) {
+                              return stan::math::var(stan::math::LOG_ZERO);
+                        }
+                        const double N_rows = static_cast<double>(R);
+                        double logp = 0.0;
+                        if constexpr (sd19_alpha_summand) {
+                              logp = log_alpha * N_rows;
+                        }
+                        if constexpr (sd19_y_alpha_summand) {
+                              logp -= (alpha_val + 1.0) * sum_log_y;
+                        }
+                        if constexpr (sd19_y_min_alpha_summand) {
+                              logp += alpha_val * sum_log_y_min;
+                        }
+                        return stan::math::var(new node_of_streamed_pareto_lpdf_y_min(logp, held_place, R, stream_chunk, alpha_val, alpha_vi, d_alpha));
+                  }
+            }
       }
       //// (cut MW3: the calculator's bytes of a row; before, chunk_size_of(R), kept)
       // const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R);
