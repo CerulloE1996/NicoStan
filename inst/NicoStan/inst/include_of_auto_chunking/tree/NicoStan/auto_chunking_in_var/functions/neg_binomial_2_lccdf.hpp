@@ -40,6 +40,81 @@
 namespace nico {
 namespace chunked_functions {
 
+//// (cut EX42: Task 20b streaming node of neg_binomial_2_lccdf over a pure-numbers held mu, phi numbers: 8 scalar and
+////  pointer fields on Stan's arena, nothing of R. Stock makes beta = phi / mu as vars and calls
+////  neg_binomial_lccdf(n, phi, beta) (prim/prob/neg_binomial_2_lccdf.hpp); mu's partial is neg_binomial_lccdf's partial
+////  of beta (partials<1>[i] -= d * pow(1 - p, n) * pow(p, alpha - 1) / (beta_func * Pi)) sent back by Stan's own
+////  callback of the division (rev/core/operator_division.hpp:106-110, divisor.adj -= vi.adj * dividend / (divisor.val *
+////  divisor.val)), worked out again in the reverse row by row; at the first row with n of INT_MAX stock returns
+////  build(negative_infinity()), the rows before it keeping their partial (stop_row_, R when none))
+class node_of_streamed_neg_binomial_2_lccdf final : public stan::math::vari {
+
+public:
+      const long mu_place_;
+      const long R_;
+      const long rows_of_a_chunk_;
+      const int* const n_ptr_;
+      const int n_scalar_;
+      const double* const phi_ptr_;
+      const double phi_scalar_;
+      const long stop_row_;
+
+      node_of_streamed_neg_binomial_2_lccdf(const double value,
+                                            const long mu_place,
+                                            const long R,
+                                            const long rows_of_a_chunk,
+                                            const int* const n_ptr,
+                                            const int n_scalar,
+                                            const double* const phi_ptr,
+                                            const double phi_scalar,
+                                            const long stop_row)
+          : stan::math::vari(value),
+            mu_place_(mu_place),
+            R_(R),
+            rows_of_a_chunk_(rows_of_a_chunk),
+            n_ptr_(n_ptr),
+            n_scalar_(n_scalar),
+            phi_ptr_(phi_ptr),
+            phi_scalar_(phi_scalar),
+            stop_row_(stop_row) {}
+
+      void chain() final {
+
+            namespace ac = ::nico::auto_chunking;
+            if (adj_ == 0.0) return;
+            const ac::state_of_the_thread& th = ac::state_of_this_thread();
+            if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
+            const double seed = adj_;
+            stream_pure_numbers_held_reverse(mu_place_,
+                                             R_,
+                                             rows_of_a_chunk_,
+                                             [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   for (long k = 0; k < m; k++) {
+                                                         if (b + k >= stop_row_) {
+                                                               adjs[k] = 0.0;
+                                                               continue;
+                                                         }
+                                                         const double n_dbl = static_cast<double>(n_ptr_ != nullptr ? n_ptr_[b + k] : n_scalar_);
+                                                         const double alpha_dbl = phi_ptr_ != nullptr ? phi_ptr_[b + k] : phi_scalar_;
+                                                         const double mu_dbl = vals[k];
+                                                         //// (stock's beta_vec[i] = phi_vec[i] / mu_vec[i])
+                                                         const double beta_dbl = alpha_dbl / mu_dbl;
+                                                         //// (neg_binomial_lccdf's row: inv_beta_p1, p, d, Pi, beta_func)
+                                                         const double inv_beta_p1 = stan::math::inv(beta_dbl + 1);
+                                                         const double p_dbl = beta_dbl * inv_beta_p1;
+                                                         const double d_dbl = stan::math::square(inv_beta_p1);
+                                                         const double Pi = 1.0 - stan::math::inc_beta(alpha_dbl, n_dbl + 1.0, p_dbl);
+                                                         const double beta_func = stan::math::beta(n_dbl + 1, alpha_dbl);
+                                                         const double X = d_dbl * std::pow(1 - p_dbl, n_dbl) * std::pow(p_dbl, alpha_dbl - 1) / (beta_func * Pi);
+                                                         //// (beta's adjoint seed * (-X), then Stan's callback of the division into mu)
+                                                         adjs[k] = -(((seed * (-X)) * alpha_dbl) / (mu_dbl * mu_dbl));
+                                                   }
+                                             });
+
+      }
+
+};
+
 template <typename T_n, typename T_location, typename T_precision>
 stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(const T_n& n,
                                                                             const T_location& mu,
@@ -49,6 +124,129 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(cons
       stan::math::check_consistent_sizes(function, "Random variable", n, "Location parameter", mu,
                                          "Precision Parameter", phi);
       const long R = static_cast<long>(stan::math::max_size(n, mu, phi));
+      //// (cut EX42: Task 20b streaming when mu is a pure-numbers held DAG, phi numbers and n ints that persist (guard 1);
+      ////  a phi with an adjoint, any other operands, or a stream the helper does not take, take the path below)
+      if constexpr (std::is_same<std::decay_t<T_location>, Eigen::Matrix<stan::math::var, -1, 1>>::value
+                    && (std::is_arithmetic<std::decay_t<T_precision>>::value
+                        || std::is_same<std::decay_t<T_precision>, std::vector<double>>::value
+                        || std::is_same<std::decay_t<T_precision>, Eigen::Matrix<double, -1, 1>>::value
+                        || std::is_same<std::decay_t<T_precision>, Eigen::Matrix<double, 1, -1>>::value
+                        || std::is_same<std::decay_t<T_precision>, Eigen::Map<Eigen::Matrix<double, -1, 1>>>::value
+                        || std::is_same<std::decay_t<T_precision>, Eigen::Map<const Eigen::Matrix<double, -1, 1>>>::value)
+                    && (std::is_integral<std::decay_t<T_n>>::value || std::is_same<std::decay_t<T_n>, std::vector<int>>::value)) {
+            constexpr bool ex42_n_is_a_number = std::is_integral<std::decay_t<T_n>>::value;
+            constexpr bool ex42_phi_is_a_number = std::is_arithmetic<std::decay_t<T_precision>>::value;
+            const bool n_persists = [&]() -> bool {
+                  if constexpr (ex42_n_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(n.size()) == R && !::nico::auto_chunking::is_on_the_stack(&n)
+                               && !::nico::auto_chunking::is_on_the_stack(n.data());
+                  }
+            }();
+            const bool phi_persists = [&]() -> bool {
+                  if constexpr (ex42_phi_is_a_number) {
+                        return true;
+                  } else {
+                        return static_cast<long>(phi.size()) == R && !::nico::auto_chunking::is_on_the_stack(&phi)
+                               && !::nico::auto_chunking::is_on_the_stack(phi.data());
+                  }
+            }();
+            long held_place = -1;
+            if (R > 0 && n_persists && phi_persists && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
+                  const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const int* const n_ptr = [&]() -> const int* {
+                        if constexpr (ex42_n_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return n.data();
+                        }
+                  }();
+                  const int n_sc = [&]() -> int {
+                        if constexpr (ex42_n_is_a_number) {
+                              return static_cast<int>(n);
+                        } else {
+                              return 0;
+                        }
+                  }();
+                  const double* const phi_ptr = [&]() -> const double* {
+                        if constexpr (ex42_phi_is_a_number) {
+                              return nullptr;
+                        } else {
+                              return phi.data();
+                        }
+                  }();
+                  const double phi_sc = [&]() -> double {
+                        if constexpr (ex42_phi_is_a_number) {
+                              return static_cast<double>(phi);
+                        } else {
+                              return 0.0;
+                        }
+                  }();
+                  double P = 0.0;
+                  bool has_bad_mu = false;
+                  double first_bad_mu = 0.0;
+                  bool has_bad_phi = false;
+                  double first_bad_phi = 0.0;
+                  bool has_bad_beta = false;
+                  double first_bad_beta = 0.0;
+                  bool an_n_below_0 = false;
+                  bool an_n_of_int_max = false;
+                  long first_int_max = R;
+                  if (stream_pure_numbers_held_forward(held_place,
+                                                       R,
+                                                       stream_chunk,
+                                                       [&](const long b, const long c, const double* const vals) {
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double alpha_k = phi_ptr != nullptr ? phi_ptr[b + k] : phi_sc;
+                                                                   if (!(vals[k] > 0.0 && std::isfinite(vals[k])) && !has_bad_mu) {
+                                                                         has_bad_mu = true;
+                                                                         first_bad_mu = vals[k];
+                                                                   }
+                                                                   if (!(alpha_k > 0.0 && std::isfinite(alpha_k)) && !has_bad_phi) {
+                                                                         has_bad_phi = true;
+                                                                         first_bad_phi = alpha_k;
+                                                                   }
+                                                                   const double beta_k = alpha_k / vals[k];
+                                                                   if (!(beta_k > 0.0 && std::isfinite(beta_k)) && !has_bad_beta) {
+                                                                         has_bad_beta = true;
+                                                                         first_bad_beta = beta_k;
+                                                                   }
+                                                                   const int n_k = n_ptr != nullptr ? n_ptr[b + k] : n_sc;
+                                                                   if (n_k < 0) an_n_below_0 = true;
+                                                                   if (n_k == std::numeric_limits<int>::max() && !an_n_of_int_max) {
+                                                                         an_n_of_int_max = true;
+                                                                         first_int_max = b + k;
+                                                                   }
+                                                             }
+                                                             if (has_bad_mu || has_bad_phi || has_bad_beta || an_n_below_0 || an_n_of_int_max) return;
+                                                             //// (stock's beta = phi / mu, then neg_binomial_lccdf's loop, row after row in its order:
+                                                             ////  P += log(Pi), Pi = 1.0 - inc_beta(phi, n + 1.0, p))
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double n_dbl = static_cast<double>(n_ptr != nullptr ? n_ptr[b + k] : n_sc);
+                                                                   const double alpha_dbl = phi_ptr != nullptr ? phi_ptr[b + k] : phi_sc;
+                                                                   const double beta_dbl = alpha_dbl / vals[k];
+                                                                   const double inv_beta_p1 = stan::math::inv(beta_dbl + 1);
+                                                                   const double p_dbl = beta_dbl * inv_beta_p1;
+                                                                   P += std::log(1.0 - stan::math::inc_beta(alpha_dbl, n_dbl + 1.0, p_dbl));
+                                                             }
+                                                       })) {
+                        //// (guard 3: Stan's checks in stock's order: mu, then phi, then neg_binomial_lccdf's own check of beta)
+                        if (has_bad_mu) stan::math::check_positive_finite(function, "Location parameter", first_bad_mu);
+                        if (has_bad_phi) stan::math::check_positive_finite(function, "Precision parameter", first_bad_phi);
+                        if (has_bad_beta) stan::math::check_positive_finite("neg_binomial_lccdf", "Inverse scale parameter", first_bad_beta);
+                        //// (neg_binomial_lccdf: any n below 0 returns ops_partials.build(0.0), every partial 0)
+                        if (an_n_below_0) return stan::math::var(0.0);
+                        //// (neg_binomial_lccdf: the first row with n of INT_MAX returns ops_partials.build(negative_infinity()),
+                        ////  the rows before it keeping their partial)
+                        if (an_n_of_int_max) {
+                              return stan::math::var(new node_of_streamed_neg_binomial_2_lccdf(stan::math::NEGATIVE_INFTY, held_place, R, stream_chunk, n_ptr, n_sc, phi_ptr, phi_sc, first_int_max));
+                        }
+                        return stan::math::var(new node_of_streamed_neg_binomial_2_lccdf(P, held_place, R, stream_chunk, n_ptr, n_sc, phi_ptr, phi_sc, R));
+                  }
+            }
+      }
       //// (was: const long rows_of_a_chunk = ::nico::auto_chunking::chunk_size_of(R); now the recipe's calculator call)
       constexpr long bytes_of_a_row = bytes_of_a_row_of<T_n>() + bytes_of_a_row_of<T_location>()
           + bytes_of_a_row_of<T_precision>();
