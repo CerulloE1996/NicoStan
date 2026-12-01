@@ -146,30 +146,8 @@ stan::return_type_t<T_rate> poisson_lcdf_by_chunks(const T_n& n,
       operand_run_by_chunks& lambda_o = o[0];
       constexpr bool lambda_has_vars = !stan::is_constant_all<T_rate>::value;
       constexpr bool n_is_a_scalar = std::is_integral<std::decay_t<T_n>>::value;
-      //// (Stan's gamma_q and lgamma of numbers or of a chunk's arrays: Stan's scalar gamma_q and lgamma on each
-      ////  element, as apply_scalar_binary and apply_scalar_unary run them)
-      const auto gamma_q_of = [](const auto& a, const auto& b) {
-            using A = std::decay_t<decltype(a)>;
-            using B = std::decay_t<decltype(b)>;
-            if constexpr (std::is_arithmetic<A>::value && std::is_arithmetic<B>::value) {
-                  return stan::math::gamma_q(static_cast<double>(a), static_cast<double>(b));
-            } else if constexpr (std::is_arithmetic<A>::value) {
-                  const double a_number = static_cast<double>(a);
-                  return b.unaryExpr([a_number](const double x) { return stan::math::gamma_q(a_number, x); });
-            } else if constexpr (std::is_arithmetic<B>::value) {
-                  const double b_number = static_cast<double>(b);
-                  return a.unaryExpr([b_number](const double x) { return stan::math::gamma_q(x, b_number); });
-            } else {
-                  return a.binaryExpr(b, [](const double x, const double z) { return stan::math::gamma_q(x, z); });
-            }
-      };
-      const auto lgamma_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::lgamma(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::lgamma(x); });
-            }
-      };
+      //// (Stan's gamma_q and lgamma of numbers or of a chunk's arrays, written in place below: Stan's scalar gamma_q
+      ////  and lgamma on each element, as apply_scalar_binary and apply_scalar_unary run them)
       double P = 0.0;
       bool every_row_checks = true;
       bool a_count_below_0 = false;
@@ -199,13 +177,35 @@ stan::return_type_t<T_rate> poisson_lcdf_by_chunks(const T_n& n,
             a_count_below_0 = a_count_below_0 || any_one_of(n_c < 0);
             if (!every_row_checks || a_count_below_0) continue;
             //// (Stan's own values, the chunk's rows)
-            const auto log_Pi = w_log_Pi.hold(log_of(gamma_q_of(n_val + 1.0, lambda_val)), c);
+            const auto log_Pi = w_log_Pi.hold(log_of([&]() {
+                  const auto n_val_plus_1 = n_val + 1.0;
+                  constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<decltype(n_val_plus_1)>>::value;
+                  constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<decltype(lambda_val)>>::value;
+                  if constexpr (a_is_a_number && b_is_a_number) {
+                        return stan::math::gamma_q(static_cast<double>(n_val_plus_1), static_cast<double>(lambda_val));
+                  } else if constexpr (a_is_a_number) {
+                        const double a_number = static_cast<double>(n_val_plus_1);
+                        return lambda_val.unaryExpr([a_number](const double x) { return stan::math::gamma_q(a_number, x); });
+                  } else if constexpr (b_is_a_number) {
+                        const double b_number = static_cast<double>(lambda_val);
+                        return n_val_plus_1.unaryExpr([b_number](const double x) { return stan::math::gamma_q(x, b_number); });
+                  } else {
+                        return n_val_plus_1.binaryExpr(lambda_val, [](const double x, const double z) { return stan::math::gamma_q(x, z); });
+                  }
+            }()), c);
             P += sum_of_the_chunk(log_Pi, c);
             //// (Stan's partials, the chunk's rows)
             if constexpr (lambda_has_vars) {
                   take_the_partials_of_the_chunk(
                       lambda_o, s, c,
-                      -exp_of(n_val * log_of(lambda_val) - lambda_val - lgamma_of(n_val + 1.0) - log_Pi));
+                      -exp_of(n_val * log_of(lambda_val) - lambda_val - [&]() {
+                            const auto n_val_plus_1 = n_val + 1.0;
+                            if constexpr (std::is_arithmetic<std::decay_t<decltype(n_val_plus_1)>>::value) {
+                                  return stan::math::lgamma(static_cast<double>(n_val_plus_1));
+                            } else {
+                                  return n_val_plus_1.unaryExpr([](const double x) { return stan::math::lgamma(x); });
+                            }
+                      }() - log_Pi));
             }
       }
       //// (the loop of one element at a time this body replaces, kept)
