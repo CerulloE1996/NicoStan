@@ -1402,6 +1402,13 @@ inline void register_an_element_read(operation& op,
       operation& h = state_of_this_thread().pool[o.operation];
       //// (an open recurrence can still append rows that read this node: batching at the first read reverses out of order)
       if (h.R <= 0 || op.winning_row < 0 || op.winning_row >= h.R || is_open_recurrence(h)) return;
+      //// (cut EB1: a read made inside an open loop chunk of an operation made before it is not batched: the chunk's
+      ////  flush reverses it and gives its operation back, so a batch it led would never run for the reads after it;
+      ////  its node runs its own row in its chunk's reverse)
+      if (::nico::made_once_per_chain::this_thread_has_a_chain() && (c09_chunk_active_of_this_chain() & 1) != 0
+          && o.operation < off_tls_aux().c09_pool_at_open) {
+            return;
+      }
       if (h.evaluation_of_the_element_reads != state_of_this_thread().evaluations) {
             h.evaluation_of_the_element_reads = state_of_this_thread().evaluations;
             h.first_element_read = k;
@@ -1747,7 +1754,13 @@ inline stan::math::var one_row_of_an_operand(const operand& o,
       }
       {
             state_of_the_thread& st_er = state_of_this_thread();
+            //// (cut EB1 b: no kept-row node joins a batch from inside an open loop chunk for an operation made before it,
+            ////  as EB1 keeps the element reads there out of the batch)
+            const bool a_read_in_an_open_chunk_of_an_earlier_operation
+                = ::nico::made_once_per_chain::this_thread_has_a_chain() && (c09_chunk_active_of_this_chain() & 1) != 0
+                  && o.operation < off_tls_aux().c09_pool_at_open;
             if (o.kind == held_operation && o.operation >= 0 && o.operation < st_er.taken
+                && !a_read_in_an_open_chunk_of_an_earlier_operation
                 && o.stride == 1 && o.positions == nullptr
                 && st_er.inside == 0 && !st_er.reverse_ran
                 && stan::math::ChainableStack::instance_ != nullptr
