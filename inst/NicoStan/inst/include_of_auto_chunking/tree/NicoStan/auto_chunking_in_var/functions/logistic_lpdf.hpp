@@ -657,15 +657,6 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lpdf_by_chunks(const T_y& y,
       ////  one value times N, as Stan's sum(...) * N / size(...))
       constexpr bool sigma_summand = include_summand<propto, T_scale>::value;
       constexpr bool sigma_is_a_column = !stan::is_stan_scalar<std::decay_t<T_scale>>::value;
-      //// (Stan's log1p_exp of a number or of a chunk's array: Stan's scalar log1p_exp on each element, as
-      ////  apply_scalar_unary runs it)
-      const auto log1p_exp_of = [](const auto& e) {
-            if constexpr (std::is_arithmetic<std::decay_t<decltype(e)>>::value) {
-                  return stan::math::log1p_exp(static_cast<double>(e));
-            } else {
-                  return e.unaryExpr([](const double x) { return stan::math::log1p_exp(x); });
-            }
-      };
       double sum_y_minus_mu_div_sigma = 0.0;
       double sum_log1p_exp_of_minus_y_minus_mu_div_sigma = 0.0;
       double sum_log_sigma = 0.0;
@@ -705,7 +696,14 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lpdf_by_chunks(const T_y& y,
             //// (cut SQ1: stock's sum(log1p_exp(-z)) has no packets, one sequential redux through every chunk; before,
             ////  sum_of_the_chunk, kept)
             // sum_log1p_exp_of_minus_y_minus_mu_div_sigma += sum_of_the_chunk(log1p_exp_of(-y_minus_mu_div_sigma), n);
-            add_the_sum_of_the_chunk(sum_log1p_exp_of_minus_y_minus_mu_div_sigma, log1p_exp_of(-y_minus_mu_div_sigma), n);
+            add_the_sum_of_the_chunk(sum_log1p_exp_of_minus_y_minus_mu_div_sigma, [&]() {
+                  const auto minus_z = -y_minus_mu_div_sigma;
+                  if constexpr (std::is_arithmetic<std::decay_t<decltype(minus_z)>>::value) {
+                        return stan::math::log1p_exp(static_cast<double>(minus_z));
+                  } else {
+                        return minus_z.unaryExpr([](const double x) { return stan::math::log1p_exp(x); });
+                  }
+            }(), n);
             if constexpr (sigma_summand && sigma_is_a_column) {
                   sum_log_sigma += sum_of_the_chunk(log_of(sigma_val), n);
             }
