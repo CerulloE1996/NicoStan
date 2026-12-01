@@ -75,48 +75,28 @@ struct fmax_run_by_chunks {
 ////  keeps what it returns, as functions/diag_matrix.hpp:95-120 keeps v's own vars: no values, adjoints, node or
 ////  reverse of our own. They sit in the store of the evaluation; a held operand's vars of a chunk's rows come from the
 ////  engine's read at rows, never its data(). A pair this does not cover keeps the pair route.)
-template <typename T>
-inline std::uintptr_t operation_of_an_operand_of_fmax(const T& x) {
-
-      namespace ac = ::nico::auto_chunking;
-      if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
-            const auto& st = ac::storage_of(const_cast<std::decay_t<T>&>(x));
-            return st.nico_holds_an_operation() ? st.nico_operation() : 0;
-      } else {
-            (void)x;
-            return 0;
-      }
-
-}
-template <typename T>
-inline bool is_an_operand_stans_own_vars_can_read(const T& x) {
-
-      namespace ac = ::nico::auto_chunking;
-      if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value) {
-            (void)x;
-            return true;
-      } else if constexpr (std::is_same<std::decay_t<T>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
-            //// (a column of vars: held as an operation, read at rows; or plain and not a read of the nuisance block)
-            const auto& st = ac::storage_of(const_cast<std::decay_t<T>&>(x));
-            return st.nico_holds_an_operation() || !st.nico_is_a_nuisance();
-      } else if constexpr (stan::is_eigen_col_vector<std::decay_t<T>>::value
-                           && std::is_arithmetic<stan::value_type_t<std::decay_t<T>>>::value) {
-            (void)x;
-            return true;
-      } else {
-            (void)x;
-            return false;
-      }
-
-}
 template <typename Result, typename Of, typename A, typename B, typename F>
 Result pair_returning_stans_own_vars_by_chunks(const A& a,
                                                const B& b,
                                                const F& stans_own) {
 
       namespace ac = ::nico::auto_chunking;
-      const std::uintptr_t a_operation = operation_of_an_operand_of_fmax(a);
-      const std::uintptr_t b_operation = operation_of_an_operand_of_fmax(b);
+      const std::uintptr_t a_operation = [&]() -> std::uintptr_t {
+            if constexpr (std::is_same<std::decay_t<A>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                  const auto& st = ac::storage_of(const_cast<std::decay_t<A>&>(a));
+                  return st.nico_holds_an_operation() ? st.nico_operation() : 0;
+            } else {
+                  return 0;
+            }
+      }();
+      const std::uintptr_t b_operation = [&]() -> std::uintptr_t {
+            if constexpr (std::is_same<std::decay_t<B>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                  const auto& st = ac::storage_of(const_cast<std::decay_t<B>&>(b));
+                  return st.nico_holds_an_operation() ? st.nico_operation() : 0;
+            } else {
+                  return 0;
+            }
+      }();
       //// (two held columns would share the engine's one read at rows: the pair route keeps them)
       //// (an operand of numbers keeps the pair route too: where the number wins, stock makes a new leaf node,
       ////  stan::math::var(b), one a row on the main tape; the 22:1x ruling puts one node on the main tape, so only two
@@ -126,8 +106,33 @@ Result pair_returning_stans_own_vars_by_chunks(const A& a,
       if constexpr (!both_have_vars) {
             return elementwise_of_a_pair_by_chunks<Of, Result>(a, b);
       }
-      if (!is_an_operand_stans_own_vars_can_read(a) || !is_an_operand_stans_own_vars_can_read(b)
-          || (a_operation != 0 && b_operation != 0)) {
+      const bool a_can_read = [&]() -> bool {
+            if constexpr (stan::is_stan_scalar<std::decay_t<A>>::value) {
+                  return true;
+            } else if constexpr (std::is_same<std::decay_t<A>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                  const auto& st = ac::storage_of(const_cast<std::decay_t<A>&>(a));
+                  return st.nico_holds_an_operation() || !st.nico_is_a_nuisance();
+            } else if constexpr (stan::is_eigen_col_vector<std::decay_t<A>>::value
+                                 && std::is_arithmetic<stan::value_type_t<std::decay_t<A>>>::value) {
+                  return true;
+            } else {
+                  return false;
+            }
+      }();
+      const bool b_can_read = [&]() -> bool {
+            if constexpr (stan::is_stan_scalar<std::decay_t<B>>::value) {
+                  return true;
+            } else if constexpr (std::is_same<std::decay_t<B>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                  const auto& st = ac::storage_of(const_cast<std::decay_t<B>&>(b));
+                  return st.nico_holds_an_operation() || !st.nico_is_a_nuisance();
+            } else if constexpr (stan::is_eigen_col_vector<std::decay_t<B>>::value
+                                 && std::is_arithmetic<stan::value_type_t<std::decay_t<B>>>::value) {
+                  return true;
+            } else {
+                  return false;
+            }
+      }();
+      if (!a_can_read || !b_can_read || (a_operation != 0 && b_operation != 0)) {
             return elementwise_of_a_pair_by_chunks<Of, Result>(a, b);
       }
       const long ra = rows_of_an_operand_of_a_pair(a);
@@ -136,45 +141,47 @@ Result pair_returning_stans_own_vars_by_chunks(const A& a,
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<A>() + bytes_of_a_row_of<B>() + 8);
       static_assert(sizeof(stan::math::var) == sizeof(double), "a stan::math::var is one node's pointer, one number");
       stan::math::var* const x = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(R));
-      //// (one operand's element i of the chunk from s: a scalar is the same one for every row)
-      const auto element_of = [](const auto& o, const stan::math::var* const vars_of_the_chunk, const long s,
-                                 const long i) -> decltype(auto) {
-            if constexpr (stan::is_stan_scalar<std::decay_t<decltype(o)>>::value) {
-                  (void)vars_of_the_chunk;
-                  (void)s;
-                  (void)i;
-                  return (o);
-            } else if constexpr (std::is_same<std::decay_t<decltype(o)>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
-                  (void)o;
-                  (void)s;
-                  return (vars_of_the_chunk[i]);
-            } else {
-                  (void)vars_of_the_chunk;
-                  return static_cast<double>(o.coeff(s + i));
-            }
-      };
-      const auto vars_of_the_chunk_of = [](const auto& o, const std::uintptr_t operation, const long s,
-                                           const long n) -> const stan::math::var* {
-            if constexpr (std::is_same<std::decay_t<decltype(o)>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
-                  if (operation == 0) return o.data() + s;
-                  long* const rows_of_the_chunk = ::nico::auto_chunking::rows_kept_for_a_read(n);
-                  for (long i = 0; i < n; i++) rows_of_the_chunk[i] = s + i;
-                  return ::nico::auto_chunking::vars_of_the_operation_at_rows(operation, rows_of_the_chunk, n);
-            } else {
-                  (void)o;
-                  (void)operation;
-                  (void)s;
-                  (void)n;
-                  return nullptr;
-            }
-      };
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long n = std::min(R, s + rows_of_a_chunk) - s;
             ac::inside_the_engine in_a_chunk;
-            const stan::math::var* const a_vars = vars_of_the_chunk_of(a, a_operation, s, n);
-            const stan::math::var* const b_vars = vars_of_the_chunk_of(b, b_operation, s, n);
+            const stan::math::var* const a_vars = [&]() -> const stan::math::var* {
+                  if constexpr (std::is_same<std::decay_t<A>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                        if (a_operation == 0) return a.data() + s;
+                        long* const rows_of_the_chunk = ::nico::auto_chunking::rows_kept_for_a_read(n);
+                        for (long i = 0; i < n; i++) rows_of_the_chunk[i] = s + i;
+                        return ::nico::auto_chunking::vars_of_the_operation_at_rows(a_operation, rows_of_the_chunk, n);
+                  } else {
+                        return nullptr;
+                  }
+            }();
+            const stan::math::var* const b_vars = [&]() -> const stan::math::var* {
+                  if constexpr (std::is_same<std::decay_t<B>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                        if (b_operation == 0) return b.data() + s;
+                        long* const rows_of_the_chunk = ::nico::auto_chunking::rows_kept_for_a_read(n);
+                        for (long i = 0; i < n; i++) rows_of_the_chunk[i] = s + i;
+                        return ::nico::auto_chunking::vars_of_the_operation_at_rows(b_operation, rows_of_the_chunk, n);
+                  } else {
+                        return nullptr;
+                  }
+            }();
             for (long i = 0; i < n; i++) {
-                  new (&x[s + i]) stan::math::var(stans_own(element_of(a, a_vars, s, i), element_of(b, b_vars, s, i)));
+                  new (&x[s + i]) stan::math::var(stans_own([&]() -> decltype(auto) {
+                        if constexpr (stan::is_stan_scalar<std::decay_t<A>>::value) {
+                              return (a);
+                        } else if constexpr (std::is_same<std::decay_t<A>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                              return (a_vars[i]);
+                        } else {
+                              return static_cast<double>(a.coeff(s + i));
+                        }
+                  }(), [&]() -> decltype(auto) {
+                        if constexpr (stan::is_stan_scalar<std::decay_t<B>>::value) {
+                              return (b);
+                        } else if constexpr (std::is_same<std::decay_t<B>, Eigen::Matrix<stan::math::var, -1, 1>>::value) {
+                              return (b_vars[i]);
+                        } else {
+                              return static_cast<double>(b.coeff(s + i));
+                        }
+                  }()));
             }
       }
       Result result;

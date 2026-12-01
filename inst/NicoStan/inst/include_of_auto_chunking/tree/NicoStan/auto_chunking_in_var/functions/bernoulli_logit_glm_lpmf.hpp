@@ -14,24 +14,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's signs = 2 y - 1 of rows [s, s + n): a scalar y its number, a column of ints read in place as numbers)
-template <typename T_y>
-inline auto signs_of_bernoulli_logit_glm(const T_y& y,
-                                         const long s,
-                                         const long n) {
-
-      if constexpr (stan::is_stan_scalar<std::decay_t<T_y>>::value) {
-            (void)s;
-            (void)n;
-            return 2.0 * static_cast<double>(y) - 1.0;
-      } else {
-            using integer_of_y = std::decay_t<decltype(*y.data())>;
-            return 2.0 * Eigen::Map<const Eigen::Array<integer_of_y, -1, 1>>(y.data() + s, n).template cast<double>()
-                   - 1.0;
-      }
-
-}
-
 template <bool propto, typename T_y, typename T_x, typename T_alpha, typename T_beta>
 stan::return_type_t<T_x, T_alpha, T_beta> bernoulli_logit_glm_lpmf_by_chunks(const T_y& y,
                                                                              const T_x& x,
