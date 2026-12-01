@@ -1770,8 +1770,11 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
                               k = k_of_the_row;
                         }
                   } else if (chain_of_the_write.scalar_vec_loop_armed != 0 && aux.scalar_vec_loop_target != nullptr) {
+                        //// (cut SV4 b: a column holds ((F + 1) << 3) | 1, a row ((F + 1) << 3) | 4, and a bare 1 or 4 holds
+                        ////  nothing yet; the armed target is never a read of the nuisance block (plain_write arms only a
+                        ////  plain vector), and a pointer gives a number past taken, refused below)
                         const std::uintptr_t vector_bits = *reinterpret_cast<const std::uintptr_t*>(aux.scalar_vec_loop_target);
-                        if ((vector_bits & 1) != 0 && vector_bits != 1) {
+                        if ((((vector_bits & 7) == 1) || ((vector_bits & 7) == 4)) && vector_bits != 1 && vector_bits != 4) {
                               const long k_of_the_vector = static_cast<long>(vector_bits >> 3) - 1;
                               if (k_of_the_vector >= 0 && k_of_the_vector < thread_of_the_write.taken) k = k_of_the_vector;
                         }
