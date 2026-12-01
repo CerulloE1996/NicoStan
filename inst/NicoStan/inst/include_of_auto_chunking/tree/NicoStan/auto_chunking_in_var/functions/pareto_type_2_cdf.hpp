@@ -14,28 +14,6 @@
 namespace nico {
 namespace chunked_functions {
 
-//// (Stan's pow of a chunk, as apply_scalar_binary runs it: std::pow on each pair of elements, a number paired with
-////  every element; two numbers take std::pow)
-template <typename A, typename B>
-inline auto pow_of_pareto_type_2_cdf(const A& a,
-                                     const B& b) {
-
-      constexpr bool a_is_a_number = std::is_arithmetic<std::decay_t<A>>::value;
-      constexpr bool b_is_a_number = std::is_arithmetic<std::decay_t<B>>::value;
-      if constexpr (a_is_a_number && b_is_a_number) {
-            return std::pow(static_cast<double>(a), static_cast<double>(b));
-      } else if constexpr (b_is_a_number) {
-            const double p = static_cast<double>(b);
-            return a.unaryExpr([p](const double x) { return std::pow(x, p); });
-      } else if constexpr (a_is_a_number) {
-            const double base = static_cast<double>(a);
-            return b.unaryExpr([base](const double x) { return std::pow(base, x); });
-      } else {
-            return a.binaryExpr(b, [](const double x, const double p) { return std::pow(x, p); });
-      }
-
-}
-
 //// (cut EX56: the streaming node of pareto_type_2_cdf over two pure-numbers held columns, lambda and alpha, through
 ////  TH2, mu a number, EX54's form as a product (EX45, beta_cdf.hpp): 8 scalar and pointer fields on Stan's arena,
 ////  nothing of R. Stock's edge<2> = (mu - y) / lambda * grad_1_2 and partials<3> = log(temp) * p1_pow_alpha * P_div_Pn
@@ -265,7 +243,21 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> pareto_type_2_cdf_by_chunks(co
                                && every_one_of(y_val >= mu_val);
             const auto summed = w_summed.hold(lambda_val + y_val - mu_val, n);
             const auto temp = w_temp.hold(summed / lambda_val, n);
-            const auto p1_pow_alpha = w_p1_pow_alpha.hold(pow_of_pareto_type_2_cdf(temp, -alpha_val), n);
+            const auto p1_pow_alpha = w_p1_pow_alpha.hold([&]() {
+                  constexpr bool temp_is_a_number = std::is_arithmetic<std::decay_t<decltype(temp)>>::value;
+                  constexpr bool alpha_is_a_number = std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value;
+                  if constexpr (temp_is_a_number && alpha_is_a_number) {
+                        return std::pow(static_cast<double>(temp), -static_cast<double>(alpha_val));
+                  } else if constexpr (alpha_is_a_number) {
+                        const double p = -static_cast<double>(alpha_val);
+                        return temp.unaryExpr([p](const double x) { return std::pow(x, p); });
+                  } else if constexpr (temp_is_a_number) {
+                        const double base = static_cast<double>(temp);
+                        return alpha_val.unaryExpr([base](const double a) { return std::pow(base, -a); });
+                  } else {
+                        return temp.binaryExpr(alpha_val, [](const double x, const double a) { return std::pow(x, -a); });
+                  }
+            }(), n);
             if constexpr (std::is_arithmetic<std::decay_t<decltype(p1_pow_alpha)>>::value) {
                   P *= 1.0 - p1_pow_alpha;
             } else {
