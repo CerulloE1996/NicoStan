@@ -372,8 +372,18 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
                   for (long i = 0; i < K; i++) sums_of_the_adjoints_of_d[i] += d[i].adj();
             }
 #endif
-            //// (cut LKC1: Stan's own d = 1 / sqrt(diagonal) once, each d's adjoint seeded with its sum over the blocks)
-            {
+            //// (cut LKC4: Stan's rev/core/operator_division.hpp + rev/fun/sqrt.hpp chain() callbacks on doubles for
+            ////  d_i = 1 / sqrt(y_ii), zero nested_rev_autodiff. Original nested_rev_autodiff block preserved in else)
+            constexpr bool lkc4_number_callbacks = true;
+            if constexpr (lkc4_number_callbacks) {
+                  for (long i = 0; i < K; i++) {
+                        const double y_ii = values[i + i * K];
+                        const double s_i = std::sqrt(y_ii);
+                        const double s_adj = -sums_of_the_adjoints_of_d[i] / (s_i * s_i);
+                        y_o.partials[i + i * K] += (s_adj != 0.0 && s_i != 0.0) ? (s_adj / (2.0 * s_i)) : 0.0;
+                  }
+            } else {
+                  //// (cut LKC1: Stan's own d = 1 / sqrt(diagonal) once, each d's adjoint seeded with its sum over the blocks)
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
                   const stan::math::nested_rev_autodiff nested;
                   for (long i = 0; i < K; i++) new (diagonal + i) stan::math::var(values[i + i * K]);
