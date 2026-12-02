@@ -301,17 +301,20 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(cons
       //// (the second pass, chunk by chunk: stock's own neg_binomial_2_lccdf on each row's own vars; at the first count
       ////  equal to the largest int, minus infinity as stock's neg_binomial_lccdf returns it, the rows after it zero)
       double P = 0.0;
-      //// (the chunk's vars of each operand with vars: one piece of the store, taken once, reused for every chunk, as
-      ////  categorical_logit_lpmf.hpp:134-135)
+      //// (cut NB2b, as PR1/OF1/QFD4/GP3/VM1/WI1: Stan's exact rev/core division callbacks on numbers)
+      constexpr bool nb2_number_callbacks = true;
       stan::math::var* const mu_vars_of_a_chunk
-          = mu_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                        : nullptr;
+          = (!nb2_number_callbacks && mu_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const phi_vars_of_a_chunk
-          = phi_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                         : nullptr;
-      //// (each row's beta = phi / mu, made by Stan's own division on the row's vars, stock neg_binomial_2_lccdf.hpp :46-51)
+          = (!nb2_number_callbacks && phi_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const beta_vars_of_a_chunk
-          = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
+          = (!nb2_number_callbacks)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       //// (cut EX4g: a scalar phi's digamma once, as stock's digammaAlpha_vec, sized to alpha = phi,
       ////  prim/prob/neg_binomial_lccdf.hpp :70-81 through neg_binomial_2_lccdf.hpp :45)
       double digamma_phi_of_a_scalar = 0.0;
@@ -331,14 +334,56 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lccdf_by_chunks(cons
       }
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
-            //// (the chunk's first count equal to the largest int, if any: the elements before it run, then minus infinity
-            ////  as stock's neg_binomial_lccdf returns it, the rows from it zero)
             long e_run = e;
             for (long i = s; i < e; i++) {
                   if (n_vec[i] == std::numeric_limits<int>::max()) {
                         e_run = i;
                         break;
                   }
+            }
+            if constexpr (nb2_number_callbacks) {
+                  for (long i = s; i < e_run; i++) {
+                        const double n_dbl = n_vec[i];
+                        const double mu_dbl = mu_o.value(i);
+                        const double alpha_dbl = phi_o.value(i);
+                        const double beta_dbl = alpha_dbl / mu_dbl;
+                        const double inv_beta_p1 = stan::math::inv(beta_dbl + 1.0);
+                        const double p_dbl = beta_dbl * inv_beta_p1;
+                        const double d_dbl = stan::math::square(inv_beta_p1);
+                        const double Pi = 1.0 - stan::math::inc_beta(alpha_dbl, n_dbl + 1.0, p_dbl);
+                        const double beta_func = stan::math::beta(n_dbl + 1.0, alpha_dbl);
+                        P += std::log(Pi);
+                        const double beta_a = -(d_dbl * std::pow(1.0 - p_dbl, n_dbl) * std::pow(p_dbl, alpha_dbl - 1.0)
+                                                / (beta_func * Pi));
+                        if constexpr (mu_has_vars) {
+                              mu_o.take_the_partial(i, -(beta_a * alpha_dbl) / (mu_dbl * mu_dbl));
+                        }
+                        if constexpr (phi_has_vars) {
+                              double g1 = 0.0;
+                              double g2 = 0.0;
+                              stan::math::grad_reg_inc_beta(g1, g2, alpha_dbl, n_dbl + 1.0, p_dbl,
+                                                            phi_o.is_a_column
+                                                                ? static_cast<double>(stan::math::digamma(alpha_dbl))
+                                                                : digamma_phi_of_a_scalar,
+                                                            n_is_one_number
+                                                                ? digamma_n_of_a_scalar
+                                                                : static_cast<double>(stan::math::digamma(n_dbl + 1.0)),
+                                                            n_is_one_number && !phi_o.is_a_column
+                                                                ? digamma_sum_of_scalars
+                                                                : static_cast<double>(stan::math::digamma(n_dbl + alpha_dbl + 1.0)),
+                                                            beta_func);
+                              phi_o.take_the_partial(i, -(g1 / Pi) + (beta_a / mu_dbl));
+                        }
+                  }
+                  if (e_run < e) {
+                        for (int k = 0; k < 2; k++) {
+                              if (!o[k].has_vars || !o[k].is_a_column) continue;
+                              for (long j = e_run; j < R; j++) o[k].partials[j] = 0.0;
+                        }
+                        return stan::math::var(new node_of_a_function_run_by_chunks<2>(stan::math::negative_infinity(), o, R,
+                                                                                       rows_of_a_chunk));
+                  }
+                  continue;
             }
             if (e_run > s) {
                   //// (ONE nested tape a chunk: each row's beta = phi / mu by Stan's own division on the row's vars, the only

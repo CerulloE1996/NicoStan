@@ -65,6 +65,9 @@ public:
       const long rows_of_a_chunk_;
       //// (cut NT4: the forward calculator call's site, reopened in chain() so the reverse nested scopes charge it)
       const std::uintptr_t forward_nt1_site_;
+      //// (cut PB3: one chunk-sized table and two adjoint buffers made once in forward, reused every chunk in chain())
+      double* const chunk_table_;
+      double* const adj_buf_;
 
       node_of_poisson_binomial_log_probs_by_checkpoints(const operand_run_by_chunks& theta,
                                                         const double* boundary_rows,
@@ -79,7 +82,9 @@ public:
                                                         const long K,
                                                         const long y,
                                                         const long rows_of_a_chunk,
-                                                        const std::uintptr_t forward_nt1_site)
+                                                        const std::uintptr_t forward_nt1_site,
+                                                        double* const chunk_table,
+                                                        double* const adj_buf)
           : stan::math::vari(0.0),
             theta_(theta),
             boundary_rows_(boundary_rows),
@@ -94,12 +99,76 @@ public:
             K_(K),
             y_(y),
             rows_of_a_chunk_(rows_of_a_chunk),
-            forward_nt1_site_(forward_nt1_site) {}
+            forward_nt1_site_(forward_nt1_site),
+            chunk_table_(chunk_table),
+            adj_buf_(adj_buf) {}
 
       void chain() final {
 
             for (long j = 0; j <= y_; j++) seeds_[j] = result_adjoints_[j];
             const long chunks = (K_ + rows_of_a_chunk_ - 1) / rows_of_a_chunk_;
+            constexpr bool pb3_number_callbacks = true;
+            if constexpr (pb3_number_callbacks) {
+                  //// (cut PB3: Stan's exact log_sum_exp_vv_vari, log, and log1m callbacks per checkpointed chunk on numbers)
+                  const long stride = y_ + 1;
+                  double* adj_next = seeds_;
+                  double* adj_prev = adj_buf_;
+                  for (long c = chunks - 1; c >= 0; c--) {
+                        const long s = c * rows_of_a_chunk_;
+                        const long m = std::min(K_ - s, rows_of_a_chunk_);
+                        const long top_in = std::min(s, y_);
+                        const double* const in = boundary_rows_ + c * stride;
+                        for (long j = 0; j <= top_in; j++) chunk_table_[j] = in[j];
+                        for (long t = 0; t < m; t++) {
+                              const long i = s + t;
+                              const double theta_i = theta_.value(i);
+                              const double log_theta_i = stan::math::log(theta_i);
+                              const double log1m_theta_i = stan::math::log1m(theta_i);
+                              const double* const prev = chunk_table_ + t * stride;
+                              double* const next = chunk_table_ + (t + 1) * stride;
+                              next[0] = prev[0] + log1m_theta_i;
+                              const long last = std::min(y_, i);
+                              for (long j = 0; j < last; j++) {
+                                    next[j + 1] = stan::math::log_sum_exp(prev[j] + log_theta_i, prev[j + 1] + log1m_theta_i);
+                              }
+                              if (i < y_) next[i + 1] = prev[i] + log_theta_i;
+                        }
+                        for (long t = m - 1; t >= 0; t--) {
+                              const long i = s + t;
+                              const double theta_i = theta_.value(i);
+                              const double log_theta_i = stan::math::log(theta_i);
+                              const double log1m_theta_i = stan::math::log1m(theta_i);
+                              const double* const prev = chunk_table_ + t * stride;
+                              const long last = std::min(y_, i);
+                              for (long j = 0; j <= last; j++) adj_prev[j] = 0.0;
+                              double adj_log_theta = 0.0;
+                              double adj_log1m_theta = 0.0;
+                              if (i < y_) {
+                                    const double g = adj_next[i + 1];
+                                    adj_prev[i] += g;
+                                    adj_log_theta += g;
+                              }
+                              for (long j = last - 1; j >= 0; j--) {
+                                    const double g = adj_next[j + 1];
+                                    const double u = prev[j] + log_theta_i;
+                                    const double v = prev[j + 1] + log1m_theta_i;
+                                    const double g_u = g * stan::math::inv_logit(u - v);
+                                    const double g_v = g * stan::math::inv_logit(v - u);
+                                    adj_prev[j] += g_u;
+                                    adj_log_theta += g_u;
+                                    adj_prev[j + 1] += g_v;
+                                    adj_log1m_theta += g_v;
+                              }
+                              const double g0 = adj_next[0];
+                              adj_prev[0] += g0;
+                              adj_log1m_theta += g0;
+                              theta_.add_to_the_adjoint(i, adj_log_theta / theta_i + adj_log1m_theta / (theta_i - 1.0));
+                              std::swap(adj_next, adj_prev);
+                        }
+                        for (long j = top_in + 1; j <= y_; j++) adj_next[j] = 0.0;
+                  }
+                  return;
+            }
             //// (cut NT4: reopen the forward calculator slot for the reverse nested chunks, putting the caller's back on exit)
             const the_callers_open_calculator_slot_kept nt4_slot(forward_nt1_site_, rows_of_a_chunk_);
             for (long c = chunks - 1; c >= 0; c--) {
@@ -138,7 +207,7 @@ public:
                               if (i < y_) new (&next[i + 1]) stan::math::var(prev[i] + log_theta_vars_[t]);
                               std::swap(prev, next);
                         }
-                        //// (the chunk's output row, seeded from the chunk after it, then Stan's grad on the nested tape)
+                        //// (the chunk's output element, seeded from the chunk after it, then Stan's grad on the nested tape)
                         for (long j = 0; j <= top_out; j++) prev[j].vi_->adj_ = seeds_[j];
                         stan::math::grad();
                         return 0.0;
@@ -172,10 +241,10 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
             }
       }
       const long chunks = (K + rows_of_a_chunk - 1) / rows_of_a_chunk;
-      //// (cut PB2: the reverse reads theta's values and adds to its nodes, never its partials: kind 1 for vars, kind 3
+      //// (cut PB2: the reverse reads theta's values and adds to its nodes, never its partials: kind 1 for parameters, kind 3
       ////  for numbers, so no K-long partials store)
       operand_run_by_chunks theta_o = operand_of_a_function_of_a_pair(theta, K);
-      //// (the boundary rows: the table's row at each chunk's first trial, and its last row, y_max + 1 numbers each)
+      //// (the boundary checkpoints: the table's slice at each chunk's first trial, and its last slice, y_max + 1 numbers each)
       double* const boundary_rows = ac::numbers_of_the_evaluation((chunks + 1) * (y_max + 1));
       boundary_rows[0] = 0.0;
       for (long c = 0; c < chunks; c++) {
@@ -190,7 +259,7 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
                   const double theta_i = theta_o.value(i);
                   const double log_theta_i = stan::math::log(theta_i);
                   const double log1m_theta_i = stan::math::log1m(theta_i);
-                  //// (stock's three steps of trial i, the row updated in place from its end so each step reads row i)
+                  //// (stock's three steps of trial i, the slice updated in place from its end so each step reads slice i)
                   if (i < y_max) row[i + 1] = row[i] + log_theta_i;
                   for (long j = std::min(y_max, i) - 1; j >= 0; j--) {
                         row[j + 1] = stan::math::log_sum_exp(row[j] + log_theta_i, row[j + 1] + log1m_theta_i);
@@ -201,20 +270,22 @@ inline void poisson_binomial_log_probs_by_chunks(R& result,
       const double* const values = boundary_rows + chunks * (y_max + 1);
       double* const adjoints = ac::numbers_of_the_evaluation(y_max + 1);
       for (long j = 0; j <= y_max; j++) adjoints[j] = 0.0;
-      //// (the rows of vars and the chunk's vars of theta, for the reverse)
       double* const seeds = ac::numbers_of_the_evaluation(y_max + 1);
-      auto* const row_in = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(y_max + 1));
-      auto* const row_a = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(y_max + 1));
-      auto* const row_b = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(y_max + 1));
-      auto* const theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
-      auto* const log_theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
-      auto* const log1m_theta_vars = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(rows_of_a_chunk));
+      double* const chunk_table = ac::numbers_of_the_evaluation((rows_of_a_chunk + 1) * (y_max + 1));
+      double* const adj_buf = ac::numbers_of_the_evaluation(y_max + 1);
+      stan::math::var* const row_in = nullptr;
+      stan::math::var* const row_a = nullptr;
+      stan::math::var* const row_b = nullptr;
+      stan::math::var* const theta_vars = nullptr;
+      stan::math::var* const log_theta_vars = nullptr;
+      stan::math::var* const log1m_theta_vars = nullptr;
       // (void)(new node_of_poisson_binomial_log_probs_by_checkpoints(theta_o, boundary_rows, adjoints, seeds, row_in, row_a,
       //                                                              row_b, theta_vars, log_theta_vars, log1m_theta_vars, K,
       //                                                              y_max, rows_of_a_chunk));
       (void)(new node_of_poisson_binomial_log_probs_by_checkpoints(theta_o, boundary_rows, adjoints, seeds, row_in, row_a,
                                                                    row_b, theta_vars, log_theta_vars, log1m_theta_vars, K,
-                                                                   y_max, rows_of_a_chunk, forward_nt1_site));
+                                                                   y_max, rows_of_a_chunk, forward_nt1_site, chunk_table,
+                                                                   adj_buf));
       hold_the_result_over_two_stores(result, values, adjoints, y_max + 1, 1);
 
 }

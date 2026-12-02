@@ -215,18 +215,24 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lcdf_by_chunks(const
       //// (the second pass, chunk by chunk: each row's phi_mu by Stan's own arithmetic on the row's vars, stock beta_lcdf's
       ////  own lines on the row's numbers seeding the adjoints of phi_mu and phi, and ONE grad() a chunk, as below)
       double cdf_log = 0.0;
-      //// (the chunk's vars of mu and phi, on the nested tape of the chunk: each in one chunk-sized piece of the store of
-      ////  the evaluation, taken once before the chunk loop and reused for every chunk, as categorical_logit_lpmf.hpp:134-135
-      ////  takes its inputs)
-      stan::math::var* const mu_vars_of_a_chunk = mu_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk)) : nullptr;
-      stan::math::var* const phi_vars_of_a_chunk = phi_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk)) : nullptr;
-      //// (each row's phi_mu = phi / (phi + mu), made by Stan's own + and / on the row's vars, stock
-      ////  neg_binomial_2_lcdf.hpp :50-55)
-      stan::math::var* const y_vars_of_a_chunk = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk));
+      //// (cut NB2a, as PR1/OF1/QFD4/GP3/VM1/WI1: Stan's exact rev/core division and addition callbacks on numbers)
+      constexpr bool nb2_number_callbacks = true;
+      stan::math::var* const mu_vars_of_a_chunk
+          = (!nb2_number_callbacks && mu_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
+      stan::math::var* const phi_vars_of_a_chunk
+          = (!nb2_number_callbacks && phi_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
+      stan::math::var* const y_vars_of_a_chunk
+          = (!nb2_number_callbacks)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       //// (cut NB2L1: stock's beta_lcdf makes digamma_alpha(size(alpha)), digamma_beta(size(beta)) and
       ////  digamma_sum(max_size(alpha, beta)), with alpha = phi and beta = n + 1: so with phi one number its digamma is made
-      ////  once, with n one number digamma(n + 1) once, and with both one number digamma(phi + n + 1) once, before its row
-      ////  loop; a vector operand's are made a row each, as below)
+      ////  once, with n one number digamma(n + 1) once, and with both one number digamma(phi + n + 1) once, before its element
+      ////  loop; a vector operand's are made per element, as below)
       constexpr bool phi_is_one_number = !stan::is_vector<T_precision>::value;
       constexpr bool n_is_one_number = !stan::is_vector<T_n>::value;
       double digamma_of_the_one_alpha = 0.0;
@@ -243,6 +249,40 @@ stan::return_type_t<T_location, T_precision> neg_binomial_2_lcdf_by_chunks(const
       }
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
+            if constexpr (nb2_number_callbacks) {
+                  for (long i = s; i < e; i++) {
+                        const double mu_dbl = mu_o.value(i);
+                        const double alpha_dbl = phi_o.value(i);
+                        const double sum_dbl = alpha_dbl + mu_dbl;
+                        const double y_dbl = alpha_dbl / sum_dbl;
+                        const double beta_dbl = n_vec[i] + 1.0;
+                        const double betafunc_dbl = stan::math::beta(alpha_dbl, beta_dbl);
+                        const double Pn = stan::math::inc_beta(alpha_dbl, beta_dbl, y_dbl);
+                        const double inv_Pn = stan::math::inv(Pn);
+                        cdf_log += std::log(Pn);
+                        const double y_a
+                            = std::pow(1.0 - y_dbl, beta_dbl - 1.0) * std::pow(y_dbl, alpha_dbl - 1.0) * inv_Pn / betafunc_dbl;
+                        const double sum_a = -(y_a * alpha_dbl) / (sum_dbl * sum_dbl);
+                        if constexpr (mu_has_vars) {
+                              mu_o.take_the_partial(i, sum_a);
+                        }
+                        if constexpr (phi_has_vars) {
+                              double g1 = 0.0;
+                              double g2 = 0.0;
+                              const double digamma_alpha_n
+                                  = phi_is_one_number ? digamma_of_the_one_alpha : static_cast<double>(stan::math::digamma(alpha_dbl));
+                              const double digamma_beta_n
+                                  = n_is_one_number ? digamma_of_the_one_beta : static_cast<double>(stan::math::digamma(beta_dbl));
+                              const double digamma_sum_n = (phi_is_one_number && n_is_one_number)
+                                                               ? digamma_of_the_one_sum
+                                                               : static_cast<double>(stan::math::digamma(alpha_dbl + beta_dbl));
+                              stan::math::grad_reg_inc_beta(g1, g2, alpha_dbl, beta_dbl, y_dbl, digamma_alpha_n,
+                                                            digamma_beta_n, digamma_sum_n, betafunc_dbl);
+                              phi_o.take_the_partial(i, g1 * inv_Pn + (y_a / sum_dbl) + sum_a);
+                        }
+                  }
+                  continue;
+            }
             //// (ONE nested tape a chunk: each row's phi_mu by Stan's own arithmetic on the row's vars, the only autodiff;
             ////  then stock's own beta_lcdf lines (prim/prob/beta_lcdf.hpp :97-127) on the row's numbers, in its order, with
             ////  alpha = phi and beta = n + 1, adding its partials of y and alpha into the adjoints of phi_mu and phi, as
