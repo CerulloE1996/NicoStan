@@ -249,29 +249,44 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
                         count_of_the_category[idx] += 1.0;
                   }
             }
-            //// (chunk by chunk of the categories: Stan's own log on the chunk's fresh copies of theta under nested
-            ////  autodiff, each times its count, so the adjoint Stan's own reverse gives each copy is theta's partial; a
-            ////  category with no outcome takes no log, so its partial is 0)
-            static_assert(sizeof(stan::math::var) == sizeof(double), "one node's pointer");
-            double* const room_of_the_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk_of_the_categories);
-            stan::math::var* const theta_vars_of_a_chunk = reinterpret_cast<stan::math::var*>(room_of_the_chunk);
-            for (long s = 0; s < K; s += rows_of_a_chunk_of_the_categories) {
-                  const long n = std::min(K - s, rows_of_a_chunk_of_the_categories);
-                  fill_the_rows_of(theta_o, theta, s, n);
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                  const stan::math::nested_rev_autodiff nested;
-                  for (long k = 0; k < n; k++) new (theta_vars_of_a_chunk + k) stan::math::var(theta_o.value(s + k));
-                  stan::math::var lp_of_the_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                        stan::math::var lp_v = 0.0;
+            //// (cut CT4: Stan's rev/core/operator_multiplication.hpp + rev/fun/log.hpp:20 chain() callbacks on doubles,
+            ////  zero nested_rev_autodiff and zero room_of_the_chunk; original nested_rev_autodiff block preserved in else)
+            constexpr bool ct4_number_callbacks = true;
+            if constexpr (ct4_number_callbacks) {
+                  const bool refill_theta = (K > rows_of_a_chunk_of_the_categories);
+                  for (long s = 0; s < K; s += rows_of_a_chunk_of_the_categories) {
+                        const long n = std::min(K - s, rows_of_a_chunk_of_the_categories);
+                        if (refill_theta) fill_the_rows_of(theta_o, theta, s, n);
                         for (long k = 0; k < n; k++) {
-                              if (count_of_the_category[s + k] > 0.0) {
-                                    lp_v += count_of_the_category[s + k] * stan::math::log(theta_vars_of_a_chunk[k]);
-                              }
+                              const double cnt = count_of_the_category[s + k];
+                              theta_o.take_the_partial(s + k, (cnt > 0.0) ? (cnt / theta_o.value(s + k)) : 0.0);
                         }
-                        return lp_v;
-                  });
-                  lp_of_the_chunk.grad();
-                  for (long k = 0; k < n; k++) theta_o.take_the_partial(s + k, theta_vars_of_a_chunk[k].adj());
+                  }
+            } else {
+                  //// (chunk by chunk of the categories: Stan's own log on the chunk's fresh copies of theta under nested
+                  ////  autodiff, each times its count, so the adjoint Stan's own reverse gives each copy is theta's partial; a
+                  ////  category with no outcome takes no log, so its partial is 0)
+                  static_assert(sizeof(stan::math::var) == sizeof(double), "one node's pointer");
+                  double* const room_of_the_chunk = ::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk_of_the_categories);
+                  stan::math::var* const theta_vars_of_a_chunk = reinterpret_cast<stan::math::var*>(room_of_the_chunk);
+                  for (long s = 0; s < K; s += rows_of_a_chunk_of_the_categories) {
+                        const long n = std::min(K - s, rows_of_a_chunk_of_the_categories);
+                        fill_the_rows_of(theta_o, theta, s, n);
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        for (long k = 0; k < n; k++) new (theta_vars_of_a_chunk + k) stan::math::var(theta_o.value(s + k));
+                        stan::math::var lp_of_the_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                              stan::math::var lp_v = 0.0;
+                              for (long k = 0; k < n; k++) {
+                                    if (count_of_the_category[s + k] > 0.0) {
+                                          lp_v += count_of_the_category[s + k] * stan::math::log(theta_vars_of_a_chunk[k]);
+                                    }
+                              }
+                              return lp_v;
+                        });
+                        lp_of_the_chunk.grad();
+                        for (long k = 0; k < n; k++) theta_o.take_the_partial(s + k, theta_vars_of_a_chunk[k].adj());
+                  }
             }
             return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, &theta_o, K, rows_of_a_chunk_of_the_categories));
 #if 0

@@ -67,14 +67,26 @@ stan::return_type_t<T_theta> poisson_binomial_lpmf_by_chunks(const T_y& y,
       if constexpr (theta_has_vars) {
             for (long i = 0; i < K; i++) partial_of_a_trial[i] = 0.0;
       }
-      //// (the chunk's vars of its first row, its trials and the running row: one room of the store each, taken once
-      ////  before the t's and reused for every t and every chunk, as categorical_logit_lpmf.hpp:134-135)
+      //// (cut PB4a, as PB3: one chunk-sized table and one adjoint buffer made once before the counts loop, reused every chunk)
+      constexpr bool pb4_number_callbacks = true;
+      double* const chunk_table
+          = (pb4_number_callbacks && theta_has_vars)
+                ? ::nico::auto_chunking::numbers_of_the_evaluation((trials_of_a_chunk + 1) * W)
+                : nullptr;
+      double* const adj_buf
+          = (pb4_number_callbacks && theta_has_vars) ? ::nico::auto_chunking::numbers_of_the_evaluation(W) : nullptr;
       stan::math::var* const first
-          = theta_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(W)) : nullptr;
+          = (!pb4_number_callbacks && theta_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(W))
+                : nullptr;
       stan::math::var* const theta_v
-          = theta_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(trials_of_a_chunk)) : nullptr;
+          = (!pb4_number_callbacks && theta_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(trials_of_a_chunk))
+                : nullptr;
       stan::math::var* const cur
-          = theta_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(W)) : nullptr;
+          = (!pb4_number_callbacks && theta_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(W))
+                : nullptr;
       double log_prob = 0.0;
       bool theta_is_read = false;
       for (long t = 0; t < m; t++) {
@@ -96,7 +108,7 @@ stan::return_type_t<T_theta> poisson_binomial_lpmf_by_chunks(const T_y& y,
                         }
                         const double log_theta_i = stan::math::log(theta_i);
                         const double log1m_theta_i = stan::math::log1m(theta_i);
-                        //// (in place, from the highest column: column j + 1 reads columns j and j + 1 of the row before)
+                        //// (in place, from the highest column: column j + 1 reads columns j and j + 1 of the slice before)
                         if (i < y_t) row[i + 1] = row[i] + log_theta_i;
                         for (long j = std::min(y_t, i) - 1; j >= 0; j--) {
                               row[j + 1] = stan::math::log_sum_exp(row[j] + log_theta_i, row[j + 1] + log1m_theta_i);
@@ -113,32 +125,91 @@ stan::return_type_t<T_theta> poisson_binomial_lpmf_by_chunks(const T_y& y,
             if constexpr (theta_has_vars) {
                   for (long j = 0; j < W_t; j++) adjoint_of_the_row[j] = 0.0;
                   adjoint_of_the_row[y_t] = 1.0;
-                  for (long c = n_chunks - 1; c >= 0; c--) {
-                        const long s = c * trials_of_a_chunk;
-                        const long n = std::min(K - s, trials_of_a_chunk);
-                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                        const stan::math::nested_rev_autodiff nested;
-                        for (long j = 0; j < W_t; j++) new (first + j) stan::math::var(first_rows[c * W + j]);
-                        for (long i = 0; i < n; i++) new (theta_v + i) stan::math::var(theta_o.value(s + i));
-                        for (long j = 0; j < W_t; j++) new (cur + j) stan::math::var(first[j]);
-                        stan::math::var seeded = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                  if constexpr (pb4_number_callbacks) {
+                        for (long c = n_chunks - 1; c >= 0; c--) {
+                              const long s = c * trials_of_a_chunk;
+                              const long n = std::min(K - s, trials_of_a_chunk);
+                              for (long j = 0; j < W_t; j++) chunk_table[j] = first_rows[c * W + j];
                               for (long q = 0; q < n; q++) {
                                     const long i = s + q;
-                                    const stan::math::var log_theta_i = stan::math::log(theta_v[q]);
-                                    const stan::math::var log1m_theta_i = stan::math::log1m(theta_v[q]);
-                                    if (i < y_t) cur[i + 1] = cur[i] + log_theta_i;
-                                    for (long j = std::min(y_t, i) - 1; j >= 0; j--) {
-                                          cur[j + 1] = stan::math::log_sum_exp(cur[j] + log_theta_i, cur[j + 1] + log1m_theta_i);
+                                    const double theta_i = theta_o.value(i);
+                                    const double log_theta_i = stan::math::log(theta_i);
+                                    const double log1m_theta_i = stan::math::log1m(theta_i);
+                                    const double* const prev = chunk_table + q * W;
+                                    double* const next = chunk_table + (q + 1) * W;
+                                    next[0] = prev[0] + log1m_theta_i;
+                                    const long last = std::min(y_t, i);
+                                    for (long j = 0; j < last; j++) {
+                                          next[j + 1] = stan::math::log_sum_exp(prev[j] + log_theta_i, prev[j + 1] + log1m_theta_i);
                                     }
-                                    cur[0] = cur[0] + log1m_theta_i;
+                                    if (i < y_t) next[i + 1] = prev[i] + log_theta_i;
                               }
-                              stan::math::var dotted = 0.0;
-                              for (long j = 0; j < W_t; j++) dotted += adjoint_of_the_row[j] * cur[j];
-                              return dotted;
-                        });
-                        seeded.grad();
-                        for (long q = 0; q < n; q++) partial_of_a_trial[s + q] += theta_v[q].adj();
-                        for (long j = 0; j < W_t; j++) adjoint_of_the_row[j] = first[j].adj();
+                              double* adj_next = adjoint_of_the_row;
+                              double* adj_prev = adj_buf;
+                              for (long q = n - 1; q >= 0; q--) {
+                                    const long i = s + q;
+                                    const double theta_i = theta_o.value(i);
+                                    const double log_theta_i = stan::math::log(theta_i);
+                                    const double log1m_theta_i = stan::math::log1m(theta_i);
+                                    const double* const prev = chunk_table + q * W;
+                                    for (long j = 0; j < W_t; j++) adj_prev[j] = 0.0;
+                                    double adj_log_theta = 0.0;
+                                    double adj_log1m_theta = 0.0;
+                                    if (i < y_t) {
+                                          const double g = adj_next[i + 1];
+                                          adj_prev[i] += g;
+                                          adj_log_theta += g;
+                                    }
+                                    const long last = std::min(y_t, i);
+                                    for (long j = last - 1; j >= 0; j--) {
+                                          const double g = adj_next[j + 1];
+                                          const double u = prev[j] + log_theta_i;
+                                          const double v = prev[j + 1] + log1m_theta_i;
+                                          const double g_u = g * stan::math::inv_logit(u - v);
+                                          const double g_v = g * stan::math::inv_logit(v - u);
+                                          adj_prev[j] += g_u;
+                                          adj_log_theta += g_u;
+                                          adj_prev[j + 1] += g_v;
+                                          adj_log1m_theta += g_v;
+                                    }
+                                    const double g0 = adj_next[0];
+                                    adj_prev[0] += g0;
+                                    adj_log1m_theta += g0;
+                                    partial_of_a_trial[i] += adj_log_theta / theta_i + adj_log1m_theta / (theta_i - 1.0);
+                                    std::swap(adj_next, adj_prev);
+                              }
+                              if (adj_next != adjoint_of_the_row) {
+                                    for (long j = 0; j < W_t; j++) adjoint_of_the_row[j] = adj_next[j];
+                              }
+                        }
+                  } else {
+                        for (long c = n_chunks - 1; c >= 0; c--) {
+                              const long s = c * trials_of_a_chunk;
+                              const long n = std::min(K - s, trials_of_a_chunk);
+                              ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                              const stan::math::nested_rev_autodiff nested;
+                              for (long j = 0; j < W_t; j++) new (first + j) stan::math::var(first_rows[c * W + j]);
+                              for (long i = 0; i < n; i++) new (theta_v + i) stan::math::var(theta_o.value(s + i));
+                              for (long j = 0; j < W_t; j++) new (cur + j) stan::math::var(first[j]);
+                              stan::math::var seeded = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                                    for (long q = 0; q < n; q++) {
+                                          const long i = s + q;
+                                          const stan::math::var log_theta_i = stan::math::log(theta_v[q]);
+                                          const stan::math::var log1m_theta_i = stan::math::log1m(theta_v[q]);
+                                          if (i < y_t) cur[i + 1] = cur[i] + log_theta_i;
+                                          for (long j = std::min(y_t, i) - 1; j >= 0; j--) {
+                                                cur[j + 1] = stan::math::log_sum_exp(cur[j] + log_theta_i, cur[j + 1] + log1m_theta_i);
+                                          }
+                                          cur[0] = cur[0] + log1m_theta_i;
+                                    }
+                                    stan::math::var dotted = 0.0;
+                                    for (long j = 0; j < W_t; j++) dotted += adjoint_of_the_row[j] * cur[j];
+                                    return dotted;
+                              });
+                              seeded.grad();
+                              for (long q = 0; q < n; q++) partial_of_a_trial[s + q] += theta_v[q].adj();
+                              for (long j = 0; j < W_t; j++) adjoint_of_the_row[j] = first[j].adj();
+                        }
                   }
             }
       }
