@@ -832,6 +832,122 @@ inline void reverse_of_a_reflector(pseudo_eigen_run_by_steps& s,
       const map_n Cb(r.C_before, rows, N);
       double vadj[3] = {0.0, 0.0, 0.0};
       double mid[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+      //// (cut PE1: pure-A1 Stan rev callbacks on doubles for Householder right/left apply and makeHouseholder,
+      ////  zero nested_rev_autodiff. Original nested_rev_autodiff passes preserved below)
+      if constexpr (true) {
+            const double tau = r.tau;
+            const double e0 = r.ess[0];
+            const double e1 = (N == 3) ? r.ess[1] : 0.0;
+            double d_tau = 0.0;
+            double d_e0 = 0.0;
+            double d_e1 = 0.0;
+            if (s.with_vectors && tau != 0.0) {
+                  map_n Uadj(s.Uadj, K, K);
+                  const map_n Uw(s.Uw, K, K);
+                  for (long i = 0; i < K; i++) {
+                        const double u0 = Uw.coeff(i, k);
+                        const double u1 = Uw.coeff(i, k + 1);
+                        const double u2 = (N == 3) ? Uw.coeff(i, k + 2) : 0.0;
+                        const double y0 = Uadj.coeff(i, k);
+                        const double y1 = Uadj.coeff(i, k + 1);
+                        const double y2 = (N == 3) ? Uadj.coeff(i, k + 2) : 0.0;
+                        const double tmp = u0 + u1 * e0 + ((N == 3) ? u2 * e1 : 0.0);
+                        const double g = y0 + y1 * e0 + ((N == 3) ? y2 * e1 : 0.0);
+                        d_tau -= tmp * g;
+                        d_e0 -= tau * (u1 * g + y1 * tmp);
+                        if constexpr (N == 3) d_e1 -= tau * (u2 * g + y2 * tmp);
+                        const double tg = tau * g;
+                        Uadj.coeffRef(i, k) = y0 - tg;
+                        Uadj.coeffRef(i, k + 1) = y1 - tg * e0;
+                        if constexpr (N == 3) Uadj.coeffRef(i, k + 2) = y2 - tg * e1;
+                  }
+            }
+            for (long i = 0; i < rows; i++) {
+                  const double y0 = Tadj.coeff(i, k);
+                  const double y1 = Tadj.coeff(i, k + 1);
+                  const double y2 = (N == 3) ? Tadj.coeff(i, k + 2) : 0.0;
+                  double out0 = y0;
+                  double out1 = y1;
+                  double out2 = y2;
+                  if (tau != 0.0) {
+                        const double c0 = Cb.coeff(i, 0);
+                        const double c1 = Cb.coeff(i, 1);
+                        const double c2 = (N == 3) ? Cb.coeff(i, 2) : 0.0;
+                        const double tmp = c0 + c1 * e0 + ((N == 3) ? c2 * e1 : 0.0);
+                        const double g = y0 + y1 * e0 + ((N == 3) ? y2 * e1 : 0.0);
+                        d_tau -= tmp * g;
+                        d_e0 -= tau * (c1 * g + y1 * tmp);
+                        if constexpr (N == 3) d_e1 -= tau * (c2 * g + y2 * tmp);
+                        const double tg = tau * g;
+                        out0 = y0 - tg;
+                        out1 = y1 - tg * e0;
+                        if constexpr (N == 3) out2 = y2 - tg * e1;
+                  }
+                  if (i >= k && i < k + N) {
+                        mid[(i - k) + N * 0] = out0;
+                        mid[(i - k) + N * 1] = out1;
+                        if constexpr (N == 3) mid[(i - k) + N * 2] = out2;
+                  } else {
+                        Tadj.coeffRef(i, k) = out0;
+                        Tadj.coeffRef(i, k + 1) = out1;
+                        if constexpr (N == 3) Tadj.coeffRef(i, k + 2) = out2;
+                  }
+            }
+            for (long col = 0; col < width; col++) {
+                  const double y0 = (col < N) ? mid[0 + N * col] : Tadj.coeff(k, k + col);
+                  const double y1 = (col < N) ? mid[1 + N * col] : Tadj.coeff(k + 1, k + col);
+                  const double y2 = (N == 3) ? ((col < N) ? mid[2 + N * col] : Tadj.coeff(k + 2, k + col)) : 0.0;
+                  double out0 = y0;
+                  double out1 = y1;
+                  double out2 = y2;
+                  if (tau != 0.0) {
+                        const double r0 = Rb.coeff(0, col);
+                        const double r1 = Rb.coeff(1, col);
+                        const double r2 = (N == 3) ? Rb.coeff(2, col) : 0.0;
+                        const double tmp = r0 + e0 * r1 + ((N == 3) ? e1 * r2 : 0.0);
+                        const double g = y0 + e0 * y1 + ((N == 3) ? e1 * y2 : 0.0);
+                        d_tau -= tmp * g;
+                        d_e0 -= tau * (r1 * g + y1 * tmp);
+                        if constexpr (N == 3) d_e1 -= tau * (r2 * g + y2 * tmp);
+                        const double tg = tau * g;
+                        out0 = y0 - tg;
+                        out1 = y1 - e0 * tg;
+                        if constexpr (N == 3) out2 = y2 - e1 * tg;
+                  }
+                  Tadj.coeffRef(k, k + col) = out0;
+                  Tadj.coeffRef(k + 1, k + col) = out1;
+                  if constexpr (N == 3) Tadj.coeffRef(k + 2, k + col) = out2;
+            }
+            const double d_beta = (r.first == 0) ? Tadj.coeff(k, k - 1) : 0.0;
+            const double tail_sq = r.v[1] * r.v[1] + ((N == 3) ? r.v[2] * r.v[2] : 0.0);
+            const double tol = (std::numeric_limits<double>::min)();
+            if (tail_sq <= tol) {
+                  vadj[0] = d_beta;
+                  vadj[1] = 0.0;
+                  if constexpr (N == 3) vadj[2] = 0.0;
+            } else {
+                  const double c0 = r.v[0];
+                  const double beta = r.beta;
+                  const double inv_denom = 1.0 / (c0 - beta);
+                  double d_denom = -(d_e0 * e0) * inv_denom;
+                  if constexpr (N == 3) d_denom -= (d_e1 * e1) * inv_denom;
+                  const double d_c0_total = (-d_tau / beta) + d_denom;
+                  const double d_beta_total = d_beta + d_tau * c0 / (beta * beta) - d_denom;
+                  const double d_beta_over_beta = d_beta_total / beta;
+                  vadj[0] = d_c0_total + d_beta_over_beta * c0;
+                  vadj[1] = d_e0 * inv_denom + d_beta_over_beta * r.v[1];
+                  if constexpr (N == 3) vadj[2] = d_e1 * inv_denom + d_beta_over_beta * r.v[2];
+            }
+            if (r.first == 0) {
+                  Tadj.coeffRef(k, k - 1) = vadj[0];
+                  Tadj.coeffRef(k + 1, k - 1) += vadj[1];
+                  if (N == 3) Tadj.coeffRef(k + 2, k - 1) += vadj[2];
+            } else {
+                  for (int j = 0; j < N; j++) fhv_adj[j] = vadj[j];
+                  if (k > il) Tadj.coeffRef(k, k - 1) = -Tadj.coeff(k, k - 1);
+            }
+            return;
+      }
       //// (Eigen's own makeHouseholder of v, its vectors views of the store's 16 vars)
       auto reflector_of = [&](const var* vin, var& tau, var& beta) {
             map_of_N_vars<N> vv(s.vsmall);
@@ -1169,6 +1285,102 @@ inline void reverse_of_a_split(pseudo_eigen_run_by_steps& s,
       const double a11 = cp.coeff(iu, iu);
       const double a10 = cp.coeff(iu, iu - 1);
       const double a01 = cp.coeff(iu - 1, iu);
+      //// (cut PE1: pure-A1 Stan rev callbacks on doubles for Givens right/left apply and makeGivens, zero
+      ////  nested_rev_autodiff. Original nested_rev_autodiff passes preserved below)
+      if constexpr (true) {
+            const double rc = rot.c();
+            const double rs = rot.s();
+            double d_c = 0.0;
+            double d_s = 0.0;
+            if (s.with_vectors) {
+                  map_n Uw(s.Uw, K, K);
+                  map_n Uadj(s.Uadj, K, K);
+                  Uw.applyOnTheRight(iu - 1, iu, rot.adjoint());
+                  for (long i = 0; i < K; i++) {
+                        const double u0 = Uw.coeff(i, k);
+                        const double u1 = Uw.coeff(i, k + 1);
+                        const double y0 = Uadj.coeff(i, k);
+                        const double y1 = Uadj.coeff(i, k + 1);
+                        Uadj.coeffRef(i, k) = rc * y0 + rs * y1;
+                        Uadj.coeffRef(i, k + 1) = -rs * y0 + rc * y1;
+                        d_c += u0 * y0 + u1 * y1;
+                        d_s += -u1 * y0 + u0 * y1;
+                  }
+            }
+            for (long i = 0; i < rows; i++) {
+                  const double c0 = (i >= k) ? inter.coeff(i - k, 0) : cp.coeff(i, k);
+                  const double c1 = (i >= k) ? inter.coeff(i - k, 1) : cp.coeff(i, k + 1);
+                  const double y0 = (i == iu) ? 0.0 : Tadj.coeff(i, k);
+                  const double y1 = Tadj.coeff(i, k + 1);
+                  const double out0 = rc * y0 + rs * y1;
+                  const double out1 = -rs * y0 + rc * y1;
+                  d_c += c0 * y0 + c1 * y1;
+                  d_s += -c1 * y0 + c0 * y1;
+                  if (i >= k) {
+                        mid[(i - k) + 2 * 0] = out0;
+                        mid[(i - k) + 2 * 1] = out1;
+                  } else {
+                        Tadj.coeffRef(i, k) = out0;
+                        Tadj.coeffRef(i, k + 1) = out1;
+                  }
+            }
+            for (long col = 0; col < width; col++) {
+                  const double r0 = cp.coeff(k, k + col) + ((col == 0) ? exshift_before : 0.0);
+                  const double r1 = cp.coeff(k + 1, k + col) + ((col == 1) ? exshift_before : 0.0);
+                  const double y0 = (col < 2) ? mid[0 + 2 * col] : Tadj.coeff(k, k + col);
+                  const double y1 = (col < 2) ? mid[1 + 2 * col] : Tadj.coeff(k + 1, k + col);
+                  const double out0 = rc * y0 + rs * y1;
+                  const double out1 = -rs * y0 + rc * y1;
+                  d_c += r0 * y0 + r1 * y1;
+                  d_s += -r1 * y0 + r0 * y1;
+                  Tadj.coeffRef(k, k + col) = out0;
+                  Tadj.coeffRef(k + 1, k + col) = out1;
+                  if (col == 0) eadj += out0;
+                  if (col == 1) eadj += out1;
+            }
+            const double gp = p_nonnegative ? (p + z) : (p - z);
+            const double gq = a10;
+            double d_gp = 0.0;
+            double d_gq = 0.0;
+            if (gq != 0.0 && gp != 0.0) {
+                  if (std::abs(gp) > std::abs(gq)) {
+                        const double t = gq / gp;
+                        double u = std::sqrt(1.0 + t * t);
+                        if (gp < 0.0) u = -u;
+                        const double c_val = 1.0 / u;
+                        double d_t = -d_s * c_val;
+                        const double d_c_tot = d_c - d_s * t;
+                        const double d_u = -d_c_tot / (u * u);
+                        d_t += d_u * t / u;
+                        d_gq = d_t / gp;
+                        d_gp = -d_t * gq / (gp * gp);
+                  } else {
+                        const double t = gp / gq;
+                        double u = std::sqrt(1.0 + t * t);
+                        if (gq < 0.0) u = -u;
+                        const double s_val = -1.0 / u;
+                        double d_t = -d_c * s_val;
+                        const double d_s_tot = d_s - d_c * t;
+                        const double d_u = d_s_tot / (u * u);
+                        d_t += d_u * t / u;
+                        d_gp = d_t / gq;
+                        d_gq = -d_t * gp / (gq * gq);
+                  }
+            }
+            const double d_z = p_nonnegative ? d_gp : -d_gp;
+            const double d_q = (z != 0.0) ? (d_z / (2.0 * z)) : 0.0;
+            const double d_p = d_gp + 2.0 * p * d_q;
+            padj[0] = 0.5 * d_p;
+            padj[1] = -0.5 * d_p;
+            padj[2] = d_gq + d_q * a01;
+            padj[3] = d_q * a10;
+            Tadj.coeffRef(iu - 1, iu - 1) += padj[0];
+            Tadj.coeffRef(iu, iu) += padj[1];
+            Tadj.coeffRef(iu, iu - 1) += padj[2];
+            Tadj.coeffRef(iu - 1, iu) += padj[3];
+            exshift_adj += eadj;
+            return;
+      }
       //// (the rotation, Eigen's own makeGivens of RealSchur.h 375-381, from the four input vars)
       auto rotation_of = [&](const var& b00, const var& b11, const var& b10, const var& b01) {
             using stan::math::abs;
@@ -1356,6 +1568,36 @@ inline void reverse_of_the_hessenberg_Q(pseudo_eigen_run_by_steps& s) {
       map_n Padj(s.Padj, K, K);
       Q = Uw.block(1, 1, M, M);
       Qa = Uadj.block(1, 1, M, M);
+      //// (cut PE1: pure-A1 double BLAS2 Householder reverse in reverse_of_the_hessenberg_Q reusing s.wsn and s.wsv,
+      ////  zero nested_rev_autodiff. Original nested_rev_autodiff loop preserved below)
+      if constexpr (true) {
+            for (long k = 0; k < M; k++) {
+                  const long cs = M - k;
+                  double* const ess_numbers = (cs > 1) ? &P.coeffRef(k + 2, k) : s.wsn;
+                  const map_cn essn(ess_numbers, cs - 1);
+                  const double hk = s.h[k];
+                  Q.bottomRightCorner(cs, cs).applyHouseholderOnTheLeft(essn, hk, s.wsn);
+                  if (cs == 1) {
+                        s.h_adj[k] -= Q.coeff(k, k) * Qa.coeff(k, k);
+                        Qa.coeffRef(k, k) *= (1.0 - hk);
+                  } else if (hk != 0.0) {
+                        const auto B = Q.bottomRightCorner(cs, cs);
+                        auto Ba = Qa.bottomRightCorner(cs, cs);
+                        Eigen::Map<Eigen::Matrix<double, 1, -1>> tmp_v(s.wsn, cs);
+                        Eigen::Map<Eigen::Matrix<double, 1, -1>> g_v(reinterpret_cast<double*>(s.wsv), cs);
+                        tmp_v.noalias() = essn.transpose() * B.bottomRows(cs - 1);
+                        tmp_v += B.row(0);
+                        g_v.noalias() = essn.transpose() * Ba.bottomRows(cs - 1);
+                        g_v += Ba.row(0);
+                        s.h_adj[k] -= tmp_v.dot(g_v);
+                        Padj.block(k + 2, k, cs - 1, 1).noalias() -= hk * (B.bottomRows(cs - 1) * g_v.transpose());
+                        Padj.block(k + 2, k, cs - 1, 1).noalias() -= hk * (Ba.bottomRows(cs - 1) * tmp_v.transpose());
+                        Ba.row(0) -= hk * g_v;
+                        Ba.bottomRows(cs - 1).noalias() -= hk * essn * g_v;
+                  }
+            }
+            return;
+      }
       for (long k = 0; k < M; k++) {
             const long cs = M - k;
             double* const ess_numbers = (cs > 1) ? &P.coeffRef(k + 2, k) : s.wsn;
@@ -1404,6 +1646,87 @@ inline void reverse_of_the_hessenberg(pseudo_eigen_run_by_steps& s) {
       map_n Padj(s.Padj, K, K);
       const map_n X(s.X, K, K);
       P = map_n(s.P, K, K);
+      //// (cut PE1: pure-A1 double BLAS2 Householder and makeHouseholder reverse in reverse_of_the_hessenberg reusing
+      ////  s.wsn, s.wsv, s.xin, zero nested_rev_autodiff. Original nested_rev_autodiff loop preserved below)
+      if constexpr (true) {
+            const double tol = (std::numeric_limits<double>::min)();
+            double* const d_ess_buf = reinterpret_cast<double*>(s.xin);
+            for (long i = K - 2; i >= 0; i--) {
+                  const long rs = K - i - 1;
+                  const double hh = s.h[i];
+                  for (long j = 0; j < rs; j++) {
+                        s.xb[j] = X.coeff(i + 1 + j, i);
+                        s.xadj[j] = 0.0;
+                  }
+                  double* const ess_numbers = (rs > 1) ? &P.coeffRef(i + 2, i) : s.wsn;
+                  const map_cn essn(ess_numbers, rs - 1);
+                  double d_hh = s.h_adj[i];
+                  const double d_beta = Padj.coeff(i + 1, i);
+                  for (long j = 0; j < rs - 1; j++) d_ess_buf[j] = Padj.coeff(i + 2 + j, i);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> d_ess_v(d_ess_buf, rs - 1);
+                  P.rightCols(rs).applyHouseholderOnTheRight(essn, hh, s.wsn);
+                  if (rs == 1) {
+                        d_hh -= P.col(i + 1).dot(Padj.col(i + 1));
+                        Padj.col(i + 1) *= (1.0 - hh);
+                  } else if (hh != 0.0) {
+                        const auto B = P.rightCols(rs);
+                        auto Ba = Padj.rightCols(rs);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> tmp_c(s.wsn, K);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> g_c(reinterpret_cast<double*>(s.wsv), K);
+                        tmp_c.noalias() = B.rightCols(rs - 1) * essn;
+                        tmp_c += B.col(0);
+                        g_c.noalias() = Ba.rightCols(rs - 1) * essn;
+                        g_c += Ba.col(0);
+                        d_hh -= tmp_c.dot(g_c);
+                        d_ess_v.noalias() -= hh * (B.rightCols(rs - 1).transpose() * g_c);
+                        d_ess_v.noalias() -= hh * (Ba.rightCols(rs - 1).transpose() * tmp_c);
+                        Ba.col(0) -= hh * g_c;
+                        Ba.rightCols(rs - 1).noalias() -= hh * g_c * essn.transpose();
+                  }
+                  P.bottomRightCorner(rs, rs).applyHouseholderOnTheLeft(essn, hh, s.wsn);
+                  if (rs == 1) {
+                        d_hh -= P.coeff(i + 1, i + 1) * Padj.coeff(i + 1, i + 1);
+                        Padj.coeffRef(i + 1, i + 1) *= (1.0 - hh);
+                  } else if (hh != 0.0) {
+                        const auto BL = P.bottomRightCorner(rs, rs);
+                        auto BLa = Padj.bottomRightCorner(rs, rs);
+                        Eigen::Map<Eigen::Matrix<double, 1, -1>> tmp_r(s.wsn, rs);
+                        Eigen::Map<Eigen::Matrix<double, 1, -1>> g_r(reinterpret_cast<double*>(s.wsv), rs);
+                        tmp_r.noalias() = essn.transpose() * BL.bottomRows(rs - 1);
+                        tmp_r += BL.row(0);
+                        g_r.noalias() = essn.transpose() * BLa.bottomRows(rs - 1);
+                        g_r += BLa.row(0);
+                        d_hh -= tmp_r.dot(g_r);
+                        d_ess_v.noalias() -= hh * (BL.bottomRows(rs - 1) * g_r.transpose());
+                        d_ess_v.noalias() -= hh * (BLa.bottomRows(rs - 1) * tmp_r.transpose());
+                        BLa.row(0) -= hh * g_r;
+                        BLa.bottomRows(rs - 1).noalias() -= hh * essn * g_r;
+                  }
+                  double tail_sq = 0.0;
+                  for (long j = 1; j < rs; j++) tail_sq += s.xb[j] * s.xb[j];
+                  if (rs == 1 || tail_sq <= tol) {
+                        s.xadj[0] = d_beta;
+                  } else {
+                        const double c0 = s.xb[0];
+                        const double beta = P.coeff(i + 1, i);
+                        const double inv_denom = 1.0 / (c0 - beta);
+                        double d_denom = 0.0;
+                        for (long j = 0; j < rs - 1; j++) d_denom -= d_ess_buf[j] * essn.coeff(j) * inv_denom;
+                        const double d_c0_total = (-d_hh / beta) + d_denom;
+                        const double d_beta_total = d_beta + d_hh * c0 / (beta * beta) - d_denom;
+                        const double d_beta_over_beta = d_beta_total / beta;
+                        s.xadj[0] = d_c0_total + d_beta_over_beta * c0;
+                        for (long j = 0; j < rs - 1; j++) {
+                              s.xadj[j + 1] = d_ess_buf[j] * inv_denom + d_beta_over_beta * s.xb[j + 1];
+                        }
+                  }
+                  for (long j = 0; j < rs; j++) {
+                        P.coeffRef(i + 1 + j, i) = s.xb[j];
+                        Padj.coeffRef(i + 1 + j, i) = s.xadj[j];
+                  }
+            }
+            return;
+      }
       for (long i = K - 2; i >= 0; --i) {
             const long rs = K - i - 1;
             const double hh = s.h[i];
@@ -1611,6 +1934,67 @@ inline void reverse_of_a_real_vector(pseudo_eigen_run_by_steps& s,
             const double r1 = pair ? Ts.row(i + 1).segment(l, len).dot(map_cn(yc + l, len).transpose()) : 0.0;
             double r_adj = 0.0;
             double r1_adj = 0.0;
+            //// (cut PE1: pure-A1 double reverse of back-substitution step in reverse_of_a_real_vector, zero
+            ////  nested_rev_autodiff. Original nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  const double pv = s.er[n];
+                  const double tii = Ts.coeff(i, i);
+                  const double w = tii - pv;
+                  if (!pair) {
+                        const double d_out0 = ya[i];
+                        if (w != 0.0) {
+                              r_adj = -d_out0 / w;
+                              const double d_w = d_out0 * r / (w * w);
+                              Tsadj.coeffRef(i, i) += d_w;
+                              s.er_adj[n] -= d_w;
+                        } else {
+                              const double denom = eps * s.norm;
+                              r_adj = -d_out0 / denom;
+                              s.norm_adj_ += d_out0 * r * eps / (denom * denom);
+                        }
+                  } else {
+                        const double t11 = Ts.coeff(i + 1, i + 1);
+                        const double x = Ts.coeff(i, i + 1);
+                        const double yy = Ts.coeff(i + 1, i);
+                        const double lastw = t11 - pv;
+                        const double d_ep = s.er[i] - pv;
+                        const double ei = s.ei[i];
+                        const double denom = d_ep * d_ep + ei * ei;
+                        const double t = (x * r1 - lastw * r) / denom;
+                        const double d_out1 = ya[i + 1];
+                        double d_t = ya[i];
+                        double d_w = 0.0;
+                        double d_lastw = 0.0;
+                        double d_x = 0.0;
+                        double d_yy = 0.0;
+                        if (std::abs(x) > std::abs(lastw)) {
+                              const double out1 = (-r - w * t) / x;
+                              d_t -= d_out1 * w / x;
+                              r_adj = -d_out1 / x;
+                              d_w = -d_out1 * t / x;
+                              d_x = -d_out1 * out1 / x;
+                        } else {
+                              const double out1 = (-r1 - yy * t) / lastw;
+                              d_t -= d_out1 * yy / lastw;
+                              r1_adj = -d_out1 / lastw;
+                              d_yy = -d_out1 * t / lastw;
+                              d_lastw = -d_out1 * out1 / lastw;
+                        }
+                        d_x += d_t * r1 / denom;
+                        r1_adj += d_t * x / denom;
+                        d_lastw -= d_t * r / denom;
+                        r_adj -= d_t * lastw / denom;
+                        const double d_denom = -d_t * t / denom;
+                        Tsadj.coeffRef(i, i) += d_w;
+                        Tsadj.coeffRef(i + 1, i + 1) += d_lastw;
+                        Tsadj.coeffRef(i, i + 1) += d_x;
+                        Tsadj.coeffRef(i + 1, i) += d_yy;
+                        s.er_adj[i] += 2.0 * d_ep * d_denom;
+                        s.ei_adj[i] += 2.0 * ei * d_denom;
+                        s.er_adj[n] += -d_w - d_lastw - 2.0 * d_ep * d_denom;
+                  }
+            }
+            if constexpr (false)
             {
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
                   const stan::math::nested_rev_autodiff nested;
@@ -1719,6 +2103,127 @@ inline void reverse_of_a_complex_vector(pseudo_eigen_run_by_steps& s,
             double sa_adj = 0.0;
             double ra1_adj = 0.0;
             double sa1_adj = 0.0;
+            //// (cut PE1: pure-A1 double complex-division reverse in reverse_of_a_complex_vector, zero
+            ////  nested_rev_autodiff. Original nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  const double pv = s.er[n];
+                  const double qv = s.ei[n];
+                  const double tii = Ts.coeff(i, i);
+                  const double w = tii - pv;
+                  if (!pair) {
+                        const double ar = -ra;
+                        const double ai = -sa;
+                        const double br = w;
+                        const double bi = qv;
+                        const double s_den = br * br + bi * bi;
+                        const double cr = (ar * br + ai * bi) / s_den;
+                        const double ci = (ai * br - ar * bi) / s_den;
+                        const double d_cr = ya1[i];
+                        const double d_ci = ya2[i];
+                        const double d_ar = (d_cr * br - d_ci * bi) / s_den;
+                        const double d_ai = (d_cr * bi + d_ci * br) / s_den;
+                        const double d_s = -(d_cr * cr + d_ci * ci) / s_den;
+                        const double d_br = (d_cr * ar + d_ci * ai) / s_den + 2.0 * br * d_s;
+                        const double d_bi = (d_cr * ai - d_ci * ar) / s_den + 2.0 * bi * d_s;
+                        ra_adj = -d_ar;
+                        sa_adj = -d_ai;
+                        Tsadj.coeffRef(i, i) += d_br;
+                        s.er_adj[n] -= d_br;
+                        s.ei_adj[n] += d_bi;
+                  } else {
+                        const double t11 = Ts.coeff(i + 1, i + 1);
+                        const double x = Ts.coeff(i, i + 1);
+                        const double yy = Ts.coeff(i + 1, i);
+                        const double lastw = t11 - pv;
+                        const double d_ep = s.er[i] - pv;
+                        const double ei = s.ei[i];
+                        double vr = d_ep * d_ep + ei * ei - qv * qv;
+                        const double vi = d_ep * 2.0 * qv;
+                        const bool vr_zero = (vr == 0.0) && (vi == 0.0);
+                        if (vr_zero) {
+                              vr = eps * s.norm * (std::abs(w) + std::abs(qv) + std::abs(x) + std::abs(yy) + std::abs(lastw));
+                        }
+                        const double num_r = x * ra1 - lastw * ra + qv * sa;
+                        const double num_i = x * sa1 - lastw * sa - qv * ra;
+                        const double s_v = vr * vr + vi * vi;
+                        const double o1 = (num_r * vr + num_i * vi) / s_v;
+                        const double o2 = (num_i * vr - num_r * vi) / s_v;
+                        double d_o1 = ya1[i];
+                        double d_o2 = ya2[i];
+                        const double d_o3 = ya1[i + 1];
+                        const double d_o4 = ya2[i + 1];
+                        double d_w = 0.0;
+                        double d_lastw = 0.0;
+                        double d_x = 0.0;
+                        double d_yy = 0.0;
+                        double d_qv = 0.0;
+                        if (std::abs(x) > (std::abs(lastw) + std::abs(qv))) {
+                              const double o3 = (-ra - w * o1 + qv * o2) / x;
+                              const double o4 = (-sa - w * o2 - qv * o1) / x;
+                              ra_adj -= d_o3 / x;
+                              sa_adj -= d_o4 / x;
+                              d_w -= (d_o3 * o1 + d_o4 * o2) / x;
+                              d_qv += (d_o3 * o2 - d_o4 * o1) / x;
+                              d_o1 += (-d_o3 * w - d_o4 * qv) / x;
+                              d_o2 += (d_o3 * qv - d_o4 * w) / x;
+                              d_x -= (d_o3 * o3 + d_o4 * o4) / x;
+                        } else {
+                              const double c2_ar = -ra1 - yy * o1;
+                              const double c2_ai = -sa1 - yy * o2;
+                              const double s_lw = lastw * lastw + qv * qv;
+                              const double o3 = (c2_ar * lastw + c2_ai * qv) / s_lw;
+                              const double o4 = (c2_ai * lastw - c2_ar * qv) / s_lw;
+                              const double d_c2r = (d_o3 * lastw - d_o4 * qv) / s_lw;
+                              const double d_c2i = (d_o3 * qv + d_o4 * lastw) / s_lw;
+                              const double d_slw = -(d_o3 * o3 + d_o4 * o4) / s_lw;
+                              d_lastw += (d_o3 * c2_ar + d_o4 * c2_ai) / s_lw + 2.0 * lastw * d_slw;
+                              d_qv += (d_o3 * c2_ai - d_o4 * c2_ar) / s_lw + 2.0 * qv * d_slw;
+                              ra1_adj -= d_c2r;
+                              sa1_adj -= d_c2i;
+                              d_yy -= d_c2r * o1 + d_c2i * o2;
+                              d_o1 -= d_c2r * yy;
+                              d_o2 -= d_c2i * yy;
+                        }
+                        const double d_nr = (d_o1 * vr - d_o2 * vi) / s_v;
+                        const double d_ni = (d_o1 * vi + d_o2 * vr) / s_v;
+                        const double d_sv = -(d_o1 * o1 + d_o2 * o2) / s_v;
+                        const double d_vr = (d_o1 * num_r + d_o2 * num_i) / s_v + 2.0 * vr * d_sv;
+                        const double d_vi = (d_o1 * num_i - d_o2 * num_r) / s_v + 2.0 * vi * d_sv;
+                        d_x += d_nr * ra1 + d_ni * sa1;
+                        ra1_adj += d_nr * x;
+                        sa1_adj += d_ni * x;
+                        d_lastw -= d_nr * ra + d_ni * sa;
+                        ra_adj += -d_nr * lastw - d_ni * qv;
+                        sa_adj += d_nr * qv - d_ni * lastw;
+                        d_qv += d_nr * sa - d_ni * ra;
+                        double d_dep = 2.0 * qv * d_vi;
+                        d_qv += 2.0 * d_ep * d_vi;
+                        double d_ei = 0.0;
+                        if (vr_zero) {
+                              const double sum_abs = std::abs(w) + std::abs(qv) + std::abs(x) + std::abs(yy) + std::abs(lastw);
+                              s.norm_adj_ += d_vr * eps * sum_abs;
+                              const double k_abs = d_vr * eps * s.norm;
+                              d_w += k_abs * (w > 0.0 ? 1.0 : (w < 0.0 ? -1.0 : 0.0));
+                              d_qv += k_abs * (qv > 0.0 ? 1.0 : (qv < 0.0 ? -1.0 : 0.0));
+                              d_x += k_abs * (x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0));
+                              d_yy += k_abs * (yy > 0.0 ? 1.0 : (yy < 0.0 ? -1.0 : 0.0));
+                              d_lastw += k_abs * (lastw > 0.0 ? 1.0 : (lastw < 0.0 ? -1.0 : 0.0));
+                        } else {
+                              d_dep += 2.0 * d_ep * d_vr;
+                              d_ei = 2.0 * ei * d_vr;
+                              d_qv -= 2.0 * qv * d_vr;
+                        }
+                        Tsadj.coeffRef(i, i) += d_w;
+                        Tsadj.coeffRef(i + 1, i + 1) += d_lastw;
+                        Tsadj.coeffRef(i, i + 1) += d_x;
+                        Tsadj.coeffRef(i + 1, i) += d_yy;
+                        s.er_adj[i] += d_dep;
+                        s.ei_adj[i] += d_ei;
+                        s.er_adj[n] += -d_w - d_lastw - d_dep;
+                        s.ei_adj[n] += d_qv;
+                  }
+            }
+            if constexpr (false)
             {
                   ::nico::auto_chunking::inside_the_engine in_a_chunk;
                   const stan::math::nested_rev_autodiff nested;

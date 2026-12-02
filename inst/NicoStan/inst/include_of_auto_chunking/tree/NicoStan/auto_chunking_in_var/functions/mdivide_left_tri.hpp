@@ -29,6 +29,8 @@ public:
       const long rows_of_a_chunk_;
       //// (cut MLT4: the columns of B, 1 for a column)
       const long columns_;
+      double* g_panel_;
+      const long g_panel_cols_;
 
       node_of_mdivide_left_tri_low_run_by_chunks(const matrix_operand_run_by_chunks& a,
                                                  const matrix_operand_run_by_chunks& b,
@@ -38,7 +40,9 @@ public:
                                                  double* adj_b,
                                                  const long K,
                                                  const long rows_of_a_chunk,
-                                                 const long columns)
+                                                 const long columns,
+                                                 double* g_panel,
+                                                 const long g_panel_cols)
           : stan::math::vari(0.0),
             a_(a),
             b_(b),
@@ -48,7 +52,9 @@ public:
             adj_b_(adj_b),
             K_(K),
             rows_of_a_chunk_(rows_of_a_chunk),
-            columns_(columns) {}
+            columns_(columns),
+            g_panel_(g_panel),
+            g_panel_cols_(g_panel_cols) {}
 
       void chain() final {
 
@@ -56,6 +62,35 @@ public:
             using col_t = Eigen::Map<Eigen::Matrix<double, -1, 1>>;
             using const_col_t = Eigen::Map<const Eigen::Matrix<double, -1, 1>>;
             const long K = K_;
+            //// (cut MLT6: BLAS3 TRSM + lower-triangle panel GEMM when columns_ > 1, replacing column-by-column
+            ////  TRSV and the triple scalar loop. Original loops preserved below for columns_ == 1)
+            if (columns_ > 1) {
+                  if (adj_b_ != x_adjoints_) {
+                        for (long i = 0; i < K * columns_; i++) adj_b_[i] = x_adjoints_[i];
+                  }
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_map(a_values_, K, K);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> AdjB(adj_b_, K, columns_);
+                  A_map.transpose().triangularView<Eigen::Upper>().solveInPlace(AdjB);
+                  const long elements_of_b = K * columns_;
+                  for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                        const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
+                        for (long i = s; i < e; i++) b_.add_to_the_adjoint(i, adj_b_[i]);
+                  }
+                  if (a_.has_vars && g_panel_ != nullptr) {
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> X_map(x_values_, K, columns_);
+                        for (long j0 = 0; j0 < K; j0 += g_panel_cols_) {
+                              const long m = std::min(K - j0, g_panel_cols_);
+                              const long n_tail = K - j0;
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> G_blk(g_panel_, n_tail, m);
+                              G_blk.noalias() = AdjB.bottomRows(n_tail) * X_map.middleRows(j0, m).transpose();
+                              for (long jj = 0; jj < m; jj++) {
+                                    const long j = j0 + jj;
+                                    for (long i = j; i < K; i++) a_.add_to_the_adjoint(i + j * K, -G_blk(i - j0, jj));
+                              }
+                        }
+                  }
+                  return;
+            }
             //// (adjB = A^T^{-1} adjX: blocks from the last; block [s, e): y = adjX[s:e] - A[e:K, s:e]^T adjB[e:K],
             ////  then Eigen's own solve of the block's transposed lower triangle; cut MLT4: each column c of B on its own
             ////  piece, adjB(:, c) at adj_b_ + c K)
@@ -133,24 +168,34 @@ inline Result mdivide_left_tri_low_by_chunks(const TA& A,
                   x_adjoints[k] = 0.0;
             }
       }
-      //// (x = A^{-1} b, Lower: block [s, e): Eigen's own lower solve of the block, then x[e:K] -= A[e:K, s:e] x[s:e];
-      ////  cut MLT4: each column of B on its own piece)
-      for (long c = 0; c < columns; c++) {
-            double* const x_of_c = x_values + c * K;
-            for (long s = 0; s < K; s += rows_of_a_chunk) {
-                  const long m = std::min(K - s, rows_of_a_chunk);
-                  const long e = s + m;
-                  col_t x_blk(x_of_c + s, m);
-                  map_t diag(a_values + s + s * K, m, m, Eigen::OuterStride<>(K));
-                  diag.triangularView<Eigen::Lower>().solveInPlace(x_blk);
-                  if (e < K) {
-                        map_t below(a_values + e + s * K, K - e, m, Eigen::OuterStride<>(K));
-                        col_t(x_of_c + e, K - e).noalias() -= below * x_blk;
+      //// (cut MLT6: BLAS3 TRSM when columns > 1; original column-by-column loop preserved in else)
+      if (columns > 1) {
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_map(a_values, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> X_map(x_values, K, columns);
+            A_map.triangularView<Eigen::Lower>().solveInPlace(X_map);
+      } else {
+            //// (x = A^{-1} b, Lower: block [s, e): Eigen's own lower solve of the block, then x[e:K] -= A[e:K, s:e] x[s:e];
+            ////  cut MLT4: each column of B on its own piece)
+            for (long c = 0; c < columns; c++) {
+                  double* const x_of_c = x_values + c * K;
+                  for (long s = 0; s < K; s += rows_of_a_chunk) {
+                        const long m = std::min(K - s, rows_of_a_chunk);
+                        const long e = s + m;
+                        col_t x_blk(x_of_c + s, m);
+                        map_t diag(a_values + s + s * K, m, m, Eigen::OuterStride<>(K));
+                        diag.triangularView<Eigen::Lower>().solveInPlace(x_blk);
+                        if (e < K) {
+                              map_t below(a_values + e + s * K, K - e, m, Eigen::OuterStride<>(K));
+                              col_t(x_of_c + e, K - e).noalias() -= below * x_blk;
+                        }
                   }
             }
       }
+      const long g_panel_cols = std::min(K, std::max(1L, rows_of_a_chunk / std::max(1L, K)));
+      double* const g_panel
+          = (a_o.has_vars && columns > 1) ? ac::numbers_of_the_evaluation(K * g_panel_cols) : nullptr;
       (void)(new node_of_mdivide_left_tri_low_run_by_chunks(a_o, b_o, a_values, x_values, x_adjoints, adj_b, K,
-                                                            rows_of_a_chunk, columns));
+                                                            rows_of_a_chunk, columns, g_panel, g_panel_cols));
       //// (the result holds no rows of its own: a handle onto the engine's operation over its values and adjoints, as
       ////  functions/elementwise_function_run_by_chunks.hpp returns its result; cut MLT4: a matrix held over the two
       ////  stores, as tcrossprod's result)

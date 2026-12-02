@@ -139,7 +139,12 @@ public:
             //// (cut ISB1: through a held LDLT (symmetric, so M^{-T} = M^{-1}) the chunk's c rows of adjX are solved together,
             ////  one solve_in_place_by_the_ldlt_of_a_block on Y_c, then b's adds in the same (i, k) order; every other kind
             ////  keeps the row loop)
-            const bool the_chunk_is_solved_together = symmetric && h_.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt);
+            //// (cut RSB1: BLAS3 TRSM / LDLT block solve for every kind of held matrix in reverse reusing Y_store,
+            ////  replacing the scalar column loop for LLT, lower_triangle, and upper_triangle. Original guard kept below)
+            const bool the_chunk_is_solved_together
+                = (symmetric && (h_.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)
+                                 || h_.f.kind == static_cast<int>(factor_of_a_left_solve::llt)))
+                  || !symmetric;
             for (long s = 0; s < R; s += r) {
                   const long e = std::min(R, s + r);
                   const long c = e - s;
@@ -147,7 +152,16 @@ public:
                         for (long i = s; i < e; i++) row_into_the_work(h_.x_adjoints, R, K, i, Y_store + (i - s) * K);
                         const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(h_.f.factor, K, K);
                         Eigen::Map<Eigen::Matrix<double, -1, -1>> Y_block(Y_store, K, c);
-                        solve_in_place_by_the_ldlt_of_a_block(factor, h_.f.transpositions, Y_block);
+                        if (symmetric && h_.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
+                              solve_in_place_by_the_ldlt_of_a_block(factor, h_.f.transpositions, Y_block);
+                        } else if (symmetric && h_.f.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+                              factor.triangularView<Eigen::Lower>().solveInPlace(Y_block);
+                              factor.transpose().triangularView<Eigen::Upper>().solveInPlace(Y_block);
+                        } else if (lower) {
+                              factor.triangularView<Eigen::Lower>().solveInPlace(Y_block);
+                        } else {
+                              factor.triangularView<Eigen::Upper>().solveInPlace(Y_block);
+                        }
                         if (b_.has_vars) {
                               for (long i = s; i < e; i++) {
                                     const double* const y_i = Y_store + (i - s) * K;
@@ -302,8 +316,16 @@ inline void forward_of_every_row(rows_solved_through_a_matrix_held_once& h,
       //// (cut ISB1: through a held LDLT, each chunk's c rows solved together, Eigen's own LDLT solve of a K x c block
       ////  (solve_in_place_by_the_ldlt_of_a_block, as stock's ldlt.solve of all its columns together) over the chunk's
       ////  store adjoints_of_a_chunk, made before this forward; every other kind keeps the row loop below)
-      if (h.kind == static_cast<int>(matrix_held_for_rows::symmetric_factor)
-          && h.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt) && h.adjoints_of_a_chunk != nullptr) {
+      //// (cut RSB1: extend ISB1 chunked block solve to LLT, lower_triangle, and upper_triangle via BLAS3 TRSM
+      ////  reusing adjoints_of_a_chunk. Original scalar loop preserved below)
+      const bool symmetric_fwd = h.kind == static_cast<int>(matrix_held_for_rows::symmetric_factor);
+      const bool lower_fwd = h.kind == static_cast<int>(matrix_held_for_rows::lower_triangle);
+      const bool can_block_solve_fwd
+          = (h.adjoints_of_a_chunk != nullptr)
+            && ((symmetric_fwd && (h.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)
+                                   || h.f.kind == static_cast<int>(factor_of_a_left_solve::llt)))
+                || !symmetric_fwd);
+      if (can_block_solve_fwd) {
             const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(h.f.factor, K, K);
             for (long s = 0; s < R; s += r) {
                   const long e = std::min(R, s + r);
@@ -317,7 +339,16 @@ inline void forward_of_every_row(rows_solved_through_a_matrix_held_once& h,
                               for (long k = 0; k < K; k++) column[k] = b_o.value(i + k * R);
                         }
                   }
-                  solve_in_place_by_the_ldlt_of_a_block(factor, h.f.transpositions, block);
+                  if (symmetric_fwd && h.f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
+                        solve_in_place_by_the_ldlt_of_a_block(factor, h.f.transpositions, block);
+                  } else if (symmetric_fwd && h.f.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+                        factor.triangularView<Eigen::Lower>().solveInPlace(block);
+                        factor.transpose().triangularView<Eigen::Upper>().solveInPlace(block);
+                  } else if (lower_fwd) {
+                        factor.transpose().triangularView<Eigen::Upper>().solveInPlace(block);
+                  } else {
+                        factor.transpose().triangularView<Eigen::Lower>().solveInPlace(block);
+                  }
                   for (long i = s; i < e; i++) {
                         const double* const column = h.adjoints_of_a_chunk + (i - s) * K;
                         for (long k = 0; k < K; k++) h.x_values[i + k * R] = column[k];
