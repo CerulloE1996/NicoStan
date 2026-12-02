@@ -5085,6 +5085,45 @@ inline double run_the_closing(const long k,
                   //// (cut EQ2: the scan's prepass names its chunks' rows, so its remainder is set up at its own rows as
                   ////  the other passes' are; its checkpoints, one column a chunk in its own storage, are unchanged)
                   requests.rows_of_its_chunks = rows_cut_by_its_chunks;
+                  bool can_direct_scan_prepass = false;
+                  bool direct_scan_prepass_ready = false;
+                  if constexpr (true) {
+                        can_direct_scan_prepass = state_of_this_thread().keepers.empty()
+                            && c.gathers == false && c.concatenates == false && c.selects_one_row == false
+                            && c.connected_closing == nullptr && c.multi_sources == 0;
+                        bool any_upstream_scan = false;
+                        for (std::size_t oi = 0; oi < order.size() && can_direct_scan_prepass; oi++) {
+                              const operation* const x = order[oi];
+                              if (x->gathers || x->concatenates || x->selects_one_row
+                                  || x->connected_closing != nullptr || x->multi_sources != 0
+                                  || x->once || x->original >= 0 || x->R != c.R) {
+                                    can_direct_scan_prepass = false;
+                                    break;
+                              }
+                              if (x->upstream) {
+                                    if (x->scans == false || x->carry_only_in_scan_pass == false
+                                        || x->recurrence < 0 || x->folds || x->has_partial_restore
+                                        || x->keeps_its_values) {
+                                          can_direct_scan_prepass = false;
+                                          break;
+                                    }
+                                    any_upstream_scan = true;
+                                    for (int j = 0; j < x->n_operands; j++) {
+                                          const operand& oj = x->operands[j];
+                                          if (oj.kind == held_operation || oj.kind == held_clone
+                                              || oj.positions != nullptr || oj.column_in_the_plan != nullptr) {
+                                                can_direct_scan_prepass = false;
+                                                break;
+                                          }
+                                          if (j < operands_in_the_first_lines && x->columns_in_the_plan[j] != nullptr) {
+                                                can_direct_scan_prepass = false;
+                                                break;
+                                          }
+                                    }
+                              }
+                        }
+                        if (any_upstream_scan == false) can_direct_scan_prepass = false;
+                  }
                   for_each_chunk_of(c.R, requests.rows_of_its_chunks, [&](const long b, const long n) {
 
                   save(static_cast<int>(p++));
@@ -5092,7 +5131,49 @@ inline double run_the_closing(const long k,
                   if (ws.current_chunk_size != static_cast<int>(n)) {
                         ws.resize_for_chunk(static_cast<int>(n));
                   }
+                  if constexpr (true) {
+                        if (direct_scan_prepass_ready) {
+                              for (std::size_t oi = 0; oi < order.size(); oi++) {
+                                    operation* const x = order[oi];
+                                    if (x->upstream == false) continue;
+                                    x->rows = nullptr;
+                                    x->first_of_its_rows = b;
+                                    x->requested_rows = n;
+                                    x->forward(*x, b, n);
+                              }
+                              return;
+                        }
+                  }
                   prepare_the_connected_rows(c, b, n, false);
+                  if constexpr (true) {
+                        if (can_direct_scan_prepass && direct_scan_prepass_ready == false && requests.followed) {
+                              const long prepared_now = state_of_this_thread().chunks_prepared;
+                              bool verified_direct = true;
+                              for (std::size_t oi = 0; oi < order.size() && verified_direct; oi++) {
+                                    const operation* const x = order[oi];
+                                    if (x->upstream == false) continue;
+                                    if (x->chunk_of_its_rows != prepared_now || x->rows != nullptr
+                                        || x->first_of_its_rows != b || x->requested_rows != n
+                                        || x->reads_its_kept_values || x->forward_reads_its_kept_values
+                                        || x->has_partial_restore) {
+                                          verified_direct = false;
+                                          break;
+                                    }
+                                    for (int j = 0; j < x->n_operands; j++) {
+                                          const operand& oj = x->operands[j];
+                                          if (oj.positions != nullptr || oj.column_in_the_plan != nullptr) {
+                                                verified_direct = false;
+                                                break;
+                                          }
+                                          if (j < operands_in_the_first_lines && x->columns_in_the_plan[j] != nullptr) {
+                                                verified_direct = false;
+                                                break;
+                                          }
+                                    }
+                              }
+                              if (verified_direct) direct_scan_prepass_ready = true;
+                        }
+                  }
                   if (requests.followed) {
                         //// (this pass gives nothing back: an operation the scans read whose asked rows are all
                         ////  kept in this evaluation reads them, and one that no operation run in this pass reads

@@ -4944,7 +4944,17 @@ struct closing_normal_lpdf {
                   }
             });
             values_t z(op.scratch.col(0).data(), n);
+            if constexpr (true) {
+                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
+                        values_t inv_s(op.scratch.col(1).data(), n);
+                        inv_s = sigma.inverse();
+                        z = (y - mu) * inv_s;
+                  } else {
+                        z = (y - mu) * inverse_of(sigma);
+                  }
+            } else {
             z = (y - mu) * sigma.inverse();
+            }
             double logp = -0.5 * z.square().sum();
             //// (cut SZ1: under the flag, stock's size terms are made once by value_made_once; a vector sigma's sum of
             ////  log(sigma) over all N is carried chunk by chunk for it. Else, a loop's consumer, the chunk's own terms)
@@ -4991,9 +5001,23 @@ struct closing_normal_lpdf {
                            const S& sigma) {
 
             const column_t z(op.scratch.col(0).data(), n);
+            if constexpr (true) {
+                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
+                        const column_t inv_s(op.scratch.col(1).data(), n);
+                        give(op, 0, b, n, seed, -(inv_s * z));
+                        give(op, 1, b, n, seed, inv_s * z);
+                        give(op, 2, b, n, seed, inv_s * (z.square() - 1.0));
+                  } else {
+                        const auto inv_s = inverse_of(sigma);
+                        give(op, 0, b, n, seed, -(inv_s * z));
+                        give(op, 1, b, n, seed, inv_s * z);
+                        give(op, 2, b, n, seed, inv_s * (z.square() - 1.0));
+                  }
+            } else {
             give(op, 0, b, n, seed, -(sigma.inverse() * z));
             give(op, 1, b, n, seed, sigma.inverse() * z);
             give(op, 2, b, n, seed, sigma.inverse() * z.square() - sigma.inverse());
+            }
 
       }
 

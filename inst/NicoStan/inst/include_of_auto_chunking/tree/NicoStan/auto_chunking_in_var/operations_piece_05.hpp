@@ -3383,6 +3383,223 @@ struct kernel_of_a_recurrence {
 
             const long m = end - begin;
             const int n_nodes = seg.n_nodes;
+            if constexpr (true) {
+                  if (n_nodes > 0 && m > 0) {
+                        struct flat_affine_term {
+                              double a_s = 0.0;
+                              double b_s = 0.0;
+                              double b_scale = 0.0;
+                              const double* b_c = nullptr;
+                        };
+                        struct flat_affine_table {
+                              flat_affine_term n0;
+                              flat_affine_term n1;
+                              flat_affine_term n2;
+                              flat_affine_term n3;
+                              flat_affine_term n4;
+                              flat_affine_term n5;
+                              flat_affine_term n6;
+                              flat_affine_term n7;
+                              flat_affine_term& at(const int idx) {
+                                    switch (idx) {
+                                    case 0: return n0;
+                                    case 1: return n1;
+                                    case 2: return n2;
+                                    case 3: return n3;
+                                    case 4: return n4;
+                                    case 5: return n5;
+                                    case 6: return n6;
+                                    default: return n7;
+                                    }
+                              }
+                        };
+                        static_assert(most_nodes_of_a_row == 8, "flat_affine_table holds 8 nodes");
+                        flat_affine_table flat;
+                        bool pure_flat = true;
+                        const auto flat_of_arg = [&](const argument_of_a_row& t) -> flat_affine_term {
+                              flat_affine_term r;
+                              if (t.kind == the_row_before) {
+                                    r.a_s = 1.0;
+                                    return r;
+                              }
+                              if (t.kind == a_node_before) {
+                                    return flat.at(t.index);
+                              }
+                              if (t.kind == an_operand && columns[t.index] != nullptr) {
+                                    r.b_scale = 1.0;
+                                    r.b_c = columns[t.index] + begin;
+                                    return r;
+                              }
+                              r.b_s = t.kind == an_operand ? number_of(op.operands[t.index]) : t.number;
+                              return r;
+                        };
+                        for (int k = 0; k < n_nodes; k++) {
+                              const node_of_a_row& nd = seg.nodes[k];
+                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                              const flat_affine_term x = flat_of_arg(nd.arguments[0]);
+                              const flat_affine_term z = flat_of_arg(nd.arguments[1]);
+                              flat_affine_term out;
+                              if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) {
+                                    const double sign = (nm == ::nico::chunked_var::call::of_subtract) ? -1.0 : 1.0;
+                                    out.a_s = x.a_s + sign * z.a_s;
+                                    out.b_s = x.b_s + sign * z.b_s;
+                                    if (x.b_c == nullptr) {
+                                          out.b_c = z.b_c;
+                                          out.b_scale = sign * z.b_scale;
+                                    } else if (z.b_c == nullptr) {
+                                          out.b_c = x.b_c;
+                                          out.b_scale = x.b_scale;
+                                    } else if (x.b_c == z.b_c) {
+                                          out.b_c = x.b_c;
+                                          out.b_scale = x.b_scale + sign * z.b_scale;
+                                          if (out.b_scale == 0.0) {
+                                                pure_flat = false;
+                                                break;
+                                          }
+                                    } else {
+                                          pure_flat = false;
+                                          break;
+                                    }
+                              } else if (nm == ::nico::chunked_var::call::of_multiply
+                                         || nm == ::nico::chunked_var::call::of_nico_multiply) {
+                                    const bool x_const = (x.a_s == 0.0 && x.b_c == nullptr);
+                                    const bool z_const = (z.a_s == 0.0 && z.b_c == nullptr);
+                                    if (x_const) {
+                                          if (x.b_s == 0.0 && (z.b_c != nullptr || z.a_s != 0.0)) {
+                                                pure_flat = false;
+                                                break;
+                                          }
+                                          out.a_s = x.b_s * z.a_s;
+                                          out.b_s = x.b_s * z.b_s;
+                                          out.b_scale = x.b_s * z.b_scale;
+                                          out.b_c = z.b_c;
+                                    } else if (z_const) {
+                                          if (z.b_s == 0.0 && (x.b_c != nullptr || x.a_s != 0.0)) {
+                                                pure_flat = false;
+                                                break;
+                                          }
+                                          out.a_s = x.a_s * z.b_s;
+                                          out.b_s = x.b_s * z.b_s;
+                                          out.b_scale = x.b_scale * z.b_s;
+                                          out.b_c = x.b_c;
+                                    } else {
+                                          pure_flat = false;
+                                          break;
+                                    }
+                              } else if (nm == ::nico::chunked_var::call::of_divide) {
+                                    if (z.a_s == 0.0 && z.b_c == nullptr && z.b_s != 0.0 && std::isfinite(z.b_s)) {
+                                          out.a_s = x.a_s / z.b_s;
+                                          out.b_s = x.b_s / z.b_s;
+                                          out.b_scale = x.b_scale / z.b_s;
+                                          out.b_c = x.b_c;
+                                    } else {
+                                          pure_flat = false;
+                                          break;
+                                    }
+                              } else {
+                                    pure_flat = false;
+                                    break;
+                              }
+                              if (std::isfinite(out.a_s) == false || std::isfinite(out.b_s) == false
+                                  || std::isfinite(out.b_scale) == false) {
+                                    pure_flat = false;
+                                    break;
+                              }
+                              flat.at(k) = out;
+                        }
+                        if (pure_flat) {
+                              const flat_affine_term res = flat_of_arg(seg.value);
+                              if (res.a_s != 0.0 && std::isfinite(res.a_s) && std::isfinite(res.b_s)
+                                  && std::isfinite(res.b_scale)) {
+                                    double* __restrict__ out_y = y + begin;
+                                    const double a_val = res.a_s;
+                                    const double b_off = res.b_s;
+                                    if (res.b_c != nullptr) {
+                                          const double b_sc = res.b_scale;
+                                          const double* __restrict__ b_ptr = res.b_c;
+                                          if (a_val == 1.0) {
+                                                if (carry_only) {
+                                                      for (long j = 0; j < m; j++) {
+                                                            before = before + (b_sc * b_ptr[j] + b_off);
+                                                      }
+                                                } else {
+                                                      for (long j = 0; j < m; j++) {
+                                                            before = before + (b_sc * b_ptr[j] + b_off);
+                                                            out_y[j] = before;
+                                                      }
+                                                }
+                                          } else {
+                                                const double a2 = a_val * a_val;
+                                                const double a3 = a2 * a_val;
+                                                const double a4 = a2 * a2;
+                                                const double off03 = b_off * (1.0 + a_val + a2 + a3);
+                                                if (std::isfinite(a4) && std::abs(a_val) <= 1e50 && std::isfinite(off03)) {
+                                                      if (carry_only) {
+                                                            long j = 0;
+                                                            for (; j + 4 <= m; j = j + 4) {
+                                                                  const double v0 = b_ptr[j];
+                                                                  const double v1 = b_ptr[j + 1];
+                                                                  const double v2 = b_ptr[j + 2];
+                                                                  const double v3 = b_ptr[j + 3];
+                                                                  const double c01 = a_val * v0 + v1;
+                                                                  const double c23 = a_val * v2 + v3;
+                                                                  const double c03 = a2 * c01 + c23;
+                                                                  before = a4 * before + (b_sc * c03 + off03);
+                                                            }
+                                                            for (; j < m; j++) {
+                                                                  before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                            }
+                                                      } else {
+                                                            long j = 0;
+                                                            for (; j + 4 <= m; j = j + 4) {
+                                                                  const double b0 = b_sc * b_ptr[j] + b_off;
+                                                                  const double b1 = b_sc * b_ptr[j + 1] + b_off;
+                                                                  const double b2 = b_sc * b_ptr[j + 2] + b_off;
+                                                                  const double b3 = b_sc * b_ptr[j + 3] + b_off;
+                                                                  const double p1 = a_val * b0 + b1;
+                                                                  const double p2 = a_val * p1 + b2;
+                                                                  const double p3 = a_val * p2 + b3;
+                                                                  const double y0 = a_val * before + b0;
+                                                                  const double y1 = a2 * before + p1;
+                                                                  const double y2 = a3 * before + p2;
+                                                                  const double y3 = a4 * before + p3;
+                                                                  out_y[j] = y0;
+                                                                  out_y[j + 1] = y1;
+                                                                  out_y[j + 2] = y2;
+                                                                  out_y[j + 3] = y3;
+                                                                  before = y3;
+                                                            }
+                                                            for (; j < m; j++) {
+                                                                  before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                                  out_y[j] = before;
+                                                            }
+                                                      }
+                                                } else if (carry_only) {
+                                                      for (long j = 0; j < m; j++) {
+                                                            before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                      }
+                                                } else {
+                                                      for (long j = 0; j < m; j++) {
+                                                            before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                            out_y[j] = before;
+                                                      }
+                                                }
+                                          }
+                                    } else if (carry_only) {
+                                          for (long j = 0; j < m; j++) {
+                                                before = a_val * before + b_off;
+                                          }
+                                    } else {
+                                          for (long j = 0; j < m; j++) {
+                                                before = a_val * before + b_off;
+                                                out_y[j] = before;
+                                          }
+                                    }
+                                    return before;
+                              }
+                        }
+                  }
+            }
             bool depends[most_nodes_of_a_row];
             nodes_that_read_the_row_before(seg, depends);
             int dep_k[most_nodes_of_a_row];
@@ -4187,17 +4404,43 @@ struct kernel_of_a_recurrence {
             //// (the columns: the rows before, two filled, the nodes' values, the nodes' derivatives then
             ////  adjoints, the rows' derivatives, the rows' adjoints, two of adjoints to the arguments, ones,
             ////  zeros)
-            double* before = workspace_of_a_run(static_cast<long>(2 * n_nodes + 9) * m);
-            double* fill_a = before + m;
-            double* fill_c = fill_a + m;
-            double* values = fill_c + m;
-            double* second = values + static_cast<long>(n_nodes) * m;
-            double* derivative = second + static_cast<long>(n_nodes) * m;
-            double* a = derivative + m;
-            double* to_a = a + m;
-            double* to_c = to_a + m;
-            double* ones = to_c + m;
-            double* zeros = ones + m;
+            double* const ws_run = workspace_of_a_run(static_cast<long>(2 * n_nodes + 9) * m);
+            double* before = nullptr;
+            double* fill_a = nullptr;
+            double* fill_c = nullptr;
+            double* values = nullptr;
+            double* second = nullptr;
+            double* derivative = nullptr;
+            double* a = nullptr;
+            double* to_a = nullptr;
+            double* to_c = nullptr;
+            double* ones = nullptr;
+            double* zeros = nullptr;
+            if constexpr (true) {
+                  a = ws_run;
+                  before = a + m;
+                  values = before + m;
+                  second = values + static_cast<long>(n_nodes) * m;
+                  fill_a = second + static_cast<long>(n_nodes) * m;
+                  fill_c = fill_a + m;
+                  derivative = fill_c + m;
+                  to_a = derivative + m;
+                  to_c = to_a + m;
+                  ones = to_c + m;
+                  zeros = ones + m;
+            } else {
+            before = ws_run;
+            fill_a = before + m;
+            fill_c = fill_a + m;
+            values = fill_c + m;
+            second = values + static_cast<long>(n_nodes) * m;
+            derivative = second + static_cast<long>(n_nodes) * m;
+            a = derivative + m;
+            to_a = a + m;
+            to_c = to_a + m;
+            ones = to_c + m;
+            zeros = ones + m;
+            }
             before[0] = first > 0 ? y[first - 1] : before_the_chunk;
             if (m > 1) std::copy(y + first, y + last, before + 1);
             const double* own = op.written ? op.adjoints.data() + first : nullptr;
@@ -4399,6 +4642,8 @@ struct kernel_of_a_recurrence {
                                                           values, fill_c);
                   values_of_a_call_on_columns(node.name, x, c, argument_is_a_number(node.arguments[0], op), out_k, m);
             }
+            double sum_a = 0.0;
+            bool has_sum_a = false;
             if (const_slope) {
                   if constexpr (true) {
                         if (own != nullptr) {
@@ -4416,30 +4661,41 @@ struct kernel_of_a_recurrence {
                                           const double q1 = d * o0 + o1;
                                           const double q2 = d * q1 + o2;
                                           const double q3 = d * q2 + o3;
-                                          a[i] = o0 + carry;
-                                          a[i - 1] = q1 + d * carry;
-                                          a[i - 2] = q2 + d2 * carry;
-                                          a[i - 3] = q3 + d3 * carry;
+                                          const double a0 = o0 + carry;
+                                          const double a1 = q1 + d * carry;
+                                          const double a2 = q2 + d2 * carry;
+                                          const double a3 = q3 + d3 * carry;
+                                          a[i] = a0;
+                                          a[i - 1] = a1;
+                                          a[i - 2] = a2;
+                                          a[i - 3] = a3;
+                                          sum_a = sum_a + ((a0 + a1) + (a2 + a3));
                                           carry = d * q3 + d4 * carry;
                                     }
                                     for (; i >= 0; i--) {
                                           const double adjoint = own[i] + carry;
                                           a[i] = adjoint;
+                                          sum_a = sum_a + adjoint;
                                           carry = adjoint * d;
                                     }
+                                    has_sum_a = true;
                               } else {
                                     for (long i = m - 1; i >= 0; i--) {
                                           const double adjoint = own[i] + carry;
                                           a[i] = adjoint;
+                                          sum_a = sum_a + adjoint;
                                           carry = adjoint * d;
                                     }
+                                    has_sum_a = true;
                               }
                         } else {
                               for (long i = m - 1; i >= 0; i--) {
                                     const double adjoint = carry;
                                     a[i] = adjoint;
+                                    sum_a = sum_a + adjoint;
                                     carry = adjoint * d_before_scalar;
                               }
+                              has_sum_a = true;
                         }
                   } else {
                   for (long i = m - 1; i >= 0; i--) {
@@ -4531,6 +4787,10 @@ struct kernel_of_a_recurrence {
                         if (t.kind == an_operand) {
                               if (g[t.index] == nullptr) return;
                               if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                                    if (has_sum_a && d == a) {
+                                          g[t.index][0] = g[t.index][0] + sc * sum_a;
+                                          return;
+                                    }
                                     double s = 0.0;
                                     for (long i = 0; i < m; i++) s = s + d[i];
                                     g[t.index][0] = g[t.index][0] + sc * s;
