@@ -1762,6 +1762,7 @@ struct state_of_the_thread {
       std::size_t stack_at_the_start = 0;
       bool open = false;
       bool chunking_storage_prepared = false;
+      bool reports_on = false;
       long taken = 0;
       std::size_t whole_rotate_shift = 0;
       long evaluations = 0;
@@ -3203,6 +3204,7 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       s.clones_taken = 0;
       s.recurrences_taken = 0;
       s.evaluations++;
+      s.reports_on = reports();
       for (int e = 0; e < 4; e++) {
             s.fast_kept_slots[e].op_tag = 0u;
       }

@@ -4051,7 +4051,8 @@ struct kernel_of_a_recurrence {
                                      const double before_the_chunk,
                                      const long first,
                                      const long last,
-                                     double carry) {
+                                     double carry,
+                                     const unsigned g_scalar_mask) {
 
             const long m = last - first + 1;
             const int n_nodes = seg.n_nodes;
@@ -4092,12 +4093,26 @@ struct kernel_of_a_recurrence {
                               carry = adjoint * d_before[i];
                         }
                         if (node.arguments[0].kind == an_operand && g[node.arguments[0].index] != nullptr) {
-                              values_t out(g[node.arguments[0].index] + first, m);
-                              out += column_t(a, m) * column_t(to_a, m);
+                              const int idx0 = node.arguments[0].index;
+                              if ((g_scalar_mask & (1u << idx0)) != 0u) {
+                                    double s = 0.0;
+                                    for (long i = 0; i < m; i++) s += a[i] * to_a[i];
+                                    g[idx0][0] += s;
+                              } else {
+                                    values_t out(g[idx0] + first, m);
+                                    out += column_t(a, m) * column_t(to_a, m);
+                              }
                         }
                         if (node.arguments[1].kind == an_operand && g[node.arguments[1].index] != nullptr) {
-                              values_t out(g[node.arguments[1].index] + first, m);
-                              out += column_t(a, m) * column_t(to_c, m);
+                              const int idx1 = node.arguments[1].index;
+                              if ((g_scalar_mask & (1u << idx1)) != 0u) {
+                                    double s = 0.0;
+                                    for (long i = 0; i < m; i++) s += a[i] * to_c[i];
+                                    g[idx1][0] += s;
+                              } else {
+                                    values_t out(g[idx1] + first, m);
+                                    out += column_t(a, m) * column_t(to_c, m);
+                              }
                         }
                         return carry;
                   }
@@ -4323,6 +4338,12 @@ struct kernel_of_a_recurrence {
                 __attribute__((always_inline)) {
                   if (t.kind == an_operand) {
                         if (g[t.index] == nullptr) return;
+                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                              double s = 0.0;
+                              for (long i = 0; i < m; i++) s += d[i];
+                              g[t.index][0] += s;
+                              return;
+                        }
                         add_into(g[t.index] + first, d);
                   } else if (t.kind == a_node_before) {
                         const int idx = t.index;
@@ -4344,6 +4365,12 @@ struct kernel_of_a_recurrence {
                 __attribute__((always_inline)) {
                   if (t.kind == an_operand) {
                         if (g[t.index] == nullptr) return;
+                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                              double s = 0.0;
+                              for (long i = 0; i < m; i++) s += d[i];
+                              g[t.index][0] += s;
+                              return;
+                        }
                         add_into(g[t.index] + first, d);
                   } else if (t.kind == a_node_before) {
                         const int idx = t.index;
@@ -4367,6 +4394,12 @@ struct kernel_of_a_recurrence {
                 __attribute__((always_inline)) {
                   if (t.kind == an_operand) {
                         if (g[t.index] == nullptr) return;
+                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                              double s = 0.0;
+                              for (long i = 0; i < m; i++) s += d[i];
+                              g[t.index][0] -= s;
+                              return;
+                        }
                         sub_into(g[t.index] + first, d);
                   } else if (t.kind == a_node_before) {
                         const int idx = t.index;
@@ -4396,6 +4429,17 @@ struct kernel_of_a_recurrence {
                       : column_of_an_argument(other, op, columns, first, m, before, values, fill_buf);
                   if (target.kind == an_operand) {
                         if (g[target.index] == nullptr) return;
+                        if ((g_scalar_mask & (1u << target.index)) != 0u) {
+                              double s = 0.0;
+                              if (is_num) {
+                                    for (long j = 0; j < m; j++) s += adj_k[j] * sv;
+                              } else {
+                                    const double* __restrict__ oc = ocol;
+                                    for (long j = 0; j < m; j++) s += adj_k[j] * oc[j];
+                              }
+                              g[target.index][0] += s;
+                              return;
+                        }
                         double* out = g[target.index] + first;
                         if (is_num) {
                               double* __restrict__ dst = out;
@@ -4620,7 +4664,7 @@ struct kernel_of_a_recurrence {
                         const long last = std::min(seg.last_row - eff_b, n - 1);
                         if (last < first) continue;
                         rows_of_no_segment(i, first);
-                        (void)reverse_of_a_run(seg, op, columns, g, y, 0.0, first, last, 0.0);
+                        (void)reverse_of_a_run(seg, op, columns, g, y, 0.0, first, last, 0.0, 0u);
                         i = last + 1;
                   }
                   rows_of_no_segment(i, n);
@@ -5029,6 +5073,17 @@ struct kernel_of_a_recurrence {
                         }
                   }
             }
+            static_assert(max_operands <= 32, "g_scalar_mask fits max_operands");
+            bool any_packet_seg = false;
+            if (rec.pattern_of_row == nullptr) {
+                  for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
+                        if (has_packet_weights(rec.segments[seg_i])) {
+                              any_packet_seg = true;
+                              break;
+                        }
+                  }
+            }
+            unsigned g_scalar_mask = 0u;
             for (int j = 0; j < op.n_operands; j++) {
                   if ((needed & (1U << j)) == 0 || !adjoints_go_to(op, j)) {
                         g[j] = nullptr;
@@ -5052,7 +5107,12 @@ struct kernel_of_a_recurrence {
                         }
                   }
                   g[j] = op.scratch.col(j).data();
-                  std::fill(g[j], g[j] + n, 0.0);
+                  if (j > 0 && any_packet_seg == false && o.kind == one_var && o.node != nullptr) {
+                        g_scalar_mask |= (1u << j);
+                        g[j][0] = 0.0;
+                  } else {
+                        std::fill(g[j], g[j] + n, 0.0);
+                  }
             }
             const double* y = op.values.data();
             const double before_the_chunk = op.small_values.coeff(0);
@@ -5066,7 +5126,7 @@ struct kernel_of_a_recurrence {
                               long first = i;
                               while (first > 0 && (b + first - 1) >= 0 && pat[b + first - 1] == s) --first;
                               carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
-                                                       first, i, carry);
+                                                       first, i, carry, g_scalar_mask);
                               i = first;
                               continue;
                         }
@@ -5080,7 +5140,13 @@ struct kernel_of_a_recurrence {
                   }
                   op.running = carry;
                   for (int j = 0; j < op.n_operands; j++) {
-                        if (g[j] != nullptr && !g_direct[j]) add_into_the_operand(op, j, b, n, column_t(g[j], n));
+                        if (g[j] != nullptr && !g_direct[j]) {
+                              if ((g_scalar_mask & (1u << j)) != 0u) {
+                                    op.operands[j].node->adj_ += g[j][0];
+                              } else {
+                                    add_into_the_operand(op, j, b, n, column_t(g[j], n));
+                              }
+                        }
                   }
                   return;
             }
@@ -5099,7 +5165,7 @@ struct kernel_of_a_recurrence {
                               ////  column)
                               carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
                                                        first, i,
-                                                       carry);
+                                                       carry, g_scalar_mask);
                         }
                         i = first;
                         continue;
@@ -5115,7 +5181,13 @@ struct kernel_of_a_recurrence {
             }
             op.running = carry;
             for (int j = 0; j < op.n_operands; j++) {
-                  if (g[j] != nullptr && !g_direct[j]) add_into_the_operand(op, j, b, n, column_t(g[j], n));
+                  if (g[j] != nullptr && !g_direct[j]) {
+                        if ((g_scalar_mask & (1u << j)) != 0u) {
+                              op.operands[j].node->adj_ += g[j][0];
+                        } else {
+                              add_into_the_operand(op, j, b, n, column_t(g[j], n));
+                        }
+                  }
             }
 
       }
@@ -6927,8 +6999,13 @@ __attribute__((always_inline)) inline std::uintptr_t
 lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                              const Eigen::Index i) {
 
-      if (__builtin_expect(pointer_to_the_state_of_this_chain() == nullptr, 0)) return 0;
-      state_of_the_thread& state = *pointer_to_the_state_of_this_chain();
+      stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read = stan::math::ChainableStack::instance_;
+      if (__builtin_expect(tape_of_the_read == nullptr, 0)) return 0;
+      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read
+          = tape_of_the_read->nico_state_of_the_chain_;
+      state_of_the_thread* const state_ptr = chain_of_the_read.state_of_the_engine;
+      if (__builtin_expect(state_ptr == nullptr, 0)) return 0;
+      state_of_the_thread& state = *state_ptr;
       if (__builtin_expect(state.inside != 0, 0)) return 0;
       const long row = static_cast<long>(i);
       //// (the read as before: the prediction's handle, or the slow read with its marks)
@@ -6995,15 +7072,11 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             //// (cut E1: evaluation_runs()'s four tests and the chain's chunk flag, in their order, on the state held
             ////  here, which is the object state_of_this_thread() gives when it is not null, and on one read of the
             ////  thread's tape, whose chain state is the one state_of_this_chain() gives)
-            stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read = stan::math::ChainableStack::instance_;
             //// (cut G1: when no loop chunk is open, or bit 2 is set, or a vector loop is armed with IA tracking off,
             ////  the L1 leaf block below unconditionally returns handle at :6762; return handle immediately without
             ////  touching stack sizes or l2_keys)
             constexpr bool g1_early_return_handle = true;
             if constexpr (g1_early_return_handle) {
-                  if (__builtin_expect(tape_of_the_read == nullptr, 0)) return handle;
-                  const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read
-                      = tape_of_the_read->nico_state_of_the_chain_;
                   if (__builtin_expect((chain_of_the_read.c09_chunk_active & 3) != 1
                                            || (chain_of_the_read.scalar_vec_loop_armed != 0
                                                && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0),
@@ -7257,8 +7330,12 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                               const Eigen::Index i,
                               const stan::math::var& y) {
 
-      if (__builtin_expect(pointer_to_the_state_of_this_chain() == nullptr, 0)) return false;
-      state_of_the_thread& state = *pointer_to_the_state_of_this_chain();
+      stan::math::ChainableStack::AutodiffStackStorage* const tape_w = stan::math::ChainableStack::instance_;
+      if (__builtin_expect(tape_w == nullptr, 0)) return false;
+      const ::nico::made_once_per_chain::state_of_a_chain& ch = tape_w->nico_state_of_the_chain_;
+      state_of_the_thread* const state_ptr = ch.state_of_the_engine;
+      if (__builtin_expect(state_ptr == nullptr, 0)) return false;
+      state_of_the_thread& state = *state_ptr;
       const std::uintptr_t raw = y.vi_.raw();
       if (__builtin_expect((raw & bit_of_a_node) == 0, 0)) {
             return lean_write_direct_row_if_any(state, operation_plus_one, i, y);
@@ -7300,36 +7377,30 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       if constexpr (true) {
             const std::uintptr_t out_handle = (static_cast<std::uintptr_t>(row) << 24)
                                               | (operation_plus_one << 2) | bit_of_a_handle;
-            stan::math::ChainableStack::AutodiffStackStorage* const tape_w = stan::math::ChainableStack::instance_;
             off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
-            if (__builtin_expect(tape_w != nullptr, 1)) {
-                  const ::nico::made_once_per_chain::state_of_a_chain& ch = tape_w->nico_state_of_the_chain_;
-                  bool note_needed = false;
-                  if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
-                        const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
-                        const std::uintptr_t anchor = ch.c09_stack_anchor;
-                        const bool is_noop = (aux.c09_ia_armed == 0
-                                              && reports() == false
-                                              && ch.c09_n_kept_row_slots == 0
-                                              && self_addr <= anchor
-                                              && (anchor - self_addr) < (1ULL << 20));
-                        note_needed = (is_noop == false);
-                  }
-                  if (__builtin_expect(note_needed, 0)) {
-                        y.vi_.hold_a_handle(out_handle, true);
-                  } else {
-                        y.vi_.hold_a_handle(out_handle, false);
-                  }
-                  if (ch.scalar_vec_loop_armed != 0) {
-                        if (row == aux.scalar_vec_loop_last_row + 1 && row + 1 < aux.scalar_vec_loop_rows) {
-                              aux.scalar_vec_loop_last_row = row;
-                              aux.scalar_vec_loop_nodes_since_write = 0;
-                        } else {
-                              disarm_scalar_vec_loop();
-                        }
-                  }
+            bool note_needed = false;
+            if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
+                  const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
+                  const std::uintptr_t anchor = ch.c09_stack_anchor;
+                  const bool is_noop = (aux.c09_ia_armed == 0
+                                        && state.reports_on == false
+                                        && ch.c09_n_kept_row_slots == 0
+                                        && self_addr <= anchor
+                                        && (anchor - self_addr) < (1ULL << 20));
+                  note_needed = (is_noop == false);
+            }
+            if (__builtin_expect(note_needed, 0)) {
+                  y.vi_.hold_a_handle(out_handle, true);
             } else {
                   y.vi_.hold_a_handle(out_handle, false);
+            }
+            if (ch.scalar_vec_loop_armed != 0) {
+                  if (row == aux.scalar_vec_loop_last_row + 1 && row + 1 < aux.scalar_vec_loop_rows) {
+                        aux.scalar_vec_loop_last_row = row;
+                        aux.scalar_vec_loop_nodes_since_write = 0;
+                  } else {
+                        disarm_scalar_vec_loop();
+                  }
             }
       } else {
       y.vi_.hold_a_handle(
