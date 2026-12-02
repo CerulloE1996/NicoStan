@@ -3458,48 +3458,7 @@ struct kernel_of_a_recurrence {
 #endif
                   return before;
             }
-            if (n_steps == 4 && value_kind == 0
-                && (steps[0].code == 23 || steps[0].code == 7 || steps[0].code == 13)
-                && (steps[1].code == 44 || steps[1].code == 35)
-                && (steps[2].code == 12 || steps[2].code == 3 || steps[2].code == 19)
-                && (steps[3].code == 2 || steps[3].code == 8 || steps[3].code == 18)) {
-                  const double* const p0 = steps[0].code == 13 ? steps[0].a : steps[0].c;
-                  const double* const p1 = steps[1].code == 44 ? steps[1].a : steps[1].c;
-                  const double* const p2 = steps[2].code == 12 ? steps[2].a : steps[2].c;
-                  const std::uintptr_t num_base = reinterpret_cast<std::uintptr_t>(numbers);
-                  if ((reinterpret_cast<std::uintptr_t>(p0) - num_base) < sizeof(numbers)
-                      && (reinterpret_cast<std::uintptr_t>(p1) - num_base) < sizeof(numbers)
-                      && (reinterpret_cast<std::uintptr_t>(p2) - num_base) < sizeof(numbers)) {
-                        const double c0 = *p0;
-                        const double c1 = *p1;
-                        const double c2 = *p2;
-                        const double* const rhs = steps[3].code == 8 ? steps[3].a : steps[3].c;
-                        double* const out_y = y + begin;
-                        const bool sub0 = steps[0].code == 23;
-                        const bool sub2 = steps[2].code == 19;
-                        const bool sub3 = steps[3].code == 18;
-                        if (sub0 && !sub2 && !sub3) {
-                              for (long j = 0; j < m; j++) {
-                                    before = (c2 + (c1 * (before - c0))) + rhs[j];
-                                    out_y[j] = before;
-                              }
-                        } else if (!sub0 && !sub2 && !sub3) {
-                              for (long j = 0; j < m; j++) {
-                                    before = (c2 + (c1 * (before + c0))) + rhs[j];
-                                    out_y[j] = before;
-                              }
-                        } else {
-                              for (long j = 0; j < m; j++) {
-                                    const double s0 = sub0 ? (before - c0) : (before + c0);
-                                    const double s1 = c1 * s0;
-                                    const double s2 = sub2 ? (s1 - c2) : (c2 + s1);
-                                    before = sub3 ? (s2 - rhs[j]) : (s2 + rhs[j]);
-                                    out_y[j] = before;
-                              }
-                        }
-                        return before;
-                  }
-            }
+            //// (cut WD2: the twin of the 4-step shape kernel deleted (CHEATING 2); every chain runs this general loop)
             for (long j = 0; j < m; j++) {
                   double acc = 0.0;
                   for (int q = 0; q < n_steps; q++) {
