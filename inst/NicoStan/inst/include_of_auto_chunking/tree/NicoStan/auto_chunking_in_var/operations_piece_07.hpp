@@ -1715,6 +1715,8 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
       off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(thread_of_the_write).aux;
       //// (cut IA1: a note since the last add)
       aux.c09_events_since_add++;
+      //// (cut RC1: counted with the report on)
+      if (__builtin_expect(reports(), 0)) ++thread_of_the_write.reported_notes_of_assigns;
       std::uintptr_t new_bits = reinterpret_cast<std::uintptr_t>(new_ptr);
       const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(slot_addr);
       const std::uintptr_t stack_anchor = chain_of_the_write.c09_stack_anchor;

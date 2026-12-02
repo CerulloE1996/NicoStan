@@ -1721,6 +1721,9 @@ struct state_of_the_thread {
       long reported_rows_with_adjoints = 0;
       long reported_runs_again = 0;
       long reported_rows_again = 0;
+      //// (cut RC1: with the report on, the scalar calls past the lean path and the assigns noted under an open chunk)
+      long reported_general_scalar_calls = 0;
+      long reported_notes_of_assigns = 0;
       std::map<int, rows_run_again> reported_rows_again_by_name;
       long reported_rows_run_twice = 0;
       long reported_stan_calls_not_by_own_body = 0;
@@ -2949,6 +2952,8 @@ inline void start_of_an_evaluation_at(const void* const frame) {
                          "%ld runs on %ld rows\n", s.evaluations, s.reported_closings_of_values,
                          s.reported_runs_of_values, s.reported_rows_of_values, s.reported_kept_reads,
                          s.reported_runs_with_adjoints, s.reported_rows_with_adjoints);
+            std::fprintf(stderr, "EVALUATION %ld: %ld scalar calls past the lean path, %ld assigns noted under an open "
+                         "chunk\n", s.evaluations, s.reported_general_scalar_calls, s.reported_notes_of_assigns);
             std::fprintf(stderr, "EVALUATION %ld: %ld numbers kept for later closings, by %ld operations\n",
                          s.evaluations, s.reported_numbers_kept, s.reported_operations_that_kept);
             rows_run_again all;
@@ -3101,6 +3106,8 @@ inline void start_of_an_evaluation_at(const void* const frame) {
             s.reported_rows_with_adjoints = 0;
             s.reported_runs_again = 0;
             s.reported_rows_again = 0;
+            s.reported_general_scalar_calls = 0;
+            s.reported_notes_of_assigns = 0;
             s.reported_rows_again_by_name.clear();
             s.reported_rows_run_twice = 0;
             s.reported_stan_calls_not_by_own_body = 0;

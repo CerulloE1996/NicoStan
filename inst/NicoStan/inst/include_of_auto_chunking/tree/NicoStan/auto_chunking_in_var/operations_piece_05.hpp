@@ -2229,6 +2229,8 @@ __attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_pa
                                                                                 const operand_of_a_node a,
                                                                                 const operand_of_a_node b) {
 
+      //// (cut RC1: counted with the report on)
+      if (__builtin_expect(reports(), 0)) ++state_of_this_thread().reported_general_scalar_calls;
       prediction_of_a_recurrence& prediction = state_of_this_thread().recording;
       //// (a row the lean path takes is matched there alone; here only once it no longer takes it, and then its
       ////  count is 0 and the ring is past the row's first call, so nothing of the row is held here)
