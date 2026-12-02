@@ -216,16 +216,14 @@ __attribute__((always_inline)) inline auto rvalue(
           && ::nico::auto_chunking::evaluation_runs()) {
         ::nico::auto_chunking::read_of_the_nuisance_block(const_cast<std::decay_t<Vec>&>(v), nico_data[0] >> 3,
                                                           v.size());
-        //// (cut NH1 b: the branches above written out for the new word, as this always_inline function cannot call
-        ////  itself: the held column's row handle, else Stan's own vector's element, else the not-lean read)
-        if ((nico_data[0] & 1) != 0 && nico_data[0] != 1) {
-          const std::uintptr_t nico_held = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1);
+        //// (cut NH1 b, c: the held column's row handle written out, as this always_inline function cannot call itself;
+        ////  the new word read through the storage that wrote it, else the not-lean read)
+        const auto& nico_held_st = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, 1, 0>&>(v);
+        if (nico_held_st.nico_holds_an_operation() && nico_held_st.nico_operation() != 0) {
+          const std::uintptr_t nico_held = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_held_st.nico_operation(), idx.n_ - 1);
           if (nico_held != 0) {
             return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_held));
           }
-        } else if ((nico_data[0] & 6) != 6 && nico_data[0] != 0) {
-          const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_data[0] & ~static_cast<std::uintptr_t>(6));
-          return stan::math::var_value<double>(ptr[idx.n_ - 1]);
         }
         return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
       }
@@ -255,7 +253,7 @@ __attribute__((always_inline)) inline auto rvalue(
           const std::uintptr_t nico_read = ::nico::auto_chunking::hold_a_read_of_the_nuisance_block(nico_data[0] >> 3, v.size());
           reinterpret_cast<::Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, ::Eigen::RowMajor>&>(const_cast<std::decay_t<Vec>&>(v)).nico_hold(nico_read, v.size());
           //// (cut NH1 b: the held row's read above written out, as this always_inline function cannot call itself)
-          const std::uintptr_t nico_held = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1);
+          const std::uintptr_t nico_held = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_read, idx.n_ - 1);
           if (nico_held != 0) {
             return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_held));
           }
