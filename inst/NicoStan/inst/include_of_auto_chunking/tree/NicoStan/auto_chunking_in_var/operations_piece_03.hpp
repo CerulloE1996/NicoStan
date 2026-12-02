@@ -1593,6 +1593,8 @@ inline double run_the_closing(const long k,
             bool dead_fwd_rev_ran = false;
             long dead_fwd_n_act = -1;
             std::uint64_t dead_fwd_kf_hash = 0;
+            bool straight_replay_ready = false;
+            long straight_replay_min_bound = 0;
             const std::size_t first_bypass_cand = off_tls_aux().bypass_candidates.size();
             const std::size_t first_bypass_undo = off_tls_aux().bypass_undos.size();
             const std::size_t first_bypass_entry = off_tls_aux().active_bypasses.size();
@@ -1815,6 +1817,33 @@ inline double run_the_closing(const long k,
 
                   state_of_the_thread& s = state_of_this_thread();
                   if (s.closings_entered != closings_at_the_plan) return false;
+                  if (__builtin_expect(straight_replay_ready
+                                       && chunks_in_full_at_the_walk == chunks_in_full
+                                       && s.keepers.empty()
+                                       && values_only == false
+                                       && n > 0
+                                       && n <= straight_replay_min_bound
+                                       && closing.rows == nullptr
+                                       && s.reverse_ran == dead_fwd_rev_ran,
+                                       1)) {
+                        closing.first_of_its_rows = b;
+                        const long chunk = s.chunks_prepared + 1;
+                        s.chunks_prepared = chunk;
+                        s.active_used = end_active;
+                        operation_with_rows* const act = s.active.data();
+                        for (long a = first_active; a < end_active; a++) {
+                              act[a].first = b;
+                              act[a].count = n;
+                              operation& x = *act[a].x;
+                              x.chunk_of_its_rows = chunk;
+                              x.rows = nullptr;
+                              x.first_of_its_rows = b;
+                              x.requested_rows = n;
+                        }
+                        chunks_that_replayed_the_walk += 1;
+                        runs_in_the_chunks_that_followed += (end_active - first_active);
+                        return true;
+                  }
                   undo_bypasses();
                   const rows_as_slices_while_a_chunk_follows_a_plan slices;
                   closing.first_of_its_rows = b;
@@ -1867,6 +1896,7 @@ inline double run_the_closing(const long k,
                         for (long w = first_word; w <= last_word; w++) waiting[w] = 0;
                         walk_is_replayed = false;
                         dead_fwd_valid = false;
+                        straight_replay_ready = false;
                         return false;
 
                   };
@@ -2747,6 +2777,60 @@ inline double run_the_closing(const long k,
                                     dead_fwd_kf_hash = kf_h;
                               }
                               apply_chunk_bypasses(true, df_reused);
+                              if (straight_replay_ready == false
+                                  && s.keepers.empty()
+                                  && values_only == false
+                                  && dead_fwd_valid
+                                  && dead_fwd_kf_hash == 0ULL
+                                  && closing.rows == nullptr) {
+                                    const off_tls_aux_tables& aux_sr = off_tls_aux();
+                                    bool ok_sr = (aux_sr.bypass_candidates.size() == first_bypass_cand
+                                                  && aux_sr.active_bypasses.size() == first_bypass_entry
+                                                  && aux_sr.bypass_undos.size() == first_bypass_undo);
+                                    long min_bound = std::numeric_limits<long>::max();
+                                    for (long a = first_active; a < end_active && ok_sr; a++) {
+                                          const operation_with_rows& w = s.active[a];
+                                          const operation& x = *w.x;
+                                          if (w.first != b || w.count != n
+                                              || x.original >= 0 || x.rows_kept > 0
+                                              || x.rows != nullptr || x.first_of_its_rows != b
+                                              || x.requested_rows != n
+                                              || x.reads_its_kept_values || x.forward_reads_its_kept_values
+                                              || x.has_partial_restore || x.skips_its_dead_forward
+                                              || x.gathers || x.concatenates || x.multi_sources != 0
+                                              || x.connected_closing != nullptr || x.once) {
+                                                ok_sr = false;
+                                                break;
+                                          }
+                                          if (x.bound_rows < min_bound) min_bound = x.bound_rows;
+                                    }
+                                    for (long k = static_cast<long>(first_step); k <= last_step_walked && ok_sr; k++) {
+                                          const step_of_the_plan& step = s.steps[k];
+                                          if (step.walked == 0) continue;
+                                          if (step.walked != 1 || step.one_source == false
+                                              || step.count_from != nullptr
+                                              || step.rows_from == nullptr || *step.rows_from != nullptr
+                                              || step.first_from == nullptr || *step.first_from != b) {
+                                                ok_sr = false;
+                                                break;
+                                          }
+                                          bool rows_src_ok = (step.rows_from == &closing.rows);
+                                          bool first_src_ok = (step.first_from == &closing.first_of_its_rows);
+                                          for (long a = first_active; a < end_active && (rows_src_ok == false || first_src_ok == false); a++) {
+                                                const operation* const y_op = s.active[a].x;
+                                                if (step.rows_from == &y_op->rows) rows_src_ok = true;
+                                                if (step.first_from == &y_op->first_of_its_rows) first_src_ok = true;
+                                          }
+                                          if (rows_src_ok == false || first_src_ok == false) {
+                                                ok_sr = false;
+                                                break;
+                                          }
+                                    }
+                                    if (ok_sr) {
+                                          straight_replay_min_bound = min_bound;
+                                          straight_replay_ready = true;
+                                    }
+                              }
                               return true;
                         }
                         dead_fwd_valid = false;
@@ -3716,6 +3800,7 @@ inline double run_the_closing(const long k,
                   aux_f.bypass_kept_active.resize(first_kept_active);
                   bypass_recipe_valid = false;
                   bypass_enabled = false;
+                  straight_replay_ready = false;
                   //// (with the report on: its steps read at lists that differ, and those with their lists put
                   ////  end to end; the most of the closing's plans)
                   if (plan_made && reports()) {

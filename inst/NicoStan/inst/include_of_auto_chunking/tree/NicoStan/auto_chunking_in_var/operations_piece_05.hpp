@@ -1829,9 +1829,31 @@ inline bool node_is_in_the_ring(const ring_of_the_thread& recorded,
       return node.sequence == q && q >= recorded.next - nodes_of_the_ring;
 
 }
+__attribute__((noinline)) inline void sync_lean_payloads(prediction_of_a_recurrence& prediction) {
+
+      const std::uintptr_t r_off = prediction.lean_row_delta;
+      const std::uintptr_t s_off = prediction.lean_seq_delta;
+      if ((r_off | s_off) == 0) return;
+      for (int k = 0; k < prediction.n_nodes; k++) {
+            const pattern_of_a_recorded_node& node = prediction.nodes[k];
+            for (int j = 0; j < 2; j++) {
+                  if (node.kinds[j] == the_row_before || (node.kinds[j] == an_operand && node.indices[j] >= 0)) {
+                        prediction.payloads[j][k] = prediction.payloads[j][k] + r_off;
+                  } else if (node.kinds[j] == a_node_before) {
+                        prediction.payloads[j][k] = prediction.payloads[j][k] + s_off;
+                  }
+            }
+      }
+      prediction.lean_row_delta = 0;
+      prediction.lean_seq_delta = 0;
+
+}
 inline void write_the_held_nodes_into_the_ring(prediction_of_a_recurrence& prediction,
                                                const bool evict) {
 
+      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+            sync_lean_payloads(prediction);
+      }
       prediction.cols_written_in_row = 0;
       const int raw_m = nodes_held_by_the_prediction(prediction);
       const int m = raw_m < prediction.n_nodes ? raw_m : prediction.n_nodes;
@@ -2189,6 +2211,9 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
             ////  matched)
             if (lean > 0) {
                   if constexpr (true) {
+                        if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+                              sync_lean_payloads(prediction);
+                        }
                         const int k = prediction.matched;
                         if (__builtin_expect(k < lean, 1)) {
                               const int key = key_of_a_call(name, a.is_a_number, b.is_a_number);
@@ -2268,32 +2293,37 @@ __attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(c
       state_of_the_thread* const state = pointer_to_the_state_of_this_chain();
       if (__builtin_expect(state != nullptr, 1)) {
             prediction_of_a_recurrence& prediction = state->recording;
-            const int lean = prediction.lean_nodes;
-            if (lean > 0) {
-                  const int k = prediction.matched;
-                  if (__builtin_expect(k < lean, 1)) {
-                        std::uintptr_t first_payload = 0;
-                        if constexpr (a_is_num) {
-                              const double v = static_cast<double>(a);
-                              std::memcpy(&first_payload, &v, sizeof(double));
-                        } else {
-                              first_payload = a.vi_.raw();
-                        }
-                        std::uintptr_t second_payload = 0;
-                        if constexpr (b_is_num) {
-                              const double v = static_cast<double>(b);
-                              std::memcpy(&second_payload, &v, sizeof(double));
-                        } else {
-                              second_payload = b.vi_.raw();
-                        }
-                        if (__builtin_expect(prediction.keys[k] == key
-                                             && ((first_payload ^ prediction.payloads[0][k])
-                                                 | (second_payload ^ prediction.payloads[1][k])) == 0,
-                                             1)) {
-                              prediction.matched = k + 1;
-                              const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
-                              return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
-                        }
+            const int k = prediction.matched;
+            if (__builtin_expect(static_cast<unsigned>(k) < static_cast<unsigned>(prediction.lean_nodes), 1)) {
+                  std::uintptr_t first_payload = 0;
+                  if constexpr (a_is_num) {
+                        const double v = static_cast<double>(a);
+                        std::memcpy(&first_payload, &v, sizeof(double));
+                  } else {
+                        const std::uintptr_t raw_a = a.vi_.raw();
+                        const std::uintptr_t da = (raw_a & 1) != 0
+                            ? ((raw_a & 2) != 0 ? prediction.lean_seq_delta : prediction.lean_row_delta)
+                            : 0;
+                        first_payload = raw_a - da;
+                  }
+                  std::uintptr_t second_payload = 0;
+                  if constexpr (b_is_num) {
+                        const double v = static_cast<double>(b);
+                        std::memcpy(&second_payload, &v, sizeof(double));
+                  } else {
+                        const std::uintptr_t raw_b = b.vi_.raw();
+                        const std::uintptr_t db = (raw_b & 1) != 0
+                            ? ((raw_b & 2) != 0 ? prediction.lean_seq_delta : prediction.lean_row_delta)
+                            : 0;
+                        second_payload = raw_b - db;
+                  }
+                  if (__builtin_expect(prediction.keys[k] == key
+                                       && ((first_payload ^ prediction.payloads[0][k])
+                                           | (second_payload ^ prediction.payloads[1][k])) == 0,
+                                       1)) {
+                        prediction.matched = k + 1;
+                        const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
+                        return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
                   }
             }
       }
@@ -2318,11 +2348,13 @@ __attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_pa
                                                                                 const operand_of_a_node a,
                                                                                 const operand_of_a_node b) {
 
-      //// (cut RC1: counted with the report on)
       if (__builtin_expect(reports(), 0) && pointer_to_the_state_of_this_chain() != nullptr) {
-            ++off_tls_aux().reported_general_scalar_calls;
+            off_tls_aux().reported_general_scalar_calls += 1;
       }
       prediction_of_a_recurrence& prediction = state_of_this_thread().recording;
+      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+            sync_lean_payloads(prediction);
+      }
       //// (a row the lean path takes is matched there alone; here only once it no longer takes it, and then its
       ////  count is 0 and the ring is past the row's first call, so nothing of the row is held here)
       if (prediction.fast && prediction.lean_nodes == 0 && prediction.matched < prediction.n_nodes) {
@@ -7219,6 +7251,8 @@ inline bool advance_the_recording_prediction(prediction_of_a_recurrence& predict
       prediction.sequence = sequence;
       prediction.expected_next_sequence = sequence + prediction.n_nodes;
       prediction.expected_value_handle = handle_of_a_node(sequence + prediction.value_index);
+      prediction.lean_row_delta = 0;
+      prediction.lean_seq_delta = 0;
       for (int k = 0; k < prediction.n_nodes; k++) {
             pattern_of_a_recorded_node& node = prediction.nodes[k];
             for (int j = 0; j < 2; j++) {
@@ -7234,11 +7268,6 @@ inline bool advance_the_recording_prediction(prediction_of_a_recurrence& predict
       return true;
 
 }
-//// (written_on_its_own: above, by key_of_a_call)
-//// (the row confirmed, one row on: each payload its step on; false where the handles would run out, as above)
-//// (each node's two payloads its steps on, each by a store of its own, as are the row and the sequence: the lean
-////  path of the next row's first call reads them at once; before, a walk of the nodes that the compiler made into
-////  wide stores, and the row and the sequence one store of two)
 __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
     prediction_of_a_recurrence& prediction) {
 
@@ -7251,11 +7280,17 @@ __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
             prediction.sequence = next_sequence;
             prediction.expected_next_sequence = next_sequence + prediction.n_nodes;
             prediction.expected_value_handle = handle_of_a_node(next_sequence + prediction.value_index);
-            const int nm = prediction.n_moving_payloads;
-            std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
-            for (int i = 0; i < nm; i++) {
-                  const int idx = prediction.moving_indices[i];
-                  flat_payloads[idx] = flat_payloads[idx] + prediction.moving_steps[i];
+            if (__builtin_expect(prediction.lean_nodes > 0, 1)) {
+                  prediction.lean_row_delta = prediction.lean_row_delta + (static_cast<std::uintptr_t>(1) << 24);
+                  prediction.lean_seq_delta = prediction.lean_seq_delta
+                                              + (static_cast<std::uintptr_t>(prediction.stride) << 2);
+            } else {
+                  const int nm = prediction.n_moving_payloads;
+                  std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
+                  for (int i = 0; i < nm; i++) {
+                        const int idx = prediction.moving_indices[i];
+                        flat_payloads[idx] = flat_payloads[idx] + prediction.moving_steps[i];
+                  }
             }
             return true;
       } else {
@@ -7281,6 +7316,8 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       prediction_of_a_recurrence& prediction = state.recording;
       stop_the_confirmed_row(prediction);
       prediction.op = nullptr;
+      prediction.lean_row_delta = 0;
+      prediction.lean_seq_delta = 0;
       if (!rec.open || op.reads_the_nuisance_block || rec.n_segments == 0 || rec.pattern_of_row != nullptr) return;
       segment_of_a_recurrence& seg = rec.segments[rec.n_segments - 1];
       const long rows = seg.last_row - seg.first_row;
@@ -7397,7 +7434,9 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
             prediction.keys[k] = key_of_a_call(node.name, node.numbers[0], node.numbers[1]);
             //// (as the general path tells a node that reads a column of vars made in the rows)
             if ((node.indices[0] < -1 && node.kinds[0] == an_operand)
-                || (node.indices[1] < -1 && node.kinds[1] == an_operand)) {
+                || (node.indices[1] < -1 && node.kinds[1] == an_operand)
+                || (node.kinds[0] == an_operand && node.indices[0] == -1 && (prediction.payloads[0][k] & 1) != 0)
+                || (node.kinds[1] == an_operand && node.indices[1] == -1 && (prediction.payloads[1][k] & 1) != 0)) {
                   every_node_takes_payloads = false;
             }
       }
@@ -7421,6 +7460,9 @@ inline bool predicted_row_is_recorded(prediction_of_a_recurrence& prediction,
                                       const std::uintptr_t bits,
                                       const long row) {
 
+      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+            sync_lean_payloads(prediction);
+      }
       if (prediction.op == nullptr || prediction.held != held || prediction.row != row) return false;
       operation& op = *prediction.op;
       recurrence_of_an_operation& rec = *prediction.rec;
@@ -8125,6 +8167,12 @@ lean_read_of_a_confirmed_row_slow(state_of_the_thread& state,
       return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2) | bit_of_a_handle;
 
 }
+__attribute__((noinline)) inline std::uintptr_t
+lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
+                                      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
+                                      state_of_the_thread& state,
+                                      const std::uintptr_t operation_plus_one,
+                                      const long row);
 __attribute__((always_inline)) inline std::uintptr_t
 lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                              const Eigen::Index i) {
@@ -8156,9 +8204,16 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                   }
             }
       }
-      //// (the read as before: the prediction's handle, or the slow read with its marks)
-      //// (cut L3: inlined into the read, so no call, no closure and no capture read through a pointer per element;
-      ////  the slow read stays out of line)
+      return lean_read_of_a_confirmed_row_fallback(tape_of_the_read, chain_of_the_read, state, operation_plus_one, row);
+
+}
+__attribute__((noinline)) inline std::uintptr_t
+lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
+                                      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
+                                      state_of_the_thread& state,
+                                      const std::uintptr_t operation_plus_one,
+                                      const long row) {
+
       const std::uintptr_t handle = [&]() __attribute__((always_inline)) -> std::uintptr_t {
             const prediction_of_a_recurrence& prediction = state.recording;
             if (__builtin_expect(prediction.fast, 1)) {
@@ -8473,6 +8528,54 @@ lean_write_direct_row_if_any(state_of_the_thread& state,
       return false;
 
 }
+__attribute__((noinline)) inline void
+lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
+                        state_of_the_thread& state,
+                        off_tls_aux_tables& aux,
+                        operation* const pred_op,
+                        recurrence_of_an_operation* const pred_rec,
+                        const std::uintptr_t operation_plus_one,
+                        const std::uintptr_t out_handle,
+                        const stan::math::var& y) {
+
+      bool is_noop = false;
+      if (aux.c09_ia_armed == 0 && state.reports_on == false) {
+            const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
+            const std::uintptr_t anchor = ch.c09_stack_anchor;
+            const long k = static_cast<long>(operation_plus_one) - 1;
+            const int n_kept = ch.c09_n_kept_row_slots;
+            int found_q = -1;
+            for (int q = 0; q < n_kept; q++) {
+                  if (ch.c09_kept_row_slots[q] == self_addr) {
+                        found_q = q;
+                        break;
+                  }
+            }
+            if (found_q >= 0) {
+                  if (ch.c09_kept_row_ops[found_q] == k
+                      && (ch.c09_chunk_active & 1) != 0
+                      && self_addr > anchor
+                      && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
+                      && k >= aux.c09_pool_at_open
+                      && k >= 0
+                      && k < state.taken
+                      && aux.c09_window_op_holders > 0
+                      && pred_op != nullptr
+                      && pred_rec != nullptr
+                      && pred_op->holders > 0
+                      && pred_rec->open) {
+                        is_noop = true;
+                  }
+            } else {
+                  const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
+                  if (is_callee_local || k < aux.c09_pool_at_open) {
+                        is_noop = true;
+                  }
+            }
+      }
+      y.vi_.hold_a_handle(out_handle, is_noop == false);
+
+}
 __attribute__((always_inline)) inline bool
 lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                               const Eigen::Index i,
@@ -8489,7 +8592,7 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             return lean_write_direct_row_if_any(state, operation_plus_one, i, y);
       }
       prediction_of_a_recurrence& prediction = state.recording;
-      if (__builtin_expect(!prediction.fast || state.inside != 0, 0)) return false;
+      if (__builtin_expect(prediction.fast == false || state.inside != 0, 0)) return false;
       const long row = static_cast<long>(i);
       if constexpr (true) {
             const bool row_ok = (operation_plus_one == prediction.held_plus_one
@@ -8497,6 +8600,9 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                                  && raw == prediction.expected_value_handle
                                  && prediction.matched == prediction.n_nodes);
             if (__builtin_expect(row_ok == false, 0)) {
+                  if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+                        sync_lean_payloads(prediction);
+                  }
                   return false;
             }
       } else {
@@ -8522,6 +8628,9 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       prediction.matched = 0;
       prediction.cols_written_in_row = 0;
       if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
+            if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
+                  sync_lean_payloads(prediction);
+            }
             if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
                   *prediction.next_of_the_ring = prediction.expected_next_sequence;
             }
@@ -8533,56 +8642,37 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             const std::uintptr_t out_handle = (static_cast<std::uintptr_t>(row) << 24)
                                               | (operation_plus_one << 2) | bit_of_a_handle;
             off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
-            bool note_needed = false;
             if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
-                  bool is_noop = false;
-                  if (aux.c09_ia_armed == 0 && state.reports_on == false) {
-                        const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
-                        const std::uintptr_t anchor = ch.c09_stack_anchor;
-                        const long k = static_cast<long>(operation_plus_one) - 1;
-                        const int n_kept = ch.c09_n_kept_row_slots;
-                        int found_q = -1;
-                        if (__builtin_expect(n_kept == 1 && ch.c09_kept_row_slots[0] == self_addr, 1)) {
-                              found_q = 0;
-                        } else {
-                              for (int q = 0; q < n_kept; q++) {
-                                    if (ch.c09_kept_row_slots[q] == self_addr) {
-                                          found_q = q;
-                                          break;
-                                    }
-                              }
-                        }
-                        if (found_q >= 0) {
-                              if (ch.c09_kept_row_ops[found_q] == k
-                                  && (ch.c09_chunk_active & 1) != 0
-                                  && self_addr > anchor
-                                  && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
-                                  && k >= aux.c09_pool_at_open
-                                  && k >= 0
-                                  && k < state.taken
-                                  && aux.c09_window_op_holders > 0
-                                  && pred_op != nullptr
-                                  && pred_rec != nullptr
-                                  && pred_op->holders > 0
-                                  && pred_rec->open) {
-                                    is_noop = true;
-                              }
-                        } else {
-                              const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
-                              if (is_callee_local || k < aux.c09_pool_at_open) {
-                                    is_noop = true;
-                              }
-                        }
+                  const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
+                  const std::uintptr_t anchor = ch.c09_stack_anchor;
+                  const long k = static_cast<long>(operation_plus_one) - 1;
+                  if (__builtin_expect(aux.c09_ia_armed == 0
+                                       && state.reports_on == false
+                                       && ch.c09_n_kept_row_slots == 1
+                                       && ch.c09_kept_row_slots[0] == self_addr
+                                       && ch.c09_kept_row_ops[0] == k
+                                       && (ch.c09_chunk_active & 1) != 0
+                                       && self_addr > anchor
+                                       && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
+                                       && k >= aux.c09_pool_at_open
+                                       && k >= 0
+                                       && k < state.taken
+                                       && aux.c09_window_op_holders > 0
+                                       && pred_op != nullptr
+                                       && pred_rec != nullptr
+                                       && pred_op->holders > 0
+                                       && pred_rec->open,
+                                       1)) {
+                        y.vi_.hold_a_handle(out_handle, false);
+                  } else {
+                        lean_write_c09_fallback(ch, state, aux, pred_op, pred_rec, operation_plus_one, out_handle, y);
                   }
-                  note_needed = (is_noop == false);
-            }
-            if (__builtin_expect(note_needed, 0)) {
-                  y.vi_.hold_a_handle(out_handle, true);
             } else {
                   y.vi_.hold_a_handle(out_handle, false);
             }
             if (ch.scalar_vec_loop_armed != 0) {
-                  if (row == aux.scalar_vec_loop_last_row + 1 && row + 1 < aux.scalar_vec_loop_rows) {
+                  if (__builtin_expect(row == aux.scalar_vec_loop_last_row + 1
+                                       && row + 1 < aux.scalar_vec_loop_rows, 1)) {
                         aux.scalar_vec_loop_last_row = row;
                         aux.scalar_vec_loop_nodes_since_write = 0;
                   } else {

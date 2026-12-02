@@ -1344,6 +1344,7 @@ struct prediction_of_a_recurrence {
       int n_sources_with_no_recurrence = 0;
       int lean_nodes = 0;
       int lean_nodes_of_the_rows = 0;
+      int n_moving_payloads = 0;
       long held = -1;
       std::uintptr_t held_plus_one = 0;
       std::uintptr_t source0_plus_one = 0;
@@ -1352,6 +1353,8 @@ struct prediction_of_a_recurrence {
       long expected_next_sequence = 0;
       std::uintptr_t expected_value_handle = 0;
       long stride = 0;
+      std::uintptr_t lean_row_delta = 0;
+      std::uintptr_t lean_seq_delta = 0;
       long* next_of_the_ring = nullptr;
       segment_of_a_recurrence* segment = nullptr;
       //// (the lean path of the scalar calls: a row whose every node takes its operands as payloads, none from a
@@ -1368,7 +1371,6 @@ struct prediction_of_a_recurrence {
       std::uintptr_t payloads[2][most_nodes_of_a_row] = {};
       std::uintptr_t moving_steps[2 * most_nodes_of_a_row] = {};
       unsigned char moving_indices[2 * most_nodes_of_a_row] = {};
-      int n_moving_payloads = 0;
       //// (stays: one slot for each operand, max_operands = 16 the engine's fixed count; never data of the model)
       long sources_with_no_recurrence[max_operands] = {};
       //// (cold setup and general-path fields)
@@ -1780,21 +1782,18 @@ struct state_of_the_thread {
       //// (a closing with a scan: its pass, 1 the chunks in order, 2 from the last)
       int pass_of_the_scans = 0;
       bool in_scan_checkpoint_prepass = false;
-      const void* tape = nullptr;
-      std::size_t depth = 0;
-      std::size_t stack_at_the_start = 0;
       bool open = false;
       bool chunking_storage_prepared = false;
       bool reports_on = false;
+      bool reverse_ran = false;
+      const void* tape = nullptr;
+      std::size_t depth = 0;
+      std::size_t stack_at_the_start = 0;
       long taken = 0;
       std::size_t whole_rotate_shift = 0;
       long evaluations = 0;
       long closings_run = 0;
-      //// (the evaluation whose kept values lie in the thread's blocks of kept values)
       long evaluation_of_the_kept_numbers = -1;
-      //// (the evaluations whose reverse pass ran: one the model stopped before it, at a point the model
-      ////  rejected, made only part of the workspaces, and the first after it makes the rest)
-      bool reverse_ran = false;
       long completed = 0;
       //// (the operation whose row a value read read last, every row of which this evaluation keeps: a read of
       ////  another of its rows in the same evaluation reads there at once; forgotten when its place is made
@@ -1803,9 +1802,9 @@ struct state_of_the_thread {
       //// (stays: four slots of kept reads, a fixed count; each names its read, never holds the model's data)
       fast_kept_read_slot fast_kept_slots[4] = {};
       int stan_bodies = 0;
+      int reader = -1;
       const char* evaluation_frame = nullptr;
       const char* stan_body_frame = nullptr;
-      int reader = -1;
       double workspace_bytes = 0;
       double indexed_write_bytes = 0;
       double made_after_the_first = 0;
