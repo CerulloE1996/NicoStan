@@ -32,8 +32,8 @@ Stan maths library
   and other nonlinear state-space and latent-variable models used in AI and machine learning
   (e.g., Bayesian/probabilistic machine learning and uncertainty quantification).
 - Many of these models have long serial dependencies (e.g., one latent state per time point, each depending on
-  the previous one) and need double precision, so they run poorly on GPUs (and GPUs with fast double precision
-  are very expensive); NicoStan instead makes them fast on ordinary CPUs.
+  the previous one) and need double precision, so they run poorly on GPUs (and GPUs with fast double precision, 
+  i.e. data-centre-class GPUs, are very expensive); NicoStan instead makes them fast on ordinary CPUs.
 ## ---------------------------------------------------------------------------------
 - It also uses between-chain adaptation to achieve more efficient burnin/warmup,
   as well as recent burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC).
