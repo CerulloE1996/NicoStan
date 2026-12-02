@@ -6600,6 +6600,21 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             ////  here, which is the object state_of_this_thread() gives when it is not null, and on one read of the
             ////  thread's tape, whose chain state is the one state_of_this_chain() gives)
             stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read = stan::math::ChainableStack::instance_;
+            //// (cut G1: when no loop chunk is open, or bit 2 is set, or a vector loop is armed with IA tracking off,
+            ////  the L1 leaf block below unconditionally returns handle at :6762; return handle immediately without
+            ////  touching stack sizes or l2_keys)
+            constexpr bool g1_early_return_handle = true;
+            if constexpr (g1_early_return_handle) {
+                  if (__builtin_expect(tape_of_the_read == nullptr, 0)) return handle;
+                  const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read
+                      = tape_of_the_read->nico_state_of_the_chain_;
+                  if (__builtin_expect((chain_of_the_read.c09_chunk_active & 3) != 1
+                                           || (chain_of_the_read.scalar_vec_loop_armed != 0
+                                               && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0),
+                                       1)) {
+                        return handle;
+                  }
+            }
             if (!state.reverse_ran && state.open && state.tape == tape_of_the_read
                 && tape_of_the_read->nested_var_stack_sizes_.size() == state.depth
                 && tape_of_the_read->var_stack_.size() >= state.stack_at_the_start
