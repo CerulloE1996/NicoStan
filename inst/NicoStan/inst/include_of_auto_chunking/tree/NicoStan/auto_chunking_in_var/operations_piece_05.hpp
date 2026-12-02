@@ -1835,6 +1835,12 @@ inline void write_the_held_nodes_into_the_ring(prediction_of_a_recurrence& predi
       prediction.cols_written_in_row = 0;
       const int raw_m = nodes_held_by_the_prediction(prediction);
       const int m = raw_m < prediction.n_nodes ? raw_m : prediction.n_nodes;
+      if (prediction.lean_nodes > 0 && m > 0) {
+            const long next_seq = prediction.sequence + m;
+            if (*prediction.next_of_the_ring < next_seq) {
+                  *prediction.next_of_the_ring = next_seq;
+            }
+      }
       prediction.matched = 0;
       //// (the lean path takes no more calls of this row: ALWAYS clear lean_nodes even when m == 0,
       ////  so a miss on the first call of a predicted row [e.g. an if-branch inside a for-loop]
@@ -2173,6 +2179,22 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
             ////  q = the ring's next, m = q less the row's first, the call that node when its key and payloads
             ////  matched)
             if (lean > 0) {
+                  if constexpr (true) {
+                        const int k = prediction.matched;
+                        if (__builtin_expect(k < lean, 1)) {
+                              const int key = key_of_a_call(name, a.is_a_number, b.is_a_number);
+                              const std::uintptr_t first_payload = payload_of_an_operand_of_a_call(a);
+                              const std::uintptr_t second_payload = payload_of_an_operand_of_a_call(b);
+                              if (__builtin_expect(prediction.keys[k] == key
+                                                   && ((first_payload ^ prediction.payloads[0][k])
+                                                       | (second_payload ^ prediction.payloads[1][k])) == 0,
+                                                   1)) {
+                                    prediction.matched = k + 1;
+                                    const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
+                                    return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
+                              }
+                        }
+                  } else {
                   long* const next = prediction.next_of_the_ring;
                   const long first = prediction.sequence;
                   const int key = key_of_a_call(name, a.is_a_number, b.is_a_number);
@@ -2219,6 +2241,7 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
                               return stan::math::var(reinterpret_cast<stan::math::vari*>(handle_of_a_node(q)));
                         }
                         written_on_its_own(*next, ring_next);
+                  }
                   }
             }
       }
@@ -5677,6 +5700,20 @@ __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
       constexpr long last_sequence = (std::numeric_limits<long>::max() >> 2) - most_nodes_of_a_row;
       if (prediction.row + 1 >= most_rows_of_a_handle
           || prediction.sequence > last_sequence - prediction.stride) return false;
+      if constexpr (true) {
+            prediction.row = prediction.row + 1;
+            const long next_sequence = prediction.sequence + prediction.stride;
+            prediction.sequence = next_sequence;
+            prediction.expected_next_sequence = next_sequence + prediction.n_nodes;
+            prediction.expected_value_handle = handle_of_a_node(next_sequence + prediction.value_index);
+            const int nm = prediction.n_moving_payloads;
+            for (int i = 0; i < nm; i++) {
+                  const int idx = prediction.moving_indices[i];
+                  std::uintptr_t& slot = prediction.payloads[idx >> 3][idx & 7];
+                  slot = slot + prediction.moving_steps[i];
+            }
+            return true;
+      } else {
       written_on_its_own(prediction.row, prediction.row + 1);
       const long next_sequence = prediction.sequence + prediction.stride;
       written_on_its_own(prediction.sequence, next_sequence);
@@ -5689,6 +5726,7 @@ __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
             written_on_its_own(slot, slot + prediction.moving_steps[i]);
       }
       return true;
+      }
 
 }
 inline void prepare_the_recording_prediction(state_of_the_thread& state,
@@ -5822,8 +5860,14 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       prediction.lean_nodes_of_the_rows = every_node_takes_payloads ? prediction.n_nodes : 0;
       //// (and only while no call is in the ring at or past the row's first sequence: the ring's next less the
       ////  row's first is then the lean path's own count)
+      if constexpr (true) {
+            prediction.lean_nodes = (prediction.stride == prediction.n_nodes
+                                     && *prediction.next_of_the_ring == prediction.sequence)
+                                        ? prediction.lean_nodes_of_the_rows : 0;
+      } else {
       prediction.lean_nodes = *prediction.next_of_the_ring <= prediction.sequence
                                   ? prediction.lean_nodes_of_the_rows : 0;
+      }
 
 }
 inline bool predicted_row_is_recorded(prediction_of_a_recurrence& prediction,
@@ -5956,8 +6000,14 @@ inline bool predicted_row_is_recorded(prediction_of_a_recurrence& prediction,
       //// (the row recorded in the ring and confirmed: the lean path takes the next row again, the ring's next
       ////  sequence now the row's own count again)
       prediction.matched = 0;
+      if constexpr (true) {
+            prediction.lean_nodes = (prediction.fast && prediction.stride == prediction.n_nodes
+                                     && *prediction.next_of_the_ring == prediction.sequence)
+                                        ? prediction.lean_nodes_of_the_rows : 0;
+      } else {
       prediction.lean_nodes = prediction.fast && *prediction.next_of_the_ring <= prediction.sequence
                                   ? prediction.lean_nodes_of_the_rows : 0;
+      }
       return true;
 
 }
@@ -6347,6 +6397,9 @@ inline bool written_handle_is_folded(V& x,
           && prediction.rec->open && prediction.rec->n_segments == prediction.n_segments
           && prediction.segment->last_row == i - 1 && prediction.op->n_operands == prediction.n_operands) {
             prediction.segment->last_row = i;
+            if (prediction.lean_nodes > 0) {
+                  *prediction.next_of_the_ring = prediction.expected_next_sequence;
+            }
             prediction.matched = 0;
             prediction.cols_written_in_row = 0;
             if (!advance_the_confirmed_prediction(prediction)) {
@@ -6870,6 +6923,15 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       prediction_of_a_recurrence& prediction = state.recording;
       if (__builtin_expect(!prediction.fast || state.inside != 0, 0)) return false;
       const long row = static_cast<long>(i);
+      if constexpr (true) {
+            const bool row_ok = (operation_plus_one == prediction.held_plus_one
+                                 && row == prediction.row
+                                 && raw == prediction.expected_value_handle
+                                 && prediction.matched == prediction.n_nodes);
+            if (__builtin_expect(row_ok == false, 0)) {
+                  return false;
+            }
+      } else {
       if (__builtin_expect(
               operation_plus_one != prediction.held_plus_one
               || row != prediction.row
@@ -6880,7 +6942,11 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
               0)) {
             return false;
       }
+      }
       prediction.segment->last_row = row;
+      if (prediction.lean_nodes > 0) {
+            *prediction.next_of_the_ring = prediction.expected_next_sequence;
+      }
       prediction.matched = 0;
       prediction.cols_written_in_row = 0;
       if (__builtin_expect(!advance_the_confirmed_prediction(prediction), 0)) {

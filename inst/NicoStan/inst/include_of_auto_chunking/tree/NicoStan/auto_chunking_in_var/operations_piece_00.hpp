@@ -1369,9 +1369,11 @@ static_assert(most_nodes_of_a_row == 8, "prediction_of_a_recurrence::keys holds 
 //// none before the row's first call; else those counted)
 __attribute__((always_inline)) inline int nodes_held_by_the_prediction(const prediction_of_a_recurrence& prediction) {
 
-      if (prediction.lean_nodes > 0) {
-            const long taken = *prediction.next_of_the_ring - prediction.sequence;
-            return taken > 0 ? static_cast<int>(taken) : 0;
+      if constexpr (false) {
+            if (prediction.lean_nodes > 0) {
+                  const long taken = *prediction.next_of_the_ring - prediction.sequence;
+                  return taken > 0 ? static_cast<int>(taken) : 0;
+            }
       }
       return prediction.matched;
 
