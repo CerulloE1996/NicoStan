@@ -762,6 +762,29 @@ struct recurrence_of_an_operation {
       long patterned_last = -1;
       long patterned_rows = 0;
       bool patterned_contiguous = true;
+      mutable long fwd_cache_eval = -1;
+      mutable const void* fwd_cache_op = nullptr;
+      mutable long fwd_cache_last_row = -1;
+      mutable int fwd_cache_n_operands = -1;
+      mutable int fwd_cache_b_col_op = -1;
+      mutable bool fwd_cache_has_flat = false;
+      mutable bool fwd_cache_horner_ok = false;
+      mutable double fwd_cache_a = 0.0;
+      mutable double fwd_cache_a2 = 0.0;
+      mutable double fwd_cache_a3 = 0.0;
+      mutable double fwd_cache_a4 = 0.0;
+      mutable double fwd_cache_b_sc = 0.0;
+      mutable double fwd_cache_b_off = 0.0;
+      mutable double fwd_cache_off03 = 0.0;
+      mutable long rev_cache_eval = -1;
+      mutable const void* rev_cache_op = nullptr;
+      mutable long rev_cache_last_row = -1;
+      mutable int rev_cache_n_operands = -1;
+      mutable bool rev_cache_valid = false;
+      mutable bool rev_cache_reads_before = false;
+      mutable bool rev_cache_any_packet = false;
+      mutable unsigned rev_cache_seg_needed = 0u;
+      mutable unsigned rev_cache_unique_use_mask = 0u;
 
 };
 

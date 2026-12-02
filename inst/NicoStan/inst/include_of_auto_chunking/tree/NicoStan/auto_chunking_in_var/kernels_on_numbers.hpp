@@ -4934,6 +4934,9 @@ struct closing_normal_lpdf {
             static constexpr const char* function = "normal_lpdf";
             values_t z(op.scratch.col(0).data(), n);
             double sum_z2 = 0.0;
+            const bool need_log_sigma_vec = (op.propto == false || adjoints_go_to(op, 2))
+                                            && is_one(op.operands[2]) == false;
+            double sum_of_the_logs_of_sigma = 0.0;
             if constexpr (true) {
                   if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
                         values_t inv_s(op.scratch.col(1).data(), n);
@@ -4943,6 +4946,9 @@ struct closing_normal_lpdf {
                         z = (y - mu) * inverse_of(sigma);
                   }
                   sum_z2 = z.square().sum();
+                  if (need_log_sigma_vec) {
+                        sum_of_the_logs_of_sigma = sigma.log().sum();
+                  }
                   check_once_or_each(op, 0, y, [&](const auto& v) {
                         if (__builtin_expect(std::isnan(sum_z2) || n == 0, 0)) {
                               if (may_hold_a_nan(v)) stan::math::check_not_nan(function, "Random variable", v);
@@ -4952,8 +4958,12 @@ struct closing_normal_lpdf {
                         if (may_hold_a_value_not_finite(v)) stan::math::check_finite(function, "Location parameter", v);
                   });
                   check_once_or_each(op, 2, sigma, [&](const auto& v) {
-                        if (may_hold_a_value_not_positive(v)) {
-                              stan::math::check_positive(function, "Scale parameter", v);
+                        if (__builtin_expect(need_log_sigma_vec == false
+                                             || std::isfinite(sum_of_the_logs_of_sigma) == false || n == 0,
+                                             0)) {
+                              if (may_hold_a_value_not_positive(v)) {
+                                    stan::math::check_positive(function, "Scale parameter", v);
+                              }
                         }
                   });
             } else {
@@ -4970,19 +4980,21 @@ struct closing_normal_lpdf {
             });
             z = (y - mu) * sigma.inverse();
             sum_z2 = z.square().sum();
+            if (need_log_sigma_vec) {
+                  sum_of_the_logs_of_sigma = sigma.log().sum();
+            }
             }
             double logp = -0.5 * sum_z2;
             //// (cut SZ1: under the flag, stock's size terms are made once by value_made_once; a vector sigma's sum of
             ////  log(sigma) over all N is carried chunk by chunk for it. Else, a loop's consumer, the chunk's own terms)
             if (op.its_value_is_made_once) {
-                  if ((op.propto == false || adjoints_go_to(op, 2)) && is_one(op.operands[2]) == false) {
-                        const double sum_of_the_logs_of_sigma = sigma.log().sum();
+                  if (need_log_sigma_vec) {
                         carry_the_sums_of_the_closing(op, sum_of_the_logs_of_sigma);
                   }
             } else {
                   if (op.propto == false) logp += stan::math::NEG_LOG_SQRT_TWO_PI * n;
                   if (op.propto == false || adjoints_go_to(op, 2)) {
-                        logp -= is_one(op.operands[2]) ? n * std::log(number_of(op.operands[2])) : sigma.log().sum();
+                        logp -= is_one(op.operands[2]) ? n * std::log(number_of(op.operands[2])) : sum_of_the_logs_of_sigma;
                   }
             }
             return logp;

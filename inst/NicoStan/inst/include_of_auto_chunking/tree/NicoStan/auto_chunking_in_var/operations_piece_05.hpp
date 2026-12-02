@@ -4963,8 +4963,8 @@ struct kernel_of_a_recurrence {
                                           if (m > 0) {
                                                 const double b0 = first > 0 ? y[first - 1] : before_the_chunk;
                                                 dot_col = adj_k[0] * b0;
-                                                const double* __restrict__ yp = y + first - 1;
-                                                for (long j = 1; j < m; j++) dot_col = dot_col + adj_k[j] * yp[j];
+                                                const double* __restrict__ yp = y + first;
+                                                for (long j = 1; j < m; j++) dot_col = dot_col + adj_k[j] * yp[j - 1];
                                           }
                                     } else {
                                           const double* __restrict__ cp = columns[col_arg.index] + first;
@@ -4987,8 +4987,8 @@ struct kernel_of_a_recurrence {
                                     if (m > 0) {
                                           const double b0 = first > 0 ? y[first - 1] : before_the_chunk;
                                           dot_b = adj_k[0] * b0;
-                                          const double* __restrict__ yp = y + first - 1;
-                                          for (long j = 1; j < m; j++) dot_b = dot_b + adj_k[j] * yp[j];
+                                          const double* __restrict__ yp = y + first;
+                                          for (long j = 1; j < m; j++) dot_b = dot_b + adj_k[j] * yp[j - 1];
                                     }
                                     g[target.index][0] = g[target.index][0] + sc_k * dot_b;
                                     return;
@@ -5526,6 +5526,263 @@ struct kernel_of_a_recurrence {
             const recurrence_of_an_operation& rec = st_ref.recurrences[op.recurrence];
             op.lse_packet_ready = false;
             op.lse_segment = -1;
+            if constexpr (true) {
+                  if (rec.open == false && rec.n_segments == 1 && rec.pattern_of_row == nullptr
+                      && op.rows == nullptr && n > 0) {
+                        const segment_of_a_recurrence& seg0 = rec.segments[0];
+                        const bool cache_match = (rec.fwd_cache_eval == st_ref.evaluations
+                                                  && rec.fwd_cache_op == static_cast<const void*>(&op)
+                                                  && rec.fwd_cache_last_row == seg0.last_row
+                                                  && rec.fwd_cache_n_operands == op.n_operands);
+                        if (cache_match == false) {
+                              rec.fwd_cache_eval = st_ref.evaluations;
+                              rec.fwd_cache_op = static_cast<const void*>(&op);
+                              rec.fwd_cache_last_row = seg0.last_row;
+                              rec.fwd_cache_n_operands = op.n_operands;
+                              rec.fwd_cache_has_flat = false;
+                              rec.fwd_cache_horner_ok = false;
+                              rec.fwd_cache_b_col_op = -1;
+                              if (seg0.n_nodes > 0 && has_packet_weights(seg0) == false) {
+                                    struct fwd_flat_term {
+                                          double a_s = 0.0;
+                                          double b_s = 0.0;
+                                          double b_scale = 0.0;
+                                          int b_col_op = -1;
+                                    };
+                                    struct fwd_flat_table {
+                                          fwd_flat_term n0;
+                                          fwd_flat_term n1;
+                                          fwd_flat_term n2;
+                                          fwd_flat_term n3;
+                                          fwd_flat_term n4;
+                                          fwd_flat_term n5;
+                                          fwd_flat_term n6;
+                                          fwd_flat_term n7;
+                                          fwd_flat_term& at(const int idx) {
+                                                switch (idx) {
+                                                case 0: return n0;
+                                                case 1: return n1;
+                                                case 2: return n2;
+                                                case 3: return n3;
+                                                case 4: return n4;
+                                                case 5: return n5;
+                                                case 6: return n6;
+                                                default: return n7;
+                                                }
+                                          }
+                                    };
+                                    static_assert(most_nodes_of_a_row == 8, "fwd_flat_table holds 8 nodes");
+                                    fwd_flat_table ft;
+                                    bool pure_flat = true;
+                                    const auto term_of = [&](const argument_of_a_row& t) -> fwd_flat_term {
+                                          fwd_flat_term r;
+                                          if (t.kind == the_row_before) {
+                                                r.a_s = 1.0;
+                                                return r;
+                                          }
+                                          if (t.kind == a_node_before) {
+                                                return ft.at(t.index);
+                                          }
+                                          if (t.kind == an_operand && is_one(op.operands[t.index]) == false) {
+                                                r.b_scale = 1.0;
+                                                r.b_col_op = t.index;
+                                                return r;
+                                          }
+                                          r.b_s = t.kind == an_operand ? number_of(op.operands[t.index]) : t.number;
+                                          return r;
+                                    };
+                                    for (int k = 0; k < seg0.n_nodes; k++) {
+                                          const node_of_a_row& nd = seg0.nodes[k];
+                                          const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                                          const fwd_flat_term x = term_of(nd.arguments[0]);
+                                          const fwd_flat_term z = term_of(nd.arguments[1]);
+                                          fwd_flat_term out;
+                                          if (nm == ::nico::chunked_var::call::of_add
+                                              || nm == ::nico::chunked_var::call::of_subtract) {
+                                                const double sign = (nm == ::nico::chunked_var::call::of_subtract) ? -1.0 : 1.0;
+                                                out.a_s = x.a_s + sign * z.a_s;
+                                                out.b_s = x.b_s + sign * z.b_s;
+                                                if (x.b_col_op < 0) {
+                                                      out.b_col_op = z.b_col_op;
+                                                      out.b_scale = sign * z.b_scale;
+                                                } else if (z.b_col_op < 0) {
+                                                      out.b_col_op = x.b_col_op;
+                                                      out.b_scale = x.b_scale;
+                                                } else if (x.b_col_op == z.b_col_op) {
+                                                      out.b_col_op = x.b_col_op;
+                                                      out.b_scale = x.b_scale + sign * z.b_scale;
+                                                      if (out.b_scale == 0.0) {
+                                                            pure_flat = false;
+                                                            break;
+                                                      }
+                                                } else {
+                                                      pure_flat = false;
+                                                      break;
+                                                }
+                                          } else if (nm == ::nico::chunked_var::call::of_multiply
+                                                     || nm == ::nico::chunked_var::call::of_nico_multiply) {
+                                                const bool x_const = (x.a_s == 0.0 && x.b_col_op < 0);
+                                                const bool z_const = (z.a_s == 0.0 && z.b_col_op < 0);
+                                                if (x_const) {
+                                                      if (x.b_s == 0.0 && (z.b_col_op >= 0 || z.a_s != 0.0)) {
+                                                            pure_flat = false;
+                                                            break;
+                                                      }
+                                                      out.a_s = x.b_s * z.a_s;
+                                                      out.b_s = x.b_s * z.b_s;
+                                                      out.b_scale = x.b_s * z.b_scale;
+                                                      out.b_col_op = z.b_col_op;
+                                                } else if (z_const) {
+                                                      if (z.b_s == 0.0 && (x.b_col_op >= 0 || x.a_s != 0.0)) {
+                                                            pure_flat = false;
+                                                            break;
+                                                      }
+                                                      out.a_s = x.a_s * z.b_s;
+                                                      out.b_s = x.b_s * z.b_s;
+                                                      out.b_scale = x.b_scale * z.b_s;
+                                                      out.b_col_op = x.b_col_op;
+                                                } else {
+                                                      pure_flat = false;
+                                                      break;
+                                                }
+                                          } else if (nm == ::nico::chunked_var::call::of_divide) {
+                                                if (z.a_s == 0.0 && z.b_col_op < 0 && z.b_s != 0.0
+                                                    && std::isfinite(z.b_s)) {
+                                                      out.a_s = x.a_s / z.b_s;
+                                                      out.b_s = x.b_s / z.b_s;
+                                                      out.b_scale = x.b_scale / z.b_s;
+                                                      out.b_col_op = x.b_col_op;
+                                                } else {
+                                                      pure_flat = false;
+                                                      break;
+                                                }
+                                          } else {
+                                                pure_flat = false;
+                                                break;
+                                          }
+                                          if (std::isfinite(out.a_s) == false || std::isfinite(out.b_s) == false
+                                              || std::isfinite(out.b_scale) == false) {
+                                                pure_flat = false;
+                                                break;
+                                          }
+                                          ft.at(k) = out;
+                                    }
+                                    if (pure_flat) {
+                                          const fwd_flat_term res = term_of(seg0.value);
+                                          if (res.a_s != 0.0 && std::isfinite(res.a_s) && std::isfinite(res.b_s)
+                                              && std::isfinite(res.b_scale)) {
+                                                const double av = res.a_s;
+                                                const double a2 = av * av;
+                                                const double a3 = a2 * av;
+                                                const double a4 = a2 * a2;
+                                                const double off03 = res.b_s * (1.0 + av + a2 + a3);
+                                                rec.fwd_cache_a = av;
+                                                rec.fwd_cache_a2 = a2;
+                                                rec.fwd_cache_a3 = a3;
+                                                rec.fwd_cache_a4 = a4;
+                                                rec.fwd_cache_b_sc = res.b_scale;
+                                                rec.fwd_cache_b_off = res.b_s;
+                                                rec.fwd_cache_off03 = off03;
+                                                rec.fwd_cache_b_col_op = res.b_col_op;
+                                                rec.fwd_cache_horner_ok = (av != 1.0 && std::isfinite(a4)
+                                                                           && std::abs(av) <= 1e50
+                                                                           && std::isfinite(off03));
+                                                rec.fwd_cache_has_flat = true;
+                                          }
+                                    }
+                              }
+                        }
+                        if (rec.fwd_cache_has_flat && b >= seg0.first_row && (b + n - 1) <= seg0.last_row) {
+                              const bool carry_only = st_ref.in_scan_checkpoint_prepass && op.carry_only_in_scan_pass;
+                              double* __restrict__ out_y = op.values.data();
+                              op.small_values.coeffRef(0) = op.running;
+                              double before = op.running;
+                              const double a_val = rec.fwd_cache_a;
+                              const double b_off = rec.fwd_cache_b_off;
+                              if (rec.fwd_cache_b_col_op >= 0) {
+                                    const double* __restrict__ b_ptr = column_of(op, rec.fwd_cache_b_col_op, b, n, true);
+                                    const double b_sc = rec.fwd_cache_b_sc;
+                                    if (rec.fwd_cache_horner_ok) {
+                                          const double a2 = rec.fwd_cache_a2;
+                                          const double a3 = rec.fwd_cache_a3;
+                                          const double a4 = rec.fwd_cache_a4;
+                                          if (carry_only) {
+                                                const double off03 = rec.fwd_cache_off03;
+                                                long j = 0;
+                                                for (; j + 4 <= n; j = j + 4) {
+                                                      const double v0 = b_ptr[j];
+                                                      const double v1 = b_ptr[j + 1];
+                                                      const double v2 = b_ptr[j + 2];
+                                                      const double v3 = b_ptr[j + 3];
+                                                      const double c01 = a_val * v0 + v1;
+                                                      const double c23 = a_val * v2 + v3;
+                                                      const double c03 = a2 * c01 + c23;
+                                                      before = a4 * before + (b_sc * c03 + off03);
+                                                }
+                                                for (; j < n; j++) {
+                                                      before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                }
+                                          } else {
+                                                long j = 0;
+                                                for (; j + 4 <= n; j = j + 4) {
+                                                      const double b0 = b_sc * b_ptr[j] + b_off;
+                                                      const double b1 = b_sc * b_ptr[j + 1] + b_off;
+                                                      const double b2 = b_sc * b_ptr[j + 2] + b_off;
+                                                      const double b3 = b_sc * b_ptr[j + 3] + b_off;
+                                                      const double p1 = a_val * b0 + b1;
+                                                      const double p2 = a_val * p1 + b2;
+                                                      const double p3 = a_val * p2 + b3;
+                                                      const double y0 = a_val * before + b0;
+                                                      const double y1 = a2 * before + p1;
+                                                      const double y2 = a3 * before + p2;
+                                                      const double y3 = a4 * before + p3;
+                                                      out_y[j] = y0;
+                                                      out_y[j + 1] = y1;
+                                                      out_y[j + 2] = y2;
+                                                      out_y[j + 3] = y3;
+                                                      before = y3;
+                                                }
+                                                for (; j < n; j++) {
+                                                      before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                      out_y[j] = before;
+                                                }
+                                          }
+                                    } else if (a_val == 1.0) {
+                                          if (carry_only) {
+                                                for (long j = 0; j < n; j++) {
+                                                      before = before + (b_sc * b_ptr[j] + b_off);
+                                                }
+                                          } else {
+                                                for (long j = 0; j < n; j++) {
+                                                      before = before + (b_sc * b_ptr[j] + b_off);
+                                                      out_y[j] = before;
+                                                }
+                                          }
+                                    } else if (carry_only) {
+                                          for (long j = 0; j < n; j++) {
+                                                before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                          }
+                                    } else {
+                                          for (long j = 0; j < n; j++) {
+                                                before = a_val * before + (b_sc * b_ptr[j] + b_off);
+                                                out_y[j] = before;
+                                          }
+                                    }
+                              } else if (carry_only) {
+                                    for (long j = 0; j < n; j++) {
+                                          before = a_val * before + b_off;
+                                    }
+                              } else {
+                                    for (long j = 0; j < n; j++) {
+                                          before = a_val * before + b_off;
+                                          out_y[j] = before;
+                                    }
+                              }
+                              op.running = before;
+                              return;
+                        }
+                  }
+            }
             if (!rows_read_the_row_before(rec)) {
                   forward_of_rows_that_read_no_row_before(op, rec, b, n);
                   return;
@@ -5821,13 +6078,27 @@ struct kernel_of_a_recurrence {
                           const long b,
                           const long n) {
 
-            const recurrence_of_an_operation& rec = state_of_this_thread().recurrences[op.recurrence];
-            if (!rows_read_the_row_before(rec)) {
+            const state_of_the_thread& st_ref = state_of_this_thread();
+            const recurrence_of_an_operation& rec = st_ref.recurrences[op.recurrence];
+            const bool rev_single_seg = (rec.open == false
+                                         && rec.n_segments == 1
+                                         && rec.pattern_of_row == nullptr
+                                         && op.rows == nullptr);
+            const bool rev_interior = (rev_single_seg
+                                       && b >= rec.segments[0].first_row
+                                       && (b + n - 1) <= rec.segments[0].last_row);
+            const bool rev_cache_hit = (rev_interior
+                                        && rec.rev_cache_valid
+                                        && rec.rev_cache_eval == st_ref.evaluations
+                                        && rec.rev_cache_op == static_cast<const void*>(&op)
+                                        && rec.rev_cache_last_row == rec.segments[0].last_row
+                                        && rec.rev_cache_n_operands == op.n_operands);
+            const bool reads_before = rev_cache_hit ? rec.rev_cache_reads_before : rows_read_the_row_before(rec);
+            if (reads_before == false) {
                   reverse_of_rows_that_read_no_row_before(op, rec, b, n);
                   return;
             }
-            //// (a chunk with no row written: its adjoints go to its first operand's rows, the carry to its last)
-            if (!rows_hold_a_written_row(rec, b, n)) {
+            if (rev_interior == false && rows_hold_a_written_row(rec, b, n) == false) {
                   if (adjoints_go_to(op, 0)) {
                         double* g0 = op.scratch.col(0).data();
                         if (op.written) {
@@ -5842,51 +6113,79 @@ struct kernel_of_a_recurrence {
                   return;
             }
             const double* columns[max_operands];
-            const bool direct_base = direct_uncovered_base(op, rec, b, n);
-            const unsigned needed = needed_operands_of_chunk(op, rec, b, n, direct_base);
+            const bool direct_base = rev_cache_hit ? false : direct_uncovered_base(op, rec, b, n);
+            const unsigned needed = rev_cache_hit ? rec.rev_cache_seg_needed
+                                                  : needed_operands_of_chunk(op, rec, b, n, direct_base);
             const bool only_lse_pkt = op.lse_packet_ready && op.lse_begin == 0;
-            if (!only_lse_pkt) {
+            if (only_lse_pkt == false) {
                   columns_of_the_chunk(op, b, n, columns, needed);
-                  if (rec.pattern_of_row == nullptr) weights_of_the_chunk(op, rec, columns, b, n);
+                  if (rec.pattern_of_row == nullptr && (rev_cache_hit == false || rec.rev_cache_any_packet)) {
+                        weights_of_the_chunk(op, rec, columns, b, n);
+                  }
             } else {
                   for (int j = 0; j < op.n_operands; j++) columns[j] = nullptr;
             }
             double* g[max_operands];
             bool g_direct[max_operands] = {};
             int op_use_count[max_operands] = {};
-            for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
-                  const segment_of_a_recurrence& seg = rec.segments[seg_i];
-                  if (seg.value.kind == an_operand && seg.value.index >= 0 && seg.value.index < op.n_operands) {
-                        ++op_use_count[seg.value.index];
-                  }
-                  for (int k = 0; k < seg.n_nodes; k++) {
-                        for (int a_i = 0; a_i < 2; a_i++) {
-                              const argument_of_a_row& arg = seg.nodes[k].arguments[a_i];
-                              if (arg.kind == an_operand && arg.index >= 0 && arg.index < op.n_operands) {
-                                    ++op_use_count[arg.index];
+            (void)op_use_count;
+            unsigned unique_use_mask = 0u;
+            bool any_packet_seg = false;
+            if (rev_cache_hit) {
+                  unique_use_mask = rec.rev_cache_unique_use_mask;
+                  any_packet_seg = rec.rev_cache_any_packet;
+            } else {
+                  unsigned seen_once_mask = 0u;
+                  unsigned seen_multi_mask = 0u;
+                  for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
+                        const segment_of_a_recurrence& seg = rec.segments[seg_i];
+                        if (seg.value.kind == an_operand && seg.value.index >= 0 && seg.value.index < op.n_operands) {
+                              const unsigned bit = (1u << seg.value.index);
+                              if ((seen_once_mask & bit) != 0u) seen_multi_mask |= bit;
+                              seen_once_mask |= bit;
+                        }
+                        for (int k = 0; k < seg.n_nodes; k++) {
+                              for (int a_i = 0; a_i < 2; a_i++) {
+                                    const argument_of_a_row& arg = seg.nodes[k].arguments[a_i];
+                                    if (arg.kind == an_operand && arg.index >= 0 && arg.index < op.n_operands) {
+                                          const unsigned bit = (1u << arg.index);
+                                          if ((seen_once_mask & bit) != 0u) seen_multi_mask |= bit;
+                                          seen_once_mask |= bit;
+                                    }
                               }
                         }
                   }
-            }
-            static_assert(max_operands <= 32, "g_scalar_mask fits max_operands");
-            bool any_packet_seg = false;
-            if (rec.pattern_of_row == nullptr) {
-                  for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
-                        if (has_packet_weights(rec.segments[seg_i])) {
-                              any_packet_seg = true;
-                              break;
+                  unique_use_mask = seen_once_mask & (~seen_multi_mask);
+                  if (rec.pattern_of_row == nullptr) {
+                        for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
+                              if (has_packet_weights(rec.segments[seg_i])) {
+                                    any_packet_seg = true;
+                                    break;
+                              }
                         }
                   }
+                  if (rev_single_seg) {
+                        rec.rev_cache_eval = st_ref.evaluations;
+                        rec.rev_cache_op = static_cast<const void*>(&op);
+                        rec.rev_cache_last_row = rec.segments[0].last_row;
+                        rec.rev_cache_n_operands = op.n_operands;
+                        rec.rev_cache_reads_before = reads_before;
+                        rec.rev_cache_any_packet = any_packet_seg;
+                        rec.rev_cache_seg_needed = seen_once_mask;
+                        rec.rev_cache_unique_use_mask = unique_use_mask;
+                        rec.rev_cache_valid = true;
+                  }
             }
+            static_assert(max_operands <= 32, "g_scalar_mask fits max_operands");
             unsigned g_scalar_mask = 0u;
-            const bool not_seeded_pass = (off_tls_aux().c09_seeded_pass_of_the_evaluation != state_of_this_thread().evaluations);
+            const bool not_seeded_pass = (off_tls_aux().c09_seeded_pass_of_the_evaluation != st_ref.evaluations);
             for (int j = 0; j < op.n_operands; j++) {
-                  if ((needed & (1U << j)) == 0 || !adjoints_go_to(op, j)) {
+                  if ((needed & (1U << j)) == 0 || adjoints_go_to(op, j) == false) {
                         g[j] = nullptr;
                         continue;
                   }
                   const operand& o = op.operands[j];
-                  if (j > 0 && op_use_count[j] == 1 && o.kind == cut_numbers_with_adjoints
+                  if (j > 0 && (unique_use_mask & (1u << j)) != 0u && o.kind == cut_numbers_with_adjoints
                       && o.stride == 1 && rows_for(op, j) == nullptr) {
                         bool unique_target = true;
                         for (int j2 = 0; j2 < op.n_operands; j2++) {
@@ -5903,7 +6202,7 @@ struct kernel_of_a_recurrence {
                         }
                   }
                   if constexpr (true) {
-                        if (j > 0 && op_use_count[j] == 1 && not_seeded_pass
+                        if (j > 0 && (unique_use_mask & (1u << j)) != 0u && not_seeded_pass
                             && o.positions == nullptr && rows_for(op, j) == nullptr) {
                               operation* const in_plan_j = j < operands_in_the_first_lines ? op.helds_in_the_plan[j] : nullptr;
                               operation* plan_held_j = in_plan_j != nullptr ? in_plan_j : o.held_in_the_plan;
@@ -5981,33 +6280,33 @@ struct kernel_of_a_recurrence {
                   }
                   return;
             }
-            int s = rec.n_segments - 1;
-            for (long i = n - 1; i >= 0; i--) {
-                  const long r = b + i;
-                  while (s >= 0 && rec.segments[s].first_row > r) --s;
-                  if (s >= 0 && rec.segments[s].last_row >= r) {
-                        const long first = std::max(0L, rec.segments[s].first_row - b);
-                        if (has_packet_weights(rec.segments[s])) {
-                              //// (the rows of one log_sum_exp of the segment in this chunk, down to its first:
-                              ////  all at once)
-                              carry = reverse_of_a_packet_run(op, rec.segments[s].nodes[0], g, first, i, carry);
-                        } else {
-                              //// (s7: the rows of the segment in this chunk, down to its first, column by
-                              ////  column)
-                              carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
-                                                       first, i,
-                                                       carry, g_scalar_mask);
+            if (rev_interior && any_packet_seg == false) {
+                  carry = reverse_of_a_run(rec.segments[0], op, columns, g, y, before_the_chunk,
+                                           0, n - 1, carry, g_scalar_mask);
+            } else {
+                  int s = rec.n_segments - 1;
+                  for (long i = n - 1; i >= 0; i--) {
+                        const long r = b + i;
+                        while (s >= 0 && rec.segments[s].first_row > r) --s;
+                        if (s >= 0 && rec.segments[s].last_row >= r) {
+                              const long first = std::max(0L, rec.segments[s].first_row - b);
+                              if (has_packet_weights(rec.segments[s])) {
+                                    carry = reverse_of_a_packet_run(op, rec.segments[s].nodes[0], g, first, i, carry);
+                              } else {
+                                    carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
+                                                             first, i,
+                                                             carry, g_scalar_mask);
+                              }
+                              i = first;
+                              continue;
                         }
-                        i = first;
-                        continue;
-                  }
-                  //// (a row of no segment: its first operand's, reading no row before)
-                  const double adjoint = (op.written ? op.adjoints.data()[i] : 0.0) + carry;
-                  carry = 0.0;
-                  if (g[0] != nullptr) {
-                        g[0][i] += adjoint;
-                  } else if (direct_base && adjoints_go_to(op, 0)) {
-                        add_direct_base_adj(op.operands[0], r, adjoint);
+                        const double adjoint = (op.written ? op.adjoints.data()[i] : 0.0) + carry;
+                        carry = 0.0;
+                        if (g[0] != nullptr) {
+                              g[0][i] += adjoint;
+                        } else if (direct_base && adjoints_go_to(op, 0)) {
+                              add_direct_base_adj(op.operands[0], r, adjoint);
+                        }
                   }
             }
             op.running = carry;
@@ -8241,7 +8540,6 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
                         const std::uintptr_t anchor = ch.c09_stack_anchor;
                         const long k = static_cast<long>(operation_plus_one) - 1;
-                        const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
                         const int n_kept = ch.c09_n_kept_row_slots;
                         int found_q = -1;
                         if (__builtin_expect(n_kept == 1 && ch.c09_kept_row_slots[0] == self_addr, 1)) {
@@ -8254,23 +8552,26 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                                     }
                               }
                         }
-                        if (found_q < 0) {
+                        if (found_q >= 0) {
+                              if (ch.c09_kept_row_ops[found_q] == k
+                                  && (ch.c09_chunk_active & 1) != 0
+                                  && self_addr > anchor
+                                  && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
+                                  && k >= aux.c09_pool_at_open
+                                  && k >= 0
+                                  && k < state.taken
+                                  && aux.c09_window_op_holders > 0
+                                  && pred_op != nullptr
+                                  && pred_rec != nullptr
+                                  && pred_op->holders > 0
+                                  && pred_rec->open) {
+                                    is_noop = true;
+                              }
+                        } else {
+                              const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
                               if (is_callee_local || k < aux.c09_pool_at_open) {
                                     is_noop = true;
                               }
-                        } else if (ch.c09_kept_row_ops[found_q] == k
-                                   && (ch.c09_chunk_active & 1) != 0
-                                   && self_addr > anchor
-                                   && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
-                                   && k >= aux.c09_pool_at_open
-                                   && k >= 0
-                                   && k < state.taken
-                                   && aux.c09_window_op_holders > 0
-                                   && pred_op != nullptr
-                                   && pred_rec != nullptr
-                                   && pred_op->holders > 0
-                                   && pred_rec->open) {
-                              is_noop = true;
                         }
                   }
                   note_needed = (is_noop == false);
