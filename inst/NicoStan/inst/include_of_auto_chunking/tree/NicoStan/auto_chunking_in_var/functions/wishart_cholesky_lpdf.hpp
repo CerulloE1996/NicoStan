@@ -132,6 +132,90 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_cholesky_lpdf_by_chunks(const T
       using nu_t = std::conditional_t<nu_has_vars, stan::math::var, double>;
       double lp = 0.0;
       double d_nu = 0.0;
+      //// (cut WSC1: pure-A1 Stan rev/fun lmgamma+digamma+log on diagonals + BLAS3 TRSM forward/reverse + BLAS3 GEMM
+      ////  for L_S_o.partials (strict upper triangle zeroed once after the column loop); zero nested_rev_autodiff.
+      ////  Original nested_rev_autodiff path preserved below)
+      constexpr bool wsc1_number_callbacks = true;
+      if constexpr (wsc1_number_callbacks) {
+            if constexpr (include_summand<propto, T_dof>::value) {
+                  lp += static_cast<double>(k) * LOG_TWO * (1.0 - 0.5 * nu_val);
+                  double lmgamma_val = static_cast<double>(k) * static_cast<double>(k - 1) * stan::math::LOG_PI_OVER_FOUR;
+                  double d_lmgamma = 0.0;
+                  for (long j = 1; j <= k; j++) {
+                        const double arg = 0.5 * nu_val + 0.5 * static_cast<double>(1 - j);
+                        lmgamma_val += stan::math::lgamma(arg);
+                        if constexpr (nu_has_vars) d_lmgamma += stan::math::digamma(arg);
+                  }
+                  lp += -lmgamma_val;
+                  if constexpr (nu_has_vars) {
+                        d_nu += -0.5 * static_cast<double>(k) * LOG_TWO - 0.5 * d_lmgamma;
+                  }
+            }
+            if constexpr (include_summand<propto, T_dof, T_scale, T_y>::value) {
+                  double sum_log_s = 0.0;
+                  for (long i = 0; i < k; i++) {
+                        const double s_ii = s_of(i, i);
+                        sum_log_s += stan::math::log(s_ii);
+                        if constexpr (L_S_has_vars) L_S_o.partials[i + i * k] += -nu_val / s_ii;
+                  }
+                  lp += -nu_val * sum_log_s;
+                  if constexpr (nu_has_vars) d_nu += -sum_log_s;
+                  double* const work = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
+                  double* const Y_adjoints
+                      = (L_Y_has_vars || L_S_has_vars) ? ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk) : nullptr;
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_S_mat(f.factor, k, k);
+                  for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
+                        const long m = std::min(k - c0, columns_of_a_chunk);
+                        for (long j = 0; j < m; j++) {
+                              for (long i = 0; i < k; i++) work[j * k + i] = y_of(i, c0 + j);
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> X_mat(work, k, m);
+                        L_S_mat.template triangularView<Eigen::Lower>().solveInPlace(X_mat);
+                        double dot_LSinvLY = 0.0;
+                        double diagonal_term = 0.0;
+                        for (long j = 0; j < m; j++) {
+                              const long c = c0 + j;
+                              if constexpr (L_Y_has_vars || L_S_has_vars) {
+                                    for (long e = 0; e < c; e++) Y_adjoints[j * k + e] = 0.0;
+                              }
+                              for (long e = c; e < k; e++) {
+                                    const double x_ej = work[j * k + e];
+                                    dot_LSinvLY += x_ej * x_ej;
+                                    if constexpr (L_Y_has_vars || L_S_has_vars) Y_adjoints[j * k + e] = -x_ej;
+                              }
+                              const double y_cc = y_of(c, c);
+                              const double log_y_cc = stan::math::log(y_cc);
+                              diagonal_term += (nu_val - 1.0 - static_cast<double>(c)) * log_y_cc;
+                              if constexpr (nu_has_vars) d_nu += log_y_cc;
+                        }
+                        lp += -0.5 * dot_LSinvLY + diagonal_term;
+                        if constexpr (L_Y_has_vars || L_S_has_vars) {
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> G_mat(Y_adjoints, k, m);
+                              L_S_mat.template triangularView<Eigen::Lower>().transpose().solveInPlace(G_mat);
+                              if constexpr (L_Y_has_vars) {
+                                    for (long j = 0; j < m; j++) {
+                                          const long c = c0 + j;
+                                          for (long i = 0; i < k; i++) L_Y_o.partials[c * k + i] = Y_adjoints[j * k + i];
+                                          L_Y_o.partials[c * k + c] += (nu_val - 1.0 - static_cast<double>(c)) / y_of(c, c);
+                                    }
+                              }
+                              if constexpr (L_S_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(a_adjoints, k, k).noalias()
+                                        -= G_mat * X_mat.transpose();
+                              }
+                        }
+                  }
+                  if constexpr (L_S_has_vars) {
+                        for (long j = 0; j < k; j++) {
+                              for (long i = 0; i < j; i++) a_adjoints[i + j * k] = 0.0;
+                        }
+                  }
+            }
+            if constexpr (nu_has_vars) {
+                  nu_o.take_the_partial(0, d_nu);
+            }
+            return stan::math::var(new node_of_a_function_run_by_chunks<3>(lp, o, R, rows_of_a_chunk));
+      }
       //// (Stan's first block, and - nu sum(log(diag(L_S))), on nu and L_S's diagonal as new vars of their own)
       {
             //// (inside the chunk: Stan's own calls below run Stan's own body and never stop, #2 22:0x; the engine's
@@ -228,145 +312,6 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_cholesky_lpdf_by_chunks(const T
       return stan::math::var(new node_of_a_function_run_by_chunks<3>(lp, o, R, rows_of_a_chunk));
 
 }
-
-/* (the derived partials of before, kept; 25 Nov, #2's A1 ruling)
-template <bool propto, typename T_y, typename T_dof, typename T_scale>
-stan::return_type_t<T_y, T_dof, T_scale> wishart_cholesky_lpdf_by_chunks_with_its_derived_partials(const T_y& L_Y,
-                                                                         const T_dof& nu,
-                                                                         const T_scale& L_S) {
-
-      using stan::math::include_summand;
-      using stan::math::LOG_TWO;
-      static constexpr const char* function = "wishart_cholesky_lpdf";
-      const long k = static_cast<long>(L_Y.rows());
-      stan::math::check_greater(function, "Degrees of freedom parameter", nu, k - 1);
-      stan::math::check_square(function, "Cholesky random variable", L_Y);
-      stan::math::check_square(function, "Cholesky scale parameter", L_S);
-      stan::math::check_size_match(function, "side length of random variable", L_Y.rows(),
-                                   "side length of scale parameter", L_S.rows());
-      constexpr bool L_Y_has_vars = !stan::is_constant_all<T_y>::value;
-      constexpr bool nu_has_vars = !stan::is_constant_all<T_dof>::value;
-      constexpr bool L_S_has_vars = !stan::is_constant_all<T_scale>::value;
-      const auto y_of = [&](const long i, const long j) -> double { return stan::math::value_of(L_Y.coeff(i, j)); };
-      const auto s_of = [&](const long i, const long j) -> double { return stan::math::value_of(L_S.coeff(i, j)); };
-      //// (Stan's check_cholesky_factor of each, on the values in place: zero above the diagonal, a positive diagonal)
-      bool every_element_checks = true;
-      for (long j = 0; j < k && every_element_checks; j++) {
-            for (long i = 0; i < j; i++) {
-                  if (y_of(i, j) != 0.0 || s_of(i, j) != 0.0) {
-                        every_element_checks = false;
-                        break;
-                  }
-            }
-            if (!(y_of(j, j) > 0.0) || !(s_of(j, j) > 0.0)) every_element_checks = false;
-      }
-      if (!every_element_checks) {
-            //// (Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
-            stan::math::check_cholesky_factor(function, "Cholesky random variable", L_Y);
-            stan::math::check_cholesky_factor(function, "Cholesky scale matrix", L_S);
-      }
-      const double nu_val = stan::math::value_of(nu);
-      const long R = k * k;
-      constexpr long bytes_of_a_row = bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_scale>();
-      const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row);
-      //// (whole columns in a chunk: the calculator's chunk length over the elements, at least one column)
-      const long columns_of_a_chunk = std::max(1L, rows_of_a_chunk / std::max(1L, k));
-      //// (operands 0, 1, 2: L_Y's k k vars, column by column; nu; L_S's k k vars)
-      operand_run_by_chunks o[3] = {L_Y_has_vars ? one_operand_of_the_vars(R) : operand_run_by_chunks{},
-                                    operand_of(nu, R),
-                                    L_S_has_vars ? one_operand_of_the_vars(R) : operand_run_by_chunks{}};
-      operand_run_by_chunks& L_Y_o = o[0];
-      operand_run_by_chunks& nu_o = o[1];
-      operand_run_by_chunks& L_S_o = o[2];
-      double lp = 0.0;
-      double d_nu = 0.0;
-      //// (Stan's first block)
-      if constexpr (include_summand<propto, T_dof>::value) {
-            lp += k * LOG_TWO * (1 - 0.5 * nu_val);
-            lp += -stan::math::lmgamma(static_cast<int>(k), 0.5 * nu_val);
-            if constexpr (nu_has_vars) {
-                  d_nu += -0.5 * k * LOG_TWO;
-                  for (long j = 1; j <= k; j++) d_nu -= 0.5 * stan::math::digamma(0.5 * nu_val + (1.0 - j) / 2.0);
-            }
-      }
-      if constexpr (include_summand<propto, T_dof, T_scale, T_y>::value) {
-            double* X = ::nico::auto_chunking::numbers_of_the_evaluation(R);
-            double* G = ::nico::auto_chunking::numbers_of_the_evaluation(R);
-            //// (Stan's L_SinvL_Y = mdivide_left_tri<Lower>(L_S, L_Y), column by column, the columns chunk by chunk;
-            ////  dot_LSinvLY = the sum of squares of its lower triangle, row i's head(i + 1))
-            double dot_LSinvLY = 0.0;
-            for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
-                  const long c1 = std::min(k, c0 + columns_of_a_chunk);
-                  for (long c = c0; c < c1; c++) {
-                        for (long i = 0; i < k; i++) {
-                              double v = y_of(i, c);
-                              for (long q = 0; q < i; q++) v -= s_of(i, q) * X[c * k + q];
-                              X[c * k + i] = v / s_of(i, i);
-                        }
-                        for (long i = c; i < k; i++) dot_LSinvLY += X[c * k + i] * X[c * k + i];
-                  }
-            }
-            //// (Stan's linspaced_rv(i) = nu - 1 - i against log(diag(L_Y)); nu sum(log(diag(L_S))))
-            double dot_of_the_diagonal = 0.0;
-            double sum_of_log_y = 0.0;
-            double sum_of_log_s = 0.0;
-            for (long i = 0; i < k; i++) {
-                  const double log_y = std::log(y_of(i, i));
-                  dot_of_the_diagonal += (nu_val - 1 - i) * log_y;
-                  sum_of_log_y += log_y;
-                  sum_of_log_s += std::log(s_of(i, i));
-            }
-            lp += -0.5 * dot_LSinvLY + dot_of_the_diagonal - nu_val * sum_of_log_s;
-            if constexpr (nu_has_vars) {
-                  d_nu += sum_of_log_y - sum_of_log_s;
-            }
-            //// (the reverse of -0.5 dot_LSinvLY: X's adjoint -tril(X); mdivide_left_tri's adjoint of L_Y is
-            ////  L_S^-T of it, -G with G = L_S^-T tril(X), column by column, the columns chunk by chunk)
-            for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
-                  const long c1 = std::min(k, c0 + columns_of_a_chunk);
-                  for (long c = c0; c < c1; c++) {
-                        for (long i = k - 1; i >= 0; i--) {
-                              double v = (i >= c) ? X[c * k + i] : 0.0;
-                              for (long q = i + 1; q < k; q++) v -= s_of(q, i) * G[c * k + q];
-                              G[c * k + i] = v / s_of(i, i);
-                        }
-                        if constexpr (L_Y_has_vars) {
-                              for (long i = 0; i < k; i++) {
-                                    const long e = c * k + i;
-                                    L_Y_o.nodes[e] = L_Y.coeff(i, c).vi_;
-                                    double d = -G[e];
-                                    if (i == c) d += (nu_val - 1 - i) / y_of(i, i);
-                                    L_Y_o.partials[e] = d;
-                              }
-                        }
-                  }
-            }
-            //// (mdivide_left_tri's adjoint of L_S: the lower triangle of G X^T; -nu / L_S(i, i) on the diagonal)
-            if constexpr (L_S_has_vars) {
-                  for (long q0 = 0; q0 < k; q0 += columns_of_a_chunk) {
-                        const long q1 = std::min(k, q0 + columns_of_a_chunk);
-                        for (long q = q0; q < q1; q++) {
-                              for (long r = 0; r < k; r++) {
-                                    const long e = q * k + r;
-                                    L_S_o.nodes[e] = L_S.coeff(r, q).vi_;
-                                    double d = 0.0;
-                                    if (r >= q) {
-                                          for (long c = 0; c < k; c++) d += G[c * k + r] * X[c * k + q];
-                                    }
-                                    if (r == q) d -= nu_val / s_of(r, r);
-                                    L_S_o.partials[e] = d;
-                              }
-                        }
-                  }
-            }
-      }
-      if constexpr (nu_has_vars) {
-            nu_o.take_the_partial(0, d_nu);
-      }
-      return stan::math::var(new node_of_a_function_run_by_chunks<3>(lp, o, R, rows_of_a_chunk));
-
-}
-*/
 
 }  // namespace chunked_functions
 }  // namespace nico

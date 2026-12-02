@@ -109,6 +109,59 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
             lp_v.grad();
       }
       double* const a_solve_b = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk);
+      double* const scaled_a_solve_b
+          = Sigma_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk) : nullptr;
+      //// (cut MG4: direct solve_with_the_held_factor + Stan's rev/fun/log.hpp:20, rev/core/operator_multiplication.hpp,
+      ////  and rev/fun/trace_inv_quad_form_ldlt.hpp chain() callbacks on doubles + BLAS3 GEMM for Sigma_adjoints; zero
+      ////  nested_rev_autodiff and zero W/Q slices. Original nested_rev_autodiff path preserved below)
+      constexpr bool mg4_number_callbacks = true;
+      if constexpr (mg4_number_callbacks) {
+            for (long s = 0; s < n; s += rows_of_y_in_a_chunk) {
+                  const long m = std::min(n - s, rows_of_y_in_a_chunk);
+                  fill_the_rows_of(w_o, w, s, m);
+                  if constexpr (include_summand<propto, T_w>::value) {
+                        double sum_of_the_logs = 0.0;
+                        for (long j = 0; j < m; j++) sum_of_the_logs += stan::math::log(w_o.value(s + j));
+                        lp_of_w += 0.5 * static_cast<double>(K) * sum_of_the_logs;
+                  }
+                  if constexpr (include_summand<propto, T_y, T_w, T_covar>::value) {
+                        double trace_of_the_rows = 0.0;
+                        for (long j = 0; j < m; j++) {
+                              const double w_j = w_o.value(s + j);
+                              double* const x_j = a_solve_b + j * K;
+                              for (long c = 0; c < K; c++) x_j[c] = y_values[(s + j) + c * n];
+                              solve_with_the_held_factor(h, x_j);
+                              double q_j = 0.0;
+                              for (long c = 0; c < K; c++) q_j += y_values[(s + j) + c * n] * x_j[c];
+                              trace_of_the_rows += w_j * q_j;
+                              const double q_adj = -0.5 * w_j;
+                              if constexpr (w_has_vars) {
+                                    const double w_log_part
+                                        = include_summand<propto, T_w>::value ? ((0.5 * static_cast<double>(K)) / w_j) : 0.0;
+                                    w_o.take_the_partial(s + j, w_log_part - 0.5 * q_j);
+                              }
+                              if constexpr (y_has_vars) {
+                                    const double two_q_adj = 2.0 * q_adj;
+                                    for (long c = 0; c < K; c++) y_o.partials[(s + j) + c * n] += two_q_adj * x_j[c];
+                              }
+                              if constexpr (Sigma_has_vars) {
+                                    for (long c = 0; c < K; c++) scaled_a_solve_b[j * K + c] = q_adj * x_j[c];
+                              }
+                        }
+                        lp_of_the_rows += -0.5 * trace_of_the_rows;
+                        if constexpr (Sigma_has_vars) {
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_adjoints, K, K).noalias()
+                                  -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(scaled_a_solve_b, K, m)
+                                     * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(a_solve_b, K, m).transpose();
+                        }
+                  } else if constexpr (w_has_vars) {
+                        for (long j = 0; j < m; j++) {
+                              w_o.take_the_partial(s + j, (0.5 * static_cast<double>(K)) / w_o.value(s + j));
+                        }
+                  }
+            }
+      }
+      if constexpr (!mg4_number_callbacks) {
       //// (the chunk's new vars of w: one room of the store, taken once, reused for every chunk, as
       ////  categorical_logit_lpmf.hpp:134-135; y is read where its values are held, never new vars of y)
       stan::math::var* const W
@@ -120,8 +173,6 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
       stan::math::var* const Q
           = Sigma_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_y_in_a_chunk))
                            : nullptr;
-      double* const scaled_a_solve_b
-          = Sigma_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk) : nullptr;
       for (long s = 0; s < n; s += rows_of_y_in_a_chunk) {
             const long m = std::min(n - s, rows_of_y_in_a_chunk);
             fill_the_rows_of(w_o, w, s, m);
@@ -196,6 +247,7 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
                   //// for (long j = 0; j < m; j++) w_o.take_the_partial(s + j, W.coeff(j).adj());
                   for (long j = 0; j < m; j++) w_o.take_the_partial(s + j, W[j].adj());
             }
+      }
       }
       const double lp = lp_constant + lp_of_Sigma + lp_of_w + lp_of_the_rows;
       const long rows[3] = {R, K * K, n};

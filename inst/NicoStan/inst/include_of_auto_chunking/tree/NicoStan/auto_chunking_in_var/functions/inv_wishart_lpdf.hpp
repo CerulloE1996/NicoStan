@@ -114,48 +114,71 @@ stan::return_type_t<T_y, T_dof, T_scale> inv_wishart_lpdf_by_chunks(const T_y& W
       }
       //// (- 0.5 trace(mdivide_left_ldlt(ldlt_W, S)), a chunk of S's columns at a time)
       if constexpr (include_summand<propto, T_y, T_scale>::value) {
-            //// (the chunk's numbers of S's block and their adjoints, and the vars of X = mdivide_left_ldlt(ldlt_W, block):
-            ////  one room of the store each, taken once, reused for every chunk, as categorical_logit_lpmf.hpp:134-135;
-            ////  S's block is read as the numbers it is, never new vars of it)
-            double* const B_values = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
-            double* const B_adjoints = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
-            stan::math::var* const x_room = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk));
-            for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
-                  const long m = std::min(k - c0, columns_of_a_chunk);
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                  const stan::math::nested_rev_autodiff nested;
-                  //// ::nico::auto_chunking::new_vars_of_a_chunk B(k * m);
-                  for (long j = 0; j < m; j++) {
-                        for (long i = 0; i < k; i++) {
-                              //// (a held S read in its operand's store (design (B)); S_values holds its LDLT factor)
-                              const double S_ij = S_o.reads_the_block ? S_o.block_values[i + (c0 + j) * k]
-                                                                      : stan::math::value_of(S.coeff(i, c0 + j));
-                              //// new (&B.coeffRef(j * k + i)) stan::math::var(S_ij);
-                              B_values[j * k + i] = S_ij;
+            //// (cut IWS2: Stan's rev/fun/mdivide_left_ldlt.hpp:46-49 + rev/fun/trace.hpp:29 chain() callbacks on doubles
+            ////  reusing existing work (2 * k * columns_of_the_work) + BLAS3 GEMM for W_adjoints; zero
+            ////  nested_rev_autodiff and zero B_values/B_adjoints/x_room slices. Original nested_rev_autodiff preserved
+            ////  in else)
+            constexpr bool iws2_number_callbacks = true;
+            if constexpr (iws2_number_callbacks) {
+                  double* const res_buf = work;
+                  double* const adj_b_buf = work + k * columns_of_the_work;
+                  for (long c0 = 0; c0 < k; c0 += columns_of_the_work) {
+                        const long m = std::min(k - c0, columns_of_the_work);
+                        double trace_of_the_chunk = 0.0;
+                        for (long j = 0; j < m; j++) {
+                              double* const res_col = res_buf + j * k;
+                              for (long i = 0; i < k; i++) {
+                                    res_col[i] = S_o.reads_the_block ? S_o.block_values[i + (c0 + j) * k]
+                                                                     : stan::math::value_of(S.coeff(i, c0 + j));
+                              }
+                              solve_with_the_held_factor(hW, res_col);
+                              trace_of_the_chunk += res_col[c0 + j];
+                        }
+                        t_of_the_trace += -0.5 * trace_of_the_chunk;
+                        if constexpr (W_has_vars || S_has_vars) {
+                              for (long j = 0; j < m; j++) {
+                                    double* const adj_col = adj_b_buf + j * k;
+                                    for (long i = 0; i < k; i++) adj_col[i] = 0.0;
+                                    adj_col[c0 + j] = -0.5;
+                                    solve_with_the_held_factor(hW, adj_col);
+                                    if constexpr (S_has_vars) {
+                                          for (long i = 0; i < k; i++) S_o.partials[i + (c0 + j) * k] += adj_col[i];
+                                    }
+                              }
+                              if constexpr (W_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(W_adjoints, k, k).noalias()
+                                        -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(adj_b_buf, k, m)
+                                           * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(res_buf, k, m).transpose();
+                              }
                         }
                   }
-                  stan::math::var lp_v = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                        //// const ::nico::auto_chunking::new_vars_of_a_chunk X
-                        ////     = mdivide_left_ldlt_of_a_block_of_the_held_factor(hW, W_adjoints, B, m, work);
-                        const stan::math::var* const X
-                            = mdivide_left_ldlt_of_a_block_of_numbers_of_the_held_factor(hW,
-                                                                                         W_adjoints,
-                                                                                         B_values,
-                                                                                         S_has_vars ? B_adjoints : nullptr,
-                                                                                         m,
-                                                                                         work,
-                                                                                         x_room);
-                        stan::math::var trace_of_the_chunk = 0.0;
-                        //// for (long j = 0; j < m; j++) trace_of_the_chunk += X.coeff(j * k + (c0 + j));
-                        for (long j = 0; j < m; j++) trace_of_the_chunk += X[j * k + (c0 + j)];
-                        return -(0.5 * trace_of_the_chunk);
-                  });
-                  t_of_the_trace += lp_v.val();
-                  lp_v.grad();
-                  if constexpr (S_has_vars) {
+            } else {
+                  double* const B_values = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
+                  double* const B_adjoints = ::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk);
+                  stan::math::var* const x_room = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(k * columns_of_a_chunk));
+                  for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
+                        const long m = std::min(k - c0, columns_of_a_chunk);
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
                         for (long j = 0; j < m; j++) {
-                              //// for (long i = 0; i < k; i++) S_o.partials[i + (c0 + j) * k] += B.coeff(j * k + i).adj();
-                              for (long i = 0; i < k; i++) S_o.partials[i + (c0 + j) * k] += B_adjoints[j * k + i];
+                              for (long i = 0; i < k; i++) {
+                                    const double S_ij = S_o.reads_the_block ? S_o.block_values[i + (c0 + j) * k]
+                                                                            : stan::math::value_of(S.coeff(i, c0 + j));
+                                    B_values[j * k + i] = S_ij;
+                              }
+                        }
+                        stan::math::var lp_v = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                              const stan::math::var* const X = mdivide_left_ldlt_of_a_block_of_numbers_of_the_held_factor(hW, W_adjoints, B_values, S_has_vars ? B_adjoints : nullptr, m, work, x_room);
+                              stan::math::var trace_of_the_chunk = 0.0;
+                              for (long j = 0; j < m; j++) trace_of_the_chunk += X[j * k + (c0 + j)];
+                              return -(0.5 * trace_of_the_chunk);
+                        });
+                        t_of_the_trace += lp_v.val();
+                        lp_v.grad();
+                        if constexpr (S_has_vars) {
+                              for (long j = 0; j < m; j++) {
+                                    for (long i = 0; i < k; i++) S_o.partials[i + (c0 + j) * k] += B_adjoints[j * k + i];
+                              }
                         }
                   }
             }

@@ -71,8 +71,55 @@ public:
 
       void chain() final {
 
-            using V = stan::math::var;
+            //// (cut AD4: Stan's rev/core/operator_addition.hpp chain() callbacks on doubles: every element of m takes
+            ////  result_adjoints_[k] and every diagonal element adds result_adjoints_[d + d * rows_] to a_; zero
+            ////  nested_rev_autodiff. Original nested_rev_autodiff block preserved in else)
+            constexpr bool ad4_number_callbacks = true;
             const long c = elements_of_a_chunk_;
+            const long L = length_of_the_diagonal_;
+            if constexpr (ad4_number_callbacks) {
+                  if constexpr (m_has_vars) {
+                        const long elements = rows_ * cols_;
+                        if (m_.nodes == nullptr && m_.adjoints != nullptr) {
+                              for (long s = 0; s < elements; s += c) {
+                                    const long e = std::min(elements, s + c);
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(m_.adjoints + s, e - s)
+                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(result_adjoints_ + s, e - s);
+                              }
+                        } else {
+                              for (long s = 0; s < elements; s += c) {
+                                    const long e = std::min(elements, s + c);
+                                    for (long k = s; k < e; k++) m_.add_to_the_adjoint(k, result_adjoints_[k]);
+                              }
+                        }
+                  }
+                  if constexpr (a_has_vars) {
+                        const long diagonal_chunks = (L + c - 1) / c;
+                        if constexpr (a_is_a_scalar) {
+                              double sum_diag = 0.0;
+                              for (long q = diagonal_chunks - 1; q >= 0; q--) {
+                                    const long s = q * c;
+                                    const long m = std::min(L - s, c);
+                                    for (long t = 0; t < m; t++) {
+                                          const long d = s + t;
+                                          sum_diag += result_adjoints_[d + d * rows_];
+                                    }
+                              }
+                              a_.node->adj_ += sum_diag;
+                        } else {
+                              for (long q = diagonal_chunks - 1; q >= 0; q--) {
+                                    const long s = q * c;
+                                    const long m = std::min(L - s, c);
+                                    for (long t = 0; t < m; t++) {
+                                          const long d = s + t;
+                                          a_.add_to_the_adjoint(d, result_adjoints_[d + d * rows_]);
+                                    }
+                              }
+                        }
+                  }
+                  return;
+            }
+            using V = stan::math::var;
             V* const m_vars = vars_of_a_chunk_;
             V* const a_vars = vars_of_a_chunk_ + c;
             V* const out = vars_of_a_chunk_ + 2 * c;
@@ -81,7 +128,6 @@ public:
             ////  so the nested body runs over the diagonal alone, in chunks of c; every other element of m takes its one
             ////  add, the result's adjoint, in one pass that steps over the diagonal. The old pass over all R C elements,
             ////  a nested tape and grad() per chunk of R C, is kept below as a comment)
-            const long L = length_of_the_diagonal_;
             if constexpr (m_has_vars) {
                   //// (by the calculator's chunks of c over k, the row i and column j stepped from the chunk's first k,
                   ////  as the old pass stepped them: the same adds in the same order)
@@ -279,8 +325,11 @@ Result add_diag_by_chunks(const T_m& mat,
             for (long i = s; i < e; i++) result_values[i * (rows + 1)] += a_o.value(i);
       }
       static_assert(sizeof(stan::math::var) == sizeof(double), "a var is one node's pointer, one number");
+      //// (cut AD4: chain() runs Stan's rev/core/operator_addition.hpp callbacks on doubles, so no vars_of_a_chunk needed)
+      constexpr bool ad4_number_callbacks = true;
       stan::math::var* const vars_of_a_chunk
-          = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(3 * elements_of_a_chunk + 1));
+          = ad4_number_callbacks ? nullptr
+                                 : reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(3 * elements_of_a_chunk + 1));
       constexpr bool m_has_vars = !stan::is_constant_all<T_m>::value;
       constexpr bool a_has_vars = !stan::is_constant_all<T_a>::value;
       constexpr bool a_is_a_scalar = stan::is_stan_scalar<std::decay_t<T_a>>::value;

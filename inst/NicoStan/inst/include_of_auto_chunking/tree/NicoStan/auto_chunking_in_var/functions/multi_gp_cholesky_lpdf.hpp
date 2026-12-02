@@ -107,6 +107,92 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_cholesky_lpdf_by_chunks(const T_
             lp_constant = stan::math::NEG_LOG_SQRT_TWO_PI * static_cast<double>(R);
       }
       //// (- sum(log(L.diagonal())) y.rows(), a chunk of the diagonal at a time)
+      //// (cut MGC1: Stan's rev/fun/log.hpp:20 on L.diagonal() and w + BLAS3 TRSM forward/reverse + BLAS3 GEMM for
+      ////  L_adjoints (strict upper triangle zeroed once after the chunk loop), zero nested_rev_autodiff. Original
+      ////  nested_rev_autodiff path preserved below)
+      constexpr bool mgc1_number_callbacks = true;
+      if constexpr (mgc1_number_callbacks) {
+            if constexpr (include_summand<propto, T_covar>::value) {
+                  for (long s = 0; s < K; s += f.rows_of_a_chunk) {
+                        const long m = std::min(K - s, f.rows_of_a_chunk);
+                        double sum_of_the_logs = 0.0;
+                        for (long j = 0; j < m; j++) {
+                              const double d = f.factor[(s + j) + (s + j) * K];
+                              sum_of_the_logs += stan::math::log(d);
+                              if constexpr (L_has_vars) {
+                                    L_o.partials[(s + j) + (s + j) * K] += -static_cast<double>(n) / d;
+                              }
+                        }
+                        lp_of_L += -sum_of_the_logs * static_cast<double>(n);
+                  }
+            }
+            double* const work = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk);
+            double* const x_adj_work
+                = (y_has_vars || L_has_vars) ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk) : nullptr;
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_mat(f.factor, K, K);
+            for (long s = 0; s < n; s += rows_of_y_in_a_chunk) {
+                  const long m = std::min(n - s, rows_of_y_in_a_chunk);
+                  fill_the_rows_of(w_o, w, s, m);
+                  if constexpr (include_summand<propto, T_w>::value) {
+                        double sum_of_the_logs = 0.0;
+                        for (long j = 0; j < m; j++) sum_of_the_logs += stan::math::log(w_o.value(s + j));
+                        lp_of_w += 0.5 * static_cast<double>(K) * sum_of_the_logs;
+                  }
+                  if constexpr (include_summand<propto, T_y, T_w, T_covar>::value) {
+                        for (long j = 0; j < m; j++) {
+                              for (long c = 0; c < K; c++) {
+                                    work[j * K + c] = y_values[(s + j) + c * n];
+                              }
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> X_mat(work, K, m);
+                        L_mat.template triangularView<Eigen::Lower>().solveInPlace(X_mat);
+                        double sum_lp_vec = 0.0;
+                        for (long j = 0; j < m; j++) {
+                              const double w_j = w_o.value(s + j);
+                              const double dot_j = X_mat.col(j).squaredNorm();
+                              sum_lp_vec += w_j * dot_j;
+                              if constexpr (w_has_vars) {
+                                    const double w_log_part
+                                        = include_summand<propto, T_w>::value ? ((0.5 * static_cast<double>(K)) / w_j) : 0.0;
+                                    w_o.take_the_partial(s + j, w_log_part - 0.5 * dot_j);
+                              }
+                              if constexpr (y_has_vars || L_has_vars) {
+                                    for (long c = 0; c < K; c++) {
+                                          x_adj_work[j * K + c] = -w_j * work[j * K + c];
+                                    }
+                              }
+                        }
+                        lp_of_the_rows += -0.5 * sum_lp_vec;
+                        if constexpr (y_has_vars || L_has_vars) {
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> G_mat(x_adj_work, K, m);
+                              L_mat.template triangularView<Eigen::Lower>().transpose().solveInPlace(G_mat);
+                              if constexpr (y_has_vars) {
+                                    for (long j = 0; j < m; j++) {
+                                          for (long c = 0; c < K; c++) {
+                                                y_o.partials[(s + j) + c * n] += x_adj_work[j * K + c];
+                                          }
+                                    }
+                              }
+                              if constexpr (L_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(L_adjoints, K, K).noalias()
+                                        -= G_mat * X_mat.transpose();
+                              }
+                        }
+                  } else if constexpr (w_has_vars) {
+                        for (long j = 0; j < m; j++) {
+                              w_o.take_the_partial(s + j, (0.5 * static_cast<double>(K)) / w_o.value(s + j));
+                        }
+                  }
+            }
+            if constexpr (L_has_vars && include_summand<propto, T_y, T_w, T_covar>::value) {
+                  for (long j = 0; j < K; j++) {
+                        for (long i = 0; i < j; i++) {
+                              L_adjoints[i + j * K] = 0.0;
+                        }
+                  }
+            }
+      }
+      if constexpr (!mgc1_number_callbacks) {
       if constexpr (include_summand<propto, T_covar>::value) {
         if constexpr (!L_has_vars) {
             //// (L of numbers, as stock works out sum(log(L.diagonal())) y.rows() on numbers: a chunk of the diagonal
@@ -224,6 +310,7 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_cholesky_lpdf_by_chunks(const T_
             if constexpr (w_has_vars) {
                   for (long j = 0; j < m; j++) w_o.take_the_partial(s + j, W[j].adj());
             }
+      }
       }
       const double lp = lp_constant + lp_of_L + lp_of_w + lp_of_the_rows;
       const long rows[3] = {R, K * K, n};
