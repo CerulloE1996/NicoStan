@@ -4166,8 +4166,12 @@ template <typename R, ::nico::chunked_var::call name, typename A, typename B>
 __attribute__((always_inline)) inline R scalar_call_recorded(const A& a,
                                                              const B& b) {
 
+      if constexpr (true) {
+            return ::nico::auto_chunking::node_recorded_of_scalars<static_cast<int>(name)>(a, b);
+      } else {
       return ::nico::auto_chunking::node_recorded(static_cast<int>(name), operand_of_a_scalar(a),
                                                   operand_of_a_scalar(b));
+      }
 
 }
 

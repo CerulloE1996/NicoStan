@@ -4520,7 +4520,13 @@ inline double run_the_closing(const long k,
             } else {
                   forward_of_the_connected_chunk(b, n, false);
             }
-            if (__builtin_expect(reports(), 0)) {
+            bool report_chunk = false;
+            if constexpr (true) {
+                  report_chunk = __builtin_expect(state_of_this_thread().reports_on, 0);
+            } else {
+            report_chunk = __builtin_expect(reports(), 0);
+            }
+            if (__builtin_expect(report_chunk, 0)) {
                   state_of_the_thread& s = state_of_this_thread();
                   long runs = 0, rows = 0, kept = 0;
                   const auto counted = [&](operation& x) {

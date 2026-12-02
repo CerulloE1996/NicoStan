@@ -2248,6 +2248,63 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
       return node_recorded_on_the_general_path(name, a, b);
 
 }
+template <int Name, typename A, typename B>
+__attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(const A& a,
+                                                                               const B& b) {
+
+      constexpr bool a_is_num = std::is_arithmetic<A>::value;
+      constexpr bool b_is_num = std::is_arithmetic<B>::value;
+      constexpr int key = static_cast<int>(static_cast<unsigned>(Name) << 2)
+                          | (a_is_num ? 1 : 0) | (b_is_num ? 2 : 0);
+      state_of_the_thread* const state = pointer_to_the_state_of_this_chain();
+      if (__builtin_expect(state != nullptr, 1)) {
+            prediction_of_a_recurrence& prediction = state->recording;
+            const int lean = prediction.lean_nodes;
+            if (lean > 0) {
+                  const int k = prediction.matched;
+                  if (__builtin_expect(k < lean, 1)) {
+                        std::uintptr_t first_payload = 0;
+                        if constexpr (a_is_num) {
+                              const double v = static_cast<double>(a);
+                              std::memcpy(&first_payload, &v, sizeof(double));
+                        } else {
+                              first_payload = a.vi_.raw();
+                        }
+                        std::uintptr_t second_payload = 0;
+                        if constexpr (b_is_num) {
+                              const double v = static_cast<double>(b);
+                              std::memcpy(&second_payload, &v, sizeof(double));
+                        } else {
+                              second_payload = b.vi_.raw();
+                        }
+                        if (__builtin_expect(prediction.keys[k] == key
+                                             && ((first_payload ^ prediction.payloads[0][k])
+                                                 | (second_payload ^ prediction.payloads[1][k])) == 0,
+                                             1)) {
+                              prediction.matched = k + 1;
+                              const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
+                              return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
+                        }
+                  }
+            }
+      }
+      operand_of_a_node oa;
+      if constexpr (a_is_num) {
+            oa.is_a_number = true;
+            oa.number = static_cast<double>(a);
+      } else {
+            oa.bits = a.vi_.raw();
+      }
+      operand_of_a_node ob;
+      if constexpr (b_is_num) {
+            ob.is_a_number = true;
+            ob.number = static_cast<double>(b);
+      } else {
+            ob.bits = b.vi_.raw();
+      }
+      return node_recorded_on_the_general_path(Name, oa, ob);
+
+}
 __attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_path(const int name,
                                                                                 const operand_of_a_node a,
                                                                                 const operand_of_a_node b) {
@@ -3312,7 +3369,8 @@ struct kernel_of_a_recurrence {
                                      const long begin,
                                      const long end,
                                      double before,
-                                     double* y) {
+                                     double* y,
+                                     const bool carry_only) {
 
             const long m = end - begin;
             const int n_nodes = seg.n_nodes;
@@ -3685,9 +3743,70 @@ struct kernel_of_a_recurrence {
                                     const double a_val = res.a_s;
                                     const double* __restrict__ b_ptr = res.b_c;
                                     if (a_val == 1.0) {
-                                          for (long j = 0; j < m; j++) {
-                                                before = before + b_ptr[j];
-                                                out_y[j] = before;
+                                          if (carry_only) {
+                                                for (long j = 0; j < m; j++) {
+                                                      before = before + b_ptr[j];
+                                                }
+                                          } else {
+                                                for (long j = 0; j < m; j++) {
+                                                      before = before + b_ptr[j];
+                                                      out_y[j] = before;
+                                                }
+                                          }
+                                    } else if constexpr (true) {
+                                          const double a2 = a_val * a_val;
+                                          const double a3 = a2 * a_val;
+                                          const double a4 = a2 * a2;
+                                          if (std::isfinite(a4) && std::abs(a_val) <= 1e50) {
+                                                if (carry_only) {
+                                                      long j = 0;
+                                                      for (; j + 4 <= m; j = j + 4) {
+                                                            const double b0 = b_ptr[j];
+                                                            const double b1 = b_ptr[j + 1];
+                                                            const double b2 = b_ptr[j + 2];
+                                                            const double b3 = b_ptr[j + 3];
+                                                            const double c01 = a_val * b0 + b1;
+                                                            const double c23 = a_val * b2 + b3;
+                                                            const double c03 = a2 * c01 + c23;
+                                                            before = a4 * before + c03;
+                                                      }
+                                                      for (; j < m; j++) {
+                                                            before = a_val * before + b_ptr[j];
+                                                      }
+                                                } else {
+                                                      long j = 0;
+                                                      for (; j + 4 <= m; j = j + 4) {
+                                                            const double b0 = b_ptr[j];
+                                                            const double b1 = b_ptr[j + 1];
+                                                            const double b2 = b_ptr[j + 2];
+                                                            const double b3 = b_ptr[j + 3];
+                                                            const double p1 = a_val * b0 + b1;
+                                                            const double p2 = a_val * p1 + b2;
+                                                            const double p3 = a_val * p2 + b3;
+                                                            const double y0 = a_val * before + b0;
+                                                            const double y1 = a2 * before + p1;
+                                                            const double y2 = a3 * before + p2;
+                                                            const double y3 = a4 * before + p3;
+                                                            out_y[j] = y0;
+                                                            out_y[j + 1] = y1;
+                                                            out_y[j + 2] = y2;
+                                                            out_y[j + 3] = y3;
+                                                            before = y3;
+                                                      }
+                                                      for (; j < m; j++) {
+                                                            before = a_val * before + b_ptr[j];
+                                                            out_y[j] = before;
+                                                      }
+                                                }
+                                          } else if (carry_only) {
+                                                for (long j = 0; j < m; j++) {
+                                                      before = a_val * before + b_ptr[j];
+                                                }
+                                          } else {
+                                                for (long j = 0; j < m; j++) {
+                                                      before = a_val * before + b_ptr[j];
+                                                      out_y[j] = before;
+                                                }
                                           }
                                     } else {
                                           for (long j = 0; j < m; j++) {
@@ -4272,10 +4391,53 @@ struct kernel_of_a_recurrence {
                   values_of_a_call_on_columns(node.name, x, c, argument_is_a_number(node.arguments[0], op), out_k, m);
             }
             if (const_slope) {
+                  if constexpr (true) {
+                        if (own != nullptr) {
+                              const double d = d_before_scalar;
+                              const double d2 = d * d;
+                              const double d3 = d2 * d;
+                              const double d4 = d2 * d2;
+                              if (std::isfinite(d4) && std::abs(d) <= 1e50) {
+                                    long i = m - 1;
+                                    for (; i >= 3; i = i - 4) {
+                                          const double o0 = own[i];
+                                          const double o1 = own[i - 1];
+                                          const double o2 = own[i - 2];
+                                          const double o3 = own[i - 3];
+                                          const double q1 = d * o0 + o1;
+                                          const double q2 = d * q1 + o2;
+                                          const double q3 = d * q2 + o3;
+                                          a[i] = o0 + carry;
+                                          a[i - 1] = q1 + d * carry;
+                                          a[i - 2] = q2 + d2 * carry;
+                                          a[i - 3] = q3 + d3 * carry;
+                                          carry = d * q3 + d4 * carry;
+                                    }
+                                    for (; i >= 0; i--) {
+                                          const double adjoint = own[i] + carry;
+                                          a[i] = adjoint;
+                                          carry = adjoint * d;
+                                    }
+                              } else {
+                                    for (long i = m - 1; i >= 0; i--) {
+                                          const double adjoint = own[i] + carry;
+                                          a[i] = adjoint;
+                                          carry = adjoint * d;
+                                    }
+                              }
+                        } else {
+                              for (long i = m - 1; i >= 0; i--) {
+                                    const double adjoint = carry;
+                                    a[i] = adjoint;
+                                    carry = adjoint * d_before_scalar;
+                              }
+                        }
+                  } else {
                   for (long i = m - 1; i >= 0; i--) {
                         const double adjoint = (own != nullptr ? own[i] : 0.0) + carry;
                         a[i] = adjoint;
                         carry = adjoint * d_before_scalar;
+                  }
                   }
             } else if (reads_before) {
                   std::fill(ones, ones + m, 1.0);
@@ -4595,7 +4757,7 @@ struct kernel_of_a_recurrence {
                         const long last = std::min(seg.last_row - eff_b, n - 1);
                         if (last < first) continue;
                         if (first > i) copy_base(i, first);
-                        (void)forward_of_a_run(seg, op, columns, first, last + 1, 0.0, y);
+                        (void)forward_of_a_run(seg, op, columns, first, last + 1, 0.0, y, false);
                         i = last + 1;
                   }
                   if (i < n) copy_base(i, n);
@@ -4762,7 +4924,7 @@ struct kernel_of_a_recurrence {
                         } else {
                               long end = i + 1;
                               while (end < n && (b + end) < rec.patterned_rows && pat[b + end] == s) ++end;
-                              before = forward_of_a_run(rec.segments[s], op, columns, i, end, before, y);
+                              before = forward_of_a_run(rec.segments[s], op, columns, i, end, before, y, carry_only);
                               i = end;
                         }
                   }
@@ -4855,7 +5017,7 @@ struct kernel_of_a_recurrence {
                         }
                         //// (s7: the run of the segment's rows in this chunk at once)
                         const long end = std::min(n, seg.last_row - b + 1);
-                        before = forward_of_a_run(seg, op, columns, i, end, before, y);
+                        before = forward_of_a_run(seg, op, columns, i, end, before, y, carry_only);
                         i = end;
                         continue;
                   }
@@ -5084,6 +5246,7 @@ struct kernel_of_a_recurrence {
                   }
             }
             unsigned g_scalar_mask = 0u;
+            const bool not_seeded_pass = (off_tls_aux().c09_seeded_pass_of_the_evaluation != state_of_this_thread().evaluations);
             for (int j = 0; j < op.n_operands; j++) {
                   if ((needed & (1U << j)) == 0 || !adjoints_go_to(op, j)) {
                         g[j] = nullptr;
@@ -5104,6 +5267,41 @@ struct kernel_of_a_recurrence {
                               g[j] = o.adjoints + first_for(op, j, b);
                               g_direct[j] = true;
                               continue;
+                        }
+                  }
+                  if constexpr (true) {
+                        if (j > 0 && op_use_count[j] == 1 && not_seeded_pass
+                            && o.positions == nullptr && rows_for(op, j) == nullptr) {
+                              operation* const in_plan_j = j < operands_in_the_first_lines ? op.helds_in_the_plan[j] : nullptr;
+                              operation* plan_held_j = in_plan_j != nullptr ? in_plan_j : o.held_in_the_plan;
+                              if (plan_held_j == nullptr && (o.kind == held_operation || o.kind == held_clone)) {
+                                    operation& h_j = held_by(o);
+                                    if (h_j.once == false) plan_held_j = &h_j;
+                              }
+                              if (plan_held_j != nullptr && plan_held_j != &op && plan_held_j->adjoints.size() >= n) {
+                                    bool unique_held = true;
+                                    for (int j2 = 0; j2 < op.n_operands; j2++) {
+                                          if (j2 == j) continue;
+                                          operation* const in_p2 = j2 < operands_in_the_first_lines ? op.helds_in_the_plan[j2] : nullptr;
+                                          operation* ph2 = in_p2 != nullptr ? in_p2 : op.operands[j2].held_in_the_plan;
+                                          if (ph2 == nullptr && (op.operands[j2].kind == held_operation || op.operands[j2].kind == held_clone)) {
+                                                ph2 = &held_by(op.operands[j2]);
+                                          }
+                                          if (ph2 == plan_held_j) {
+                                                unique_held = false;
+                                                break;
+                                          }
+                                    }
+                                    if (unique_held) {
+                                          if (plan_held_j->written == false) {
+                                                std::fill(plan_held_j->adjoints.data(), plan_held_j->adjoints.data() + n, 0.0);
+                                                plan_held_j->written = true;
+                                          }
+                                          g[j] = plan_held_j->adjoints.data();
+                                          g_direct[j] = true;
+                                          continue;
+                                    }
+                              }
                         }
                   }
                   g[j] = op.scratch.col(j).data();
@@ -6122,10 +6320,10 @@ __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
             prediction.expected_next_sequence = next_sequence + prediction.n_nodes;
             prediction.expected_value_handle = handle_of_a_node(next_sequence + prediction.value_index);
             const int nm = prediction.n_moving_payloads;
+            std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
             for (int i = 0; i < nm; i++) {
                   const int idx = prediction.moving_indices[i];
-                  std::uintptr_t& slot = prediction.payloads[idx >> 3][idx & 7];
-                  slot = slot + prediction.moving_steps[i];
+                  flat_payloads[idx] = flat_payloads[idx] + prediction.moving_steps[i];
             }
             return true;
       } else {
@@ -7008,6 +7206,24 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       state_of_the_thread& state = *state_ptr;
       if (__builtin_expect(state.inside != 0, 0)) return 0;
       const long row = static_cast<long>(i);
+      if constexpr (true) {
+            const prediction_of_a_recurrence& pred_fast = state.recording;
+            if (__builtin_expect(pred_fast.fast, 1)) {
+                  const bool direct_hit
+                      = (operation_plus_one == pred_fast.held_plus_one && row == pred_fast.row - 1)
+                        || (operation_plus_one == pred_fast.source0_plus_one
+                            && static_cast<unsigned long>(row) < static_cast<unsigned long>(most_rows_of_a_handle));
+                  if (__builtin_expect(direct_hit, 1)) {
+                        if (__builtin_expect((chain_of_the_read.c09_chunk_active & 3) != 1
+                                                 || (chain_of_the_read.scalar_vec_loop_armed != 0
+                                                     && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0),
+                                             1)) {
+                              return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
+                                     | bit_of_a_handle;
+                        }
+                  }
+            }
+      }
       //// (the read as before: the prediction's handle, or the slow read with its marks)
       //// (cut L3: inlined into the read, so no call, no closure and no capture read through a pointer per element;
       ////  the slow read stays out of line)
@@ -7388,10 +7604,14 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
                         const int n_kept = ch.c09_n_kept_row_slots;
                         int found_q = -1;
-                        for (int q = 0; q < n_kept; q++) {
-                              if (ch.c09_kept_row_slots[q] == self_addr) {
-                                    found_q = q;
-                                    break;
+                        if (__builtin_expect(n_kept == 1 && ch.c09_kept_row_slots[0] == self_addr, 1)) {
+                              found_q = 0;
+                        } else {
+                              for (int q = 0; q < n_kept; q++) {
+                                    if (ch.c09_kept_row_slots[q] == self_addr) {
+                                          found_q = q;
+                                          break;
+                                    }
                               }
                         }
                         if (found_q < 0) {
