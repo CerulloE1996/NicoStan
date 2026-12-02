@@ -215,6 +215,30 @@ stan::return_type_t<T_y, T_loc, T_covar> multi_normal_prec_lpdf_by_chunks(const 
             }
       }
       double lp = 0.0;
+      //// (cut MNP2: exact Stan rev/fun/log_determinant_ldlt.hpp callback on doubles, zero nested_rev_autodiff.
+      ////  Original nested_rev_autodiff block preserved below)
+      if constexpr (true) {
+            if constexpr (include_summand<propto, T_covar_elem>::value) {
+                  const double log_det_d = factor.diagonal().array().log().sum();
+                  lp += 0.5 * log_det_d * static_cast<double>(R);
+                  if constexpr (Omega_has_vars) {
+                        const double ldlt_scale = 0.5 * static_cast<double>(R);
+                        const long col_step = std::max(1L, std::min(K, columns_of_a_chunk));
+                        for (long s = 0; s < K; s += col_step) {
+                              const long m = std::min(K - s, col_step);
+                              block_t inverse_c(work_of_the_inverse, K, m);
+                              inverse_c.setZero();
+                              for (long jj = 0; jj < m; jj++) inverse_c(s + jj, jj) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(factor, h.transpositions, inverse_c);
+                              block_t(Omega_adjoints + s * K, K, m) += ldlt_scale * inverse_c;
+                        }
+                  }
+            }
+            if constexpr (include_summand<propto>::value) {
+                  lp += stan::math::NEG_LOG_SQRT_TWO_PI * K * R;
+            }
+      }
+      if constexpr (false)
       //// (the terms read once, in stock's order: 0.5 log_determinant_ldlt(ldlt_Sigma) size_vec, NEG_LOG_SQRT_TWO_PI
       ////  size_y size_vec)
       {

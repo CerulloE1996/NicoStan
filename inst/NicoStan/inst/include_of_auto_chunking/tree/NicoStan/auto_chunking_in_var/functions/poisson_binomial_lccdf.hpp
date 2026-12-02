@@ -147,6 +147,25 @@ stan::return_type_t<T_theta> poisson_binomial_lccdf_by_chunks(const T_y& y,
                   fill_the_rows_of(o[0], theta, 0, 1);
                   o[0].partials[0] = 0.0;
                   double value = 0.0;
+                  //// (cut PBL3: exact Stan rev/fun/log.hpp callback on doubles for K == 1, zero nested_rev_autodiff.
+                  ////  Original nested_rev_autodiff loop preserved below)
+                  if constexpr (true) {
+                        const double theta_0 = o[0].value(0);
+                        const double log_theta_0 = std::log(theta_0);
+                        const double inv_theta_0 = 1.0 / theta_0;
+                        for (long s = 0; s < max_sz; s += rows_of_a_chunk) {
+                              const long m = std::min(max_sz - s, rows_of_a_chunk);
+                              for (long i = s; i < s + m; i++) {
+                                    if (y_vec[i] == 0) {
+                                          value += log_theta_0;
+                                          o[0].partials[0] += inv_theta_0;
+                                    } else {
+                                          value -= stan::math::INFTY;
+                                    }
+                              }
+                        }
+                        return stan::math::var(new node_of_a_function_run_by_chunks<1>(value, o, 1, 1));
+                  }
                   for (long s = 0; s < max_sz; s += rows_of_a_chunk) {
                         const long m = std::min(max_sz - s, rows_of_a_chunk);
                         ::nico::auto_chunking::inside_the_engine in_a_chunk;

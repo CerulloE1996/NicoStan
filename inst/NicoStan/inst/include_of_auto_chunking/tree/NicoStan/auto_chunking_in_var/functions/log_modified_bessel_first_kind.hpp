@@ -25,6 +25,7 @@
 #include <stan/math/fwd/fun/pow.hpp>
 #include <stan/math/fwd/fun/sqrt.hpp>
 #include <stan/math/fwd/fun/square.hpp>
+#include <stan/math/prim/fun/digamma.hpp>
 #include <stan/math/prim/fun/log_modified_bessel_first_kind.hpp>
 //// (cut BL2: the nested pass of one element's own tape)
 #include <stan/math/rev/core/nested_rev_autodiff.hpp>
@@ -68,6 +69,14 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                         const double value) {
 
             (void)value;
+            //// (cut BL3: pure-A1 Stan rev callbacks on doubles via single-pass adjoints_of_a_and_b, zero
+            ////  nested_rev_autodiff. Original nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  double adj_a = 0.0;
+                  double adj_b = 0.0;
+                  adjoints_of_a_and_b(adj, a, b, value, adj_a, adj_b);
+                  return adj_a;
+            }
             //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
             const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
@@ -87,6 +96,14 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                         const double value) {
 
             (void)value;
+            //// (cut BL3: pure-A1 Stan rev callbacks on doubles via single-pass adjoints_of_a_and_b, zero
+            ////  nested_rev_autodiff. Original nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  double adj_a = 0.0;
+                  double adj_b = 0.0;
+                  adjoints_of_a_and_b(adj, a, b, value, adj_a, adj_b);
+                  return adj_b;
+            }
             //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
             const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
@@ -108,6 +125,88 @@ struct log_modified_bessel_first_kind_run_by_chunks {
                                              double& adjoint_b) {
 
             (void)value;
+            //// (cut BL3: exact Stan rev/fun log_sum_exp, lgamma, log, log1p callbacks on doubles in one single pass,
+            ////  plus fvar<double> on closed-form special branches, zero nested_rev_autodiff. Original
+            ////  nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  const double v = a;
+                  const double z = b;
+                  if (z == 0.0) {
+                        adjoint_a = 0.0;
+                        adjoint_b = 0.0;
+                        return;
+                  }
+                  if (stan::math::is_inf(z)) {
+                        adjoint_a = 0.0;
+                        adjoint_b = adj;
+                        return;
+                  }
+                  if (v == 0.0 || v == 1.0) {
+                        adjoint_a = 0.0;
+                        adjoint_b = adj * stan::math::log_modified_bessel_first_kind(v, stan::math::fvar<double>(z, 1.0)).d_;
+                        return;
+                  }
+                  if (z > 100.0) {
+                        const double lim = std::pow((v * v + 2.5) / (2.0 * z), 3.0) / 24.0;
+                        if (lim < (stan::math::EPSILON * 10.0)) {
+                              adjoint_a = adj * stan::math::log_modified_bessel_first_kind(stan::math::fvar<double>(v, 1.0), z).d_;
+                              adjoint_b = adj * stan::math::log_modified_bessel_first_kind(v, stan::math::fvar<double>(z, 1.0)).d_;
+                              return;
+                        }
+                  }
+                  const double log_half_z = std::log(0.5 * z);
+                  const double inv_z = 1.0 / z;
+                  double lgam = (v > -1.0) ? stan::math::lgamma(v + 1.0) : 0.0;
+                  double d_lgam_dv = (v > -1.0) ? stan::math::digamma(v + 1.0) : 0.0;
+                  double lcons = (2.0 + v) * log_half_z;
+                  const double d_lcons_dv = log_half_z;
+                  double d_lcons_dz = (2.0 + v) * inv_z;
+                  double out = 0.0;
+                  double d_out_dv = 0.0;
+                  double d_out_dz = 0.0;
+                  if (v > -1.0) {
+                        const double a0 = v * log_half_z - lgam;
+                        const double d_a0_dv = log_half_z - d_lgam_dv;
+                        const double d_a0_dz = v * inv_z;
+                        const double a1 = lcons - stan::math::lgamma(v + 2.0);
+                        const double d_a1_dv = d_lcons_dv - stan::math::digamma(v + 2.0);
+                        const double d_a1_dz = d_lcons_dz;
+                        out = stan::math::log_sum_exp(a0, a1);
+                        const double w0 = std::exp(a0 - out);
+                        const double w1 = std::exp(a1 - out);
+                        d_out_dv = w0 * d_a0_dv + w1 * d_a1_dv;
+                        d_out_dz = w0 * d_a0_dz + w1 * d_a1_dz;
+                        lgam += stan::math::log1p(v);
+                        d_lgam_dv += 1.0 / (1.0 + v);
+                  } else {
+                        out = lcons;
+                        d_out_dv = d_lcons_dv;
+                        d_out_dz = d_lcons_dz;
+                  }
+                  double m = 2.0;
+                  double lfac = 0.0;
+                  double old_out = 0.0;
+                  do {
+                        lfac += std::log(m);
+                        lgam += std::log(v + m);
+                        d_lgam_dv += 1.0 / (v + m);
+                        lcons += 2.0 * log_half_z;
+                        d_lcons_dz += 2.0 * inv_z;
+                        const double term = lcons - lfac - lgam;
+                        const double d_term_dv = d_lcons_dv - d_lgam_dv;
+                        const double d_term_dz = d_lcons_dz;
+                        old_out = out;
+                        out = stan::math::log_sum_exp(out, term);
+                        const double w_old = std::exp(old_out - out);
+                        const double w_term = std::exp(term - out);
+                        d_out_dv = w_old * d_out_dv + w_term * d_term_dv;
+                        d_out_dz = w_old * d_out_dz + w_term * d_term_dz;
+                        m += 1.0;
+                  } while (out > old_out || out < old_out);
+                  adjoint_a = adj * d_out_dv;
+                  adjoint_b = adj * d_out_dz;
+                  return;
+            }
             //// (cut NT4: 1-element nested scope in chain(), opens no calculator slot so it charges no unrelated site)
             const the_callers_open_calculator_slot_kept nt4_slot(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;

@@ -267,6 +267,196 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_b
                         }
                   }
             }
+            //// (cut GD2: checkpointed chunk forward replay on doubles into chunk_tape + exact Stan rev/core+rev/fun
+            ////  chain() callbacks on doubles including exact reverse of stans_half_of_C_plus_its_transpose_in_place
+            ////  and Eigen noalias matrix multiplies; zero nested_rev_autodiff and zero per-column variable nodes.
+            ////  Original nested_rev_autodiff path preserved below)
+            constexpr bool gd2_number_callbacks = true;
+            if constexpr (gd2_number_callbacks) {
+                  constexpr bool any_has_vars
+                      = y_has_vars || F_has_vars || G_has_vars || V_has_vars || W_has_vars || m0_has_vars || C0_has_vars;
+                  if constexpr (!any_has_vars) {
+                        return lp;
+                  } else {
+                        double* const adjoint_of_m = ::nico::auto_chunking::numbers_of_the_evaluation(n);
+                        double* const adjoint_of_C = ::nico::auto_chunking::numbers_of_the_evaluation(n * n);
+                        double* const partial_of_V = V_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(r) : nullptr;
+                        for (long k = 0; k < n; k++) adjoint_of_m[k] = 0.0;
+                        for (long e = 0; e < n * n; e++) adjoint_of_C[e] = 0.0;
+                        if constexpr (V_has_vars) {
+                              for (long j = 0; j < r; j++) partial_of_V[j] = 0.0;
+                        }
+                        const long obs_stride = n + n * n + 2 * n + 3;
+                        const long col_stride = n + 2 * n * n + r * obs_stride;
+                        double* const chunk_tape
+                            = ::nico::auto_chunking::numbers_of_the_evaluation(std::max(1L, columns_of_a_chunk * col_stride));
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt_values, n, n);
+                        const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W_values, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> a_m(a_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, 1>> CF_m(CF_d, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C_d, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(GC_d, n, n);
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(ret_d, n, n);
+                        for (long c = n_chunks - 1; c >= 0; c--) {
+                              const long s = c * columns_of_a_chunk;
+                              const long nc = std::min(T - s, columns_of_a_chunk);
+                              for (long k = 0; k < n; k++) m_d[k] = kept[c * state + k];
+                              for (long e = 0; e < n * n; e++) C_d[e] = kept[c * state + n + e];
+                              for (long q = 0; q < nc; q++) {
+                                    double* const col_rec = chunk_tape + q * col_stride;
+                                    for (long k = 0; k < n; k++) col_rec[k] = m_d[k];
+                                    for (long e = 0; e < n * n; e++) col_rec[n + e] = C_d[e];
+                                    a_m.noalias() = G_m * m_m;
+                                    m_m = a_m;
+                                    GC_m.noalias() = Gt_m.transpose() * C_m;
+                                    for (long e = 0; e < n * n; e++) col_rec[n + n * n + e] = GC_d[e];
+                                    ret_m.noalias() = GC_m * Gt_m;
+                                    C_m = 0.5 * (ret_m + ret_m.transpose()) + W_m;
+                                    double* const obs_base = col_rec + n + 2 * n * n;
+                                    const double* const y_column = y_values + (s + q) * r;
+                                    for (long j = 0; j < r; j++) {
+                                          double* const obs = obs_base + j * obs_stride;
+                                          double* const m_j = obs;
+                                          double* const C_j = obs + n;
+                                          double* const CF_j = obs + n + n * n;
+                                          double* const A_j = obs + n + n * n + n;
+                                          double* const sc_j = obs + n + n * n + 2 * n;
+                                          for (long k = 0; k < n; k++) m_j[k] = m_d[k];
+                                          for (long e = 0; e < n * n; e++) C_j[e] = C_d[e];
+                                          const Eigen::Map<const Eigen::Matrix<double, -1, 1>> Fj(F_values + j * n, n);
+                                          const double f_j = Fj.dot(m_m);
+                                          CF_m.noalias() = C_m * Fj;
+                                          for (long k = 0; k < n; k++) CF_j[k] = CF_d[k];
+                                          const double Q_j = Fj.cwiseProduct(CF_m).sum() + V_values[j];
+                                          const double Q_inv_j = 1.0 / Q_j;
+                                          const double e_j = y_column[j] - f_j;
+                                          a_m = CF_m * Q_inv_j;
+                                          for (long k = 0; k < n; k++) A_j[k] = a_d[k];
+                                          sc_j[0] = Q_j;
+                                          sc_j[1] = Q_inv_j;
+                                          sc_j[2] = e_j;
+                                          m_m += a_m * e_j;
+                                          GC_m.noalias() = a_m * a_m.transpose();
+                                          C_m -= Q_j * GC_m;
+                                          pg::stans_half_of_C_plus_its_transpose_in_place(C_d, n);
+                                    }
+                              }
+                              for (long q = nc - 1; q >= 0; q--) {
+                                    const double* const col_rec = chunk_tape + q * col_stride;
+                                    const double* const obs_base = col_rec + n + 2 * n * n;
+                                    for (long j = r - 1; j >= 0; j--) {
+                                          const double* const obs = obs_base + j * obs_stride;
+                                          const double* const m_j = obs;
+                                          const double* const C_j = obs + n;
+                                          const double* const CF_j = obs + n + n * n;
+                                          const double* const A_j = obs + n + n * n + n;
+                                          const double* const sc_j = obs + n + n * n + 2 * n;
+                                          const double Q_j = sc_j[0];
+                                          const double Q_inv_j = sc_j[1];
+                                          const double e_j = sc_j[2];
+                                          const double* const Fj = F_values + j * n;
+                                          double adj_Q = -0.5 / Q_j;
+                                          double adj_Q_inv = -0.5 * (e_j * e_j);
+                                          double adj_e = -e_j * Q_inv_j;
+                                          for (long l = n - 1; l >= 0; l--) {
+                                                for (long k = n - 1; k >= 0; k--) {
+                                                      const double g = adjoint_of_C[k + l * n];
+                                                      adjoint_of_C[k + l * n] = 0.0;
+                                                      adjoint_of_C[k + l * n] += 0.5 * g;
+                                                      adjoint_of_C[l + k * n] += 0.5 * g;
+                                                }
+                                          }
+                                          for (long k = 0; k < n; k++) a_d[k] = 0.0;
+                                          for (long l = 0; l < n; l++) {
+                                                for (long k = 0; k < n; k++) {
+                                                      const double g = -adjoint_of_C[k + l * n];
+                                                      adj_Q += g * (A_j[k] * A_j[l]);
+                                                      a_d[k] += g * Q_j * A_j[l];
+                                                      a_d[l] += g * Q_j * A_j[k];
+                                                }
+                                          }
+                                          for (long k = 0; k < n; k++) {
+                                                a_d[k] += adjoint_of_m[k] * e_j;
+                                                adj_e += adjoint_of_m[k] * A_j[k];
+                                          }
+                                          for (long k = 0; k < n; k++) {
+                                                adj_Q_inv += a_d[k] * CF_j[k];
+                                                const double g_k = a_d[k] * Q_inv_j;
+                                                for (long l = 0; l < n; l++) {
+                                                      adjoint_of_C[k + l * n] += g_k * Fj[l];
+                                                      if constexpr (F_has_vars) F_o.partials[j * n + l] += g_k * C_j[k + l * n];
+                                                }
+                                          }
+                                          if constexpr (y_has_vars) y_o.partials[(s + q) * r + j] = adj_e;
+                                          const double adj_f = -adj_e;
+                                          adj_Q -= adj_Q_inv / (Q_j * Q_j);
+                                          if constexpr (V_has_vars) partial_of_V[j] += adj_Q;
+                                          for (long k = 0; k < n; k++) {
+                                                if constexpr (F_has_vars) F_o.partials[j * n + k] += adj_Q * CF_j[k];
+                                                const double adj_CF_k = adj_Q * Fj[k];
+                                                for (long l = 0; l < n; l++) {
+                                                      adjoint_of_C[k + l * n] += adj_CF_k * Fj[l];
+                                                      if constexpr (F_has_vars) F_o.partials[j * n + l] += adj_CF_k * C_j[k + l * n];
+                                                }
+                                          }
+                                          for (long k = 0; k < n; k++) {
+                                                adjoint_of_m[k] += adj_f * Fj[k];
+                                                if constexpr (F_has_vars) F_o.partials[j * n + k] += adj_f * m_j[k];
+                                          }
+                                    }
+                                    if constexpr (W_has_vars) {
+                                          for (long e = 0; e < n * n; e++) W_o.partials[e] += adjoint_of_C[e];
+                                    }
+                                    for (long l = 0; l < n; l++) {
+                                          for (long k = 0; k < n; k++) {
+                                                ret_d[k + l * n] = 0.5 * (adjoint_of_C[k + l * n] + adjoint_of_C[l + k * n]);
+                                          }
+                                    }
+                                    const Eigen::Map<const Eigen::Matrix<double, -1, -1>> GC_saved(col_rec + n + n * n, n, n);
+                                    const Eigen::Map<const Eigen::Matrix<double, -1, -1>> C_in_saved(col_rec + n, n, n);
+                                    const Eigen::Map<const Eigen::Matrix<double, -1, 1>> m_in_saved(col_rec, n);
+                                    GC_m.noalias() = ret_m * G_m;
+                                    if constexpr (G_has_vars) {
+                                          Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias()
+                                              += ret_m.transpose() * GC_saved;
+                                    }
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(adjoint_of_C, n, n).noalias()
+                                        = G_m.transpose() * GC_m;
+                                    if constexpr (G_has_vars) {
+                                          Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias()
+                                              += GC_m * C_in_saved.transpose();
+                                    }
+                                    for (long k = 0; k < n; k++) CF_d[k] = adjoint_of_m[k];
+                                    Eigen::Map<Eigen::Matrix<double, -1, 1>>(adjoint_of_m, n).noalias()
+                                        = G_m.transpose() * CF_m;
+                                    if constexpr (G_has_vars) {
+                                          Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias()
+                                              += CF_m * m_in_saved.transpose();
+                                    }
+                              }
+                        }
+                        if constexpr (V_has_vars) {
+                              for (long j = 0; j < r; j++) V_o.take_the_partial(j, partial_of_V[j]);
+                        }
+                        if constexpr (m0_has_vars) {
+                              for (long k = 0; k < n; k++) m0_o.take_the_partial(k, adjoint_of_m[k]);
+                        }
+                        if constexpr (C0_has_vars) {
+                              for (long e = 0; e < n * n; e++) C0_o.partials[e] = adjoint_of_C[e];
+                        }
+                        long* const rows_gd2 = reinterpret_cast<long*>(::nico::auto_chunking::numbers_of_the_evaluation(7));
+                        rows_gd2[0] = R;
+                        rows_gd2[1] = n * r;
+                        rows_gd2[2] = n * n;
+                        rows_gd2[3] = r;
+                        rows_gd2[4] = W_rows * W_cols;
+                        rows_gd2[5] = n;
+                        rows_gd2[6] = C0_rows * C0_cols;
+                        return p103::value_and_nodes_of_the_density(lp, o, rows_gd2, 7);
+                  }
+            }
             //// (the reverse, chunks from the last; the rooms of vars taken once, as categorical_logit_lpmf.hpp:134-135)
             stan::math::var* const m_first = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(n));
             stan::math::var* const C_first = reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(n * n));
@@ -794,6 +984,224 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_w
                         lp -= 0.5 * (log_determinant + trace);
                   }
             }
+            //// (cut GD3: exact Stan rev/core and rev/fun callbacks on doubles with Eigen .noalias() GEMMs for matrix-V
+            ////  Kalman filter, zero nested_rev_autodiff and zero slice allocations of taped elements. Original
+            ////  nested_rev_autodiff block preserved below)
+            if constexpr (true) {
+                  const long tape_stride = 2 * n + 2 * n * n + 2 * r * r + r + 3 * n * r;
+                  const long nc_max = std::min(T, columns_of_a_chunk);
+                  double* const chunk_tape = ac::numbers_of_the_evaluation(std::max(1L, nc_max * tape_stride));
+                  double* const adjoint_of_m = ac::numbers_of_the_evaluation(n);
+                  double* const adjoint_of_C = ac::numbers_of_the_evaluation(n * n);
+                  double* const adj_a_buf = ac::numbers_of_the_evaluation(n);
+                  double* const adj_R_buf = ac::numbers_of_the_evaluation(n * n);
+                  double* const adj_AQAt_buf = ac::numbers_of_the_evaluation(n * n);
+                  double* const adj_GC_buf = ac::numbers_of_the_evaluation(n * n);
+                  double* const adj_AQ_buf = ac::numbers_of_the_evaluation(n * r);
+                  double* const adj_A_buf = ac::numbers_of_the_evaluation(n * r);
+                  double* const adj_RF_buf = ac::numbers_of_the_evaluation(n * r);
+                  double* const adj_FR_buf = ac::numbers_of_the_evaluation(r * n);
+                  double* const adj_Q_buf = ac::numbers_of_the_evaluation(r * r);
+                  double* const adj_Q_inv_buf = ac::numbers_of_the_evaluation(r * r);
+                  double* const adj_mmt_buf = ac::numbers_of_the_evaluation(r * r);
+                  double* const adj_Q_tmp_buf = ac::numbers_of_the_evaluation(r * r);
+                  double* const adj_e_buf = ac::numbers_of_the_evaluation(r);
+                  double* const adj_f_buf = ac::numbers_of_the_evaluation(r);
+                  for (long k = 0; k < n; k++) adjoint_of_m[k] = 0.0;
+                  for (long e = 0; e < n * n; e++) adjoint_of_C[e] = 0.0;
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> F_m(F_values, n, r);
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ft_m(Ft_values, r, n);
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> G_m(G_values, n, n);
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Gt_m(Gt_values, n, n);
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> V_m(V_values, r, r);
+                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>> W_m(W_values, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> m_m(m_d, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> C_m(C_d, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> GC_m(w.GC, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> ret_m(w.ret, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> f_m(w.f, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> FR_m(w.FR, r, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> Qd_m(w.Qd, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> Ae_m(w.Ae, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> At_m(w.At, r, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> AQAt_m(w.AQAt, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> mat_fac(w.factor, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> adj_m_m(adjoint_of_m, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_C_m(adjoint_of_C, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> adj_a_m(adj_a_buf, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_R_m(adj_R_buf, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_AQAt_m(adj_AQAt_buf, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_GC_m(adj_GC_buf, n, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_AQ_m(adj_AQ_buf, n, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_A_m(adj_A_buf, n, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_RF_m(adj_RF_buf, n, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_FR_m(adj_FR_buf, r, n);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_Q_m(adj_Q_buf, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_Q_inv_m(adj_Q_inv_buf, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_mmt_m(adj_mmt_buf, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_Q_tmp_m(adj_Q_tmp_buf, r, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> adj_e_m(adj_e_buf, r);
+                  Eigen::Map<Eigen::Matrix<double, -1, 1>> adj_f_m(adj_f_buf, r);
+                  const double tolerance = (std::numeric_limits<double>::min)();
+                  for (long c = n_chunks - 1; c >= 0; c--) {
+                        const long s = c * columns_of_a_chunk;
+                        const long nc = std::min(T - s, columns_of_a_chunk);
+                        for (long k = 0; k < n; k++) m_d[k] = kept[c * state + k];
+                        for (long e = 0; e < n * n; e++) C_d[e] = kept[c * state + n + e];
+                        for (long q = 0; q < nc; q++) {
+                              double* const slot = chunk_tape + q * tape_stride;
+                              double* const m_in_p = slot;
+                              double* const C_in_p = m_in_p + n;
+                              double* const a_p = C_in_p + n * n;
+                              double* const R_p = a_p + n;
+                              double* const Q_p = R_p + n * n;
+                              double* const Q_inv_p = Q_p + r * r;
+                              double* const e_p = Q_inv_p + r * r;
+                              double* const RF_p = e_p + r;
+                              double* const A_p = RF_p + n * r;
+                              double* const AQ_p = A_p + n * r;
+                              for (long k = 0; k < n; k++) m_in_p[k] = m_d[k];
+                              for (long e = 0; e < n * n; e++) C_in_p[e] = C_d[e];
+                              Eigen::Map<Eigen::Matrix<double, -1, 1>> a_s(a_p, n);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> R_s(R_p, n, n);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_s(Q_p, r, r);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> Q_inv_s(Q_inv_p, r, r);
+                              Eigen::Map<Eigen::Matrix<double, -1, 1>> e_s(e_p, r);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> RF_s(RF_p, n, r);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> A_s(A_p, n, r);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> AQ_s(AQ_p, n, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, 1>> y_m(y_values + (s + q) * r, r);
+                              a_s.noalias() = G_m * m_m;
+                              GC_m.noalias() = Gt_m.transpose() * C_m;
+                              ret_m.noalias() = GC_m * Gt_m;
+                              R_s = 0.5 * (ret_m + ret_m.transpose()) + W_m;
+                              f_m.noalias() = Ft_m * a_s;
+                              FR_m.noalias() = F_m.transpose() * R_s;
+                              Qd_m.noalias() = FR_m * F_m;
+                              Q_s = 0.5 * (Qd_m + Qd_m.transpose()) + V_m;
+                              for (long u = 0; u < r; u++) {
+                                    for (long p = 0; p < u; p++) {
+                                          const double v = 0.5 * (Q_p[p + u * r] + Q_p[u + p * r]);
+                                          w.factor[p + u * r] = v;
+                                          w.factor[u + p * r] = v;
+                                    }
+                                    const double d = Q_p[u + u * r];
+                                    w.factor[u + u * r] = 0.5 * (d + d);
+                              }
+                              Eigen::internal::SignMatrix sign = Eigen::internal::ZeroSign;
+                              (void)ldlt_steps_in_the_store_as_stock_on_vars(w.factor, nullptr, w.temp, w.transpositions, r, sign);
+                              Q_inv_s.setZero();
+                              for (long j = 0; j < r; j++) Q_inv_s.coeffRef(j, j) = 1.0;
+                              transpositions_of_the_ldlt_on_rows(Q_inv_s, w.transpositions, true);
+                              unit_lower_solved_as_stock_on_vars(w.factor, r, Q_inv_p, r, 0, w.kc, w.mc);
+                              for (long k = 0; k < r; k++) {
+                                    const double d = mat_fac.coeff(k, k);
+                                    if (std::abs(d) > tolerance) {
+                                          Q_inv_s.row(k) /= d;
+                                    } else {
+                                          Q_inv_s.row(k).setZero();
+                                    }
+                              }
+                              unit_upper_of_the_transpose_solved_as_stock_on_vars(w.factor, r, Q_inv_p, r, 0, w.kc, w.mc);
+                              transpositions_of_the_ldlt_on_rows(Q_inv_s, w.transpositions, false);
+                              e_s = y_m - f_m;
+                              RF_s.noalias() = R_s * F_m;
+                              A_s.noalias() = RF_s * Q_inv_s;
+                              Ae_m.noalias() = A_s * e_s;
+                              m_m = a_s + Ae_m;
+                              At_m = A_s.transpose();
+                              AQ_s.noalias() = At_m.transpose() * Q_s;
+                              AQAt_m.noalias() = AQ_s * At_m;
+                              C_m = R_s - 0.5 * (AQAt_m + AQAt_m.transpose());
+                        }
+                        for (long q = nc - 1; q >= 0; q--) {
+                              const double* const slot = chunk_tape + q * tape_stride;
+                              const double* const m_in_p = slot;
+                              const double* const C_in_p = m_in_p + n;
+                              const double* const a_p = C_in_p + n * n;
+                              const double* const R_p = a_p + n;
+                              const double* const Q_p = R_p + n * n;
+                              const double* const Q_inv_p = Q_p + r * r;
+                              const double* const e_p = Q_inv_p + r * r;
+                              const double* const RF_p = e_p + r;
+                              const double* const A_p = RF_p + n * r;
+                              const double* const AQ_p = A_p + n * r;
+                              const Eigen::Map<const Eigen::Matrix<double, -1, 1>> m_in(m_in_p, n);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> C_in(C_in_p, n, n);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, 1>> a_s(a_p, n);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> R_s(R_p, n, n);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Q_s(Q_p, r, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Q_inv_s(Q_inv_p, r, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, 1>> e_s(e_p, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> RF_s(RF_p, n, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_s(A_p, n, r);
+                              const Eigen::Map<const Eigen::Matrix<double, -1, -1>> AQ_s(AQ_p, n, r);
+                              adj_Q_m = -0.25 * (Q_inv_s + Q_inv_s.transpose());
+                              adj_Q_inv_m.noalias() = -0.5 * (e_s * e_s.transpose());
+                              adj_e_m.noalias() = -0.5 * (Q_inv_s * e_s);
+                              adj_e_m.noalias() += -0.5 * (Q_inv_s.transpose() * e_s);
+                              adj_R_m = adj_C_m;
+                              adj_AQAt_m = -0.5 * (adj_C_m + adj_C_m.transpose());
+                              adj_AQ_m.noalias() = adj_AQAt_m * A_s;
+                              adj_A_m.noalias() = adj_AQAt_m.transpose() * AQ_s;
+                              adj_A_m.noalias() += adj_AQ_m * Q_s.transpose();
+                              adj_Q_m.noalias() += A_s.transpose() * adj_AQ_m;
+                              adj_a_m = adj_m_m;
+                              adj_A_m.noalias() += adj_m_m * e_s.transpose();
+                              adj_e_m.noalias() += A_s.transpose() * adj_m_m;
+                              adj_RF_m.noalias() = adj_A_m * Q_inv_s.transpose();
+                              adj_Q_inv_m.noalias() += RF_s.transpose() * adj_A_m;
+                              adj_R_m.noalias() += adj_RF_m * F_m.transpose();
+                              if constexpr (F_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(F_o.partials, n, r).noalias() += R_s.transpose() * adj_RF_m;
+                              }
+                              if constexpr (y_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, 1>>(y_o.partials + (s + q) * r, r) = adj_e_m;
+                              }
+                              adj_f_m = -adj_e_m;
+                              adj_Q_tmp_m.noalias() = Q_inv_s.transpose() * adj_Q_inv_m;
+                              adj_mmt_m.noalias() = -(adj_Q_tmp_m * Q_inv_s.transpose());
+                              adj_Q_m += 0.5 * (adj_mmt_m + adj_mmt_m.transpose());
+                              if constexpr (V_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(V_o.partials, r, r) += adj_Q_m;
+                              }
+                              adj_mmt_m = 0.5 * (adj_Q_m + adj_Q_m.transpose());
+                              adj_FR_m.noalias() = adj_mmt_m * F_m.transpose();
+                              if constexpr (F_has_vars) {
+                                    FR_m.noalias() = F_m.transpose() * R_s;
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(F_o.partials, n, r).noalias() += FR_m.transpose() * adj_mmt_m;
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(F_o.partials, n, r).noalias() += R_s * adj_FR_m.transpose();
+                              }
+                              adj_R_m.noalias() += F_m * adj_FR_m;
+                              adj_a_m.noalias() += F_m * adj_f_m;
+                              if constexpr (F_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(F_o.partials, n, r).noalias() += a_s * adj_f_m.transpose();
+                              }
+                              if constexpr (W_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(W_o.partials, n, n) += adj_R_m;
+                              }
+                              adj_AQAt_m = 0.5 * (adj_R_m + adj_R_m.transpose());
+                              adj_GC_m.noalias() = adj_AQAt_m * G_m;
+                              if constexpr (G_has_vars) {
+                                    GC_m.noalias() = G_m * C_in;
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias() += adj_AQAt_m.transpose() * GC_m;
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias() += adj_GC_m * C_in.transpose();
+                              }
+                              adj_C_m.noalias() = G_m.transpose() * adj_GC_m;
+                              if constexpr (G_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(G_o.partials, n, n).noalias() += adj_a_m * m_in.transpose();
+                              }
+                              adj_m_m.noalias() = G_m.transpose() * adj_a_m;
+                        }
+                  }
+                  if constexpr (m0_has_vars) {
+                        for (long k = 0; k < n; k++) m0_o.take_the_partial(k, adjoint_of_m[k]);
+                  }
+                  if constexpr (C0_has_vars) {
+                        for (long e = 0; e < n * n; e++) C0_o.partials[e] = adjoint_of_C[e];
+                  }
+            }
+            if constexpr (false) {
             //// (the reverse, chunks from the last, as GD1; every room of vars filled before it is read)
             stan::math::var* const m_first = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n));
             stan::math::var* const C_first = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(n * n));
@@ -1064,6 +1472,7 @@ stan::return_type_t<T_y, T_F, T_G, T_V, T_W, T_m0, T_C0> gaussian_dlm_obs_lpdf_w
             }
             if constexpr (C0_has_vars) {
                   for (long e = 0; e < n * n; e++) C0_o.partials[e] = adjoint_of_C[e];
+            }
             }
       }
       long* const rows = reinterpret_cast<long*>(::nico::auto_chunking::numbers_of_the_evaluation(7));

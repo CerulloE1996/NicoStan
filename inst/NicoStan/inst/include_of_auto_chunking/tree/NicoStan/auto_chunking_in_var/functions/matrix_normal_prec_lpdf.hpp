@@ -116,6 +116,45 @@ stan::return_type_t<T_y, T_Mu, T_Sigma, T_D> matrix_normal_prec_lpdf_by_chunks(c
       if constexpr (include_summand<propto>::value) {
             lp_constant = stan::math::NEG_LOG_SQRT_TWO_PI * static_cast<double>(P) * static_cast<double>(N);
       }
+      //// (cut MN6: exact Stan rev/fun/log_determinant_ldlt.hpp callbacks on doubles for Sigma and D, zero
+      ////  nested_rev_autodiff. Original nested_rev_autodiff blocks preserved below)
+      if constexpr (true) {
+            if constexpr (include_summand<propto, T_Sigma>::value) {
+                  const double scale_S = 0.5 * static_cast<double>(N);
+                  const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor_S(hS.factor, NS, NS);
+                  lp_of_Sigma = factor_S.diagonal().array().log().sum() * scale_S;
+                  if constexpr (Sigma_has_vars) {
+                        const long col_step = std::max(1L, std::min(NS, columns_of_S));
+                        for (long s = 0; s < NS; s += col_step) {
+                              const long m = std::min(NS - s, col_step);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> inverse_c(work_of_S, NS, m);
+                              inverse_c.setZero();
+                              for (long jj = 0; jj < m; jj++) inverse_c(s + jj, jj) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(factor_S, hS.transpositions, inverse_c);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_o.partials + s * NS, NS, m)
+                                  += scale_S * inverse_c;
+                        }
+                  }
+            }
+            if constexpr (include_summand<propto, T_D>::value) {
+                  const double scale_D = 0.5 * static_cast<double>(P);
+                  const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor_D(hD.factor, ND, ND);
+                  lp_of_D = factor_D.diagonal().array().log().sum() * scale_D;
+                  if constexpr (D_has_vars) {
+                        const long col_step = std::max(1L, std::min(ND, columns_of_D));
+                        for (long s = 0; s < ND; s += col_step) {
+                              const long m = std::min(ND - s, col_step);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> inverse_c(work_of_D, ND, m);
+                              inverse_c.setZero();
+                              for (long jj = 0; jj < m; jj++) inverse_c(s + jj, jj) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(factor_D, hD.transpositions, inverse_c);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(D_o.partials + s * ND, ND, m)
+                                  += scale_D * inverse_c;
+                        }
+                  }
+            }
+      }
+      if constexpr (false) {
       if constexpr (include_summand<propto, T_Sigma>::value) {
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
@@ -137,6 +176,7 @@ stan::return_type_t<T_y, T_Mu, T_Sigma, T_D> matrix_normal_prec_lpdf_by_chunks(c
             });
             lp_of_D = lp_v.val();
             lp_v.grad();
+      }
       }
       //// (cut MN5, cdb946f3's design: stock's lp -= 0.5 trace_gen_quad_form(D, Sigma, subtract(y, Mu)), the
       ////  Eigen-of-vars overload of stock rev/fun/trace_gen_quad_form.hpp. Forward: B = y - Mu, stock subtract's values,
