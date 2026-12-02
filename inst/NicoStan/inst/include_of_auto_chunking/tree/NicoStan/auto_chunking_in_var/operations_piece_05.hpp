@@ -6947,6 +6947,12 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         keys[72 + e] = index_now | irregular;
                   }
                   if (static_cast<unsigned long>(row) < static_cast<unsigned long>(keys[24 + e])) {
+                        //// (cut L1 c: the leaf of the row only inside an open loop chunk, which gives it back, as the
+                        ////  replay-flag-2 branch below already tests; with no loop chunk open the row keeps its handle, as
+                        ////  every other row's, so a scalar call records it and a loop with no add makes no leaf per row)
+                        if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) == 0) {
+                              return handle;
+                        }
                         if (keys[32 + e] == 2) {
                               if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) != 0) {
                                     const stan::math::var_value<double>* const vars_of_the_key
