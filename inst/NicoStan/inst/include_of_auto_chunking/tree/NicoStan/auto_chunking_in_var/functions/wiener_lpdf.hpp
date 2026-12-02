@@ -71,23 +71,28 @@ stan::return_type_t<T_y, T_alpha, T_tau, T_beta, T_delta> wiener_lpdf_by_chunks(
       double lp = 0.0;
       bool every_row_checks = true;
       long first_row_of_y_not_above_tau = -1;
-      //// (the chunk's vars of each operand with vars: one piece of the store, taken once, reused for every chunk, as
-      ////  categorical_logit_lpmf.hpp:134-135)
+      //// (cut WI1, as PR1/OF1/QFD4/GP3/VM1: Stan's exact rev/core + rev/fun chain callbacks on numbers, zero nested nodes)
+      constexpr bool wi1_number_callbacks = true;
       stan::math::var* const y_vars_of_a_chunk
-          = y_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                       : nullptr;
+          = (!wi1_number_callbacks && y_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const alpha_vars_of_a_chunk
-          = alpha_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                           : nullptr;
+          = (!wi1_number_callbacks && alpha_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const tau_vars_of_a_chunk
-          = tau_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                         : nullptr;
+          = (!wi1_number_callbacks && tau_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const beta_vars_of_a_chunk
-          = beta_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                          : nullptr;
+          = (!wi1_number_callbacks && beta_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       stan::math::var* const delta_vars_of_a_chunk
-          = delta_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
-                           : nullptr;
+          = (!wi1_number_callbacks && delta_has_vars)
+                ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
+                : nullptr;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long m = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(y_o, y, s, m);
@@ -95,6 +100,119 @@ stan::return_type_t<T_y, T_alpha, T_tau, T_beta, T_delta> wiener_lpdf_by_chunks(
             fill_the_rows_of(tau_o, tau, s, m);
             fill_the_rows_of(beta_o, beta, s, m);
             fill_the_rows_of(delta_o, delta, s, m);
+            if constexpr (wi1_number_callbacks) {
+                  for (long i = s; i < s + m; i++) {
+                        const double y_i = y_o.value(i);
+                        const double alpha_i = alpha_o.value(i);
+                        const double tau_i = tau_o.value(i);
+                        const double beta_i = beta_o.value(i);
+                        const double delta_i = delta_o.value(i);
+                        every_row_checks = every_row_checks && y_i > 0 && std::isfinite(alpha_i) && alpha_i > 0
+                                           && std::isfinite(tau_i) && tau_i > 0 && beta_i >= 0 && beta_i <= 1
+                                           && std::isfinite(delta_i);
+                        if (!(y_i > tau_i) && first_row_of_y_not_above_tau < 0) {
+                              first_row_of_y_not_above_tau = i;
+                        }
+                        if (!every_row_checks || first_row_of_y_not_above_tau >= 0) {
+                              continue;
+                        }
+                        const double one_minus_beta = 1.0 - beta_i;
+                        const double alpha2 = alpha_i * alpha_i;
+                        const double diff_yt = y_i - tau_i;
+                        const double x = diff_yt / alpha2;
+                        const double sqrt_x = std::sqrt(x);
+                        const double log_x = std::log(x);
+                        const double one_over_pi_times_sqrt_x = (1.0 / pi()) * sqrt_x;
+                        double kl = 0.0;
+                        if (PI_TIMES_WIENER_ERR * x < 1.0) {
+                              kl = std::sqrt(-2.0 * SQRT_PI * (LOG_PI_LOG_WIENER_ERR + log_x)) / sqrt_x;
+                              kl = (kl > one_over_pi_times_sqrt_x) ? kl : one_over_pi_times_sqrt_x;
+                        } else {
+                              kl = one_over_pi_times_sqrt_x;
+                        }
+                        double ks = 2.0;
+                        const double tmp_expr0 = TWO_TIMES_SQRT_TWO_PI_TIMES_WIENER_ERR * sqrt_x;
+                        if (tmp_expr0 < 1.0) {
+                              ks = 2.0 + sqrt_x * std::sqrt(-2.0 * std::log(tmp_expr0));
+                              const double sqrt_x_plus_one = sqrt_x + 1.0;
+                              ks = (ks > sqrt_x_plus_one) ? ks : sqrt_x_plus_one;
+                        }
+                        double tmp_out = 0.0;
+                        double x_a = 0.0;
+                        double omb_a = 0.0;
+                        if (ks < kl) {
+                              const double K = std::ceil(ks);
+                              const double tmp_expr1 = (K - 1.0) / 2.0;
+                              const double tmp_expr2 = std::ceil(tmp_expr1);
+                              double tmp = 0.0;
+                              double x_a_sum = 0.0;
+                              double omb_a_sum = 0.0;
+                              for (double k = -std::floor(tmp_expr1); k <= tmp_expr2; k++) {
+                                    const double w = one_minus_beta + 2.0 * k;
+                                    const double w2 = w * w;
+                                    const double neg_w2_half = -w2 * 0.5;
+                                    const double arg = neg_w2_half / x;
+                                    const double e = std::exp(arg);
+                                    tmp += w * e;
+                                    const double arg_a = w * e;
+                                    const double neg_w2_half_a = arg_a / x;
+                                    x_a_sum -= arg_a * neg_w2_half / (x * x);
+                                    const double w2_a = -neg_w2_half_a * 0.5;
+                                    omb_a_sum += e + w2_a * 2.0 * w;
+                              }
+                              const double tmp_a = 1.0 / tmp;
+                              tmp_out = std::log(tmp) - LOG_TWO_OVER_TWO_PLUS_LOG_SQRT_PI - 1.5 * log_x;
+                              x_a = tmp_a * x_a_sum - 1.5 / x;
+                              omb_a = tmp_a * omb_a_sum;
+                        } else {
+                              const double K = std::ceil(kl);
+                              double tmp = 0.0;
+                              double x_a_sum = 0.0;
+                              double omb_a_sum = 0.0;
+                              for (double k = 1.0; k <= K; k++) {
+                                    const double k2 = k * k;
+                                    const double arg_e = -k2 * (SQUARE_PI_OVER_TWO * x);
+                                    const double e = std::exp(arg_e);
+                                    const double k_e = k * e;
+                                    const double k_pi = k * pi();
+                                    const double arg_s = k_pi * one_minus_beta;
+                                    const double s_val = std::sin(arg_s);
+                                    tmp += k_e * s_val;
+                                    omb_a_sum += (k_e * std::cos(arg_s)) * k_pi;
+                                    const double arg_e_a = (s_val * k) * e;
+                                    x_a_sum += arg_e_a * (-k2) * SQUARE_PI_OVER_TWO;
+                              }
+                              const double tmp_a = 1.0 / tmp;
+                              tmp_out = std::log(tmp) + TWO_TIMES_LOG_SQRT_PI;
+                              x_a = tmp_a * x_a_sum;
+                              omb_a = tmp_a * omb_a_sum;
+                        }
+                        const double d_a = delta_i * alpha_i;
+                        const double term1 = d_a * one_minus_beta;
+                        const double d2 = delta_i * delta_i;
+                        const double d2_x = d2 * x;
+                        const double d2_x_a2 = d2_x * alpha2;
+                        const double term2 = d2_x_a2 / 2.0;
+                        const double term3 = std::log(alpha2);
+                        lp += term1 - term2 - term3 + tmp_out;
+                        double delta_a = one_minus_beta * alpha_i;
+                        double alpha_a = one_minus_beta * delta_i;
+                        omb_a += d_a;
+                        const double d2_x_a = -0.5 * alpha2;
+                        double alpha2_a = -0.5 * d2_x - 1.0 / alpha2;
+                        delta_a += (d2_x_a * x) * 2.0 * delta_i;
+                        x_a += d2_x_a * d2;
+                        const double diff_yt_a = x_a / alpha2;
+                        alpha2_a -= x_a * diff_yt / (alpha2 * alpha2);
+                        alpha_a += alpha2_a * 2.0 * alpha_i;
+                        if constexpr (y_has_vars) y_o.take_the_partial(i, diff_yt_a);
+                        if constexpr (alpha_has_vars) alpha_o.take_the_partial(i, alpha_a);
+                        if constexpr (tau_has_vars) tau_o.take_the_partial(i, -diff_yt_a);
+                        if constexpr (beta_has_vars) beta_o.take_the_partial(i, -omb_a);
+                        if constexpr (delta_has_vars) delta_o.take_the_partial(i, delta_a);
+                  }
+                  continue;
+            }
             //// (ONE nested scope a chunk, not one an element, after the chunk's fills as before: each element's five vars
             ////  kept in the chunk's pieces of the store, its value added in order, the chunk's values summed and ONE
             ////  grad() a chunk, below the element loop; each element's vars feed only its own call, so each adjoint is
