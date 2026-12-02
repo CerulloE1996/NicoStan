@@ -1617,14 +1617,12 @@ class c09_node_of_a_slot_vari final : public stan::math::vari {
                                             static_cast<long>(k));
                         continue;
                   }
-                  //// (cut NB2 a: an entry of a fixed adjoint element its seed captured: the share added into it)
                   if (__builtin_expect((nodes[k] & 7U) == 4U, 0)) {
-                        c09_add_into_a_captured_element(reinterpret_cast<double*>(nodes[k] & ~static_cast<std::uintptr_t>(7)),
-                                                        adj_ * partials[k]);
+                        double* const dst = reinterpret_cast<double*>(nodes[k] & ~static_cast<std::uintptr_t>(7));
+                        note_if_stepped_slice_overlaps(stan::math::internal::nicostan_nuisance_block_of_this_chain(), dst, 1);
+                        c09_add_into_a_captured_element(dst, adj_ * partials[k]);
                         continue;
                   }
-                  //// (cut NB1: an entry of a value of the nuisance block, ((pos + 1) << 3) | 2, 2 mod 8: its share added into
-                  ////  the block's gradient at pos, zeroed first where first written, as every writer of it is)
                   if (__builtin_expect((nodes[k] & 7U) == 2U, 0)) {
                         stan::math::internal::nicostan_nuisance_block_t* const block
                             = stan::math::internal::nicostan_nuisance_block_of_this_chain();
@@ -1634,6 +1632,7 @@ class c09_node_of_a_slot_vari final : public stan::math::vari {
                               continue;
                         }
                         const std::size_t position = static_cast<std::size_t>(nodes[k] >> 3) - 1;
+                        note_if_stepped_slice_overlaps(block, block->gradient + position, 1);
                         zero_the_nuisance_gradient_first_written(block->gradient + position, 1);
                         block->gradient[position] += adj_ * partials[k];
                         continue;

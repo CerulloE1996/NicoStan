@@ -78,31 +78,135 @@ inline bool the_rows_may_be_stepped_inside_a_chunk(stan::math::internal::nicosta
             block->end_of_the_values_stepped_inside_the_chunks = end;
             return true;
       }
+      if (block->first_value_stepped_inside_the_chunks == end) {
+            block->first_value_stepped_inside_the_chunks = begin;
+            return true;
+      }
       block->a_stepped_row_was_written_again = true;
       block->the_step_failed_in_the_previous_call = true;
       return false;
 
 }
-//// (before the reverse of rows [b, b + n) of a closing of R rows: each bound read of R rows zeroed at those rows where
-////  first written; a bound read of other rows zeroed whole where first written)
+inline void note_if_stepped_slice_overlaps(stan::math::internal::nicostan_nuisance_block_t* const block,
+                                           const double* const first,
+                                           const long span) {
+
+      if (block == nullptr || block->chunk_local_leapfrog_step == nullptr || first == nullptr || span <= 0
+          || block->a_stepped_row_was_written_again) {
+            return;
+      }
+      const int stepped_begin = block->first_value_stepped_inside_the_chunks;
+      const int stepped_end = block->end_of_the_values_stepped_inside_the_chunks;
+      if (stepped_end <= stepped_begin) {
+            return;
+      }
+      if (first < block->gradient || first >= block->gradient + block->size) {
+            return;
+      }
+      const long offset = static_cast<long>(first - block->gradient);
+      const long slice_end = offset + span;
+      if (offset < static_cast<long>(stepped_end) && slice_end > static_cast<long>(stepped_begin)) {
+            block->a_stepped_row_was_written_again = true;
+      }
+
+}
+//// (before the reverse of a closing chunk: bound reads zeroed where first written, and any overlap with stepped elements noted)
 inline void zero_the_bound_reads_of_a_chunk(const long R,
                                             const long b,
                                             const long n) {
 
       stan::math::internal::nicostan_nuisance_block_t* const block = stan::math::internal::nicostan_nuisance_block;
-      if (block == nullptr || !block->zeroed_lazily || block->zeroed_everything) {
+      if (block == nullptr) {
             return;
       }
-      //// (each bound read zeroed WHOLE where first written, at the first chunk whose reverse runs: a chunk's reverse
-      ////  can write rows other than [b, b + n) of a read (reverse() writes [R - b - n, R - b), select() others), so
-      ////  zeroing only [b, b + n) let a later chunk zero adds already made (#2's finding, 25 Nov 18:0x); the record
-      ////  of zeroed places makes every later call a few comparisons, not a pass)
+      if (block->zeroed_everything) {
+            if (block->end_of_the_values_stepped_inside_the_chunks > block->first_value_stepped_inside_the_chunks) {
+                  block->a_stepped_row_was_written_again = true;
+            }
+            return;
+      }
+      if (block->zeroed_lazily == false) {
+            return;
+      }
       (void)R;
       (void)b;
       (void)n;
       for (int k = 0; k < block->pending_count; k++) {
-            zero_the_nuisance_gradient_first_written(block->pending_first[k],
-                                                     (block->pending_rows[k] - 1) * block->pending_stride[k] + 1);
+            const long span = (block->pending_rows[k] - 1) * block->pending_stride[k] + 1;
+            note_if_stepped_slice_overlaps(block, block->pending_first[k], span);
+            zero_the_nuisance_gradient_first_written(block->pending_first[k], span);
+      }
+
+}
+inline void zero_the_bound_reads_of_a_chunk_slice(const long R,
+                                                  const long b,
+                                                  const long n,
+                                                  const bool straight_slice) {
+
+      if (straight_slice == false) {
+            zero_the_bound_reads_of_a_chunk(R, b, n);
+            return;
+      }
+      stan::math::internal::nicostan_nuisance_block_t* const block = stan::math::internal::nicostan_nuisance_block;
+      if (block == nullptr) {
+            return;
+      }
+      if (block->zeroed_everything) {
+            if (block->end_of_the_values_stepped_inside_the_chunks > block->first_value_stepped_inside_the_chunks) {
+                  block->a_stepped_row_was_written_again = true;
+            }
+            return;
+      }
+      if (block->zeroed_lazily == false) {
+            return;
+      }
+      for (int k = 0; k < block->pending_count; k++) {
+            if (block->pending_rows[k] == R && block->pending_stride[k] == 1 && b >= 0 && n > 0 && b + n <= R) {
+                  note_if_stepped_slice_overlaps(block, block->pending_first[k] + b, n);
+                  zero_the_nuisance_gradient_first_written(block->pending_first[k] + b, n);
+            } else {
+                  const long span = (block->pending_rows[k] - 1) * block->pending_stride[k] + 1;
+                  note_if_stepped_slice_overlaps(block, block->pending_first[k], span);
+                  zero_the_nuisance_gradient_first_written(block->pending_first[k], span);
+            }
+      }
+
+}
+inline void step_the_bound_nuisance_chunk(const long R,
+                                          const long b,
+                                          const long n) {
+
+      stan::math::internal::nicostan_nuisance_block_t* const block = stan::math::internal::nicostan_nuisance_block;
+      if (block == nullptr || block->chunk_local_leapfrog_step == nullptr
+          || block->the_step_failed_in_the_previous_call || block->a_stepped_row_was_written_again
+          || block->zeroed_lazily == false || block->zeroed_everything
+          || block->pending_count != 1 || block->pending_stride[0] != 1 || block->pending_rows[0] != R
+          || b < 0 || n <= 0 || b + n > R) {
+            return;
+      }
+      if (block->pending_first[0] < block->gradient || block->pending_first[0] >= block->gradient + block->size) {
+            return;
+      }
+      const long position = static_cast<long>(block->pending_first[0] - block->gradient);
+      if (position + R > static_cast<long>(block->size)) {
+            return;
+      }
+      int first = static_cast<int>(position + b);
+      int end = static_cast<int>(position + b + n);
+      const int main_first = block->first_value_read_on_the_main_tape;
+      const int main_end = block->end_of_the_values_read_on_the_main_tape;
+      if (main_first < main_end && main_first < end && main_end > first) {
+            if (main_first <= first && main_end < end) {
+                  first = main_end;
+            } else if (main_first > first && main_end >= end) {
+                  end = main_first;
+            } else {
+                  return;
+            }
+      }
+      if (the_rows_may_be_stepped_inside_a_chunk(block, first, end)) {
+            ::nicostan_chunk_local_leapfrog_step_t* const step = block->chunk_local_leapfrog_step;
+            step->fn_make_the_step_of_the_values_first_to_end(step->NicoStan_pass_over_the_values, first, end);
       }
 
 }

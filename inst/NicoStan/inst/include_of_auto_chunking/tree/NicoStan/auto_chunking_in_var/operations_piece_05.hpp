@@ -1831,29 +1831,34 @@ inline bool node_is_in_the_ring(const ring_of_the_thread& recorded,
 }
 __attribute__((noinline)) inline void sync_lean_payloads(prediction_of_a_recurrence& prediction) {
 
-      const std::uintptr_t r_off = prediction.lean_row_delta;
-      const std::uintptr_t s_off = prediction.lean_seq_delta;
-      if ((r_off | s_off) == 0) return;
-      for (int k = 0; k < prediction.n_nodes; k++) {
-            const pattern_of_a_recorded_node& node = prediction.nodes[k];
-            for (int j = 0; j < 2; j++) {
-                  if (node.kinds[j] == the_row_before || (node.kinds[j] == an_operand && node.indices[j] >= 0)) {
-                        prediction.payloads[j][k] = prediction.payloads[j][k] + r_off;
-                  } else if (node.kinds[j] == a_node_before) {
-                        prediction.payloads[j][k] = prediction.payloads[j][k] + s_off;
-                  }
+      const std::uintptr_t row_d = prediction.moving_steps[1];
+      const std::uintptr_t seq_d = prediction.moving_steps[2];
+      if (row_d == 0 && seq_d == 0) return;
+      std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
+      if (row_d != 0) {
+            unsigned rm = prediction.moving_row_mask;
+            while (rm != 0u) {
+                  const int idx = __builtin_ctz(rm);
+                  rm = rm & (rm - 1u);
+                  flat_payloads[idx] = flat_payloads[idx] + row_d;
             }
+            prediction.moving_steps[1] = 0;
       }
-      prediction.lean_row_delta = 0;
-      prediction.lean_seq_delta = 0;
+      if (seq_d != 0) {
+            unsigned sm = prediction.moving_seq_mask;
+            while (sm != 0u) {
+                  const int idx = __builtin_ctz(sm);
+                  sm = sm & (sm - 1u);
+                  flat_payloads[idx] = flat_payloads[idx] + seq_d;
+            }
+            prediction.moving_steps[2] = 0;
+      }
 
 }
 inline void write_the_held_nodes_into_the_ring(prediction_of_a_recurrence& prediction,
                                                const bool evict) {
 
-      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-            sync_lean_payloads(prediction);
-      }
+      sync_lean_payloads(prediction);
       prediction.c09_noop_fast_slot = 0;
       prediction.cols_written_in_row = 0;
       const int raw_m = nodes_held_by_the_prediction(prediction);
@@ -2212,20 +2217,23 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
             ////  matched)
             if (lean > 0) {
                   if constexpr (true) {
-                        if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-                              sync_lean_payloads(prediction);
-                        }
                         const int k = prediction.matched;
                         if (__builtin_expect(k < lean, 1)) {
                               const int key = key_of_a_call(name, a.is_a_number, b.is_a_number);
                               const std::uintptr_t first_payload = payload_of_an_operand_of_a_call(a);
                               const std::uintptr_t second_payload = payload_of_an_operand_of_a_call(b);
+                              const std::uintptr_t exp0
+                                  = prediction.payloads[0][k]
+                                    + prediction.moving_steps[prediction.moving_indices[k]];
+                              const std::uintptr_t exp1
+                                  = prediction.payloads[1][k]
+                                    + prediction.moving_steps[prediction.moving_indices[most_nodes_of_a_row + k]];
                               if (__builtin_expect(prediction.keys[k] == key
-                                                   && ((first_payload ^ prediction.payloads[0][k])
-                                                       | (second_payload ^ prediction.payloads[1][k])) == 0,
+                                                   && ((first_payload ^ exp0) | (second_payload ^ exp1)) == 0,
                                                    1)) {
                                     prediction.matched = k + 1;
-                                    const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
+                                    const std::uintptr_t h
+                                        = prediction.lean_base_handle + (static_cast<std::uintptr_t>(k) << 2);
                                     return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
                               }
                         }
@@ -2301,29 +2309,27 @@ __attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(c
                         const double v = static_cast<double>(a);
                         std::memcpy(&first_payload, &v, sizeof(double));
                   } else {
-                        const std::uintptr_t raw_a = a.vi_.raw();
-                        const std::uintptr_t da = (raw_a & 1) != 0
-                            ? ((raw_a & 2) != 0 ? prediction.lean_seq_delta : prediction.lean_row_delta)
-                            : 0;
-                        first_payload = raw_a - da;
+                        first_payload = a.vi_.raw();
                   }
                   std::uintptr_t second_payload = 0;
                   if constexpr (b_is_num) {
                         const double v = static_cast<double>(b);
                         std::memcpy(&second_payload, &v, sizeof(double));
                   } else {
-                        const std::uintptr_t raw_b = b.vi_.raw();
-                        const std::uintptr_t db = (raw_b & 1) != 0
-                            ? ((raw_b & 2) != 0 ? prediction.lean_seq_delta : prediction.lean_row_delta)
-                            : 0;
-                        second_payload = raw_b - db;
+                        second_payload = b.vi_.raw();
                   }
+                  const std::uintptr_t exp0
+                      = prediction.payloads[0][k]
+                        + prediction.moving_steps[prediction.moving_indices[k]];
+                  const std::uintptr_t exp1
+                      = prediction.payloads[1][k]
+                        + prediction.moving_steps[prediction.moving_indices[most_nodes_of_a_row + k]];
                   if (__builtin_expect(prediction.keys[k] == key
-                                       && ((first_payload ^ prediction.payloads[0][k])
-                                           | (second_payload ^ prediction.payloads[1][k])) == 0,
+                                       && ((first_payload ^ exp0) | (second_payload ^ exp1)) == 0,
                                        1)) {
                         prediction.matched = k + 1;
-                        const std::uintptr_t h = handle_of_a_node(prediction.sequence + k);
+                        const std::uintptr_t h
+                            = prediction.lean_base_handle + (static_cast<std::uintptr_t>(k) << 2);
                         return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
                   }
             }
@@ -2353,12 +2359,10 @@ __attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_pa
             off_tls_aux().reported_general_scalar_calls += 1;
       }
       prediction_of_a_recurrence& prediction = state_of_this_thread().recording;
-      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-            sync_lean_payloads(prediction);
-      }
       //// (a row the lean path takes is matched there alone; here only once it no longer takes it, and then its
       ////  count is 0 and the ring is past the row's first call, so nothing of the row is held here)
       if (prediction.fast && prediction.lean_nodes == 0 && prediction.matched < prediction.n_nodes) {
+            sync_lean_payloads(prediction);
             ring_of_the_thread& recorded = *prediction.ring;
             const pattern_of_a_recorded_node& expected = prediction.nodes[prediction.matched];
             if (prediction.n_nodes == 1 && !expected.numbers[0] && !expected.numbers[1]
@@ -7255,8 +7259,10 @@ inline bool advance_the_recording_prediction(prediction_of_a_recurrence& predict
       prediction.sequence = sequence;
       prediction.expected_next_sequence = sequence + prediction.n_nodes;
       prediction.expected_value_handle = handle_of_a_node(sequence + prediction.value_index);
-      prediction.lean_row_delta = 0;
-      prediction.lean_seq_delta = 0;
+      prediction.lean_base_handle = handle_of_a_node(sequence);
+      prediction.moving_steps[0] = 0;
+      prediction.moving_steps[1] = 0;
+      prediction.moving_steps[2] = 0;
       for (int k = 0; k < prediction.n_nodes; k++) {
             pattern_of_a_recorded_node& node = prediction.nodes[k];
             for (int j = 0; j < 2; j++) {
@@ -7283,19 +7289,11 @@ __attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
             const long next_sequence = prediction.sequence + prediction.stride;
             prediction.sequence = next_sequence;
             prediction.expected_next_sequence = next_sequence + prediction.n_nodes;
-            prediction.expected_value_handle = handle_of_a_node(next_sequence + prediction.value_index);
-            if (__builtin_expect(prediction.lean_nodes > 0, 1)) {
-                  prediction.lean_row_delta = prediction.lean_row_delta + (static_cast<std::uintptr_t>(1) << 24);
-                  prediction.lean_seq_delta = prediction.lean_seq_delta
-                                              + (static_cast<std::uintptr_t>(prediction.stride) << 2);
-            } else {
-                  const int nm = prediction.n_moving_payloads;
-                  std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
-                  for (int i = 0; i < nm; i++) {
-                        const int idx = prediction.moving_indices[i];
-                        flat_payloads[idx] = flat_payloads[idx] + prediction.moving_steps[i];
-                  }
-            }
+            const std::uintptr_t seq_step = static_cast<std::uintptr_t>(prediction.stride) << 2;
+            prediction.lean_base_handle = prediction.lean_base_handle + seq_step;
+            prediction.expected_value_handle = prediction.expected_value_handle + seq_step;
+            prediction.moving_steps[1] = prediction.moving_steps[1] + (static_cast<std::uintptr_t>(1) << 24);
+            prediction.moving_steps[2] = prediction.moving_steps[2] + seq_step;
             return true;
       } else {
       written_on_its_own(prediction.row, prediction.row + 1);
@@ -7320,8 +7318,9 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       prediction_of_a_recurrence& prediction = state.recording;
       stop_the_confirmed_row(prediction);
       prediction.op = nullptr;
-      prediction.lean_row_delta = 0;
-      prediction.lean_seq_delta = 0;
+      prediction.lean_base_handle = 0;
+      prediction.moving_row_mask = 0;
+      prediction.moving_seq_mask = 0;
       prediction.c09_noop_fast_slot = 0;
       if (!rec.open || op.reads_the_nuisance_block || rec.n_segments == 0 || rec.pattern_of_row != nullptr) return;
       segment_of_a_recurrence& seg = rec.segments[rec.n_segments - 1];
@@ -7399,19 +7398,24 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       ////  recurrence; the recurrence's rows its handles)
       if (rec.operation >= most_operations_of_a_handle) return;
       prediction.n_moving_payloads = 0;
+      prediction.moving_row_mask = 0;
+      prediction.moving_seq_mask = 0;
+      prediction.moving_steps[0] = 0;
+      prediction.moving_steps[1] = 0;
+      prediction.moving_steps[2] = 0;
+      for (int i = 0; i < 2 * most_nodes_of_a_row; i++) prediction.moving_indices[i] = 0;
       for (int k = 0; k < seg.n_nodes; k++) {
             pattern_of_a_recorded_node& node = prediction.nodes[k];
             for (int j = 0; j < 2; j++) {
-                  std::uintptr_t st = 0;
+                  const int flat_idx = (j << 3) | k;
                   if (node.kinds[j] == the_row_before || (node.kinds[j] == an_operand && node.indices[j] >= 0)) {
-                        st = static_cast<std::uintptr_t>(1) << 24;
+                        prediction.moving_indices[flat_idx] = 1;
+                        prediction.moving_row_mask
+                            = static_cast<std::uint16_t>(prediction.moving_row_mask | (1u << flat_idx));
                   } else if (node.kinds[j] == a_node_before) {
-                        st = static_cast<std::uintptr_t>(prediction.stride) << 2;
-                  }
-                  if (st != 0) {
-                        const int pos = prediction.n_moving_payloads++;
-                        prediction.moving_indices[pos] = static_cast<unsigned char>((j << 3) | k);
-                        prediction.moving_steps[pos] = st;
+                        prediction.moving_indices[flat_idx] = 2;
+                        prediction.moving_seq_mask
+                            = static_cast<std::uint16_t>(prediction.moving_seq_mask | (1u << flat_idx));
                   }
             }
       }
@@ -7465,10 +7469,8 @@ inline bool predicted_row_is_recorded(prediction_of_a_recurrence& prediction,
                                       const std::uintptr_t bits,
                                       const long row) {
 
-      if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-            sync_lean_payloads(prediction);
-      }
       if (prediction.op == nullptr || prediction.held != held || prediction.row != row) return false;
+      sync_lean_payloads(prediction);
       operation& op = *prediction.op;
       recurrence_of_an_operation& rec = *prediction.rec;
       segment_of_a_recurrence& seg = *prediction.segment;
@@ -8611,10 +8613,8 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                                  && raw == prediction.expected_value_handle
                                  && prediction.matched == prediction.n_nodes);
             if (__builtin_expect(row_ok == false, 0)) {
+                  sync_lean_payloads(prediction);
                   prediction.c09_noop_fast_slot = 0;
-                  if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-                        sync_lean_payloads(prediction);
-                  }
                   return false;
             }
       } else {
@@ -8640,10 +8640,8 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       prediction.matched = 0;
       prediction.cols_written_in_row = 0;
       if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
+            sync_lean_payloads(prediction);
             prediction.c09_noop_fast_slot = 0;
-            if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
-                  sync_lean_payloads(prediction);
-            }
             if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
                   *prediction.next_of_the_ring = prediction.expected_next_sequence;
             }

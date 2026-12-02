@@ -54,6 +54,28 @@ class arena_adjoints_zero_vari final : public stan::math::vari_base {
       }
 
 };
+inline bool clm1_at_top_level_main_tape() noexcept {
+
+      const stan::math::internal::nicostan_nuisance_block_t* const block
+          = stan::math::internal::nicostan_nuisance_block;
+      const stan::math::ChainableStack::AutodiffStackStorage* const inst = stan::math::ChainableStack::instance_;
+      return block != nullptr && block->chunk_local_leapfrog_step != nullptr && inst != nullptr
+             && inst == block->identity_of_the_main_tape
+             && inst->nested_var_stack_sizes_.size() == block->nested_depth_of_the_main_tape;
+
+}
+struct clm1_piece03_step_scope {
+
+      bool prev;
+      explicit clm1_piece03_step_scope(const bool enable) noexcept
+          : prev(off_tls_aux().clm1_allow_piece03_step) {
+            off_tls_aux().clm1_allow_piece03_step = enable;
+      }
+      ~clm1_piece03_step_scope() {
+            off_tls_aux().clm1_allow_piece03_step = prev;
+      }
+
+};
 class closing_node final : public stan::math::vari {
 
       const long operation_;
@@ -116,10 +138,12 @@ class closing_node final : public stan::math::vari {
                                             operation_);
                   }
                   closing_value_skip_scope skip_scope(true);
-                  run_the_closing(
-                      operation_,
-                      rest,
-                      -1);
+                  const bool allow_clm1 = (operation_ == aux_of_the_closing.earliest_closing_reading_block
+                                           && clm1_at_top_level_main_tape()
+                                           && aux_of_the_closing.c09_seeded_pass_of_the_evaluation != st.evaluations
+                                           && aux_of_the_closing.c09_undo_of_the_probe_of_the_evaluation != st.evaluations);
+                  const clm1_piece03_step_scope step_scope(allow_clm1);
+                  run_the_closing(operation_, rest, -1);
             }
 
       }
@@ -298,7 +322,32 @@ __attribute__((noinline)) inline stan::math::var node_recorded_in_the_ring(
     const int name,
     const operand_of_a_node& a,
     const operand_of_a_node& b);
+inline void run_the_held_closings_impl(const bool may_step);
 inline void run_the_held_closings();
+inline bool closing_reads_the_nuisance_block(const long k) {
+
+      const stan::math::internal::nicostan_nuisance_block_t* const block
+          = stan::math::internal::nicostan_nuisance_block;
+      bool reads = false;
+      walk_the_operations_under(k, [&](const operation& x, const long) {
+            if (reads) return;
+            if (x.reads_the_nuisance_block) {
+                  reads = true;
+                  return;
+            }
+            if (block == nullptr || block->gradient == nullptr) return;
+            for (int i = 0; i < x.n_operands; i++) {
+                  const operand& o = x.operands[i];
+                  if (o.kind == cut_numbers_with_adjoints && o.adjoints >= block->gradient
+                      && o.adjoints < block->gradient + block->size) {
+                        reads = true;
+                        return;
+                  }
+            }
+      });
+      return reads;
+
+}
 inline bool vec_collapse_record_or_consume_closing(const long k,
                                                    const double seed,
                                                    stan::math::var& out);
@@ -339,9 +388,18 @@ inline stan::math::var value_of_a_closing(const long k,
             held_closings_of_the_thread& pending = held_closings_of_this_evaluation();
             for (int i = 0; i < pending.count; i++) {
                   if (pending.held[i].made == nullptr) {
-                        run_the_held_closings();
+                        run_the_held_closings_impl(false);
                         break;
                   }
+            }
+            if (seed == 0.0 && closing_reads_the_nuisance_block(k)) {
+                  off_tls_aux_tables& aux_c = off_tls_aux();
+                  if (aux_c.clm1_has_later_grad_reader == false
+                      && aux_c.earliest_closing_reading_block == -1
+                      && clm1_at_top_level_main_tape()) {
+                        aux_c.earliest_closing_reading_block = k;
+                  }
+                  aux_c.clm1_has_later_grad_reader = true;
             }
             state_of_this_thread().pool[k].seed_of_the_closing = seed;
             const double value = run_the_closing(k, seed, -1);
@@ -449,10 +507,16 @@ inline void reverse_of_closings_together(operation& op,
 }
 //// (every pending closing run: those of the same rows whose operations meet together, each other alone; each
 ////  one's node made)
-inline void run_the_held_closings() {
+inline void run_the_held_closings_impl(const bool may_step) {
 
-      held_closings_of_the_thread& h = off_tls_aux().held_closings;
-      records_on_large_pages<operation>& pool = state_of_this_thread().pool;
+      off_tls_aux_tables& aux_h = off_tls_aux();
+      held_closings_of_the_thread& h = aux_h.held_closings;
+      state_of_the_thread& st_h = state_of_this_thread();
+      records_on_large_pages<operation>& pool = st_h.pool;
+      const bool can_step = may_step && aux_h.clm1_has_later_grad_reader == false
+                            && st_h.inside == 0 && clm1_at_top_level_main_tape()
+                            && aux_h.c09_seeded_pass_of_the_evaluation != st_h.evaluations
+                            && aux_h.c09_undo_of_the_probe_of_the_evaluation != st_h.evaluations;
       //// (cut R0C: the tables of the held closings, most_held_closings = 32 each, are made only while a chunk holds more
       ////  than their 32 elements, the rule's bound min(48, chunk_size - 1), each under its own test of it; else a stop
       ////  that names the chunk)
@@ -472,7 +536,11 @@ inline void run_the_held_closings() {
       if (n == 1 && !reports()) {
             held_closing& one = h.held[pending[0]];
             pool[one.k].seed_of_the_closing = one.seed;
-            const double value = run_the_closing(one.k, one.seed, -1);
+            double value = 0.0;
+            {
+                  const clm1_piece03_step_scope step_scope(can_step);
+                  value = run_the_closing(one.k, one.seed, -1);
+            }
             one.made = new closing_node(value, one.k, one.seed);
             return;
       }
@@ -492,11 +560,17 @@ inline void run_the_held_closings() {
             ws.held_read_q.data[n_read_vectors] = q_idx;
             ++n_read_vectors;
       };
+      unsigned closings_reading_block_mask = 0u;
+      const stan::math::internal::nicostan_nuisance_block_t* const block_clm1
+          = stan::math::internal::nicostan_nuisance_block;
       for (int q = 0; q < n; q++) {
             walk_the_operations_under(h.held[pending[q]].k, [&](const operation& x, const long j) {
 
                   if (under[j] == 0u) touched[n_touched++] = j;
                   under[j] |= 1u << q;
+                  if (x.reads_the_nuisance_block) {
+                        closings_reading_block_mask = closings_reading_block_mask | (1u << q);
+                  }
                   if (x.reads_the_nuisance_block && x.nuisance_values != nullptr) {
                         push_read_vector(x.nuisance_values, q);
                   }
@@ -505,6 +579,11 @@ inline void run_the_held_closings() {
                         const void* first = nullptr;
                         if (o.kind == cut_vars) first = o.vars;
                         if (o.kind == cut_numbers || o.kind == cut_numbers_with_adjoints) first = o.numbers;
+                        if (o.kind == cut_numbers_with_adjoints && block_clm1 != nullptr && block_clm1->gradient != nullptr
+                            && o.adjoints >= block_clm1->gradient
+                            && o.adjoints < block_clm1->gradient + block_clm1->size) {
+                              closings_reading_block_mask = closings_reading_block_mask | (1u << q);
+                        }
                         if (first != nullptr) push_read_vector(first, q);
                   }
 
@@ -571,12 +650,22 @@ inline void run_the_held_closings() {
             }
       }
       for (std::size_t ti = 0; ti < n_touched; ti++) under[touched[ti]] = 0u;
+      int last_block_g = -1;
+      for (int g = 0; g < n; g++) {
+            if (group_of[g] == g && (members[g] & closings_reading_block_mask) != 0u) {
+                  last_block_g = g;
+            }
+      }
       long together = 0;
       for (int g = 0; g < n; g++) {
             if (group_of[g] != g) continue;
             if (members[g] == (1u << g)) {
                   held_closing& one = h.held[pending[g]];
-                  const double value = run_the_closing(one.k, one.seed, -1);
+                  double value = 0.0;
+                  {
+                        const clm1_piece03_step_scope step_scope(can_step && g == last_block_g);
+                        value = run_the_closing(one.k, one.seed, -1);
+                  }
                   one.made = new closing_node(value, one.k, one.seed);
                   continue;
             }
@@ -645,7 +734,10 @@ inline void run_the_held_closings() {
                   const one_numbers_wait_for_the_seed_in_this_pass one_numbers_of_the_members(t->ops, t->count);
                   //// (cut GLM1 b: each member's value made once from its chunks' sum, below)
                   const the_value_is_made_once_in_this_call values_of_the_members_made_once(t->ops, t->count);
-                  (void)run_the_closing(place, 1.0, -1);
+                  {
+                        const clm1_piece03_step_scope step_scope(can_step && g == last_block_g);
+                        (void)run_the_closing(place, 1.0, -1);
+                  }
                   //// (cut MF1 (ii): stock runs the model's functions one after another, so the first member, in the
                   ////  model's order m, with a kept failure throws it)
                   for (int m = 0; m < t->count; m++) throw_the_kept_failure_of_a_check(*t->ops[m]);
@@ -689,7 +781,11 @@ inline void run_the_held_closings() {
       }
 
 }
-//// (the var of held closing index of this evaluation: every pending one run first when it is)
+inline void run_the_held_closings() {
+
+      run_the_held_closings_impl(true);
+
+}
 inline stan::math::vari* vari_of_a_held_closing(const long index) {
 
       held_closings_of_the_thread& h = off_tls_aux().held_closings;
@@ -2254,6 +2350,10 @@ class soa_element_vari final : public stan::math::vari {
                   return;
             }
             if (adj_dst_ != nullptr) {
+                  if (adj_ != 0.0) {
+                        note_if_stepped_slice_overlaps(stan::math::internal::nicostan_nuisance_block_of_this_chain(),
+                                                       adj_dst_, 1);
+                  }
                   *adj_dst_ += adj_;
             }
 

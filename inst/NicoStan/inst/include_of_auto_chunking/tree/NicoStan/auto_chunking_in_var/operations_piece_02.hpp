@@ -433,6 +433,9 @@ class nuisance_row_vari final : public stan::math::vari {
                   if (adj_ != 0.0) c09_capture_a_seeded_add(adj_dst_, adj_);
                   return;
             }
+            if (adj_ != 0.0) {
+                  note_if_stepped_slice_overlaps(stan::math::internal::nicostan_nuisance_block_of_this_chain(), adj_dst_, 1);
+            }
             *adj_dst_ += adj_;
 
       }

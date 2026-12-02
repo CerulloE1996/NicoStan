@@ -389,7 +389,8 @@ struct operand_run_by_chunks {
                   ////  column are stepped here, whilst they and their gradient are in the cache, by the sampler's own step
                   ////  function, but only when the engine's one gate takes them into the record's run; this code sets no
                   ////  field of the record itself)
-                  if (__builtin_expect(block->chunk_local_leapfrog_step != nullptr, 0)) {
+                  if (__builtin_expect(block->chunk_local_leapfrog_step != nullptr
+                                       && ::nico::auto_chunking::off_tls_aux().earliest_closing_reading_block < 0, 0)) {
                         const long position = static_cast<long>(block_gradient - block->gradient);
                         const int first = static_cast<int>(position + s);
                         const int end = static_cast<int>(position + s + n);
@@ -1563,6 +1564,10 @@ inline operand_run_by_chunks operand_of(const T& x,
                               ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
                         }
                         auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                        ac::off_tls_aux().clm1_has_later_grad_reader = true;
+                        if (ac::off_tls_aux().earliest_closing_reading_block == -1) {
+                              ac::off_tls_aux().earliest_closing_reading_block = -2;
+                        }
                         o.reads_the_block = true;
                         o.block_values = block->values + position;
                         o.block_gradient = block->gradient + position;
@@ -1631,6 +1636,7 @@ inline operand_run_by_chunks operand_of(const T& x,
                                           for (long i = 0; i < n; i++) values[b + i] = part[i].val();
                                     });
                               }
+                              ac::off_tls_aux().clm1_has_later_grad_reader = true;
                               new node_that_replays_a_held_operand(o.replayed_operation, rows, o.replay_adjoints);
                               return o;
                         }
@@ -1638,6 +1644,10 @@ inline operand_run_by_chunks operand_of(const T& x,
                         if (::nico::made_once_per_chain::this_thread_has_a_chain()
                             && (ac::c09_chunk_active_of_this_chain() & 1) != 0) {
                               ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
+                        }
+                        ac::off_tls_aux().clm1_has_later_grad_reader = true;
+                        if (ac::off_tls_aux().earliest_closing_reading_block == -1) {
+                              ac::off_tls_aux().earliest_closing_reading_block = -2;
                         }
                         o.reads_the_block = true;
                         o.block_values = op.nuisance_values;

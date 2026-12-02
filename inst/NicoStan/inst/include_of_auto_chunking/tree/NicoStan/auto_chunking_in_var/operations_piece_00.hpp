@@ -1353,8 +1353,10 @@ struct prediction_of_a_recurrence {
       long expected_next_sequence = 0;
       std::uintptr_t expected_value_handle = 0;
       long stride = 0;
-      std::uintptr_t lean_row_delta = 0;
-      std::uintptr_t lean_seq_delta = 0;
+      std::uintptr_t lean_base_handle = 0;
+      std::uint16_t moving_row_mask = 0;
+      std::uint16_t moving_seq_mask = 0;
+      static_assert(most_nodes_of_a_row <= 8, "moving_row_mask and moving_seq_mask cover 2 x 8 slots");
       std::uintptr_t c09_noop_fast_slot = 0;
       long* next_of_the_ring = nullptr;
       segment_of_a_recurrence* segment = nullptr;
@@ -1914,6 +1916,9 @@ struct off_tls_aux_tables {
       const operation* last_idx_op = nullptr;
       bool skip_closing_val = false;
       bool closing_has_gather = false;
+      bool clm1_allow_piece03_step = false;
+      bool clm1_has_later_grad_reader = false;
+      long earliest_closing_reading_block = -1;
       long eval_of_num_blocks = -1;
       //// (cut C2a part B: the evaluation of the engine storages' own blocks, as eval_of_num_blocks is the numbers')
       long eval_of_engine_blocks = -1;
@@ -2960,6 +2965,9 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       off_tls_aux().own_vec_clean_buf = nullptr;
       //// (cut NS1: no refused open of an earlier evaluation is ever measured against)
       off_tls_aux().c09_refused_set = false;
+      off_tls_aux().clm1_allow_piece03_step = false;
+      off_tls_aux().clm1_has_later_grad_reader = false;
+      off_tls_aux().earliest_closing_reading_block = -1;
       //// (cut NT1: no calculator slot is open at the start of an evaluation)
       if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
             ::nico::made_once_per_chain::state_of_this_chain().nt1_open_call = -1;

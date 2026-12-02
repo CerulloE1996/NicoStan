@@ -4488,6 +4488,53 @@ inline double run_the_closing(const long k,
                         static_cast<int>(c.R));
       }
       ws.reset_sizes();
+      bool straight_slice_closing = (only_row < 0
+                                     && c.one_piece == false
+                                     && c.gathers == false
+                                     && c.concatenates == false
+                                     && c.selects_one_row == false
+                                     && c.connected_closing == nullptr
+                                     && c.multi_sources == 0
+                                     && c.rows == nullptr
+                                     && c.source_rows_of == nullptr
+                                     && c.folds == false);
+      if (straight_slice_closing) {
+            for (int j = 0; j < c.n_operands; j++) {
+                  const operand& oj = c.operands[j];
+                  if (oj.positions != nullptr
+                      || (oj.kind == cut_numbers_with_adjoints
+                          && (oj.rows != c.R || oj.stride != 1 || oj.cols != 1))) {
+                        straight_slice_closing = false;
+                        break;
+                  }
+            }
+      }
+      if (straight_slice_closing) {
+            const state_of_the_thread& st_ss = state_of_this_thread();
+            for (std::size_t oi = 0; oi < order.size(); oi++) {
+                  const operation* const x = order[oi];
+                  if (x->gathers || x->concatenates || x->selects_one_row
+                      || x->connected_closing != nullptr || x->multi_sources != 0
+                      || x->once || x->rows != nullptr || x->R != c.R
+                      || x->has_partial_restore || x->original >= 0
+                      || x->source_rows_of != nullptr || x->folds
+                      || (x->chain != nullptr && (x->chain->gather_table_mask | x->chain->gather_index_mask) != 0)
+                      || (x->recurrence >= 0 && st_ss.recurrences[x->recurrence].pattern_of_row != nullptr)) {
+                        straight_slice_closing = false;
+                        break;
+                  }
+                  for (int j = 0; j < x->n_operands; j++) {
+                        const operand& oj = x->operands[j];
+                        if (oj.positions != nullptr
+                            || (oj.kind == cut_numbers_with_adjoints
+                                && (oj.rows != c.R || oj.stride != 1 || oj.cols != 1))) {
+                              straight_slice_closing = false;
+                              break;
+                        }
+                  }
+                  if (straight_slice_closing == false) break;
+            }
+      }
       const auto chunk = [&](const long b, const long n) {
 
             if (ws.current_chunk_size != static_cast<int>(n)) {
@@ -4679,7 +4726,19 @@ inline double run_the_closing(const long k,
             }
             //// (a value only: nothing to give back)
             if (seed == 0.0) return;
-            ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk(c.R, b, n);
+            bool slice_zero_ok = straight_slice_closing && (order.empty() || requests.followed);
+            if (slice_zero_ok && requests.followed && requests.straight_replay_ready == false) {
+                  const state_of_the_thread& s_z = state_of_this_thread();
+                  const operation_with_rows* const listed_z = s_z.active.data();
+                  for (long a = requests.first_active; a < requests.end_active; a++) {
+                        const operation_with_rows& wr = listed_z[a];
+                        if (wr.first != b || wr.count != n || wr.x->rows != nullptr) {
+                              slice_zero_ok = false;
+                              break;
+                        }
+                  }
+            }
+            ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk_slice(c.R, b, n, slice_zero_ok);
             if (the_chunk_passed_its_checks) c.reverse_of_the_closing(c, b, n, seed);
             if (requests.followed) {
                   //// (the operations with rows in this chunk, readers first; one whose adjoints nothing wrote has
@@ -4743,6 +4802,10 @@ inline double run_the_closing(const long k,
                   }
             } else {
                   for (std::size_t p = order.size(); p-- > 0;) reverse_of(*order[p], b, n);
+            }
+            if (the_chunk_passed_its_checks && slice_zero_ok && c.multiplies_chunks == false
+                && state_of_this_thread().inside == 1 && off_tls_aux().clm1_allow_piece03_step) {
+                  ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, b, n);
             }
 
       };
