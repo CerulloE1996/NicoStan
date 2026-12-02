@@ -212,13 +212,37 @@ stan::math::var hmm_marginal_by_chunks(const T_omega& log_omegas,
       if (Gamma_o.has_vars) {
             map_matrix_t P_G(partials_of_Gamma, G_rows, G_cols);
             P_G.setZero();
-            map_vector_t lhs(ac::numbers_of_the_evaluation(K), K);
-            map_vector_t rhs(ac::numbers_of_the_evaluation(K), K);
-            for (long n = N - 1; n >= 0; --n) {
-                  lhs = grad_corr(n) * alphas.col(n);
-                  rhs = kappa.col(n).cwiseProduct(omegas.col(n + 1));
-                  for (long j = 0; j < G_cols; j++) {
-                        for (long i = 0; i < G_rows; i++) P_G(i, j) += (rhs(j) * lhs(i)) / unnormed_marginal;
+            //// (cut HM2: chunked BLAS3 GEMM P_G += L_blk * R_blk^T replacing scalar O(N K^2) outer-product loop.
+            ////  Original loop preserved below)
+            if constexpr (true) {
+                  if (N > 0) {
+                        const long m_max = std::min(N, columns_of_a_chunk);
+                        double* const lhs_blk_buf = ac::numbers_of_the_evaluation(std::max(1L, K * m_max));
+                        double* const rhs_blk_buf = ac::numbers_of_the_evaluation(std::max(1L, K * m_max));
+                        const double inv_unnormed = 1.0 / unnormed_marginal;
+                        const long last_first = ((N - 1) / columns_of_a_chunk) * columns_of_a_chunk;
+                        for (long c0 = last_first; c0 >= 0; c0 -= columns_of_a_chunk) {
+                              const long c1 = std::min(N, c0 + columns_of_a_chunk);
+                              const long m = c1 - c0;
+                              map_matrix_t L_blk(lhs_blk_buf, K, m);
+                              map_matrix_t R_blk(rhs_blk_buf, K, m);
+                              for (long q = 0; q < m; q++) {
+                                    const long n = c0 + q;
+                                    L_blk.col(q) = (grad_corr(n) * inv_unnormed) * alphas.col(n);
+                                    R_blk.col(q) = kappa.col(n).cwiseProduct(omegas.col(n + 1));
+                              }
+                              P_G.noalias() += L_blk * R_blk.transpose();
+                        }
+                  }
+            } else {
+                  map_vector_t lhs(ac::numbers_of_the_evaluation(K), K);
+                  map_vector_t rhs(ac::numbers_of_the_evaluation(K), K);
+                  for (long n = N - 1; n >= 0; --n) {
+                        lhs = grad_corr(n) * alphas.col(n);
+                        rhs = kappa.col(n).cwiseProduct(omegas.col(n + 1));
+                        for (long j = 0; j < G_cols; j++) {
+                              for (long i = 0; i < G_rows; i++) P_G(i, j) += (rhs(j) * lhs(i)) / unnormed_marginal;
+                        }
                   }
             }
       }
@@ -240,12 +264,26 @@ stan::math::var hmm_marginal_by_chunks(const T_omega& log_omegas,
                   if (log_omegas_o.has_vars) {
                         //// (log_omega_jacad.col(n + 1) = grad_corr[n] * kappa[n] .* (Gamma_val^T * alphas.col(n)), n = N - 1
                         ////  down to 0, its column chunks last to first; then the partial jacad .* (omegas / unnormed))
+                        //// (cut HM2: chunked BLAS3 GEMM into P_omega.middleCols(c0 + 1, m) reusing Gamma_val_transpose,
+                        ////  replacing per-column GEMV. Original loop preserved in else)
                         const long last_first = ((N - 1) / columns_of_a_chunk) * columns_of_a_chunk;
-                        for (long c0 = last_first; c0 >= 0; c0 -= columns_of_a_chunk) {
-                              const long c1 = std::min(N, c0 + columns_of_a_chunk);
-                              for (long n = c1 - 1; n >= c0; --n) {
-                                    product_of_a_column.noalias() = Gamma_val.transpose() * alphas.col(n);
-                                    P_omega.col(n + 1) = grad_corr(n) * kappa.col(n).cwiseProduct(product_of_a_column);
+                        if constexpr (true) {
+                              for (long c0 = last_first; c0 >= 0; c0 -= columns_of_a_chunk) {
+                                    const long c1 = std::min(N, c0 + columns_of_a_chunk);
+                                    const long m = c1 - c0;
+                                    P_omega.middleCols(c0 + 1, m).noalias() = Gamma_val_transpose * alphas.middleCols(c0, m);
+                                    for (long q = 0; q < m; q++) {
+                                          const long n = c0 + q;
+                                          P_omega.col(n + 1) = grad_corr(n) * kappa.col(n).cwiseProduct(P_omega.col(n + 1));
+                                    }
+                              }
+                        } else {
+                              for (long c0 = last_first; c0 >= 0; c0 -= columns_of_a_chunk) {
+                                    const long c1 = std::min(N, c0 + columns_of_a_chunk);
+                                    for (long n = c1 - 1; n >= c0; --n) {
+                                          product_of_a_column.noalias() = Gamma_val.transpose() * alphas.col(n);
+                                          P_omega.col(n + 1) = grad_corr(n) * kappa.col(n).cwiseProduct(product_of_a_column);
+                                    }
                               }
                         }
                         P_omega.col(0) = grad_corr_boundary * C_vec.cwiseProduct(rho_val);

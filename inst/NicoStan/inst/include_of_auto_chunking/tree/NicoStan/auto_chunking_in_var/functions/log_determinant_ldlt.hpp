@@ -80,11 +80,15 @@ public:
                   block_t inverse_c(work_, K, m);
                   inverse_c.setZero();
                   for (long jj = 0; jj < m; jj++) inverse_c(s + jj, jj) = 1.0;
-                  //// (an LDLT solves the chunk's m columns of the identity in one matrix solve, as stock's
-                  ////  A.ldlt().solve(Identity); the other kinds column by column)
+                  //// (cut LDL1: LDLT and LLT both solve the chunk's m identity columns via BLAS3 TRSM; other kinds
+                  ////  preserved in else)
                   if (f_.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
                         const block_t factor(f_.factor, K, K);
                         solve_in_place_by_the_ldlt_of_a_block(factor, f_.transpositions, inverse_c);
+                  } else if (f_.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+                        const block_t factor(f_.factor, K, K);
+                        factor.template triangularView<Eigen::Lower>().solveInPlace(inverse_c);
+                        factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(inverse_c);
                   } else {
                         for (long jj = 0; jj < m; jj++) solve_with_the_held_factor(f_, work_ + jj * K);
                   }

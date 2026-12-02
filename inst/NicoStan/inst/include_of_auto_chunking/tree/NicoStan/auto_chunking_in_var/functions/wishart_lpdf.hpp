@@ -197,6 +197,97 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
       }
       double lp = 0.0;
       double d_nu = 0.0;
+      //// (cut WS2: Stan's rev/fun/lmgamma.hpp:18-21 + rev/fun/log_determinant_ldlt.hpp:33-36 +
+      ////  rev/fun/mdivide_left_ldlt.hpp:46-49 + rev/fun/trace.hpp:29 callbacks on doubles using BLAS3 TRSM
+      ////  (solve_in_place_by_the_ldlt_of_a_block on k x m) + BLAS3 GEMM, sharing S^{-1} between log_det and trace;
+      ////  zero nested_rev_autodiff. Original nested_rev_autodiff path preserved in else)
+      constexpr bool ws2_number_callbacks = true;
+      if constexpr (ws2_number_callbacks) {
+            if constexpr (include_summand<propto, T_dof>::value) {
+                  lp -= nu_val * k * stan::math::HALF_LOG_TWO;
+                  lp -= stan::math::lmgamma(static_cast<int>(k), 0.5 * nu_val);
+                  if constexpr (nu_has_vars) {
+                        d_nu -= k * stan::math::HALF_LOG_TWO;
+                        double deriv = 0.0;
+                        for (int i = 1; i < static_cast<int>(k) + 1; i++) {
+                              deriv += stan::math::digamma(0.5 * nu_val + (1.0 - i) / 2.0);
+                        }
+                        d_nu -= 0.5 * deriv;
+                  }
+            }
+            if constexpr (include_summand<propto, T_dof, T_scale>::value) {
+                  const double log_det_S = S_factor.diagonal().array().log().sum();
+                  lp -= 0.5 * nu_val * log_det_S;
+                  if constexpr (nu_has_vars) d_nu -= 0.5 * log_det_S;
+                  if constexpr (S_has_vars && !include_summand<propto, T_scale, T_y>::value) {
+                        const double scale_S = -0.5 * nu_val;
+                        for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
+                              const long m = std::min(k - c0, columns_of_a_chunk);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_blk(work_of_the_routes, k, m);
+                              inv_blk.setZero();
+                              for (long j = 0; j < m; j++) inv_blk(c0 + j, j) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(S_factor, hS.transpositions, inv_blk);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(S_adjoints + c0 * k, k, m).noalias() += scale_S * inv_blk;
+                        }
+                  }
+            }
+            if (include_summand<propto, T_y, T_dof>::value && nu_val != (k + 1)) {
+                  const double log_det_W = W_factor.diagonal().array().log().sum();
+                  const double coef_W = 0.5 * (nu_val - k - 1.0);
+                  lp += coef_W * log_det_W;
+                  if constexpr (nu_has_vars) d_nu += 0.5 * log_det_W;
+                  if constexpr (W_has_vars) {
+                        for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
+                              const long m = std::min(k - c0, columns_of_a_chunk);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_blk(work_of_the_routes, k, m);
+                              inv_blk.setZero();
+                              for (long j = 0; j < m; j++) inv_blk(c0 + j, j) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(W_factor, hW.transpositions, inv_blk);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(W_adjoints + c0 * k, k, m).noalias() += coef_W * inv_blk;
+                        }
+                  }
+            }
+            if constexpr (include_summand<propto, T_scale, T_y>::value) {
+                  double* const res_buf = work_of_the_routes;
+                  double* const adj_b_buf = work_of_the_routes + k * columns_of_a_chunk;
+                  for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
+                        const long m = std::min(k - c0, columns_of_a_chunk);
+                        for (long j = 0; j < m; j++) {
+                              double* const res_col = res_buf + j * k;
+                              for (long i = 0; i < k; i++) res_col[i] = w_m.value((c0 + j) * k + i);
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> res_mat(res_buf, k, m);
+                        solve_in_place_by_the_ldlt_of_a_block(S_factor, hS.transpositions, res_mat);
+                        double trace_of_the_block = 0.0;
+                        for (long j = 0; j < m; j++) trace_of_the_block += res_buf[j * k + (c0 + j)];
+                        lp += -0.5 * trace_of_the_block;
+                        if constexpr (W_has_vars || S_has_vars) {
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> adj_mat(adj_b_buf, k, m);
+                              adj_mat.setZero();
+                              for (long j = 0; j < m; j++) adj_mat(c0 + j, j) = -0.5;
+                              solve_in_place_by_the_ldlt_of_a_block(S_factor, hS.transpositions, adj_mat);
+                              if constexpr (W_has_vars) {
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(W_adjoints + c0 * k, k, m).noalias() += adj_mat;
+                              }
+                              if constexpr (S_has_vars) {
+                                    if constexpr (include_summand<propto, T_dof, T_scale>::value) {
+                                          Eigen::Map<Eigen::Matrix<double, -1, -1>>(S_adjoints + c0 * k, k, m).noalias()
+                                              += nu_val * adj_mat;
+                                    }
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(S_adjoints, k, k).noalias()
+                                        -= adj_mat * res_mat.transpose();
+                              }
+                        }
+                  }
+            }
+            if constexpr (!W_has_vars && !nu_has_vars && !S_has_vars) {
+                  return lp;
+            } else {
+                  stan::math::vari* nu_node = nullptr;
+                  if constexpr (nu_has_vars) nu_node = nu.vi_;
+                  return stan::math::var(new node_of_wishart_lpdf_run_by_chunks<W_has_vars, nu_has_vars, S_has_vars>(lp, w_m, s_m, W_adjoints, S_adjoints, nu_node, d_nu, R, rows_of_a_chunk));
+            }
+      }
       {
             ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
             std::conditional_t<nu_has_vars, stan::math::var, double> nu_v = nu_val;
@@ -225,49 +316,6 @@ stan::return_type_t<T_y, T_dof, T_scale> wishart_lpdf_by_chunks(const T_y& W,
             if constexpr (nu_has_vars) d_nu += nu_v.adj();
       }
       if constexpr (include_summand<propto, T_scale, T_y>::value) {
-            //// (cut WS1: Stan's rev/fun/mdivide_left_ldlt.hpp:46-49 + rev/fun/trace.hpp:29 chain() callbacks on doubles
-            ////  reusing work_of_the_routes (2 * k * columns_of_a_chunk) + BLAS3 GEMM for S_adjoints; zero
-            ////  nested_rev_autodiff and zero values_of_the_block/adjoints_of_the_block/res_room slices. Original
-            ////  nested_rev_autodiff path preserved below)
-            constexpr bool ws1_number_callbacks = true;
-            if constexpr (ws1_number_callbacks) {
-                  double* const res_buf = work_of_the_routes;
-                  double* const adj_b_buf = work_of_the_routes + k * columns_of_a_chunk;
-                  for (long c0 = 0; c0 < k; c0 += columns_of_a_chunk) {
-                        const long m = std::min(k - c0, columns_of_a_chunk);
-                        double trace_of_the_block = 0.0;
-                        for (long j = 0; j < m; j++) {
-                              double* const res_col = res_buf + j * k;
-                              for (long i = 0; i < k; i++) res_col[i] = w_m.value((c0 + j) * k + i);
-                              solve_with_the_held_factor(hS, res_col);
-                              trace_of_the_block += res_col[c0 + j];
-                        }
-                        lp += -0.5 * trace_of_the_block;
-                        if constexpr (W_has_vars || S_has_vars) {
-                              for (long j = 0; j < m; j++) {
-                                    double* const adj_col = adj_b_buf + j * k;
-                                    for (long i = 0; i < k; i++) adj_col[i] = 0.0;
-                                    adj_col[c0 + j] = -0.5;
-                                    solve_with_the_held_factor(hS, adj_col);
-                                    if constexpr (W_has_vars) {
-                                          for (long i = 0; i < k; i++) W_adjoints[(c0 + j) * k + i] += adj_col[i];
-                                    }
-                              }
-                              if constexpr (S_has_vars) {
-                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(S_adjoints, k, k).noalias()
-                                        -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(adj_b_buf, k, m)
-                                           * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(res_buf, k, m).transpose();
-                              }
-                        }
-                  }
-                  if constexpr (!W_has_vars && !nu_has_vars && !S_has_vars) {
-                        return lp;
-                  } else {
-                        stan::math::vari* nu_node = nullptr;
-                        if constexpr (nu_has_vars) nu_node = nu.vi_;
-                        return stan::math::var(new node_of_wishart_lpdf_run_by_chunks<W_has_vars, nu_has_vars, S_has_vars>(lp, w_m, s_m, W_adjoints, S_adjoints, nu_node, d_nu, R, rows_of_a_chunk));
-                  }
-            }
             double* const values_of_the_block = ac::numbers_of_the_evaluation(k * columns_of_a_chunk);
             double* const adjoints_of_the_block = ac::numbers_of_the_evaluation(k * columns_of_a_chunk);
             stan::math::var* const res_room = reinterpret_cast<stan::math::var*>(ac::numbers_of_the_evaluation(k * columns_of_a_chunk));

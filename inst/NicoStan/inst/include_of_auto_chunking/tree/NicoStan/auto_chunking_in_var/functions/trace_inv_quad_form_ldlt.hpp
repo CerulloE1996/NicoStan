@@ -67,6 +67,21 @@ inline void solve_the_columns_through_the_held_factor(const held_factor_of_a_lef
 
       const long K = f.K;
       for (long k = 0; k < K * m; k++) X[k] = B_values[c0 * K + k];
+      //// (cut TIQ1: block LDLT / BLAS3 TRSM on the whole K x m chunk when m > 1, zero new buffers. Original
+      ////  column-by-column loop preserved below)
+      if (m > 1 && f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
+            const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> X_blk(X, K, m);
+            solve_in_place_by_the_ldlt_of_a_block(factor, f.transpositions, X_blk);
+            return;
+      }
+      if (m > 1 && f.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+            const Eigen::Map<const Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> X_blk(X, K, m);
+            factor.triangularView<Eigen::Lower>().solveInPlace(X_blk);
+            factor.transpose().triangularView<Eigen::Upper>().solveInPlace(X_blk);
+            return;
+      }
       for (long j = 0; j < m; j++) solve_with_the_held_factor(f, X + j * K);
 
 }

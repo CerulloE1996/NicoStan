@@ -433,13 +433,17 @@ public:
             const long K = f_.K;
             double* const adj_b = work_;
             double* const res = work_ + K * m_;
-            //// (stock: adjB = A.ldlt().solve(res.adj()): an LDLT solves the block's m columns in one matrix solve, as
-            ////  stock's solve of its matrix; the other kinds column by column)
+            //// (cut SLF1: LDLT and LLT solve the chunk's m columns via BLAS3 TRSM; other kinds preserved in else)
             for (long k = 0; k < K * m_; k++) adj_b[k] = x_vars_[k].adj();
             if (f_.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
                   const block_t factor(f_.factor, K, K);
                   block_t columns(adj_b, K, m_);
                   solve_in_place_by_the_ldlt_of_a_block(factor, f_.transpositions, columns);
+            } else if (f_.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+                  const block_t factor(f_.factor, K, K);
+                  block_t columns(adj_b, K, m_);
+                  factor.template triangularView<Eigen::Lower>().solveInPlace(columns);
+                  factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(columns);
             } else {
                   for (long j = 0; j < m_; j++) solve_with_the_held_factor(f_, adj_b + j * K);
             }
@@ -481,12 +485,17 @@ inline stan::math::var* mdivide_left_ldlt_of_a_block_of_the_held_factor(const he
                                                                        stan::math::var* x_room) {
 
       const long K = f.K;
-      //// (res = A.ldlt().solve(B.val()), column by column, in the working numbers)
+      //// (res = A.ldlt().solve(B.val()), block TRSM for LDLT and LLT)
       for (long k = 0; k < K * m; k++) work[k] = B[k].val();
       if (f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
             const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
             Eigen::Map<Eigen::Matrix<double, -1, -1>> columns(work, K, m);
             solve_in_place_by_the_ldlt_of_a_block(factor, f.transpositions, columns);
+      } else if (f.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+            const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> columns(work, K, m);
+            factor.template triangularView<Eigen::Lower>().solveInPlace(columns);
+            factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(columns);
       } else {
             for (long j = 0; j < m; j++) solve_with_the_held_factor(f, work + j * K);
       }
@@ -531,13 +540,17 @@ public:
             const long K = f_.K;
             double* const adj_b = work_;
             double* const res = work_ + K * m_;
-            //// (stock: adjB = A.ldlt().solve(res.adj()): an LDLT solves the block's m columns in one matrix solve, as
-            ////  stock's solve of its matrix; the other kinds column by column)
+            //// (cut SLF1: LDLT and LLT solve the chunk's m columns via BLAS3 TRSM; other kinds preserved in else)
             for (long k = 0; k < K * m_; k++) adj_b[k] = x_vars_[k].adj();
             if (f_.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
                   const block_t factor(f_.factor, K, K);
                   block_t columns(adj_b, K, m_);
                   solve_in_place_by_the_ldlt_of_a_block(factor, f_.transpositions, columns);
+            } else if (f_.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+                  const block_t factor(f_.factor, K, K);
+                  block_t columns(adj_b, K, m_);
+                  factor.template triangularView<Eigen::Lower>().solveInPlace(columns);
+                  factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(columns);
             } else {
                   for (long j = 0; j < m_; j++) solve_with_the_held_factor(f_, adj_b + j * K);
             }
@@ -564,12 +577,17 @@ inline stan::math::var* mdivide_left_ldlt_of_a_block_of_numbers_of_the_held_fact
                                                                                   stan::math::var* x_room) {
 
       const long K = f.K;
-      //// (res = A.ldlt().solve(B.val()), column by column, in the working numbers)
+      //// (res = A.ldlt().solve(B.val()), block TRSM for LDLT and LLT)
       for (long k = 0; k < K * m; k++) work[k] = b_values[k];
       if (f.kind == static_cast<int>(factor_of_a_left_solve::ldlt)) {
             const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
             Eigen::Map<Eigen::Matrix<double, -1, -1>> columns(work, K, m);
             solve_in_place_by_the_ldlt_of_a_block(factor, f.transpositions, columns);
+      } else if (f.kind == static_cast<int>(factor_of_a_left_solve::llt)) {
+            const Eigen::Map<Eigen::Matrix<double, -1, -1>> factor(f.factor, K, K);
+            Eigen::Map<Eigen::Matrix<double, -1, -1>> columns(work, K, m);
+            factor.template triangularView<Eigen::Lower>().solveInPlace(columns);
+            factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(columns);
       } else {
             for (long j = 0; j < m; j++) solve_with_the_held_factor(f, work + j * K);
       }

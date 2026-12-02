@@ -96,25 +96,42 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
       if constexpr (include_summand<propto>::value) {
             lp_constant = stan::math::NEG_LOG_SQRT_TWO_PI * static_cast<double>(R);
       }
+      const Eigen::Map<Eigen::Matrix<double, -1, -1>> Sigma_factor(h.factor, K, K);
+      //// (cut MG5: direct chunked LDLT log-det + BLAS3 TRSM via solve_in_place_by_the_ldlt_of_a_block on K x m
+      ////  for both log_det and quadratic form + BLAS3 GEMM for Sigma_adjoints; zero nested_rev_autodiff. Original
+      ////  nested_rev_autodiff path preserved below)
+      constexpr bool mg4_number_callbacks = true;
       if constexpr (include_summand<propto, T_covar>::value) {
-            ::nico::auto_chunking::inside_the_engine in_a_chunk;
-            const stan::math::nested_rev_autodiff nested;
-            stan::math::var lp_v = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                  return -0.5
-                         * log_determinant_ldlt_of_the_held_factor(h, Sigma_adjoints, work_of_the_inverse,
-                                                                   columns_of_the_inverse)
-                         * static_cast<double>(n);
-            });
-            lp_of_Sigma = lp_v.val();
-            lp_v.grad();
+            if constexpr (mg4_number_callbacks) {
+                  const double log_det = Sigma_factor.diagonal().array().log().sum();
+                  lp_of_Sigma = -0.5 * log_det * static_cast<double>(n);
+                  if constexpr (Sigma_has_vars) {
+                        const double coef_S = -0.5 * static_cast<double>(n);
+                        for (long c0 = 0; c0 < K; c0 += columns_of_the_inverse) {
+                              const long m = std::min(K - c0, columns_of_the_inverse);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_c(work_of_the_inverse, K, m);
+                              inv_c.setZero();
+                              for (long jj = 0; jj < m; jj++) inv_c(c0 + jj, jj) = 1.0;
+                              solve_in_place_by_the_ldlt_of_a_block(Sigma_factor, h.transpositions, inv_c);
+                              Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_adjoints + c0 * K, K, m).noalias() += coef_S * inv_c;
+                        }
+                  }
+            } else {
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  stan::math::var lp_v = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                        return -0.5
+                               * log_determinant_ldlt_of_the_held_factor(h, Sigma_adjoints, work_of_the_inverse,
+                                                                         columns_of_the_inverse)
+                               * static_cast<double>(n);
+                  });
+                  lp_of_Sigma = lp_v.val();
+                  lp_v.grad();
+            }
       }
       double* const a_solve_b = ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk);
       double* const scaled_a_solve_b
           = Sigma_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(K * rows_of_y_in_a_chunk) : nullptr;
-      //// (cut MG4: direct solve_with_the_held_factor + Stan's rev/fun/log.hpp:20, rev/core/operator_multiplication.hpp,
-      ////  and rev/fun/trace_inv_quad_form_ldlt.hpp chain() callbacks on doubles + BLAS3 GEMM for Sigma_adjoints; zero
-      ////  nested_rev_autodiff and zero W/Q slices. Original nested_rev_autodiff path preserved below)
-      constexpr bool mg4_number_callbacks = true;
       if constexpr (mg4_number_callbacks) {
             for (long s = 0; s < n; s += rows_of_y_in_a_chunk) {
                   const long m = std::min(n - s, rows_of_y_in_a_chunk);
@@ -125,12 +142,16 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
                         lp_of_w += 0.5 * static_cast<double>(K) * sum_of_the_logs;
                   }
                   if constexpr (include_summand<propto, T_y, T_w, T_covar>::value) {
+                        for (long j = 0; j < m; j++) {
+                              double* const x_j = a_solve_b + j * K;
+                              for (long c = 0; c < K; c++) x_j[c] = y_values[(s + j) + c * n];
+                        }
+                        Eigen::Map<Eigen::Matrix<double, -1, -1>> X_blk(a_solve_b, K, m);
+                        solve_in_place_by_the_ldlt_of_a_block(Sigma_factor, h.transpositions, X_blk);
                         double trace_of_the_rows = 0.0;
                         for (long j = 0; j < m; j++) {
                               const double w_j = w_o.value(s + j);
-                              double* const x_j = a_solve_b + j * K;
-                              for (long c = 0; c < K; c++) x_j[c] = y_values[(s + j) + c * n];
-                              solve_with_the_held_factor(h, x_j);
+                              const double* const x_j = a_solve_b + j * K;
                               double q_j = 0.0;
                               for (long c = 0; c < K; c++) q_j += y_values[(s + j) + c * n] * x_j[c];
                               trace_of_the_rows += w_j * q_j;
@@ -152,7 +173,7 @@ stan::return_type_t<T_y, T_covar, T_w> multi_gp_lpdf_by_chunks(const T_y& y,
                         if constexpr (Sigma_has_vars) {
                               Eigen::Map<Eigen::Matrix<double, -1, -1>>(Sigma_adjoints, K, K).noalias()
                                   -= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(scaled_a_solve_b, K, m)
-                                     * Eigen::Map<const Eigen::Matrix<double, -1, -1>>(a_solve_b, K, m).transpose();
+                                     * X_blk.transpose();
                         }
                   } else if constexpr (w_has_vars) {
                         for (long j = 0; j < m; j++) {
