@@ -3411,6 +3411,29 @@ __attribute__((noinline)) inline void add_into_the_operand_ptr(operation& op,
       //// (cut G12s: the same stop as in add_into_the_operand_slow_ptr; cut G12c, a clone by its own index; cut G12p:
       ////  the record WRITTEN, the plan's bind when there is one (a bypass binds the source of a copy), else
       ////  held_by(o), by its own place in its own list)
+      if constexpr (true) {
+            const state_of_the_thread& st_add = state_of_this_thread();
+            const off_tls_aux_tables& aux_add = static_cast<const heap_state_of_the_thread&>(st_add).aux;
+            if (__builtin_expect(aux_add.c09_seeded_pass_of_the_evaluation == st_add.evaluations, 0)) {
+                  if (plan_held != nullptr || o.kind == held_operation || o.kind == held_clone) {
+                        const operation& written = plan_held != nullptr ? *plan_held : held_by(o);
+                        const long taken_at = written.index_in_its_list;
+                        const long taken_before = written.in_the_clones ? aux_add.c09_clones_at_open
+                                                                        : aux_add.c09_pool_at_open;
+                        if (taken_at >= 0 && taken_at < taken_before) {
+                              never_run_unchunked("a loop chunk's seeded pass adds into an operation taken before the chunk (its"
+                                                  " rows are not in the slot's table yet)",
+                                                  taken_at);
+                        }
+                  }
+                  if (plan_held == nullptr
+                      && (o.kind == cut_numbers_with_adjoints || o.kind == cut_soa_vars || o.kind == small_soa_vars)) {
+                        never_run_unchunked("a loop chunk's seeded pass adds straight into an array of adjoints made before the chunk"
+                                            " (no node of it in the slot's table)",
+                                            static_cast<long>(o.kind));
+                  }
+            }
+      } else {
       if (off_tls_aux().c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations
           && (plan_held != nullptr || o.kind == held_operation || o.kind == held_clone)) {
             const operation& written = plan_held != nullptr ? *plan_held : held_by(o);
@@ -3432,6 +3455,7 @@ __attribute__((noinline)) inline void add_into_the_operand_ptr(operation& op,
             never_run_unchunked("a loop chunk's seeded pass adds straight into an array of adjoints made before the chunk"
                                 " (no node of it in the slot's table)",
                                 static_cast<long>(o.kind));
+      }
       }
       if (plan_held == nullptr && (o.kind == held_operation || o.kind == held_clone)
           && o.positions == nullptr && rows_for(op, j) == nullptr) {
@@ -3489,6 +3513,22 @@ inline void add_into_the_operand(operation& op,
             operation* plan_held = in_the_plan != nullptr ? in_the_plan : o.held_in_the_plan;
             //// (cut G12s: the same stop as in add_into_the_operand_slow_ptr; cut G12c, a clone by its own index; cut
             ////  G12p: the record WRITTEN, the plan's bind when there is one, else held_by(o))
+            if constexpr (true) {
+                  const state_of_the_thread& st_add = state_of_this_thread();
+                  const off_tls_aux_tables& aux_add = static_cast<const heap_state_of_the_thread&>(st_add).aux;
+                  if (__builtin_expect(aux_add.c09_seeded_pass_of_the_evaluation == st_add.evaluations, 0)
+                      && (plan_held != nullptr || o.kind == held_operation || o.kind == held_clone)) {
+                        const operation& written = plan_held != nullptr ? *plan_held : held_by(o);
+                        const long taken_at = written.index_in_its_list;
+                        const long taken_before = written.in_the_clones ? aux_add.c09_clones_at_open
+                                                                        : aux_add.c09_pool_at_open;
+                        if (taken_at >= 0 && taken_at < taken_before) {
+                              never_run_unchunked("a loop chunk's seeded pass adds into an operation taken before the chunk"
+                                                  " (its rows are not in the slot's table yet)",
+                                                  taken_at);
+                        }
+                  }
+            } else {
             if (off_tls_aux().c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations
                 && (plan_held != nullptr || o.kind == held_operation || o.kind == held_clone)) {
                   const operation& written = plan_held != nullptr ? *plan_held : held_by(o);
@@ -3500,6 +3540,7 @@ inline void add_into_the_operand(operation& op,
                                             " (its rows are not in the slot's table yet)",
                                             taken_at);
                   }
+            }
             }
             if (plan_held != nullptr) {
                   operation& held = *plan_held;

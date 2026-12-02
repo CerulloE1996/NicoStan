@@ -1835,11 +1835,20 @@ inline void write_the_held_nodes_into_the_ring(prediction_of_a_recurrence& predi
       prediction.cols_written_in_row = 0;
       const int raw_m = nodes_held_by_the_prediction(prediction);
       const int m = raw_m < prediction.n_nodes ? raw_m : prediction.n_nodes;
+      if constexpr (true) {
+            if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
+                  const long next_seq = prediction.sequence + (m > 0 ? m : 0);
+                  if (*prediction.next_of_the_ring < next_seq) {
+                        *prediction.next_of_the_ring = next_seq;
+                  }
+            }
+      } else {
       if (prediction.lean_nodes > 0 && m > 0) {
             const long next_seq = prediction.sequence + m;
             if (*prediction.next_of_the_ring < next_seq) {
                   *prediction.next_of_the_ring = next_seq;
             }
+      }
       }
       prediction.matched = 0;
       //// (the lean path takes no more calls of this row: ALWAYS clear lean_nodes even when m == 0,
@@ -4488,6 +4497,220 @@ struct kernel_of_a_recurrence {
             ////  second, avoiding both zero-filling second and copying unchanged adjoints through add/subtract nodes)
             const double* node_adj[most_nodes_of_a_row] = {};
             bool node_adj_in_second[most_nodes_of_a_row] = {};
+            if constexpr (true) {
+                  struct scale_table {
+                        double s0 = 1.0;
+                        double s1 = 1.0;
+                        double s2 = 1.0;
+                        double s3 = 1.0;
+                        double s4 = 1.0;
+                        double s5 = 1.0;
+                        double s6 = 1.0;
+                        double s7 = 1.0;
+                        double& at(const int idx) {
+                              switch (idx) {
+                              case 0: return s0;
+                              case 1: return s1;
+                              case 2: return s2;
+                              case 3: return s3;
+                              case 4: return s4;
+                              case 5: return s5;
+                              case 6: return s6;
+                              default: return s7;
+                              }
+                        }
+                  };
+                  static_assert(most_nodes_of_a_row == 8, "scale_table holds 8 nodes");
+                  scale_table node_adj_scale;
+                  const auto add_into_sc = [&](double* __restrict__ out, const double* __restrict__ src)
+                      __attribute__((always_inline)) {
+                        for (long i = 0; i < m; i++) out[i] = out[i] + src[i];
+                  };
+                  const auto give_scaled_stable = [&](const argument_of_a_row& t, const double* d, const double sc)
+                      __attribute__((always_inline)) {
+                        if (t.kind == an_operand) {
+                              if (g[t.index] == nullptr) return;
+                              if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                                    double s = 0.0;
+                                    for (long i = 0; i < m; i++) s = s + d[i];
+                                    g[t.index][0] = g[t.index][0] + sc * s;
+                                    return;
+                              }
+                              double* __restrict__ out = g[t.index] + first;
+                              const double* __restrict__ src = d;
+                              if (sc == 1.0) {
+                                    for (long i = 0; i < m; i++) out[i] = out[i] + src[i];
+                              } else if (sc == -1.0) {
+                                    for (long i = 0; i < m; i++) out[i] = out[i] - src[i];
+                              } else {
+                                    for (long i = 0; i < m; i++) out[i] = out[i] + sc * src[i];
+                              }
+                        } else if (t.kind == a_node_before) {
+                              const int idx = t.index;
+                              if (node_adj[idx] == nullptr) {
+                                    node_adj[idx] = d;
+                                    node_adj_scale.at(idx) = sc;
+                              } else if (node_adj_in_second[idx] == false) {
+                                    double* __restrict__ out = second + static_cast<long>(idx) * m;
+                                    const double* __restrict__ prev = node_adj[idx];
+                                    const double* __restrict__ src = d;
+                                    const double prev_sc = node_adj_scale.at(idx);
+                                    for (long i = 0; i < m; i++) out[i] = prev_sc * prev[i] + sc * src[i];
+                                    node_adj[idx] = out;
+                                    node_adj_in_second[idx] = true;
+                                    node_adj_scale.at(idx) = 1.0;
+                              } else {
+                                    double* __restrict__ out = second + static_cast<long>(idx) * m;
+                                    const double* __restrict__ src = d;
+                                    if (sc == 1.0) {
+                                          for (long i = 0; i < m; i++) out[i] = out[i] + src[i];
+                                    } else if (sc == -1.0) {
+                                          for (long i = 0; i < m; i++) out[i] = out[i] - src[i];
+                                    } else {
+                                          for (long i = 0; i < m; i++) out[i] = out[i] + sc * src[i];
+                                    }
+                              }
+                        }
+                  };
+                  const auto give_transient_sc = [&](const argument_of_a_row& t, const double* d)
+                      __attribute__((always_inline)) {
+                        if (t.kind == an_operand) {
+                              if (g[t.index] == nullptr) return;
+                              if ((g_scalar_mask & (1u << t.index)) != 0u) {
+                                    double s = 0.0;
+                                    for (long i = 0; i < m; i++) s = s + d[i];
+                                    g[t.index][0] = g[t.index][0] + s;
+                                    return;
+                              }
+                              add_into_sc(g[t.index] + first, d);
+                        } else if (t.kind == a_node_before) {
+                              const int idx = t.index;
+                              double* __restrict__ out = second + static_cast<long>(idx) * m;
+                              if (node_adj[idx] == nullptr) {
+                                    std::memcpy(out, d, static_cast<std::size_t>(m) * sizeof(double));
+                                    node_adj[idx] = out;
+                                    node_adj_in_second[idx] = true;
+                                    node_adj_scale.at(idx) = 1.0;
+                              } else if (node_adj_in_second[idx] == false) {
+                                    const double* __restrict__ prev = node_adj[idx];
+                                    const double* __restrict__ src = d;
+                                    const double prev_sc = node_adj_scale.at(idx);
+                                    for (long i = 0; i < m; i++) out[i] = prev_sc * prev[i] + src[i];
+                                    node_adj[idx] = out;
+                                    node_adj_in_second[idx] = true;
+                                    node_adj_scale.at(idx) = 1.0;
+                              } else {
+                                    add_into_sc(out, d);
+                              }
+                        }
+                  };
+                  const auto give_mul_sc = [&](const argument_of_a_row& target,
+                                               const argument_of_a_row& other,
+                                               const double* __restrict__ adj_k,
+                                               const double sc_k,
+                                               double* fill_buf) __attribute__((always_inline)) {
+                        double sv = 0.0;
+                        const bool is_num = number_of_an_argument(other, op, columns, sv);
+                        if (is_num) {
+                              give_scaled_stable(target, adj_k, sc_k * sv);
+                              return;
+                        }
+                        const double* ocol = column_of_an_argument(other, op, columns, first, m, before, values, fill_buf);
+                        if (target.kind == an_operand) {
+                              if (g[target.index] == nullptr) return;
+                              if ((g_scalar_mask & (1u << target.index)) != 0u) {
+                                    double s = 0.0;
+                                    const double* __restrict__ oc = ocol;
+                                    for (long j = 0; j < m; j++) s = s + adj_k[j] * oc[j];
+                                    g[target.index][0] = g[target.index][0] + sc_k * s;
+                                    return;
+                              }
+                              double* out = g[target.index] + first;
+                              if (out != ocol) {
+                                    double* __restrict__ dst = out;
+                                    const double* __restrict__ oc = ocol;
+                                    if (sc_k == 1.0) {
+                                          for (long j = 0; j < m; j++) dst[j] = dst[j] + adj_k[j] * oc[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = dst[j] + (sc_k * adj_k[j]) * oc[j];
+                                    }
+                              } else if (sc_k == 1.0) {
+                                    for (long j = 0; j < m; j++) out[j] = out[j] + adj_k[j] * ocol[j];
+                              } else {
+                                    for (long j = 0; j < m; j++) out[j] = out[j] + (sc_k * adj_k[j]) * ocol[j];
+                              }
+                        } else if (target.kind == a_node_before) {
+                              const int idx = target.index;
+                              double* __restrict__ out = second + static_cast<long>(idx) * m;
+                              const double* __restrict__ oc = ocol;
+                              if (node_adj[idx] == nullptr) {
+                                    if (sc_k == 1.0) {
+                                          for (long j = 0; j < m; j++) out[j] = adj_k[j] * oc[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) out[j] = (sc_k * adj_k[j]) * oc[j];
+                                    }
+                                    node_adj[idx] = out;
+                                    node_adj_in_second[idx] = true;
+                                    node_adj_scale.at(idx) = 1.0;
+                              } else if (node_adj_in_second[idx] == false) {
+                                    const double* __restrict__ prev = node_adj[idx];
+                                    const double prev_sc = node_adj_scale.at(idx);
+                                    for (long j = 0; j < m; j++) out[j] = prev_sc * prev[j] + (sc_k * adj_k[j]) * oc[j];
+                                    node_adj[idx] = out;
+                                    node_adj_in_second[idx] = true;
+                                    node_adj_scale.at(idx) = 1.0;
+                              } else if (sc_k == 1.0) {
+                                    for (long j = 0; j < m; j++) out[j] = out[j] + adj_k[j] * oc[j];
+                              } else {
+                                    for (long j = 0; j < m; j++) out[j] = out[j] + (sc_k * adj_k[j]) * oc[j];
+                              }
+                        }
+                  };
+                  give_scaled_stable(seg.value, a, 1.0);
+                  for (int k = n_nodes - 1; k >= 0; k--) {
+                        const double* const adj_k = node_adj[k];
+                        if (adj_k == nullptr) continue;
+                        const double sc_k = node_adj_scale.at(k);
+                        const node_of_a_row& node = seg.nodes[k];
+                        if (node.name == static_cast<int>(::nico::chunked_var::call::of_add)) {
+                              give_scaled_stable(node.arguments[0], adj_k, sc_k);
+                              give_scaled_stable(node.arguments[1], adj_k, sc_k);
+                              continue;
+                        }
+                        if (node.name == static_cast<int>(::nico::chunked_var::call::of_subtract)) {
+                              give_scaled_stable(node.arguments[0], adj_k, sc_k);
+                              give_scaled_stable(node.arguments[1], adj_k, -sc_k);
+                              continue;
+                        }
+                        if (const_slope && node.name == static_cast<int>(::nico::chunked_var::call::of_multiply)) {
+                              if (arg_needs_val(node.arguments[0])) {
+                                    give_mul_sc(node.arguments[0], node.arguments[1], adj_k, sc_k, fill_c);
+                              }
+                              if (arg_needs_val(node.arguments[1])) {
+                                    give_mul_sc(node.arguments[1], node.arguments[0], adj_k, sc_k, fill_a);
+                              }
+                              continue;
+                        }
+                        const double* adj_in = adj_k;
+                        if (sc_k != 1.0) {
+                              for (long j = 0; j < m; j++) derivative[j] = sc_k * adj_k[j];
+                              adj_in = derivative;
+                        }
+                        const double* x = column_of_an_argument(node.arguments[0], op, columns, first, m, before,
+                                                                values,
+                                                                fill_a);
+                        const double* c = column_of_an_argument(node.arguments[1], op, columns, first, m, before,
+                                                                values,
+                                                                fill_c);
+                        adjoints_of_a_call_on_columns(node.name, x, c, values + static_cast<long>(k) * m,
+                                                      argument_is_a_number(node.arguments[0], op),
+                                                      argument_is_a_number(node.arguments[1], op),
+                                                      adj_in, to_a, to_c, m);
+                        give_transient_sc(node.arguments[0], to_a);
+                        give_transient_sc(node.arguments[1], to_c);
+                  }
+                  return carry;
+            }
             const auto add_into = [&](double* __restrict__ out, const double* __restrict__ src)
                 __attribute__((always_inline)) {
                   for (long i = 0; i < m; i++) out[i] += src[i];
@@ -7580,12 +7803,19 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       }
       }
       prediction.segment->last_row = row;
-      if (prediction.lean_nodes > 0) {
-            *prediction.next_of_the_ring = prediction.expected_next_sequence;
+      operation* const pred_op = prediction.op;
+      recurrence_of_an_operation* const pred_rec = prediction.rec;
+      if constexpr (false) {
+            if (prediction.lean_nodes > 0) {
+                  *prediction.next_of_the_ring = prediction.expected_next_sequence;
+            }
       }
       prediction.matched = 0;
       prediction.cols_written_in_row = 0;
-      if (__builtin_expect(!advance_the_confirmed_prediction(prediction), 0)) {
+      if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
+            if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
+                  *prediction.next_of_the_ring = prediction.expected_next_sequence;
+            }
             prediction.op = nullptr;
             prediction.fast = false;
             prediction.lean_nodes = 0;
@@ -7625,13 +7855,12 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                                    && k >= aux.c09_pool_at_open
                                    && k >= 0
                                    && k < state.taken
-                                   && state.pool[k].holders > 0
-                                   && aux.c09_window_op_holders > 0) {
-                              const long rec_idx = state.pool[k].recurrence;
-                              if (rec_idx >= 0 && rec_idx < state.recurrences_taken
-                                  && state.recurrences[rec_idx].open) {
-                                    is_noop = true;
-                              }
+                                   && aux.c09_window_op_holders > 0
+                                   && pred_op != nullptr
+                                   && pred_rec != nullptr
+                                   && pred_op->holders > 0
+                                   && pred_rec->open) {
+                              is_noop = true;
                         }
                   }
                   note_needed = (is_noop == false);
