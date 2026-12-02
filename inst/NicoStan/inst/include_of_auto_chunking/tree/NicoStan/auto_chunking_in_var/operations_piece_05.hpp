@@ -3325,8 +3325,9 @@ struct kernel_of_a_recurrence {
             }
             //// (cut WD1: the run of one recurrence shape (a 4-node affine pattern, hand-written loops) withdrawn, CHEATING 2
             ////  and not A1; every recurrence takes this general path)
-            double* values = workspace_of_a_run(static_cast<long>(n_nodes + 1) * m);
+            double* values = workspace_of_a_run(static_cast<long>(2 * n_nodes + 1) * m);
             double* fill = values + static_cast<long>(n_nodes) * m;
+            double* slope_cols = fill + m;
             for (int k = 0; k < n_nodes; k++) {
                   if (depends[k]) continue;
                   const node_of_a_row& node = seg.nodes[k];
@@ -3377,6 +3378,348 @@ struct kernel_of_a_recurrence {
                                                           fill);
                   values_of_a_call_on_columns(node.name, a, c, argument_is_a_number(node.arguments[0], op),
                                               values + static_cast<long>(k) * m, m);
+            }
+            if (n_dep > 0 && seg.value.kind == a_node_before && depends[seg.value.index]) {
+                  const auto arg_depends_on_before = [&](const argument_of_a_row& t) -> bool {
+                        return t.kind == the_row_before || (t.kind == a_node_before && depends[t.index]);
+                  };
+                  bool is_affine = true;
+                  for (int k = 0; k < n_nodes; k++) {
+                        if (depends[k] == false) continue;
+                        const node_of_a_row& nd = seg.nodes[k];
+                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                        if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) {
+                              continue;
+                        }
+                        if (nm == ::nico::chunked_var::call::of_multiply
+                            || nm == ::nico::chunked_var::call::of_nico_multiply) {
+                              if (arg_depends_on_before(nd.arguments[0]) && arg_depends_on_before(nd.arguments[1])) {
+                                    is_affine = false;
+                                    break;
+                              }
+                              continue;
+                        }
+                        if (nm == ::nico::chunked_var::call::of_divide) {
+                              if (arg_depends_on_before(nd.arguments[1])) {
+                                    is_affine = false;
+                                    break;
+                              }
+                              continue;
+                        }
+                        is_affine = false;
+                        break;
+                  }
+                  if (is_affine) {
+                        struct affine_term {
+                              double a_s = 0.0;
+                              double b_s = 0.0;
+                              const double* a_c = nullptr;
+                              const double* b_c = nullptr;
+                              bool a_is_c = false;
+                              bool b_is_c = false;
+                              bool a_nonzero = false;
+                              bool b_absent = true;
+                        };
+                        struct affine_table {
+                              affine_term n0;
+                              affine_term n1;
+                              affine_term n2;
+                              affine_term n3;
+                              affine_term n4;
+                              affine_term n5;
+                              affine_term n6;
+                              affine_term n7;
+                              affine_term& at(const int idx) {
+                                    switch (idx) {
+                                    case 0: return n0;
+                                    case 1: return n1;
+                                    case 2: return n2;
+                                    case 3: return n3;
+                                    case 4: return n4;
+                                    case 5: return n5;
+                                    case 6: return n6;
+                                    default: return n7;
+                                    }
+                              }
+                        };
+                        static_assert(most_nodes_of_a_row == 8, "affine_table holds 8 nodes");
+                        affine_table aff;
+                        const auto combine_add_sub = [&](bool& out_is_c,
+                                                         double& out_s,
+                                                         const double*& out_c,
+                                                         double* const out_buf,
+                                                         const bool x_is_c,
+                                                         const double x_s,
+                                                         const double* const x_c,
+                                                         const bool z_is_c,
+                                                         const double z_s,
+                                                         const double* const z_c,
+                                                         const bool is_sub) {
+                              if (x_is_c == false && z_is_c == false) {
+                                    out_is_c = false;
+                                    out_s = is_sub ? (x_s - z_s) : (x_s + z_s);
+                                    out_c = nullptr;
+                                    return;
+                              }
+                              out_is_c = true;
+                              out_c = out_buf;
+                              double* __restrict__ dst = out_buf;
+                              if (x_is_c == false) {
+                                    const double* __restrict__ sz = z_c;
+                                    if (is_sub) {
+                                          for (long j = 0; j < m; j++) dst[j] = x_s - sz[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = x_s + sz[j];
+                                    }
+                              } else if (z_is_c == false) {
+                                    const double* __restrict__ sx = x_c;
+                                    if (is_sub) {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] - z_s;
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] + z_s;
+                                    }
+                              } else {
+                                    const double* __restrict__ sx = x_c;
+                                    const double* __restrict__ sz = z_c;
+                                    if (is_sub) {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] - sz[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] + sz[j];
+                                    }
+                              }
+                        };
+                        const auto combine_mul_div = [&](bool& out_is_c,
+                                                         double& out_s,
+                                                         const double*& out_c,
+                                                         double* const out_buf,
+                                                         const bool x_is_c,
+                                                         const double x_s,
+                                                         const double* const x_c,
+                                                         const bool z_is_c,
+                                                         const double z_s,
+                                                         const double* const z_c,
+                                                         const bool is_div) {
+                              if (x_is_c == false && z_is_c == false) {
+                                    out_is_c = false;
+                                    out_s = is_div ? (x_s / z_s) : (x_s * z_s);
+                                    out_c = nullptr;
+                                    return;
+                              }
+                              out_is_c = true;
+                              out_c = out_buf;
+                              double* __restrict__ dst = out_buf;
+                              if (x_is_c == false) {
+                                    const double* __restrict__ sz = z_c;
+                                    if (is_div) {
+                                          for (long j = 0; j < m; j++) dst[j] = x_s / sz[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = x_s * sz[j];
+                                    }
+                              } else if (z_is_c == false) {
+                                    const double* __restrict__ sx = x_c;
+                                    if (is_div) {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] / z_s;
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] * z_s;
+                                    }
+                              } else {
+                                    const double* __restrict__ sx = x_c;
+                                    const double* __restrict__ sz = z_c;
+                                    if (is_div) {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] / sz[j];
+                                    } else {
+                                          for (long j = 0; j < m; j++) dst[j] = sx[j] * sz[j];
+                                    }
+                              }
+                        };
+                        const auto term_of_arg = [&](const argument_of_a_row& t) -> affine_term {
+                              affine_term r;
+                              if (t.kind == the_row_before) {
+                                    r.a_s = 1.0;
+                                    r.a_nonzero = true;
+                                    r.b_absent = true;
+                                    return r;
+                              }
+                              if (t.kind == a_node_before && depends[t.index]) {
+                                    return aff.at(t.index);
+                              }
+                              r.a_nonzero = false;
+                              r.b_absent = false;
+                              if (t.kind == a_node_before) {
+                                    r.b_is_c = true;
+                                    r.b_c = values + static_cast<long>(t.index) * m;
+                                    return r;
+                              }
+                              if (t.kind == an_operand && columns[t.index] != nullptr) {
+                                    r.b_is_c = true;
+                                    r.b_c = columns[t.index] + begin;
+                                    return r;
+                              }
+                              r.b_is_c = false;
+                              r.b_s = t.kind == an_operand ? number_of(op.operands[t.index]) : t.number;
+                              return r;
+                        };
+                        for (int k = 0; k < n_nodes; k++) {
+                              if (depends[k] == false) continue;
+                              const node_of_a_row& nd = seg.nodes[k];
+                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                              const affine_term x = term_of_arg(nd.arguments[0]);
+                              const affine_term z = term_of_arg(nd.arguments[1]);
+                              double* const a_buf = slope_cols + static_cast<long>(k) * m;
+                              double* const b_buf = values + static_cast<long>(k) * m;
+                              affine_term out;
+                              if (nm == ::nico::chunked_var::call::of_add
+                                  || nm == ::nico::chunked_var::call::of_subtract) {
+                                    const bool is_sub = (nm == ::nico::chunked_var::call::of_subtract);
+                                    out.a_nonzero = true;
+                                    if (x.a_nonzero == false) {
+                                          if (is_sub == false) {
+                                                out.a_is_c = z.a_is_c;
+                                                out.a_s = z.a_s;
+                                                out.a_c = z.a_c;
+                                          } else if (z.a_is_c == false) {
+                                                out.a_is_c = false;
+                                                out.a_s = -z.a_s;
+                                          } else {
+                                                out.a_is_c = true;
+                                                out.a_c = a_buf;
+                                                double* __restrict__ dst = a_buf;
+                                                const double* __restrict__ sz = z.a_c;
+                                                for (long j = 0; j < m; j++) dst[j] = -sz[j];
+                                          }
+                                    } else if (z.a_nonzero == false) {
+                                          out.a_is_c = x.a_is_c;
+                                          out.a_s = x.a_s;
+                                          out.a_c = x.a_c;
+                                    } else {
+                                          combine_add_sub(out.a_is_c, out.a_s, out.a_c, a_buf,
+                                                          x.a_is_c, x.a_s, x.a_c,
+                                                          z.a_is_c, z.a_s, z.a_c, is_sub);
+                                    }
+                                    if (x.b_absent && z.b_absent) {
+                                          out.b_absent = true;
+                                    } else if (x.b_absent) {
+                                          out.b_absent = false;
+                                          if (is_sub == false) {
+                                                out.b_is_c = z.b_is_c;
+                                                out.b_s = z.b_s;
+                                                out.b_c = z.b_c;
+                                          } else if (z.b_is_c == false) {
+                                                out.b_is_c = false;
+                                                out.b_s = -z.b_s;
+                                          } else {
+                                                out.b_is_c = true;
+                                                out.b_c = b_buf;
+                                                double* __restrict__ dst = b_buf;
+                                                const double* __restrict__ sz = z.b_c;
+                                                for (long j = 0; j < m; j++) dst[j] = -sz[j];
+                                          }
+                                    } else if (z.b_absent) {
+                                          out.b_absent = false;
+                                          out.b_is_c = x.b_is_c;
+                                          out.b_s = x.b_s;
+                                          out.b_c = x.b_c;
+                                    } else {
+                                          out.b_absent = false;
+                                          combine_add_sub(out.b_is_c, out.b_s, out.b_c, b_buf,
+                                                          x.b_is_c, x.b_s, x.b_c,
+                                                          z.b_is_c, z.b_s, z.b_c, is_sub);
+                                    }
+                              } else if (nm == ::nico::chunked_var::call::of_multiply
+                                         || nm == ::nico::chunked_var::call::of_nico_multiply) {
+                                    out.a_nonzero = true;
+                                    if (x.a_nonzero) {
+                                          combine_mul_div(out.a_is_c, out.a_s, out.a_c, a_buf,
+                                                          x.a_is_c, x.a_s, x.a_c,
+                                                          z.b_is_c, z.b_s, z.b_c, false);
+                                          if (x.b_absent) {
+                                                out.b_absent = true;
+                                          } else {
+                                                out.b_absent = false;
+                                                combine_mul_div(out.b_is_c, out.b_s, out.b_c, b_buf,
+                                                                x.b_is_c, x.b_s, x.b_c,
+                                                                z.b_is_c, z.b_s, z.b_c, false);
+                                          }
+                                    } else {
+                                          combine_mul_div(out.a_is_c, out.a_s, out.a_c, a_buf,
+                                                          x.b_is_c, x.b_s, x.b_c,
+                                                          z.a_is_c, z.a_s, z.a_c, false);
+                                          if (z.b_absent) {
+                                                out.b_absent = true;
+                                          } else {
+                                                out.b_absent = false;
+                                                combine_mul_div(out.b_is_c, out.b_s, out.b_c, b_buf,
+                                                                x.b_is_c, x.b_s, x.b_c,
+                                                                z.b_is_c, z.b_s, z.b_c, false);
+                                          }
+                                    }
+                              } else {
+                                    if (z.b_is_c == false && (z.b_s == 0.0 || std::isfinite(z.b_s) == false)) {
+                                          is_affine = false;
+                                          break;
+                                    }
+                                    out.a_nonzero = true;
+                                    combine_mul_div(out.a_is_c, out.a_s, out.a_c, a_buf,
+                                                    x.a_is_c, x.a_s, x.a_c,
+                                                    z.b_is_c, z.b_s, z.b_c, true);
+                                    if (x.b_absent) {
+                                          out.b_absent = true;
+                                    } else {
+                                          out.b_absent = false;
+                                          combine_mul_div(out.b_is_c, out.b_s, out.b_c, b_buf,
+                                                          x.b_is_c, x.b_s, x.b_c,
+                                                          z.b_is_c, z.b_s, z.b_c, true);
+                                    }
+                              }
+                              if ((out.a_is_c == false && std::isfinite(out.a_s) == false)
+                                  || (out.b_absent == false && out.b_is_c == false && std::isfinite(out.b_s) == false)) {
+                                    is_affine = false;
+                                    break;
+                              }
+                              aff.at(k) = out;
+                        }
+                        if (is_affine) {
+                              const affine_term& res = aff.at(seg.value.index);
+                              double* __restrict__ out_y = y + begin;
+                              if (res.a_is_c == false && res.b_absent == false && res.b_is_c) {
+                                    const double a_val = res.a_s;
+                                    const double* __restrict__ b_ptr = res.b_c;
+                                    if (a_val == 1.0) {
+                                          for (long j = 0; j < m; j++) {
+                                                before = before + b_ptr[j];
+                                                out_y[j] = before;
+                                          }
+                                    } else {
+                                          for (long j = 0; j < m; j++) {
+                                                before = a_val * before + b_ptr[j];
+                                                out_y[j] = before;
+                                          }
+                                    }
+                              } else if (res.a_is_c && res.b_absent == false && res.b_is_c) {
+                                    const double* __restrict__ a_ptr = res.a_c;
+                                    const double* __restrict__ b_ptr = res.b_c;
+                                    for (long j = 0; j < m; j++) {
+                                          before = a_ptr[j] * before + b_ptr[j];
+                                          out_y[j] = before;
+                                    }
+                              } else if (res.a_is_c == false) {
+                                    const double a_val = res.a_s;
+                                    const double b_val = res.b_absent ? 0.0 : res.b_s;
+                                    for (long j = 0; j < m; j++) {
+                                          before = a_val * before + b_val;
+                                          out_y[j] = before;
+                                    }
+                              } else {
+                                    const double* __restrict__ a_ptr = res.a_c;
+                                    const double b_val = res.b_absent ? 0.0 : res.b_s;
+                                    for (long j = 0; j < m; j++) {
+                                          before = a_ptr[j] * before + b_val;
+                                          out_y[j] = before;
+                                    }
+                              }
+                              return before;
+                        }
+                  }
             }
             //// (s7b: each step of the chain one case of one switch: its call (add, subtract, multiply, any
             ////  other) times where each of its arguments is: 0 the step just before, 1 the row before, 2 a
