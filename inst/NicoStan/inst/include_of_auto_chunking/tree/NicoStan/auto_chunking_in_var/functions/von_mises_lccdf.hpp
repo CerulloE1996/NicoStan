@@ -71,7 +71,7 @@ stan::return_type_t<T_x, T_mu, T_k> von_mises_lccdf_by_chunks(const T_x& x,
       ////  each var's adjoint is the row's partial, into the store of the evaluation made once; the rows' values summed
       ////  in stock's order)
       double res = 0.0;
-      //// (the chunk's vars of each operand with vars: one piece of the store, taken once, reused for every chunk, as
+      //// (the chunk's nodes of each operand with nodes: one piece of the store, taken once, reused for every chunk, as
       ////  categorical_logit_lpmf.hpp:134-135)
       stan::math::var* const x_vars_of_a_chunk
           = x_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
@@ -82,38 +82,300 @@ stan::return_type_t<T_x, T_mu, T_k> von_mises_lccdf_by_chunks(const T_x& x,
       stan::math::var* const k_vars_of_a_chunk
           = k_has_vars ? reinterpret_cast<stan::math::var*>(::nico::auto_chunking::numbers_of_the_evaluation(rows_of_a_chunk))
                        : nullptr;
+      //// (cut VM1b, as PR1/OF1/QFD4/GP3: one 320-double workspace slice made once for Stan's p <= 52 series intermediates)
+      double* const vm_series_buf = ::nico::auto_chunking::numbers_of_the_evaluation(5L * 64L);
+      double* const sn_prev_buf = vm_series_buf;
+      double* const cn_prev_buf = vm_series_buf + 64L;
+      double* const denom_buf = vm_series_buf + 128L;
+      double* const R_buf = vm_series_buf + 192L;
+      double* const V_in_buf = vm_series_buf + 256L;
+      const double sqrt_2_over_pi = std::sqrt(2.0 / pi);
+      const double TWO_PI = stan::math::TWO_PI;
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
-            //// (ONE nested scope a chunk, not one an element: each element's vars kept in the chunk's piece of the store,
-            ////  its value added in order, the chunk's values summed and ONE grad() a chunk; each element's vars feed only
-            ////  its own call, so each adjoint is its own partial)
-            //// (inside the chunk: the engine's guard, operations_piece_00.hpp:2271-2288, #2 22:0x)
-            ::nico::auto_chunking::inside_the_engine in_a_chunk;
-            const stan::math::nested_rev_autodiff nested;
-            stan::math::var lp_of_the_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
-                  stan::math::var sum_of_the_chunk = 0.0;
-                  for (long i = s; i < e; i++) {
-                        std::conditional_t<x_has_vars, stan::math::var, double> x_v = x_o.value(i);
-                        std::conditional_t<mu_has_vars, stan::math::var, double> mu_v = mu_o.value(i);
-                        std::conditional_t<k_has_vars, stan::math::var, double> k_v = k_o.value(i);
-                        if constexpr (x_has_vars) new (&x_vars_of_a_chunk[i - s]) stan::math::var(x_v);
-                        if constexpr (mu_has_vars) new (&mu_vars_of_a_chunk[i - s]) stan::math::var(mu_v);
-                        if constexpr (k_has_vars) new (&k_vars_of_a_chunk[i - s]) stan::math::var(k_v);
-                        const stan::math::var lp_i = stan::math::von_mises_lccdf(x_v, mu_v, k_v);
-                        res += lp_i.val();
-                        sum_of_the_chunk += lp_i;
+            bool chunk_uses_callbacks = true;
+            for (long i = s; i < e; i++) {
+                  const double k_n = k_o.value(i);
+                  if (k_n < 50.0) {
+                        const double k_ser = (k_n < 49.0) ? k_n : 49.0;
+                        const int p_chk = static_cast<int>(28.0 + 0.5 * k_ser - 100.0 / (k_ser + 5.0) + 1.0);
+                        if (p_chk > 64) {
+                              chunk_uses_callbacks = false;
+                              break;
+                        }
                   }
-                  return sum_of_the_chunk;
-            });
-            lp_of_the_chunk.grad();
-            if constexpr (x_has_vars) {
-                  for (long i = s; i < e; i++) x_o.take_the_partial(i, x_vars_of_a_chunk[i - s].adj());
             }
-            if constexpr (mu_has_vars) {
-                  for (long i = s; i < e; i++) mu_o.take_the_partial(i, mu_vars_of_a_chunk[i - s].adj());
-            }
-            if constexpr (k_has_vars) {
-                  for (long i = s; i < e; i++) k_o.take_the_partial(i, k_vars_of_a_chunk[i - s].adj());
+            if (chunk_uses_callbacks) {
+                  //// (cut VM1b: Stan's exact prim/prob/von_mises_cdf.hpp:22-93 forward ops and rev/core + rev/fun
+                  ////  chain callbacks on numbers in exact reverse order, zero nested nodes per element)
+                  for (long i = s; i < e; i++) {
+                        const double x_n = x_o.value(i);
+                        const double mu_n = mu_o.value(i);
+                        const double k_n = k_o.value(i);
+                        double d_x = 0.0;
+                        double d_mu = 0.0;
+                        double d_k = 0.0;
+                        if (x_n == -pi) {
+                              res += 0.0;
+                        } else if (x_n == pi) {
+                              res += stan::math::NEGATIVE_INFTY;
+                        } else {
+                              double x2 = x_n - mu_n;
+                              x2 += pi;
+                              const double x_floor = std::floor(x2 / TWO_PI);
+                              const double x_modded = x2 - x_floor * TWO_PI;
+                              x2 = x_modded - pi;
+                              double mu2 = mu_n + pi;
+                              const double mu_floor = std::floor(mu2 / TWO_PI);
+                              const double mu_modded = mu2 - mu_floor * TWO_PI;
+                              mu2 = mu_modded - pi;
+                              double cut = 0.0;
+                              double bound_val = 0.0;
+                              if (mu2 < 0.0) {
+                                    cut = mu2 + pi;
+                                    bound_val = -pi - mu2;
+                              }
+                              if (mu2 >= 0.0) {
+                                    cut = mu2 - pi;
+                                    bound_val = pi - mu2;
+                              }
+                              double f_bound_val = 0.0;
+                              double dfb_dx = 0.0;
+                              double dfb_dk = 0.0;
+                              double f_x2 = 0.0;
+                              double dfx_dx = 0.0;
+                              double dfx_dk = 0.0;
+                              for (int side = 0; side < 2; side++) {
+                                    const double arg_x = (side == 0) ? bound_val : x2;
+                                    double f_val = 0.0;
+                                    double df_dx = 0.0;
+                                    double df_dk = 0.0;
+                                    if (k_n < 49.0) {
+                                          const int p = static_cast<int>(28.0 + 0.5 * k_n - 100.0 / (k_n + 5.0) + 1.0);
+                                          const double s_x = std::sin(arg_x);
+                                          const double c_x = std::cos(arg_x);
+                                          const double px = static_cast<double>(p) * arg_x;
+                                          double sn = std::sin(px);
+                                          double cn = std::cos(px);
+                                          const double sn0 = sn;
+                                          const double cn0 = cn;
+                                          double R_val = 0.0;
+                                          double V_val = 0.0;
+                                          for (int j = 1; j < p; j++) {
+                                                sn_prev_buf[j] = sn;
+                                                cn_prev_buf[j] = cn;
+                                                const double sn_tmp = sn * c_x - cn * s_x;
+                                                cn = cn * c_x + sn * s_x;
+                                                sn = sn_tmp;
+                                                const double pmj = static_cast<double>(p - j);
+                                                const double denom = (2.0 * pmj) / k_n + R_val;
+                                                denom_buf[j] = denom;
+                                                R_val = 1.0 / denom;
+                                                R_buf[j] = R_val;
+                                                const double V_in = sn / pmj + V_val;
+                                                V_in_buf[j] = V_in;
+                                                V_val = R_val * V_in;
+                                          }
+                                          f_val = 0.5 + arg_x / TWO_PI + V_val / pi;
+                                          if (f_val < 0.0) {
+                                                f_val = 0.0;
+                                                df_dx = 0.0;
+                                                df_dk = 0.0;
+                                          } else if (f_val > 1.0) {
+                                                f_val = 1.0;
+                                                df_dx = 0.0;
+                                                df_dk = 0.0;
+                                          } else {
+                                                double x_a = 1.0 / TWO_PI;
+                                                double k_a = 0.0;
+                                                double V_a = 1.0 / pi;
+                                                double R_a = 0.0;
+                                                double sn_a = 0.0;
+                                                double cn_a = 0.0;
+                                                double s_a = 0.0;
+                                                double c_a = 0.0;
+                                                for (int j = p - 1; j >= 1; j--) {
+                                                      const double pmj = static_cast<double>(p - j);
+                                                      const double R_cur = R_buf[j];
+                                                      const double V_in = V_in_buf[j];
+                                                      const double denom = denom_buf[j];
+                                                      const double sn_prev = sn_prev_buf[j];
+                                                      const double cn_prev = cn_prev_buf[j];
+                                                      R_a += V_a * V_in;
+                                                      const double V_in_a = V_a * R_cur;
+                                                      sn_a += V_in_a / pmj;
+                                                      V_a = V_in_a;
+                                                      const double denom_a = -R_a / (denom * denom);
+                                                      k_a -= denom_a * (2.0 * pmj) / (k_n * k_n);
+                                                      R_a = denom_a;
+                                                      const double sn_prev_a = sn_a * c_x + cn_a * s_x;
+                                                      const double cn_prev_a = cn_a * c_x - sn_a * s_x;
+                                                      c_a += sn_a * sn_prev + cn_a * cn_prev;
+                                                      s_a += cn_a * sn_prev - sn_a * cn_prev;
+                                                      sn_a = sn_prev_a;
+                                                      cn_a = cn_prev_a;
+                                                }
+                                                x_a += (-cn_a * sn0 + sn_a * cn0) * static_cast<double>(p);
+                                                x_a += -c_a * s_x + s_a * c_x;
+                                                df_dx = x_a;
+                                                df_dk = k_a;
+                                          }
+                                    } else if (k_n < 50.0) {
+                                          const double k_ser = 49.0;
+                                          const int p = static_cast<int>(28.0 + 0.5 * k_ser - 100.0 / (k_ser + 5.0) + 1.0);
+                                          const double s_x = std::sin(arg_x);
+                                          const double c_x = std::cos(arg_x);
+                                          const double px = static_cast<double>(p) * arg_x;
+                                          double sn = std::sin(px);
+                                          double cn = std::cos(px);
+                                          const double sn0 = sn;
+                                          const double cn0 = cn;
+                                          double R_val = 0.0;
+                                          double V_val = 0.0;
+                                          for (int j = 1; j < p; j++) {
+                                                sn_prev_buf[j] = sn;
+                                                cn_prev_buf[j] = cn;
+                                                const double sn_tmp = sn * c_x - cn * s_x;
+                                                cn = cn * c_x + sn * s_x;
+                                                sn = sn_tmp;
+                                                const double pmj = static_cast<double>(p - j);
+                                                const double denom = (2.0 * pmj) / k_ser + R_val;
+                                                R_val = 1.0 / denom;
+                                                R_buf[j] = R_val;
+                                                const double V_in = sn / pmj + V_val;
+                                                V_val = R_val * V_in;
+                                          }
+                                          const double f1 = 0.5 + arg_x / TWO_PI + V_val / pi;
+                                          double x1_a = 1.0 / TWO_PI;
+                                          double V1_a = 1.0 / pi;
+                                          double sn1_a = 0.0;
+                                          double cn1_a = 0.0;
+                                          double s1_a = 0.0;
+                                          double c1_a = 0.0;
+                                          for (int j = p - 1; j >= 1; j--) {
+                                                const double pmj = static_cast<double>(p - j);
+                                                const double R_cur = R_buf[j];
+                                                const double sn_prev = sn_prev_buf[j];
+                                                const double cn_prev = cn_prev_buf[j];
+                                                const double V_in_a = V1_a * R_cur;
+                                                sn1_a += V_in_a / pmj;
+                                                V1_a = V_in_a;
+                                                const double sn_prev_a = sn1_a * c_x + cn1_a * s_x;
+                                                const double cn_prev_a = cn1_a * c_x - sn1_a * s_x;
+                                                c1_a += sn1_a * sn_prev + cn1_a * cn_prev;
+                                                s1_a += cn1_a * sn_prev - sn1_a * cn_prev;
+                                                sn1_a = sn_prev_a;
+                                                cn1_a = cn_prev_a;
+                                          }
+                                          x1_a += (-cn1_a * sn0 + sn1_a * cn0) * static_cast<double>(p);
+                                          x1_a += -c1_a * s_x + s1_a * c_x;
+                                          const double k_norm = 50.0;
+                                          const double b2 = sqrt_2_over_pi * std::exp(k_norm) / stan::math::modified_bessel_first_kind(0, k_norm);
+                                          const double half_x = arg_x / 2.0;
+                                          const double z2 = b2 * std::sin(half_x);
+                                          const double sd2 = z2 / stan::math::SQRT_TWO;
+                                          double f2 = 0.0;
+                                          if (sd2 < -37.5 * stan::math::INV_SQRT_TWO) {
+                                                f2 = 0.0;
+                                          } else if (sd2 < -5.0 * stan::math::INV_SQRT_TWO) {
+                                                f2 = 0.5 * std::erfc(-sd2);
+                                          } else if (sd2 > 8.25 * stan::math::INV_SQRT_TWO) {
+                                                f2 = 1.0;
+                                          } else {
+                                                f2 = 0.5 * (1.0 + std::erf(sd2));
+                                          }
+                                          const double z2_a = (sd2 < -37.5 * stan::math::INV_SQRT_TWO)
+                                                                  ? 0.0
+                                                                  : (stan::math::INV_SQRT_TWO_PI * std::exp(-sd2 * sd2));
+                                          const double x2_a = z2_a * b2 * std::cos(half_x) / 2.0;
+                                          f_val = (50.0 - k_n) * f1 + (k_n - 49.0) * f2;
+                                          df_dx = (50.0 - k_n) * x1_a + (k_n - 49.0) * x2_a;
+                                          df_dk = -f1 + f2;
+                                    } else {
+                                          const double exp_k = std::exp(k_n);
+                                          const double i0_k = stan::math::modified_bessel_first_kind(0, k_n);
+                                          const double num = sqrt_2_over_pi * exp_k;
+                                          const double b = num / i0_k;
+                                          const double half_x = arg_x / 2.0;
+                                          const double sin_half_x = std::sin(half_x);
+                                          const double z = b * sin_half_x;
+                                          const double scaled_diff = z / stan::math::SQRT_TWO;
+                                          if (scaled_diff < -37.5 * stan::math::INV_SQRT_TWO) {
+                                                f_val = 0.0;
+                                          } else if (scaled_diff < -5.0 * stan::math::INV_SQRT_TWO) {
+                                                f_val = 0.5 * std::erfc(-scaled_diff);
+                                          } else if (scaled_diff > 8.25 * stan::math::INV_SQRT_TWO) {
+                                                f_val = 1.0;
+                                          } else {
+                                                f_val = 0.5 * (1.0 + std::erf(scaled_diff));
+                                          }
+                                          const double z_a = (scaled_diff < -37.5 * stan::math::INV_SQRT_TWO)
+                                                                 ? 0.0
+                                                                 : (stan::math::INV_SQRT_TWO_PI * std::exp(-scaled_diff * scaled_diff));
+                                          const double b_a = z_a * sin_half_x;
+                                          df_dx = z_a * b * std::cos(half_x) / 2.0;
+                                          const double num_a = b_a / i0_k;
+                                          const double i0_a = -b_a * num / (i0_k * i0_k);
+                                          df_dk = num_a * sqrt_2_over_pi * exp_k + i0_a * stan::math::modified_bessel_first_kind(-1, k_n);
+                                    }
+                                    if (side == 0) {
+                                          f_bound_val = f_val;
+                                          dfb_dx = df_dx;
+                                          dfb_dk = df_dk;
+                                    } else {
+                                          f_x2 = f_val;
+                                          dfx_dx = df_dx;
+                                          dfx_dk = df_dk;
+                                    }
+                              }
+                              double cdf_n = (x_n <= cut) ? (f_x2 - f_bound_val) : (f_x2 + 1.0 - f_bound_val);
+                              if (cdf_n < 0.0) {
+                                    cdf_n = 0.0;
+                                    res += stan::math::log1m(cdf_n);
+                              } else {
+                                    res += stan::math::log1m(cdf_n);
+                                    const double cdf_a = 1.0 / (cdf_n - 1.0);
+                                    d_x = cdf_a * dfx_dx;
+                                    d_mu = cdf_a * (-dfx_dx + dfb_dx);
+                                    d_k = cdf_a * (dfx_dk - dfb_dk);
+                              }
+                        }
+                        if constexpr (x_has_vars) x_o.take_the_partial(i, d_x);
+                        if constexpr (mu_has_vars) mu_o.take_the_partial(i, d_mu);
+                        if constexpr (k_has_vars) k_o.take_the_partial(i, d_k);
+                  }
+            } else {
+                  //// (ONE nested scope a chunk, not one an element: each element's nodes kept in the chunk's piece of the store,
+                  ////  its value added in order, the chunk's values summed and ONE grad() a chunk; each element's nodes feed only
+                  ////  its own call, so each adjoint is its own partial)
+                  //// (inside the chunk: the engine's guard, operations_piece_00.hpp:2271-2288, #2 22:0x)
+                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                  const stan::math::nested_rev_autodiff nested;
+                  stan::math::var lp_of_the_chunk = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {
+                        stan::math::var sum_of_the_chunk = 0.0;
+                        for (long i = s; i < e; i++) {
+                              std::conditional_t<x_has_vars, stan::math::var, double> x_v = x_o.value(i);
+                              std::conditional_t<mu_has_vars, stan::math::var, double> mu_v = mu_o.value(i);
+                              std::conditional_t<k_has_vars, stan::math::var, double> k_v = k_o.value(i);
+                              if constexpr (x_has_vars) new (&x_vars_of_a_chunk[i - s]) stan::math::var(x_v);
+                              if constexpr (mu_has_vars) new (&mu_vars_of_a_chunk[i - s]) stan::math::var(mu_v);
+                              if constexpr (k_has_vars) new (&k_vars_of_a_chunk[i - s]) stan::math::var(k_v);
+                              const stan::math::var lp_i = stan::math::von_mises_lccdf(x_v, mu_v, k_v);
+                              res += lp_i.val();
+                              sum_of_the_chunk += lp_i;
+                        }
+                        return sum_of_the_chunk;
+                  });
+                  lp_of_the_chunk.grad();
+                  if constexpr (x_has_vars) {
+                        for (long i = s; i < e; i++) x_o.take_the_partial(i, x_vars_of_a_chunk[i - s].adj());
+                  }
+                  if constexpr (mu_has_vars) {
+                        for (long i = s; i < e; i++) mu_o.take_the_partial(i, mu_vars_of_a_chunk[i - s].adj());
+                  }
+                  if constexpr (k_has_vars) {
+                        for (long i = s; i < e; i++) k_o.take_the_partial(i, k_vars_of_a_chunk[i - s].adj());
+                  }
             }
       }
 #ifdef NICOSTAN_THE_HAND_PARTIALS_OF_BEFORE_THE_A1_RULING_OF_21_44
