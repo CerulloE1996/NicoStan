@@ -3513,10 +3513,12 @@ inline void add_into_the_operand(operation& op,
             operation* plan_held = in_the_plan != nullptr ? in_the_plan : o.held_in_the_plan;
             //// (cut G12s: the same stop as in add_into_the_operand_slow_ptr; cut G12c, a clone by its own index; cut
             ////  G12p: the record WRITTEN, the plan's bind when there is one, else held_by(o))
+            bool not_seeded = true;
             if constexpr (true) {
                   const state_of_the_thread& st_add = state_of_this_thread();
                   const off_tls_aux_tables& aux_add = static_cast<const heap_state_of_the_thread&>(st_add).aux;
-                  if (__builtin_expect(aux_add.c09_seeded_pass_of_the_evaluation == st_add.evaluations, 0)
+                  not_seeded = (aux_add.c09_seeded_pass_of_the_evaluation != st_add.evaluations);
+                  if (__builtin_expect(not_seeded == false, 0)
                       && (plan_held != nullptr || o.kind == held_operation || o.kind == held_clone)) {
                         const operation& written = plan_held != nullptr ? *plan_held : held_by(o);
                         const long taken_at = written.index_in_its_list;
@@ -3551,6 +3553,13 @@ inline void add_into_the_operand(operation& op,
                         a = g;
                         held.written = true;
                   }
+                  return;
+            }
+            if (not_seeded
+                && (o.kind == cut_numbers_with_adjoints || o.kind == cut_soa_vars || o.kind == small_soa_vars)
+                && o.stride == 1 && o.adjoints != nullptr
+                && rows_for(op, j) == nullptr && o.positions == nullptr) {
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(o.adjoints + first_for(op, j, b), n) += g;
                   return;
             }
             add_into_the_operand_slow_ptr(op, j, b, n, evaluated_once(op, n, g));

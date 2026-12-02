@@ -4938,14 +4938,110 @@ struct closing_normal_lpdf {
                                             && is_one(op.operands[2]) == false;
             double sum_of_the_logs_of_sigma = 0.0;
             if constexpr (true) {
-                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
-                        values_t inv_s(op.scratch.col(1).data(), n);
-                        inv_s = sigma.inverse();
-                        z = (y - mu) * inv_s;
+                  if constexpr (std::is_same<S, column_t>::value) {
+                        if (op.scratch.cols() >= 2) {
+                              double* __restrict__ zp = op.scratch.col(0).data();
+                              double* __restrict__ invp = op.scratch.col(1).data();
+                              const double* __restrict__ sp = sigma.data();
+                              double s0 = 0.0;
+                              double s1 = 0.0;
+                              double s2 = 0.0;
+                              double s3 = 0.0;
+                              if constexpr (std::is_same<Y, column_t>::value && std::is_same<M, column_t>::value) {
+                                    const double* __restrict__ yp = y.data();
+                                    const double* __restrict__ mp = mu.data();
+                                    long i = 0;
+                                    for (; i + 3 < n; i += 4) {
+                                          const double iv0 = 1.0 / sp[i];
+                                          const double iv1 = 1.0 / sp[i + 1];
+                                          const double iv2 = 1.0 / sp[i + 2];
+                                          const double iv3 = 1.0 / sp[i + 3];
+                                          invp[i] = iv0;
+                                          invp[i + 1] = iv1;
+                                          invp[i + 2] = iv2;
+                                          invp[i + 3] = iv3;
+                                          const double z0 = (yp[i] - mp[i]) * iv0;
+                                          const double z1 = (yp[i + 1] - mp[i + 1]) * iv1;
+                                          const double z2 = (yp[i + 2] - mp[i + 2]) * iv2;
+                                          const double z3 = (yp[i + 3] - mp[i + 3]) * iv3;
+                                          zp[i] = z0;
+                                          zp[i + 1] = z1;
+                                          zp[i + 2] = z2;
+                                          zp[i + 3] = z3;
+                                          s0 += z0 * z0;
+                                          s1 += z1 * z1;
+                                          s2 += z2 * z2;
+                                          s3 += z3 * z3;
+                                    }
+                                    for (; i < n; i++) {
+                                          const double iv = 1.0 / sp[i];
+                                          invp[i] = iv;
+                                          const double zi = (yp[i] - mp[i]) * iv;
+                                          zp[i] = zi;
+                                          s0 += zi * zi;
+                                    }
+                              } else if constexpr (std::is_same<Y, column_t>::value) {
+                                    const double* __restrict__ yp = y.data();
+                                    const double mv = number_of(op.operands[1]);
+                                    long i = 0;
+                                    for (; i + 3 < n; i += 4) {
+                                          const double iv0 = 1.0 / sp[i];
+                                          const double iv1 = 1.0 / sp[i + 1];
+                                          const double iv2 = 1.0 / sp[i + 2];
+                                          const double iv3 = 1.0 / sp[i + 3];
+                                          invp[i] = iv0;
+                                          invp[i + 1] = iv1;
+                                          invp[i + 2] = iv2;
+                                          invp[i + 3] = iv3;
+                                          const double z0 = (yp[i] - mv) * iv0;
+                                          const double z1 = (yp[i + 1] - mv) * iv1;
+                                          const double z2 = (yp[i + 2] - mv) * iv2;
+                                          const double z3 = (yp[i + 3] - mv) * iv3;
+                                          zp[i] = z0;
+                                          zp[i + 1] = z1;
+                                          zp[i + 2] = z2;
+                                          zp[i + 3] = z3;
+                                          s0 += z0 * z0;
+                                          s1 += z1 * z1;
+                                          s2 += z2 * z2;
+                                          s3 += z3 * z3;
+                                    }
+                                    for (; i < n; i++) {
+                                          const double iv = 1.0 / sp[i];
+                                          invp[i] = iv;
+                                          const double zi = (yp[i] - mv) * iv;
+                                          zp[i] = zi;
+                                          s0 += zi * zi;
+                                    }
+                              } else if constexpr (std::is_same<M, column_t>::value) {
+                                    const double yv = number_of(op.operands[0]);
+                                    const double* __restrict__ mp = mu.data();
+                                    for (long i = 0; i < n; i++) {
+                                          const double iv = 1.0 / sp[i];
+                                          invp[i] = iv;
+                                          const double zi = (yv - mp[i]) * iv;
+                                          zp[i] = zi;
+                                          s0 += zi * zi;
+                                    }
+                              } else {
+                                    const double diff = number_of(op.operands[0]) - number_of(op.operands[1]);
+                                    for (long i = 0; i < n; i++) {
+                                          const double iv = 1.0 / sp[i];
+                                          invp[i] = iv;
+                                          const double zi = diff * iv;
+                                          zp[i] = zi;
+                                          s0 += zi * zi;
+                                    }
+                              }
+                              sum_z2 = (s0 + s1) + (s2 + s3);
+                        } else {
+                              z = (y - mu) * inverse_of(sigma);
+                              sum_z2 = z.square().sum();
+                        }
                   } else {
                         z = (y - mu) * inverse_of(sigma);
+                        sum_z2 = z.square().sum();
                   }
-                  sum_z2 = z.square().sum();
                   if (need_log_sigma_vec) {
                         sum_of_the_logs_of_sigma = sigma.log().sum();
                   }

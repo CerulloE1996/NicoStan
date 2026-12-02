@@ -1355,6 +1355,7 @@ struct prediction_of_a_recurrence {
       long stride = 0;
       std::uintptr_t lean_row_delta = 0;
       std::uintptr_t lean_seq_delta = 0;
+      std::uintptr_t c09_noop_fast_slot = 0;
       long* next_of_the_ring = nullptr;
       segment_of_a_recurrence* segment = nullptr;
       //// (the lean path of the scalar calls: a row whose every node takes its operands as payloads, none from a
@@ -3232,6 +3233,7 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       }
       fast_kept_reads_of_this_chain() = (s.inside == 0 && chunking_is_on()) ? s.fast_kept_slots : nullptr;
       disarm_scalar_vec_loop();
+      s.recording.c09_noop_fast_slot = 0;
       c09_chunk_active_of_this_chain() = 0;
       c09_chunk_escaped_of_this_chain() = 0;
       c09_stack_anchor_of_this_chain() = 0;
@@ -4417,7 +4419,10 @@ inline void a_vector_lets_go_of_the_operation(const std::uintptr_t number) {
       state_of_the_thread& s = state_of_this_thread();
       if (number == 0 || static_cast<long>(number) > s.taken) return;
       operation& op = s.pool[number - 1];
-      if (op.holders > 0) --op.holders;
+      if (op.holders > 0) {
+            op.holders = op.holders - 1;
+            s.recording.c09_noop_fast_slot = 0;
+      }
       //// (cut F1 d: the count goes down with it, never below 0; at 0 a flush the window's holders deferred may run)
       if (__builtin_expect(::nico::made_once_per_chain::this_thread_has_a_chain()
                            && (c09_chunk_active_of_this_chain() & 1) != 0, 0)) {

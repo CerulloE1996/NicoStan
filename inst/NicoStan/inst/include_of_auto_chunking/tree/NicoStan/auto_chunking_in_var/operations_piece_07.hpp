@@ -1740,9 +1740,11 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
                   if (k_kept >= aux.c09_pool_at_open && aux.c09_window_op_holders > 0) {
                         --aux.c09_window_op_holders;
                   }
-                  const int last = --chain_of_the_write.c09_n_kept_row_slots;
+                  const int last = chain_of_the_write.c09_n_kept_row_slots - 1;
+                  chain_of_the_write.c09_n_kept_row_slots = last;
                   chain_of_the_write.c09_kept_row_slots[q] = chain_of_the_write.c09_kept_row_slots[last];
                   chain_of_the_write.c09_kept_row_ops[q] = chain_of_the_write.c09_kept_row_ops[last];
+                  thread_of_the_write.recording.c09_noop_fast_slot = 0;
                   break;
             }
       }
@@ -1787,9 +1789,11 @@ __attribute__((noinline, no_stack_protector)) inline const void* c09_note_var_as
                   }
                   if (k >= 0) {
                         of_an_open_recurrence = true;
-                        const int place = chain_of_the_write.c09_n_kept_row_slots++;
+                        const int place = chain_of_the_write.c09_n_kept_row_slots;
+                        chain_of_the_write.c09_n_kept_row_slots = place + 1;
                         chain_of_the_write.c09_kept_row_slots[place] = self_addr;
                         chain_of_the_write.c09_kept_row_ops[place] = k;
+                        thread_of_the_write.recording.c09_noop_fast_slot = 0;
                         a_vector_holds_the_operation(static_cast<std::uintptr_t>(k + 1));
                   }
             }
@@ -2369,6 +2373,9 @@ inline void c09_release_accumulator(
             c09_chunk_active_of_this_chain() = 0;
             c09_chunk_escaped_of_this_chain() = 0;
             c09_stack_anchor_of_this_chain() = 0;
+            if (state_of_the_thread* const st_clr = pointer_to_the_state_of_this_chain()) {
+                  st_clr->recording.c09_noop_fast_slot = 0;
+            }
             if (::nico::made_once_per_chain::this_thread_has_a_chain()
                 && pointer_to_the_state_of_this_chain() != nullptr) {
                   c09_live_heap_ranges_store& h = c09_live_heap_ranges_of_the_chain();
@@ -2491,6 +2498,7 @@ inline bool c09_open_chunk(
       out_pool_mark = st.taken;
       //// (cut G11s: the pool's place at the open, for the flush's seeded passes)
       aux.c09_pool_at_open = st.taken;
+      state_of_this_thread().recording.c09_noop_fast_slot = 0;
       //// (cut F1 d: no vector holds an operation of the window just opened; cut SV3 c: a slot kept in an earlier
       ////  window stays recorded, its operation below this window, until it is written again or the evaluation ends)
       aux.c09_window_op_holders = 0;
@@ -2556,6 +2564,9 @@ inline void c09_abort_chunk() {
       c09_row_window_len_of_this_chain() = 0;
       c09_forget_the_held_varis_of_the_slots();
       c09_stack_anchor_of_this_chain() = 0;
+      if (state_of_the_thread* const st_clr = pointer_to_the_state_of_this_chain()) {
+            st_clr->recording.c09_noop_fast_slot = 0;
+      }
       //// (cut SR1h: a chunk given up leaves no limit for a later loop's first cycle end)
       off_tls_aux().c09_ce1_limit_after_both_back = static_cast<std::size_t>(-1);
       //// (cut F1 d: and no count of holders of its window; cut SV3 c: its kept slots stay recorded, as at an open)
@@ -6256,6 +6267,9 @@ __attribute__((cold)) inline void vec_collapse_disarm_for_accumulator(const bool
       vec_collapse_disarm_clean();
       c09_chunk_escaped_of_this_chain() = 0;
       c09_stack_anchor_of_this_chain() = 0;
+      if (state_of_the_thread* const st_clr = pointer_to_the_state_of_this_chain()) {
+            st_clr->recording.c09_noop_fast_slot = 0;
+      }
       //// (cut IF1: a fill still held here ended before its last row (a decline, a break,
       ////  a loop that stops early); the arm has already given row 0, and each flushed chunk its rows, to the
       ////  consumer (:5426-5432), so it is never dropped with nothing said: it stops by name, before or after
@@ -7797,6 +7811,9 @@ __attribute__((noinline)) inline bool vec_collapse_arm_common(
       c09_stack_anchor_of_this_chain() = (st.caller_anchor != 0)
           ? st.caller_anchor
           : reinterpret_cast<std::uintptr_t>(&stack_probe);
+      if (state_of_the_thread* const st_clr = pointer_to_the_state_of_this_chain()) {
+            st_clr->recording.c09_noop_fast_slot = 0;
+      }
       st.caller_anchor = 0;
       c09_chunk_escaped_of_this_chain() = 0;
       {
@@ -8094,6 +8111,9 @@ inline void vec_collapse_flush_chunk(const bool is_final) {
             vec_collapse_disarm_clean();
             c09_chunk_escaped_of_this_chain() = 0;
             c09_stack_anchor_of_this_chain() = 0;
+            if (state_of_the_thread* const st_clr = pointer_to_the_state_of_this_chain()) {
+                  st_clr->recording.c09_noop_fast_slot = 0;
+            }
       } else {
             st.chunk_start += static_cast<long>(n_rows);
             st.chunk_mark_vs = tape->var_stack_.size();

@@ -1854,6 +1854,7 @@ inline void write_the_held_nodes_into_the_ring(prediction_of_a_recurrence& predi
       if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
             sync_lean_payloads(prediction);
       }
+      prediction.c09_noop_fast_slot = 0;
       prediction.cols_written_in_row = 0;
       const int raw_m = nodes_held_by_the_prediction(prediction);
       const int m = raw_m < prediction.n_nodes ? raw_m : prediction.n_nodes;
@@ -6465,7 +6466,10 @@ inline void operation_is_shared(const std::uintptr_t number) {
       }
       operation& op = state_of_this_thread().pool[number - 1];
       op.shared = true;
-      if (op.recurrence >= 0) state_of_this_thread().recurrences[op.recurrence].open = false;
+      if (op.recurrence >= 0) {
+            state_of_this_thread().recurrences[op.recurrence].open = false;
+            state_of_this_thread().recording.c09_noop_fast_slot = 0;
+      }
       //// (the row confirmed of that recurrence: its later rows on the general path)
       prediction_of_a_recurrence& prediction = state_of_this_thread().recording;
       if (op.recurrence >= 0 && prediction.fast && prediction.recurrence == op.recurrence) {
@@ -7318,6 +7322,7 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       prediction.op = nullptr;
       prediction.lean_row_delta = 0;
       prediction.lean_seq_delta = 0;
+      prediction.c09_noop_fast_slot = 0;
       if (!rec.open || op.reads_the_nuisance_block || rec.n_segments == 0 || rec.pattern_of_row != nullptr) return;
       segment_of_a_recurrence& seg = rec.segments[rec.n_segments - 1];
       const long rows = seg.last_row - seg.first_row;
@@ -8532,6 +8537,7 @@ __attribute__((noinline)) inline void
 lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
                         state_of_the_thread& state,
                         off_tls_aux_tables& aux,
+                        prediction_of_a_recurrence& prediction,
                         operation* const pred_op,
                         recurrence_of_an_operation* const pred_rec,
                         const std::uintptr_t operation_plus_one,
@@ -8539,8 +8545,9 @@ lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
                         const stan::math::var& y) {
 
       bool is_noop = false;
+      bool can_latch = false;
+      const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
       if (aux.c09_ia_armed == 0 && state.reports_on == false) {
-            const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
             const std::uintptr_t anchor = ch.c09_stack_anchor;
             const long k = static_cast<long>(operation_plus_one) - 1;
             const int n_kept = ch.c09_n_kept_row_slots;
@@ -8565,6 +8572,9 @@ lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
                       && pred_op->holders > 0
                       && pred_rec->open) {
                         is_noop = true;
+                        if (n_kept == 1 && found_q == 0 && prediction.fast) {
+                              can_latch = true;
+                        }
                   }
             } else {
                   const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
@@ -8573,6 +8583,7 @@ lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
                   }
             }
       }
+      prediction.c09_noop_fast_slot = can_latch ? self_addr : 0;
       y.vi_.hold_a_handle(out_handle, is_noop == false);
 
 }
@@ -8600,6 +8611,7 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                                  && raw == prediction.expected_value_handle
                                  && prediction.matched == prediction.n_nodes);
             if (__builtin_expect(row_ok == false, 0)) {
+                  prediction.c09_noop_fast_slot = 0;
                   if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
                         sync_lean_payloads(prediction);
                   }
@@ -8628,6 +8640,7 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       prediction.matched = 0;
       prediction.cols_written_in_row = 0;
       if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
+            prediction.c09_noop_fast_slot = 0;
             if (__builtin_expect((prediction.lean_row_delta | prediction.lean_seq_delta) != 0, 0)) {
                   sync_lean_payloads(prediction);
             }
@@ -8644,28 +8657,15 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
             if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
                   const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
-                  const std::uintptr_t anchor = ch.c09_stack_anchor;
-                  const long k = static_cast<long>(operation_plus_one) - 1;
-                  if (__builtin_expect(aux.c09_ia_armed == 0
-                                       && state.reports_on == false
-                                       && ch.c09_n_kept_row_slots == 1
-                                       && ch.c09_kept_row_slots[0] == self_addr
-                                       && ch.c09_kept_row_ops[0] == k
+                  if (__builtin_expect(prediction.c09_noop_fast_slot == self_addr
                                        && (ch.c09_chunk_active & 1) != 0
-                                       && self_addr > anchor
-                                       && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
-                                       && k >= aux.c09_pool_at_open
-                                       && k >= 0
-                                       && k < state.taken
-                                       && aux.c09_window_op_holders > 0
-                                       && pred_op != nullptr
-                                       && pred_rec != nullptr
-                                       && pred_op->holders > 0
-                                       && pred_rec->open,
+                                       && ch.c09_n_kept_row_slots == 1
+                                       && aux.c09_ia_armed == 0,
                                        1)) {
                         y.vi_.hold_a_handle(out_handle, false);
                   } else {
-                        lean_write_c09_fallback(ch, state, aux, pred_op, pred_rec, operation_plus_one, out_handle, y);
+                        lean_write_c09_fallback(ch, state, aux, prediction, pred_op, pred_rec,
+                                                operation_plus_one, out_handle, y);
                   }
             } else {
                   y.vi_.hold_a_handle(out_handle, false);
