@@ -3303,7 +3303,9 @@ struct kernel_of_a_recurrence {
             //// (4-step affine recurrence y[t] = (c2 +/- c1 * (y[t-1] +/- c0)) +/- rhs[t], where rhs[t] is either
             ////  a direct column or a single non-dependent scalar * column node: run straight from the column
             ////  without allocating workspace_of_a_run or materialising the full intermediate column)
-            if (n_dep == 4 && seg.value.kind == a_node_before && seg.value.index == dep_k[3]) {
+            //// (cut WD1: WITHDRAWN, code for one code shape (CHEATING 2) and hand-written loops inside a chunk (not A1):
+            ////  every recurrence takes the general path below; the block is deleted at the next edit)
+            if (false && n_dep == 4 && seg.value.kind == a_node_before && seg.value.index == dep_k[3]) {
                   const node_of_a_row& n0 = seg.nodes[dep_k[0]];
                   const node_of_a_row& n1 = seg.nodes[dep_k[1]];
                   const node_of_a_row& n2 = seg.nodes[dep_k[2]];
