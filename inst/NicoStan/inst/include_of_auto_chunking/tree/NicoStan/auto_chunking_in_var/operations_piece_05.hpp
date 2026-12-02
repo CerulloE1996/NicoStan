@@ -6954,6 +6954,41 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             prediction.fast = false;
             prediction.lean_nodes = 0;
       }
+      if constexpr (true) {
+            const std::uintptr_t out_handle = (static_cast<std::uintptr_t>(row) << 24)
+                                              | (operation_plus_one << 2) | bit_of_a_handle;
+            stan::math::ChainableStack::AutodiffStackStorage* const tape_w = stan::math::ChainableStack::instance_;
+            off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
+            if (__builtin_expect(tape_w != nullptr, 1)) {
+                  const ::nico::made_once_per_chain::state_of_a_chain& ch = tape_w->nico_state_of_the_chain_;
+                  bool note_needed = false;
+                  if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
+                        const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
+                        const std::uintptr_t anchor = ch.c09_stack_anchor;
+                        const bool is_noop = (aux.c09_ia_armed == 0
+                                              && reports() == false
+                                              && ch.c09_n_kept_row_slots == 0
+                                              && self_addr <= anchor
+                                              && (anchor - self_addr) < (1ULL << 20));
+                        note_needed = (is_noop == false);
+                  }
+                  if (__builtin_expect(note_needed, 0)) {
+                        y.vi_.hold_a_handle(out_handle, true);
+                  } else {
+                        y.vi_.hold_a_handle(out_handle, false);
+                  }
+                  if (ch.scalar_vec_loop_armed != 0) {
+                        if (row == aux.scalar_vec_loop_last_row + 1 && row + 1 < aux.scalar_vec_loop_rows) {
+                              aux.scalar_vec_loop_last_row = row;
+                              aux.scalar_vec_loop_nodes_since_write = 0;
+                        } else {
+                              disarm_scalar_vec_loop();
+                        }
+                  }
+            } else {
+                  y.vi_.hold_a_handle(out_handle, false);
+            }
+      } else {
       y.vi_.hold_a_handle(
           (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2) | bit_of_a_handle, true);
       if (__builtin_expect(scalar_vec_loop_armed_of_this_chain() != 0, 0)) {
@@ -6964,6 +6999,7 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             } else {
                   disarm_scalar_vec_loop();
             }
+      }
       }
       return true;
 
