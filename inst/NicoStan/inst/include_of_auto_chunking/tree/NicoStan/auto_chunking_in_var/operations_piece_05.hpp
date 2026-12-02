@@ -4441,14 +4441,24 @@ struct kernel_of_a_recurrence {
             ones = to_c + m;
             zeros = ones + m;
             }
+            bool before_filled = false;
+            const auto ensure_before = [&]() __attribute__((always_inline)) {
+                  if (before_filled) return;
+                  before[0] = first > 0 ? y[first - 1] : before_the_chunk;
+                  if (m > 1) std::copy(y + first, y + last, before + 1);
+                  before_filled = true;
+            };
+            if constexpr (false) {
             before[0] = first > 0 ? y[first - 1] : before_the_chunk;
             if (m > 1) std::copy(y + first, y + last, before + 1);
+            }
             const double* own = op.written ? op.adjoints.data() + first : nullptr;
             if (n_nodes == 1 && seg.value.kind == a_node_before && seg.value.index == 0) {
                   const node_of_a_row& node = seg.nodes[0];
                   const bool dep0 = node.arguments[0].kind == the_row_before;
                   const bool dep1 = node.arguments[1].kind == the_row_before;
                   if (dep0 != dep1) {
+                        ensure_before();
                         const double* xv = column_of_an_argument(node.arguments[0], op, columns, first, m,
                                                                  before, y + first, fill_a);
                         const double* cv = column_of_an_argument(node.arguments[1], op, columns, first, m,
@@ -4597,9 +4607,67 @@ struct kernel_of_a_recurrence {
             } else {
                   for (int k = 0; k < n_nodes; k++) need_val[k] = true;
             }
+            unsigned deferred_shift_mask = 0u;
+            if constexpr (true) {
+                  if (const_slope) {
+                        for (int k = 0; k < n_nodes; k++) {
+                              if (need_val[k] == false) continue;
+                              const node_of_a_row& nd = seg.nodes[k];
+                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                              if (nm != ::nico::chunked_var::call::of_add && nm != ::nico::chunked_var::call::of_subtract) {
+                                    continue;
+                              }
+                              const auto is_direct_col = [&](const argument_of_a_row& t) -> bool {
+                                    return t.kind == the_row_before
+                                           || (t.kind == an_operand && columns[t.index] != nullptr);
+                              };
+                              double dummy_c = 0.0;
+                              const bool c0_s1 = is_direct_col(nd.arguments[0])
+                                                 && number_of_an_argument(nd.arguments[1], op, columns, dummy_c);
+                              const bool s0_c1 = number_of_an_argument(nd.arguments[0], op, columns, dummy_c)
+                                                 && is_direct_col(nd.arguments[1]);
+                              if (c0_s1 == false && s0_c1 == false) continue;
+                              bool can_defer = true;
+                              for (int j = k + 1; j < n_nodes && can_defer; j++) {
+                                    const node_of_a_row& u = seg.nodes[j];
+                                    const bool u0_k = (u.arguments[0].kind == a_node_before && u.arguments[0].index == k);
+                                    const bool u1_k = (u.arguments[1].kind == a_node_before && u.arguments[1].index == k);
+                                    if (u0_k == false && u1_k == false) continue;
+                                    const ::nico::chunked_var::call unm = static_cast<::nico::chunked_var::call>(u.name);
+                                    if (unm == ::nico::chunked_var::call::of_add || unm == ::nico::chunked_var::call::of_subtract) {
+                                          if (need_val[j]) can_defer = false;
+                                    } else if (unm == ::nico::chunked_var::call::of_multiply) {
+                                          if (u0_k && u1_k) {
+                                                can_defer = false;
+                                          } else if (u0_k && arg_needs_val(u.arguments[1])) {
+                                                if (u.arguments[1].kind != an_operand
+                                                    || (g_scalar_mask & (1u << u.arguments[1].index)) == 0u) {
+                                                      can_defer = false;
+                                                }
+                                          } else if (u1_k && arg_needs_val(u.arguments[0])) {
+                                                if (u.arguments[0].kind != an_operand
+                                                    || (g_scalar_mask & (1u << u.arguments[0].index)) == 0u) {
+                                                      can_defer = false;
+                                                }
+                                          }
+                                          if (need_val[j]) can_defer = false;
+                                    } else {
+                                          can_defer = false;
+                                    }
+                              }
+                              if (can_defer) {
+                                    deferred_shift_mask |= (1u << k);
+                                    need_val[k] = false;
+                              }
+                        }
+                  }
+            }
             for (int k = 0; k < n_nodes; k++) {
-                  if (!need_val[k]) continue;
+                  if (need_val[k] == false) continue;
                   const node_of_a_row& node = seg.nodes[k];
+                  if (node.arguments[0].kind == the_row_before || node.arguments[1].kind == the_row_before) {
+                        ensure_before();
+                  }
                   double* const out_k = values + static_cast<long>(k) * m;
                   double num0 = 0.0;
                   double num1 = 0.0;
@@ -4705,6 +4773,7 @@ struct kernel_of_a_recurrence {
                   }
                   }
             } else if (reads_before) {
+                  ensure_before();
                   std::fill(ones, ones + m, 1.0);
                   std::fill(zeros, zeros + m, 0.0);
                   for (int k = 0; k < n_nodes; k++) {
@@ -4875,6 +4944,57 @@ struct kernel_of_a_recurrence {
                               give_scaled_stable(target, adj_k, sc_k * sv);
                               return;
                         }
+                        if constexpr (true) {
+                              if (other.kind == a_node_before && (deferred_shift_mask & (1u << other.index)) != 0u) {
+                                    if (g[target.index] == nullptr) return;
+                                    const node_of_a_row& sn = seg.nodes[other.index];
+                                    const bool is_sub = (static_cast<::nico::chunked_var::call>(sn.name)
+                                                         == ::nico::chunked_var::call::of_subtract);
+                                    double scalar_c = 0.0;
+                                    const bool a0_is_num = number_of_an_argument(sn.arguments[0], op, columns, scalar_c);
+                                    const argument_of_a_row& col_arg = a0_is_num ? sn.arguments[1] : sn.arguments[0];
+                                    if (a0_is_num == false) {
+                                          (void)number_of_an_argument(sn.arguments[1], op, columns, scalar_c);
+                                    }
+                                    const double sign_col = (a0_is_num && is_sub) ? -1.0 : 1.0;
+                                    const double sign_c = (a0_is_num == false && is_sub) ? -1.0 : 1.0;
+                                    double dot_col = 0.0;
+                                    if (col_arg.kind == the_row_before) {
+                                          if (m > 0) {
+                                                const double b0 = first > 0 ? y[first - 1] : before_the_chunk;
+                                                dot_col = adj_k[0] * b0;
+                                                const double* __restrict__ yp = y + first - 1;
+                                                for (long j = 1; j < m; j++) dot_col = dot_col + adj_k[j] * yp[j];
+                                          }
+                                    } else {
+                                          const double* __restrict__ cp = columns[col_arg.index] + first;
+                                          for (long j = 0; j < m; j++) dot_col = dot_col + adj_k[j] * cp[j];
+                                    }
+                                    double sum_adj = 0.0;
+                                    if (has_sum_a && adj_k == a) {
+                                          sum_adj = sum_a;
+                                    } else {
+                                          for (long j = 0; j < m; j++) sum_adj = sum_adj + adj_k[j];
+                                    }
+                                    g[target.index][0] = g[target.index][0]
+                                        + sc_k * (sign_col * dot_col + (sign_c * scalar_c) * sum_adj);
+                                    return;
+                              }
+                              if (other.kind == the_row_before && target.kind == an_operand
+                                  && (g_scalar_mask & (1u << target.index)) != 0u) {
+                                    if (g[target.index] == nullptr) return;
+                                    double dot_b = 0.0;
+                                    if (m > 0) {
+                                          const double b0 = first > 0 ? y[first - 1] : before_the_chunk;
+                                          dot_b = adj_k[0] * b0;
+                                          const double* __restrict__ yp = y + first - 1;
+                                          for (long j = 1; j < m; j++) dot_b = dot_b + adj_k[j] * yp[j];
+                                    }
+                                    g[target.index][0] = g[target.index][0] + sc_k * dot_b;
+                                    return;
+                              }
+                              if (other.kind == the_row_before) ensure_before();
+                        }
                         const double* ocol = column_of_an_argument(other, op, columns, first, m, before, values, fill_buf);
                         if (target.kind == an_operand) {
                               if (g[target.index] == nullptr) return;
@@ -4943,6 +5063,33 @@ struct kernel_of_a_recurrence {
                               continue;
                         }
                         if (const_slope && node.name == static_cast<int>(::nico::chunked_var::call::of_multiply)) {
+                              if constexpr (true) {
+                                    if (node.arguments[0].kind == an_operand && node.arguments[1].kind == an_operand) {
+                                          const int i0 = node.arguments[0].index;
+                                          const int i1 = node.arguments[1].index;
+                                          const bool s0 = ((g_scalar_mask & (1u << i0)) != 0u) && g[i0] != nullptr;
+                                          const bool s1 = ((g_scalar_mask & (1u << i1)) != 0u) && g[i1] != nullptr;
+                                          if (s0 != s1) {
+                                                const int s_idx = s0 ? i0 : i1;
+                                                const int v_idx = s0 ? i1 : i0;
+                                                if (columns[v_idx] != nullptr && g[v_idx] != nullptr
+                                                    && (g_scalar_mask & (1u << v_idx)) == 0u
+                                                    && (g[v_idx] + first) != (columns[v_idx] + first)) {
+                                                      const double* __restrict__ vc = columns[v_idx] + first;
+                                                      double* __restrict__ vg = g[v_idx] + first;
+                                                      const double sc_sv = sc_k * number_of(op.operands[s_idx]);
+                                                      double dot_v = 0.0;
+                                                      for (long j = 0; j < m; j++) {
+                                                            const double aj = adj_k[j];
+                                                            dot_v = dot_v + aj * vc[j];
+                                                            vg[j] = vg[j] + sc_sv * aj;
+                                                      }
+                                                      g[s_idx][0] = g[s_idx][0] + sc_k * dot_v;
+                                                      continue;
+                                                }
+                                          }
+                                    }
+                              }
                               if (arg_needs_val(node.arguments[0])) {
                                     give_mul_sc(node.arguments[0], node.arguments[1], adj_k, sc_k, fill_c);
                               }
@@ -4950,6 +5097,9 @@ struct kernel_of_a_recurrence {
                                     give_mul_sc(node.arguments[1], node.arguments[0], adj_k, sc_k, fill_a);
                               }
                               continue;
+                        }
+                        if (node.arguments[0].kind == the_row_before || node.arguments[1].kind == the_row_before) {
+                              ensure_before();
                         }
                         const double* adj_in = adj_k;
                         if (sc_k != 1.0) {

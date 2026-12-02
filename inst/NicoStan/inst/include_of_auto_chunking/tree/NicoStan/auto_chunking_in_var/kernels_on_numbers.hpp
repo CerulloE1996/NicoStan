@@ -4932,6 +4932,31 @@ struct closing_normal_lpdf {
                           const S& sigma) {
 
             static constexpr const char* function = "normal_lpdf";
+            values_t z(op.scratch.col(0).data(), n);
+            double sum_z2 = 0.0;
+            if constexpr (true) {
+                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
+                        values_t inv_s(op.scratch.col(1).data(), n);
+                        inv_s = sigma.inverse();
+                        z = (y - mu) * inv_s;
+                  } else {
+                        z = (y - mu) * inverse_of(sigma);
+                  }
+                  sum_z2 = z.square().sum();
+                  check_once_or_each(op, 0, y, [&](const auto& v) {
+                        if (__builtin_expect(std::isnan(sum_z2) || n == 0, 0)) {
+                              if (may_hold_a_nan(v)) stan::math::check_not_nan(function, "Random variable", v);
+                        }
+                  });
+                  check_once_or_each(op, 1, mu, [&](const auto& v) {
+                        if (may_hold_a_value_not_finite(v)) stan::math::check_finite(function, "Location parameter", v);
+                  });
+                  check_once_or_each(op, 2, sigma, [&](const auto& v) {
+                        if (may_hold_a_value_not_positive(v)) {
+                              stan::math::check_positive(function, "Scale parameter", v);
+                        }
+                  });
+            } else {
             check_once_or_each(op, 0, y, [&](const auto& v) {
                   if (may_hold_a_nan(v)) stan::math::check_not_nan(function, "Random variable", v);
             });
@@ -4943,19 +4968,10 @@ struct closing_normal_lpdf {
                         stan::math::check_positive(function, "Scale parameter", v);
                   }
             });
-            values_t z(op.scratch.col(0).data(), n);
-            if constexpr (true) {
-                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
-                        values_t inv_s(op.scratch.col(1).data(), n);
-                        inv_s = sigma.inverse();
-                        z = (y - mu) * inv_s;
-                  } else {
-                        z = (y - mu) * inverse_of(sigma);
-                  }
-            } else {
             z = (y - mu) * sigma.inverse();
+            sum_z2 = z.square().sum();
             }
-            double logp = -0.5 * z.square().sum();
+            double logp = -0.5 * sum_z2;
             //// (cut SZ1: under the flag, stock's size terms are made once by value_made_once; a vector sigma's sum of
             ////  log(sigma) over all N is carried chunk by chunk for it. Else, a loop's consumer, the chunk's own terms)
             if (op.its_value_is_made_once) {
@@ -5033,10 +5049,21 @@ struct closing_std_normal_lpdf {
                           const Y& y) {
 
             //// (cut MF1 (iv): stock's check, kept by check_in_stocks_order)
-            check_in_stocks_order(op, !is_one(op.operands[0]), [&]() {
+            double logp = 0.0;
+            if constexpr (true) {
+                  const double sum_sq = y.square().sum();
+                  check_in_stocks_order(op, is_one(op.operands[0]) == false, [&]() {
+                        if (__builtin_expect(std::isnan(sum_sq) || n == 0, 0)) {
+                              if (may_hold_a_nan(y)) stan::math::check_not_nan("std_normal_lpdf", "Random variable", y);
+                        }
+                  });
+                  logp = -0.5 * sum_sq;
+            } else {
+            check_in_stocks_order(op, is_one(op.operands[0]) == false, [&]() {
                   if (may_hold_a_nan(y)) stan::math::check_not_nan("std_normal_lpdf", "Random variable", y);
             });
-            double logp = -0.5 * y.square().sum();
+            logp = -0.5 * y.square().sum();
+            }
             //// (cut SZ1: stock's NEG_LOG_SQRT_TWO_PI N once after the last chunk, value_made_once; here only where the
             ////  value is not made once, a loop's consumer)
             if (op.propto == false && op.its_value_is_made_once == false) logp += stan::math::NEG_LOG_SQRT_TWO_PI * n;

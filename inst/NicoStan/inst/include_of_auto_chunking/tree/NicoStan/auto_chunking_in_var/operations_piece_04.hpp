@@ -2732,6 +2732,49 @@ struct kernel_of_a_chain_of_arithmetic {
                   }
                   return;
             }
+            if constexpr (true) {
+                  if (op.n_operands == 2 && c.steps == 2 && n > 0
+                      && c.step[1].kind == chain_function && c.step[1].in[0] == first_step_of_a_chain
+                      && ((c.gather_table_mask | c.gather_index_mask) == 0)
+                      && op.keeps_its_values == false && op.original < 0) {
+                        const int k0 = c.step[0].kind;
+                        const int in0 = c.step[0].in[0];
+                        const int in1 = c.step[0].in[1];
+                        const bool o0_one = is_one(op.operands[0]);
+                        const bool o1_one = is_one(op.operands[1]);
+                        if ((k0 == chain_multiply || k0 == chain_divide || k0 == chain_add || k0 == chain_subtract)
+                            && ((in0 == 0 && in1 == 1) || (in0 == 1 && in1 == 0))
+                            && (o0_one != o1_one)) {
+                              const int v_idx = o0_one ? 1 : 0;
+                              const int s_idx = o0_one ? 0 : 1;
+                              const bool v_is_first = (in0 == v_idx);
+                              if ((k0 != chain_divide || v_is_first) && small_vector(op.operands[v_idx]) == false) {
+                                    const double* __restrict__ x = column_of(op, v_idx, b, n, true);
+                                    const double s = number_of(op.operands[s_idx]);
+                                    double* __restrict__ buf = (n <= op.scratch.rows() && op.scratch.cols() > 0)
+                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
+                                    if (k0 == chain_multiply) {
+                                          for (long i = 0; i < n; i++) buf[i] = x[i] * s;
+                                    } else if (k0 == chain_divide) {
+                                          for (long i = 0; i < n; i++) buf[i] = x[i] / s;
+                                    } else if (k0 == chain_add) {
+                                          for (long i = 0; i < n; i++) buf[i] = x[i] + s;
+                                    } else if (v_is_first) {
+                                          for (long i = 0; i < n; i++) buf[i] = x[i] - s;
+                                    } else {
+                                          for (long i = 0; i < n; i++) buf[i] = s - x[i];
+                                    }
+                                    c.values_of_step[1](buf, op.values.data(), n);
+                                    if (op.adjoints.data() != nullptr && n <= op.scratch.rows()) {
+                                          op.chain_steps_of_chunk = chunks_begun_in_the_thread;
+                                          op.chain_steps_first = b;
+                                          op.chain_steps_count = n;
+                                    }
+                                    return;
+                              }
+                        }
+                  }
+            }
             const std::uint16_t omask = scalar_operand_mask(op);
             long at_place[max_operands];
             const long room = room_of_the_operands(op, n, 0xFFFFu, omask, at_place);
@@ -2823,6 +2866,81 @@ struct kernel_of_a_chain_of_arithmetic {
                         add_into_the_operand(op, 0, b, n, column_t(tmp, n));
                   }
                   return;
+            }
+            if constexpr (true) {
+                  if (L == 2 && c.steps == 2 && n > 0 && op.written
+                      && c.step[1].kind == chain_function && c.step[1].in[0] == first_step_of_a_chain
+                      && ((c.adjoint_skips_input_mask >> 1) & 1u) != 0u
+                      && ((c.gather_table_mask | c.gather_index_mask) == 0)) {
+                        const int k0 = c.step[0].kind;
+                        const int in0 = c.step[0].in[0];
+                        const int in1 = c.step[0].in[1];
+                        const bool o0_one = is_one(op.operands[0]);
+                        const bool o1_one = is_one(op.operands[1]);
+                        if ((k0 == chain_multiply || k0 == chain_divide || k0 == chain_add || k0 == chain_subtract)
+                            && ((in0 == 0 && in1 == 1) || (in0 == 1 && in1 == 0))
+                            && (o0_one != o1_one)) {
+                              const int v_idx = o0_one ? 1 : 0;
+                              const int s_idx = o0_one ? 0 : 1;
+                              const bool v_is_first = (in0 == v_idx);
+                              if ((k0 != chain_divide || v_is_first)
+                                  && small_vector(op.operands[v_idx]) == false
+                                  && adjoints_go_to(op, s_idx) == false) {
+                                    if (adjoints_go_to(op, v_idx) == false) return;
+                                    double* __restrict__ tmp = (n <= op.scratch.rows() && op.scratch.cols() > 0)
+                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
+                                    c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), tmp, n);
+                                    const double s = number_of(op.operands[s_idx]);
+                                    const bool is_div = (k0 == chain_divide);
+                                    const double scale = (k0 == chain_multiply) ? s
+                                        : ((k0 == chain_subtract && v_is_first == false) ? -1.0 : 1.0);
+                                    const state_of_the_thread& st_ch = state_of_this_thread();
+                                    const bool not_seeded
+                                        = (static_cast<const heap_state_of_the_thread&>(st_ch).aux.c09_seeded_pass_of_the_evaluation
+                                           != st_ch.evaluations);
+                                    operation* const h = op.helds_in_the_plan[v_idx] != nullptr
+                                        ? op.helds_in_the_plan[v_idx] : op.operands[v_idx].held_in_the_plan;
+                                    if (not_seeded && h != nullptr && h->adjoints.data() != nullptr
+                                        && h->adjoints.data() != op.adjoints.data()
+                                        && op.operands[v_idx].positions == nullptr
+                                        && rows_for(op, v_idx) == nullptr) {
+                                          double* __restrict__ dst = h->adjoints.data();
+                                          if (h->written) {
+                                                if (is_div) {
+                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i] / s;
+                                                } else if (scale == 1.0) {
+                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i];
+                                                } else if (scale == -1.0) {
+                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] - tmp[i];
+                                                } else {
+                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i] * scale;
+                                                }
+                                          } else {
+                                                if (is_div) {
+                                                      for (long i = 0; i < n; i++) dst[i] = tmp[i] / s;
+                                                } else if (scale == 1.0) {
+                                                      std::memcpy(dst, tmp, static_cast<std::size_t>(n) * sizeof(double));
+                                                } else if (scale == -1.0) {
+                                                      for (long i = 0; i < n; i++) dst[i] = -tmp[i];
+                                                } else {
+                                                      for (long i = 0; i < n; i++) dst[i] = tmp[i] * scale;
+                                                }
+                                                h->written = true;
+                                          }
+                                    } else {
+                                          if (is_div) {
+                                                for (long i = 0; i < n; i++) tmp[i] = tmp[i] / s;
+                                          } else if (scale == -1.0) {
+                                                for (long i = 0; i < n; i++) tmp[i] = -tmp[i];
+                                          } else if (scale != 1.0) {
+                                                for (long i = 0; i < n; i++) tmp[i] = tmp[i] * scale;
+                                          }
+                                          add_into_the_operand(op, v_idx, b, n, column_t(tmp, n));
+                                    }
+                                    return;
+                              }
+                        }
+                  }
             }
             bool has_adj[max_operands] = {};
             bool any = false;
