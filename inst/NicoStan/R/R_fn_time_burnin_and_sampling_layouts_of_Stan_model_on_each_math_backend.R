@@ -606,19 +606,15 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     rows[[column]] <-  NA_real_
               }
               had_seconds_per_iteration <-  !is.na(rows$seconds_per_iteration)
-              not_per_step_yet <-  is.na(rows$time_unit) | rows$time_unit != "seconds per leapfrog step"
+              # not_per_step_yet <-  is.na(rows$time_unit) | rows$time_unit != "seconds per leapfrog step"
+              not_per_step_yet <-  is.na(rows$seconds_per_leapfrog_step)
               if (any(not_per_step_yet)) {
                     raw_of_a_step <-  c("seconds_of_the_timed_call", "n_iterations_of_long_call", "L_of_the_timed_call")
                     step <-  rep(NA_real_, nrow(rows))
                     if (all(raw_of_a_step %in% names(rows))) {
                           step <-  rows$seconds_of_the_timed_call / (rows$n_iterations_of_long_call * rows$L_of_the_timed_call)
                     }
-                    factor_to_a_step <-  step / rows$seconds_per_iteration
                     rows$seconds_per_leapfrog_step[not_per_step_yet] <-  step[not_per_step_yet]
-                    rows$seconds_per_draw_over_all_chains[not_per_step_yet] <-  (rows$seconds_per_draw_over_all_chains * factor_to_a_step)[not_per_step_yet]
-                    rows$TP_iter[not_per_step_yet] <-  (rows$TP_iter / factor_to_a_step)[not_per_step_yet]
-                    rows$seconds_per_iteration[not_per_step_yet] <-  step[not_per_step_yet]
-                    rows$time_unit[not_per_step_yet] <-  "seconds per leapfrog step"
               }
               ## (a row that had seconds but cannot give seconds_per_leapfrog_step, e.g. a row saved before the timed
               ##  call's seconds were kept: the file is never rewritten, so no saved row is lost and nothing that is not
@@ -627,10 +623,18 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                     stop(paste0("E5_DEBUG: ", output_file, " holds rows with no seconds_per_leapfrog_step (no timed call, ",
                                 "iterations and L saved); it is never rewritten: run again under a new label."))
               }
-              columns_of_seconds_kept <-  c("seconds_per_leapfrog_step", "seconds_per_iteration", "seconds_per_draw_over_all_chains",
-                                            "seconds_cap", "seconds_per_lp_grad_call", "seconds_of_the_timed_call",
-                                            "user_CPU_seconds_of_long_call", "kernel_CPU_seconds_of_long_call")
-              for (column in setdiff(grep("seconds", names(rows), value = TRUE), columns_of_seconds_kept)) rows[[column]] <-  NA_real_
+              # columns_of_seconds_kept <-  c("seconds_per_leapfrog_step", "seconds_per_iteration", "seconds_per_draw_over_all_chains",
+              #                               "seconds_cap", "seconds_per_lp_grad_call", "seconds_of_the_timed_call",
+              #                               "user_CPU_seconds_of_long_call", "kernel_CPU_seconds_of_long_call")
+              # for (column in setdiff(grep("seconds", names(rows), value = TRUE), columns_of_seconds_kept)) rows[[column]] <-  NA_real_
+              ## (the only time column ever written to the CSV is seconds_per_leapfrog_step = time / (L * n_iter);
+              ##  every other time, seconds and TP_iter column is dropped while hardware counter columns stay intact)
+              columns_of_time_to_drop <-  setdiff(grep("(^TP_iter$|^sampling_timing_attempts_URL_encoded_JSON$|seconds|time_unit)",
+                                                       names(rows), value = TRUE, ignore.case = TRUE),
+                                                  "seconds_per_leapfrog_step")
+              if (length(columns_of_time_to_drop) > 0) {
+                    rows <-  rows[, setdiff(names(rows), columns_of_time_to_drop), drop = FALSE]
+              }
               utils::write.csv(rows, output_file, row.names = FALSE)
               return(value_not_printed <- rows_of_this_layout)
 
@@ -799,7 +803,12 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                   !(rows_saved$timed_with_the_short_call_only %in% TRUE) &
                                   (as.POSIXct(rows_saved$saved_at) >= time_this_R_process_started), ]
               if (nrow(rows) == 0) return(Inf)
-              return(min(rows$seconds_per_iteration, na.rm = TRUE))
+              # return(min(rows$seconds_per_iteration, na.rm = TRUE))
+              if ("seconds_per_leapfrog_step" %in% names(rows)) {
+                    L_col <-  if ("L" %in% names(rows)) rows$L else 1
+                    return(min(rows$seconds_per_leapfrog_step * L_col, na.rm = TRUE))
+              }
+              return(Inf)
         }
 
         seconds_of_short_call <-  seconds_of_the_short_call_that_screens_each_layout
@@ -1678,24 +1687,38 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                                  layout$num_chunks)
                           if (!is.null(saved_rows_of_this_layout)) {
                                 saved_row <-  saved_rows_of_this_layout[nrow(saved_rows_of_this_layout), ]
+                                step_of_saved_row <-  if ("seconds_per_leapfrog_step" %in% names(saved_row)) saved_row$seconds_per_leapfrog_step else NA_real_
+                                TP_iter_of_saved_row <-  if (isTRUE(step_of_saved_row > 0)) saved_row$n_chains / step_of_saved_row else NA_real_
+                                draw_of_saved_row <-  if (isTRUE(step_of_saved_row > 0)) step_of_saved_row / saved_row$n_chains else NA_real_
+                                # message(paste0("  sampling ", n_chains, " x ", threads_per_chain, " / ",
+                                #                layout$num_chunks, ": already timed (saved at ",
+                                #                saved_row$saved_at, ", TP_iter ",
+                                #                formatC(saved_row$TP_iter, format = "f", digits = 2),
+                                #                "): not timed again"))
                                 message(paste0("  sampling ", n_chains, " x ", threads_per_chain, " / ",
                                                layout$num_chunks, ": already timed (saved at ",
-                                               saved_row$saved_at, ", TP_iter ",
-                                               formatC(saved_row$TP_iter, format = "f", digits = 2),
-                                               "): not timed again"))
+                                               saved_row$saved_at, ", ",
+                                               formatC(step_of_saved_row, format = "e", digits = 4),
+                                               " s per leapfrog step): not timed again"))
+                                # fastest_seconds_per_draw_of_sampling_so_far <-
+                                #       min(fastest_seconds_per_draw_of_sampling_so_far,
+                                #           saved_row$seconds_per_draw_over_all_chains, na.rm = TRUE)
                                 fastest_seconds_per_draw_of_sampling_so_far <-
                                       min(fastest_seconds_per_draw_of_sampling_so_far,
-                                          saved_row$seconds_per_draw_over_all_chains, na.rm = TRUE)
-                                if (isTRUE(saved_row$seconds_per_iteration > 0)) {
-                                      ## (a row saved per leapfrog step sizes the next call at this library's L)
-                                      seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
-                                                                                       saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
+                                          draw_of_saved_row, na.rm = TRUE)
+                                # if (isTRUE(saved_row$seconds_per_iteration > 0)) {
+                                #       ## (a row saved per leapfrog step sizes the next call at this library's L)
+                                #       seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
+                                #                                                        saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
+                                if (isTRUE(step_of_saved_row > 0)) {
+                                      seconds_per_iteration_of_the_saved_row <-  step_of_saved_row * L_and_N_iter$L
                                       N_iter_of_sampling_calls <-  max(1, round(
                                             seconds_aimed_at_by_the_call_after_a_saved_layout /
                                             seconds_per_iteration_of_the_saved_row))
                                 }
                                 all_rows[[length(all_rows) + 1]] <-  saved_row
-                                TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
+                                # TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
+                                TP_iter_of_grid <-  c(TP_iter_of_grid, TP_iter_of_saved_row)
                                 ## (the largest N_chunks is the fastest: twice it is timed too, as below)
                                 if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
                                       num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
@@ -2317,14 +2340,17 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                                                                  num_chunks)
                           if (!is.null(saved_rows_of_this_layout)) {
                                 saved_row <-  saved_rows_of_this_layout[nrow(saved_rows_of_this_layout), ]
+                                step_of_saved_row <-  if ("seconds_per_leapfrog_step" %in% names(saved_row)) saved_row$seconds_per_leapfrog_step else NA_real_
+                                TP_iter_of_saved_row <-  if (isTRUE(step_of_saved_row > 0)) saved_row$n_chains / step_of_saved_row else NA_real_
                                 ## (a saved row is per leapfrog step, as fn_write_rows writes every row: its seconds
                                 ##  per iteration at this library's L, the unit of the burn-in seconds timed here, from
                                 ##  seconds_per_leapfrog_step, as the sampling saved-row reader does)
-                                seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
-                                      saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
+                                # seconds_per_iteration_of_the_saved_row <-  if (isTRUE(saved_row$time_unit == "seconds per leapfrog step"))
+                                #       saved_row$seconds_per_leapfrog_step * L_and_N_iter$L else saved_row$seconds_per_iteration
+                                seconds_per_iteration_of_the_saved_row <-  step_of_saved_row * L_and_N_iter$L
                                 message(paste0("  burn-in ", n_chains_burnin, " x ", threads_per_chain, " / ",
                                                num_chunks, ": already timed (saved at ", saved_row$saved_at,
-                                               ", ", formatC(saved_row$seconds_per_leapfrog_step, format = "e",
+                                               ", ", formatC(step_of_saved_row, format = "e",
                                                              digits = 4),
                                                " s per leapfrog step): not timed again"))
                                 fastest_seconds_per_iteration_of_burnin_so_far <-
@@ -2336,7 +2362,8 @@ fn_time_burnin_and_sampling_layouts_of_Stan_model_on_each_math_backend <-  funct
                                             seconds_per_iteration_of_the_saved_row))
                                 }
                                 all_rows[[length(all_rows) + 1]] <-  saved_row
-                                TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
+                                # TP_iter_of_grid <-  c(TP_iter_of_grid, saved_row$TP_iter)
+                                TP_iter_of_grid <-  c(TP_iter_of_grid, TP_iter_of_saved_row)
                                 ## (the largest N_chunks is the fastest: twice it is timed too, as below)
                                 if (chunk_search_of_this_grid && (index_of_num_chunks == length(num_chunks_of_grid))) {
                                       num_chunks_of_grid <-  fn_num_chunks_of_grid_with_the_next_count_of_the_chunk_search(
