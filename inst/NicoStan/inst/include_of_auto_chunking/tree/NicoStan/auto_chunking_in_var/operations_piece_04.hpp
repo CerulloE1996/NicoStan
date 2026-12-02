@@ -2142,6 +2142,13 @@ __attribute__((always_inline)) inline const double* value_of_a_row_of_an_operati
 inline bool row_is_written(const recurrence_of_an_operation& rec,
                            const long i) {
 
+      if constexpr (true) {
+            prediction_of_a_recurrence& pr = state_of_this_thread().recording;
+            if (__builtin_expect(pr.fast, 0) && pr.rec == &rec && pr.segment != nullptr
+                && pr.row > pr.segment->last_row + 1) {
+                  pr.segment->last_row = pr.row - 1;
+            }
+      }
       if (rec.pattern_of_row != nullptr) {
             return i >= 0 && i < rec.patterned_rows && rec.pattern_of_row[i] >= 0;
       }
@@ -2156,6 +2163,13 @@ inline bool rows_hold_a_written_row(const recurrence_of_an_operation& rec,
                                     const long b,
                                     const long n) {
 
+      if constexpr (true) {
+            prediction_of_a_recurrence& pr = state_of_this_thread().recording;
+            if (__builtin_expect(pr.fast, 0) && pr.rec == &rec && pr.segment != nullptr
+                && pr.row > pr.segment->last_row + 1) {
+                  pr.segment->last_row = pr.row - 1;
+            }
+      }
       if (rec.pattern_of_row != nullptr) {
             return rec.patterned_last >= b && rec.patterned_first <= b + n - 1;
       }
@@ -2229,7 +2243,7 @@ __attribute__((noinline)) inline stan::math::var row_of_an_operation_the_whole_w
       //// (the row confirmed: the recurrence's last row written, and the rows of the operations it reads that
       ////  are no recurrence, are their handles)
       if (prediction.fast) {
-            if (k == prediction.held && i == prediction.segment->last_row) {
+            if (k == prediction.held && i == prediction.row - 1) {
                   return stan::math::var(reinterpret_cast<stan::math::vari*>(handle_of_a_row(k, i)));
             }
             for (int m = 0; m < prediction.n_sources_with_no_recurrence; m++) {

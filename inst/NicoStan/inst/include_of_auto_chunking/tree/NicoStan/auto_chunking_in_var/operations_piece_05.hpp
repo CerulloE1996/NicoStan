@@ -1831,6 +1831,12 @@ inline bool node_is_in_the_ring(const ring_of_the_thread& recorded,
 }
 __attribute__((noinline)) inline void sync_lean_payloads(prediction_of_a_recurrence& prediction) {
 
+      if constexpr (true) {
+            if (prediction.fast && prediction.segment != nullptr
+                && prediction.row > prediction.segment->last_row + 1) {
+                  prediction.segment->last_row = prediction.row - 1;
+            }
+      }
       if (prediction.lean_base_handle != 0) {
             const long cur_seq = sequence_of_a_handle(prediction.lean_base_handle);
             prediction.sequence = cur_seq;
@@ -4441,7 +4447,9 @@ struct kernel_of_a_recurrence {
                                      const long first,
                                      const long last,
                                      double carry,
-                                     const unsigned g_scalar_mask) {
+                                     const unsigned g_scalar_mask,
+                                     const recurrence_of_an_operation* const rev_cache_rec,
+                                     const long rev_cache_eval_id) {
 
             const long m = last - first + 1;
             const int n_nodes = seg.n_nodes;
@@ -4542,120 +4550,185 @@ struct kernel_of_a_recurrence {
                         return carry;
                   }
             }
-            const bool reads_before = a_row_reads_the_row_before(seg);
-            bool depends[most_nodes_of_a_row] = {};
-            if (reads_before) nodes_that_read_the_row_before(seg, depends);
-            bool const_slope = reads_before;
-            double d_before_scalar = 0.0;
-            if (const_slope) {
-                  double slope[most_nodes_of_a_row] = {};
-                  const auto arg_is_dep = [&](const argument_of_a_row& t) {
-                        return t.kind == the_row_before || (t.kind == a_node_before && depends[t.index]);
-                  };
-                  const auto arg_slope = [&](const argument_of_a_row& t) {
-                        return t.kind == the_row_before
-                            ? 1.0
-                            : (t.kind == a_node_before && depends[t.index] ? slope[t.index] : 0.0);
-                  };
-                  const auto arg_scalar = [&](const argument_of_a_row& t, double& out_val) {
-                        if (t.kind == a_number) { out_val = t.number; return true; }
-                        if (t.kind == an_operand && is_one(op.operands[t.index])) {
-                              out_val = number_of(op.operands[t.index]);
-                              return true;
-                        }
-                        return false;
-                  };
-                  //// (cut CS1: stock's reverse takes the adjoint back node by node from the last; one slope composed
-                  ////  forward gives the same number only when the dependent nodes have partials of exactly +-1 but
-                  ////  for at most one multiply, so an add or a subtract with both arguments dependent, or more than
-                  ////  one dependent multiply, leaves this arm for the node-by-node reverse below)
-                  int dependent_multiplies = 0;
-                  for (int k = 0; k < n_nodes; k++) {
-                        if (!depends[k]) { slope[k] = 0.0; continue; }
-                        const node_of_a_row& nd = seg.nodes[k];
-                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
-                        const bool both_dependent = arg_is_dep(nd.arguments[0]) && arg_is_dep(nd.arguments[1]);
-                        if ((nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract)
-                            && both_dependent) {
-                              const_slope = false;
-                              break;
-                        }
-                        if (nm == ::nico::chunked_var::call::of_multiply && ++dependent_multiplies > 1) {
-                              const_slope = false;
-                              break;
-                        }
-                        if (nm == ::nico::chunked_var::call::of_add) {
-                              slope[k] = arg_slope(nd.arguments[0]) + arg_slope(nd.arguments[1]);
-                        } else if (nm == ::nico::chunked_var::call::of_subtract) {
-                              slope[k] = arg_slope(nd.arguments[0]) - arg_slope(nd.arguments[1]);
-                        } else if (nm == ::nico::chunked_var::call::of_multiply) {
-                              const bool d0 = arg_is_dep(nd.arguments[0]);
-                              const bool d1 = arg_is_dep(nd.arguments[1]);
-                              double sv = 0.0;
-                              if (d0 && d1) {
-                                    const_slope = false;
-                                    break;
-                              } else if (d0 && arg_scalar(nd.arguments[1], sv)) {
-                                    slope[k] = arg_slope(nd.arguments[0]) * sv;
-                              } else if (d1 && arg_scalar(nd.arguments[0], sv)) {
-                                    slope[k] = sv * arg_slope(nd.arguments[1]);
-                              } else {
-                                    const_slope = false;
-                                    break;
-                              }
-                        } else {
-                              const_slope = false;
-                              break;
-                        }
+            unsigned g_nz_mask = 0u;
+            unsigned col_mask = 0u;
+            bool rev_run_hit = false;
+            if (rev_cache_rec != nullptr) {
+                  for (int j = 0; j < op.n_operands; j++) {
+                        if (g[j] != nullptr) g_nz_mask |= (1u << j);
+                        if (columns[j] != nullptr) col_mask |= (1u << j);
                   }
-                  if (const_slope) {
-                        d_before_scalar = seg.value.kind == the_row_before
-                            ? 1.0
-                            : (seg.value.kind == a_node_before && depends[seg.value.index]
-                                   ? slope[seg.value.index]
-                                   : 0.0);
-                        if (!std::isfinite(d_before_scalar)) const_slope = false;
-                  }
+                  rev_run_hit = (rev_cache_rec->rev_run_cache_valid
+                                 && rev_cache_rec->rev_run_cache_eval == rev_cache_eval_id
+                                 && rev_cache_rec->rev_run_cache_op == static_cast<const void*>(&op)
+                                 && rev_cache_rec->rev_run_cache_seg == static_cast<const void*>(&seg)
+                                 && rev_cache_rec->rev_run_cache_g_nz_mask == g_nz_mask
+                                 && rev_cache_rec->rev_run_cache_g_scalar_mask == g_scalar_mask
+                                 && rev_cache_rec->rev_run_cache_col_mask == col_mask);
             }
+            bool reads_before = false;
+            unsigned depends_mask = 0u;
+            bool const_slope = false;
+            double d_before_scalar = 0.0;
+            double d2_cached = 0.0;
+            double d3_cached = 0.0;
+            double d4_cached = 0.0;
+            bool horner_ok_cached = false;
+            unsigned need_val_mask = 0u;
+            unsigned deferred_shift_mask = 0u;
             const auto arg_needs_val = [&](const argument_of_a_row& other) {
                   return (other.kind == an_operand && g[other.index] != nullptr)
                       || other.kind == a_node_before;
             };
-            bool need_val[most_nodes_of_a_row] = {};
-            if (const_slope) {
-                  for (int k = n_nodes - 1; k >= 0; k--) {
-                        const node_of_a_row& nd = seg.nodes[k];
-                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
-                        if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) continue;
-                        if (nm == ::nico::chunked_var::call::of_multiply) {
-                              if (nd.arguments[0].kind == a_node_before
-                                  && arg_needs_val(nd.arguments[1])) {
-                                    need_val[nd.arguments[0].index] = true;
-                              }
-                              if (nd.arguments[1].kind == a_node_before
-                                  && arg_needs_val(nd.arguments[0])) {
-                                    need_val[nd.arguments[1].index] = true;
-                              }
-                              continue;
-                        }
-                        need_val[k] = true;
-                        if (nd.arguments[0].kind == a_node_before) need_val[nd.arguments[0].index] = true;
-                        if (nd.arguments[1].kind == a_node_before) need_val[nd.arguments[1].index] = true;
-                  }
-                  for (int k = n_nodes - 1; k >= 0; k--) {
-                        if (!need_val[k]) continue;
-                        const node_of_a_row& nd = seg.nodes[k];
-                        if (nd.arguments[0].kind == a_node_before) need_val[nd.arguments[0].index] = true;
-                        if (nd.arguments[1].kind == a_node_before) need_val[nd.arguments[1].index] = true;
-                  }
+            if (rev_run_hit) {
+                  reads_before = rev_cache_rec->rev_run_cache_reads_before;
+                  depends_mask = rev_cache_rec->rev_run_cache_depends_mask;
+                  const_slope = rev_cache_rec->rev_run_cache_const_slope;
+                  d_before_scalar = rev_cache_rec->rev_run_cache_d_before;
+                  d2_cached = rev_cache_rec->rev_run_cache_d2;
+                  d3_cached = rev_cache_rec->rev_run_cache_d3;
+                  d4_cached = rev_cache_rec->rev_run_cache_d4;
+                  horner_ok_cached = rev_cache_rec->rev_run_cache_horner_ok;
+                  need_val_mask = rev_cache_rec->rev_run_cache_need_val_mask;
+                  deferred_shift_mask = rev_cache_rec->rev_run_cache_deferred_shift_mask;
             } else {
-                  for (int k = 0; k < n_nodes; k++) need_val[k] = true;
-            }
-            unsigned deferred_shift_mask = 0u;
-            if constexpr (true) {
-                  if (const_slope) {
+                  reads_before = a_row_reads_the_row_before(seg);
+                  if (reads_before) {
                         for (int k = 0; k < n_nodes; k++) {
-                              if (need_val[k] == false) continue;
+                              const node_of_a_row& nd_dep = seg.nodes[k];
+                              if (nd_dep.arguments[0].kind == the_row_before
+                                  || nd_dep.arguments[1].kind == the_row_before
+                                  || (nd_dep.arguments[0].kind == a_node_before && nd_dep.arguments[0].index < k
+                                      && ((depends_mask >> nd_dep.arguments[0].index) & 1u) != 0u)
+                                  || (nd_dep.arguments[1].kind == a_node_before && nd_dep.arguments[1].index < k
+                                      && ((depends_mask >> nd_dep.arguments[1].index) & 1u) != 0u)) {
+                                    depends_mask |= (1u << k);
+                              }
+                        }
+                  }
+                  const_slope = reads_before;
+                  if (const_slope) {
+                        struct slope_table {
+                              double s0 = 0.0;
+                              double s1 = 0.0;
+                              double s2 = 0.0;
+                              double s3 = 0.0;
+                              double s4 = 0.0;
+                              double s5 = 0.0;
+                              double s6 = 0.0;
+                              double s7 = 0.0;
+                              double& at(const int idx) {
+                                    switch (idx) {
+                                    case 0: return s0;
+                                    case 1: return s1;
+                                    case 2: return s2;
+                                    case 3: return s3;
+                                    case 4: return s4;
+                                    case 5: return s5;
+                                    case 6: return s6;
+                                    default: return s7;
+                                    }
+                              }
+                        };
+                        static_assert(most_nodes_of_a_row == 8, "slope_table holds 8 nodes");
+                        slope_table slope;
+                        const auto arg_is_dep = [&](const argument_of_a_row& t) {
+                              return t.kind == the_row_before
+                                     || (t.kind == a_node_before && ((depends_mask >> t.index) & 1u) != 0u);
+                        };
+                        const auto arg_slope = [&](const argument_of_a_row& t) {
+                              return t.kind == the_row_before
+                                  ? 1.0
+                                  : (t.kind == a_node_before && ((depends_mask >> t.index) & 1u) != 0u
+                                         ? slope.at(t.index) : 0.0);
+                        };
+                        const auto arg_scalar = [&](const argument_of_a_row& t, double& out_val) {
+                              if (t.kind == a_number) { out_val = t.number; return true; }
+                              if (t.kind == an_operand && is_one(op.operands[t.index])) {
+                                    out_val = number_of(op.operands[t.index]);
+                                    return true;
+                              }
+                              return false;
+                        };
+                        int dependent_multiplies = 0;
+                        for (int k = 0; k < n_nodes; k++) {
+                              if (((depends_mask >> k) & 1u) == 0u) { slope.at(k) = 0.0; continue; }
+                              const node_of_a_row& nd = seg.nodes[k];
+                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                              const bool both_dependent = arg_is_dep(nd.arguments[0]) && arg_is_dep(nd.arguments[1]);
+                              if ((nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract)
+                                  && both_dependent) {
+                                    const_slope = false;
+                                    break;
+                              }
+                              if (nm == ::nico::chunked_var::call::of_multiply) {
+                                    dependent_multiplies = dependent_multiplies + 1;
+                                    if (dependent_multiplies > 1) {
+                                          const_slope = false;
+                                          break;
+                                    }
+                              }
+                              if (nm == ::nico::chunked_var::call::of_add) {
+                                    slope.at(k) = arg_slope(nd.arguments[0]) + arg_slope(nd.arguments[1]);
+                              } else if (nm == ::nico::chunked_var::call::of_subtract) {
+                                    slope.at(k) = arg_slope(nd.arguments[0]) - arg_slope(nd.arguments[1]);
+                              } else if (nm == ::nico::chunked_var::call::of_multiply) {
+                                    const bool d0 = arg_is_dep(nd.arguments[0]);
+                                    const bool d1 = arg_is_dep(nd.arguments[1]);
+                                    double sv = 0.0;
+                                    if (d0 && d1) {
+                                          const_slope = false;
+                                          break;
+                                    } else if (d0 && arg_scalar(nd.arguments[1], sv)) {
+                                          slope.at(k) = arg_slope(nd.arguments[0]) * sv;
+                                    } else if (d1 && arg_scalar(nd.arguments[0], sv)) {
+                                          slope.at(k) = sv * arg_slope(nd.arguments[1]);
+                                    } else {
+                                          const_slope = false;
+                                          break;
+                                    }
+                              } else {
+                                    const_slope = false;
+                                    break;
+                              }
+                        }
+                        if (const_slope) {
+                              d_before_scalar = seg.value.kind == the_row_before
+                                  ? 1.0
+                                  : (seg.value.kind == a_node_before && ((depends_mask >> seg.value.index) & 1u) != 0u
+                                         ? slope.at(seg.value.index)
+                                         : 0.0);
+                              if (std::isfinite(d_before_scalar) == false) const_slope = false;
+                        }
+                  }
+                  if (const_slope) {
+                        for (int k = n_nodes - 1; k >= 0; k--) {
+                              const node_of_a_row& nd = seg.nodes[k];
+                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                              if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) continue;
+                              if (nm == ::nico::chunked_var::call::of_multiply) {
+                                    if (nd.arguments[0].kind == a_node_before
+                                        && arg_needs_val(nd.arguments[1])) {
+                                          need_val_mask |= (1u << nd.arguments[0].index);
+                                    }
+                                    if (nd.arguments[1].kind == a_node_before
+                                        && arg_needs_val(nd.arguments[0])) {
+                                          need_val_mask |= (1u << nd.arguments[1].index);
+                                    }
+                                    continue;
+                              }
+                              need_val_mask |= (1u << k);
+                              if (nd.arguments[0].kind == a_node_before) need_val_mask |= (1u << nd.arguments[0].index);
+                              if (nd.arguments[1].kind == a_node_before) need_val_mask |= (1u << nd.arguments[1].index);
+                        }
+                        for (int k = n_nodes - 1; k >= 0; k--) {
+                              if (((need_val_mask >> k) & 1u) == 0u) continue;
+                              const node_of_a_row& nd = seg.nodes[k];
+                              if (nd.arguments[0].kind == a_node_before) need_val_mask |= (1u << nd.arguments[0].index);
+                              if (nd.arguments[1].kind == a_node_before) need_val_mask |= (1u << nd.arguments[1].index);
+                        }
+                        for (int k = 0; k < n_nodes; k++) {
+                              if (((need_val_mask >> k) & 1u) == 0u) continue;
                               const node_of_a_row& nd = seg.nodes[k];
                               const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
                               if (nm != ::nico::chunked_var::call::of_add && nm != ::nico::chunked_var::call::of_subtract) {
@@ -4679,7 +4752,7 @@ struct kernel_of_a_recurrence {
                                     if (u0_k == false && u1_k == false) continue;
                                     const ::nico::chunked_var::call unm = static_cast<::nico::chunked_var::call>(u.name);
                                     if (unm == ::nico::chunked_var::call::of_add || unm == ::nico::chunked_var::call::of_subtract) {
-                                          if (need_val[j]) can_defer = false;
+                                          if (((need_val_mask >> j) & 1u) != 0u) can_defer = false;
                                     } else if (unm == ::nico::chunked_var::call::of_multiply) {
                                           if (u0_k && u1_k) {
                                                 can_defer = false;
@@ -4694,20 +4767,45 @@ struct kernel_of_a_recurrence {
                                                       can_defer = false;
                                                 }
                                           }
-                                          if (need_val[j]) can_defer = false;
+                                          if (((need_val_mask >> j) & 1u) != 0u) can_defer = false;
                                     } else {
                                           can_defer = false;
                                     }
                               }
                               if (can_defer) {
                                     deferred_shift_mask |= (1u << k);
-                                    need_val[k] = false;
+                                    need_val_mask &= ~(1u << k);
                               }
                         }
+                        d2_cached = d_before_scalar * d_before_scalar;
+                        d3_cached = d2_cached * d_before_scalar;
+                        d4_cached = d2_cached * d2_cached;
+                        horner_ok_cached = std::isfinite(d4_cached) && std::abs(d_before_scalar) <= 1e50;
+                  } else {
+                        need_val_mask = (1u << n_nodes) - 1u;
+                  }
+                  if (rev_cache_rec != nullptr) {
+                        rev_cache_rec->rev_run_cache_eval = rev_cache_eval_id;
+                        rev_cache_rec->rev_run_cache_op = static_cast<const void*>(&op);
+                        rev_cache_rec->rev_run_cache_seg = static_cast<const void*>(&seg);
+                        rev_cache_rec->rev_run_cache_g_nz_mask = g_nz_mask;
+                        rev_cache_rec->rev_run_cache_g_scalar_mask = g_scalar_mask;
+                        rev_cache_rec->rev_run_cache_col_mask = col_mask;
+                        rev_cache_rec->rev_run_cache_reads_before = reads_before;
+                        rev_cache_rec->rev_run_cache_depends_mask = depends_mask;
+                        rev_cache_rec->rev_run_cache_const_slope = const_slope;
+                        rev_cache_rec->rev_run_cache_horner_ok = horner_ok_cached;
+                        rev_cache_rec->rev_run_cache_d_before = d_before_scalar;
+                        rev_cache_rec->rev_run_cache_d2 = d2_cached;
+                        rev_cache_rec->rev_run_cache_d3 = d3_cached;
+                        rev_cache_rec->rev_run_cache_d4 = d4_cached;
+                        rev_cache_rec->rev_run_cache_need_val_mask = need_val_mask;
+                        rev_cache_rec->rev_run_cache_deferred_shift_mask = deferred_shift_mask;
+                        rev_cache_rec->rev_run_cache_valid = true;
                   }
             }
-            for (int k = 0; k < n_nodes; k++) {
-                  if (need_val[k] == false) continue;
+            if (need_val_mask != 0u) for (int k = 0; k < n_nodes; k++) {
+                  if (((need_val_mask >> k) & 1u) == 0u) continue;
                   const node_of_a_row& node = seg.nodes[k];
                   if (node.arguments[0].kind == the_row_before || node.arguments[1].kind == the_row_before) {
                         ensure_before();
@@ -4760,10 +4858,10 @@ struct kernel_of_a_recurrence {
                   if constexpr (true) {
                         if (own != nullptr) {
                               const double d = d_before_scalar;
-                              const double d2 = d * d;
-                              const double d3 = d2 * d;
-                              const double d4 = d2 * d2;
-                              if (std::isfinite(d4) && std::abs(d) <= 1e50) {
+                              const double d2 = d2_cached;
+                              const double d3 = d3_cached;
+                              const double d4 = d4_cached;
+                              if (horner_ok_cached) {
                                     long i = m - 1;
                                     for (; i >= 3; i = i - 4) {
                                           const double o0 = own[i];
@@ -4821,7 +4919,7 @@ struct kernel_of_a_recurrence {
                   std::fill(ones, ones + m, 1.0);
                   std::fill(zeros, zeros + m, 0.0);
                   for (int k = 0; k < n_nodes; k++) {
-                        if (!depends[k]) continue;
+                        if (((depends_mask >> k) & 1u) == 0u) continue;
                         const node_of_a_row& node = seg.nodes[k];
                         const double* x = column_of_an_argument(node.arguments[0], op, columns, first, m, before,
                                                                 values, fill_a);
@@ -4837,19 +4935,19 @@ struct kernel_of_a_recurrence {
                               const double* partial = j == 0 ? to_a : to_c;
                               if (t.kind == the_row_before) {
                                     for (long i = 0; i < m; i++) d[i] += partial[i];
-                              } else if (t.kind == a_node_before && depends[t.index]) {
+                              } else if (t.kind == a_node_before && ((depends_mask >> t.index) & 1u) != 0u) {
                                     const double* e = second + static_cast<long>(t.index) * m;
                                     for (long i = 0; i < m; i++) d[i] += partial[i] * e[i];
                               }
                         }
                   }
-                  const double* rows = zeros;
+                  const double* d_src = zeros;
                   if (seg.value.kind == the_row_before) {
-                        rows = ones;
-                  } else if (seg.value.kind == a_node_before && depends[seg.value.index]) {
-                        rows = second + static_cast<long>(seg.value.index) * m;
+                        d_src = ones;
+                  } else if (seg.value.kind == a_node_before && ((depends_mask >> seg.value.index) & 1u) != 0u) {
+                        d_src = second + static_cast<long>(seg.value.index) * m;
                   }
-                  std::copy(rows, rows + m, derivative);
+                  std::copy(d_src, d_src + m, derivative);
                   for (long i = m - 1; i >= 0; i--) {
                         const double adjoint = (own != nullptr ? own[i] : 0.0) + carry;
                         a[i] = adjoint;
@@ -5503,7 +5601,7 @@ struct kernel_of_a_recurrence {
                         const long last = std::min(seg.last_row - eff_b, n - 1);
                         if (last < first) continue;
                         rows_of_no_segment(i, first);
-                        (void)reverse_of_a_run(seg, op, columns, g, y, 0.0, first, last, 0.0, 0u);
+                        (void)reverse_of_a_run(seg, op, columns, g, y, 0.0, first, last, 0.0, 0u, nullptr, -1);
                         i = last + 1;
                   }
                   rows_of_no_segment(i, n);
@@ -6174,9 +6272,11 @@ struct kernel_of_a_recurrence {
             int op_use_count[max_operands] = {};
             (void)op_use_count;
             unsigned unique_use_mask = 0u;
+            unsigned unique_nuisance_mask = 0u;
             bool any_packet_seg = false;
             if (rev_cache_hit) {
                   unique_use_mask = rec.rev_cache_unique_use_mask;
+                  unique_nuisance_mask = rec.rev_cache_unique_nuisance_mask;
                   any_packet_seg = rec.rev_cache_any_packet;
             } else {
                   unsigned seen_once_mask = 0u;
@@ -6200,6 +6300,21 @@ struct kernel_of_a_recurrence {
                         }
                   }
                   unique_use_mask = seen_once_mask & (~seen_multi_mask);
+                  for (int j = 1; j < op.n_operands; j++) {
+                        const operand& oj = op.operands[j];
+                        if ((unique_use_mask & (1u << j)) != 0u && oj.kind == cut_numbers_with_adjoints
+                            && oj.stride == 1) {
+                              bool unique_target = true;
+                              for (int j2 = 0; j2 < op.n_operands; j2++) {
+                                    if (j2 != j && op.operands[j2].kind == cut_numbers_with_adjoints
+                                        && op.operands[j2].adjoints == oj.adjoints) {
+                                          unique_target = false;
+                                          break;
+                                    }
+                              }
+                              if (unique_target) unique_nuisance_mask |= (1u << j);
+                        }
+                  }
                   if (rec.pattern_of_row == nullptr) {
                         for (int seg_i = 0; seg_i < rec.n_segments; seg_i++) {
                               if (has_packet_weights(rec.segments[seg_i])) {
@@ -6217,6 +6332,7 @@ struct kernel_of_a_recurrence {
                         rec.rev_cache_any_packet = any_packet_seg;
                         rec.rev_cache_seg_needed = seen_once_mask;
                         rec.rev_cache_unique_use_mask = unique_use_mask;
+                        rec.rev_cache_unique_nuisance_mask = unique_nuisance_mask;
                         rec.rev_cache_valid = true;
                   }
             }
@@ -6229,21 +6345,10 @@ struct kernel_of_a_recurrence {
                         continue;
                   }
                   const operand& o = op.operands[j];
-                  if (j > 0 && (unique_use_mask & (1u << j)) != 0u && o.kind == cut_numbers_with_adjoints
-                      && o.stride == 1 && rows_for(op, j) == nullptr) {
-                        bool unique_target = true;
-                        for (int j2 = 0; j2 < op.n_operands; j2++) {
-                              if (j2 != j && op.operands[j2].kind == cut_numbers_with_adjoints
-                                  && op.operands[j2].adjoints == o.adjoints) {
-                                    unique_target = false;
-                                    break;
-                              }
-                        }
-                        if (unique_target) {
-                              g[j] = o.adjoints + first_for(op, j, b);
-                              g_direct[j] = true;
-                              continue;
-                        }
+                  if (j > 0 && (unique_nuisance_mask & (1u << j)) != 0u && rows_for(op, j) == nullptr) {
+                        g[j] = o.adjoints + first_for(op, j, b);
+                        g_direct[j] = true;
+                        continue;
                   }
                   if constexpr (true) {
                         if (j > 0 && (unique_use_mask & (1u << j)) != 0u && not_seeded_pass
@@ -6300,7 +6405,7 @@ struct kernel_of_a_recurrence {
                               long first = i;
                               while (first > 0 && (b + first - 1) >= 0 && pat[b + first - 1] == s) --first;
                               carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
-                                                       first, i, carry, g_scalar_mask);
+                                                       first, i, carry, g_scalar_mask, &rec, st_ref.evaluations);
                               i = first;
                               continue;
                         }
@@ -6314,7 +6419,7 @@ struct kernel_of_a_recurrence {
                   }
                   op.running = carry;
                   for (int j = 0; j < op.n_operands; j++) {
-                        if (g[j] != nullptr && !g_direct[j]) {
+                        if (g[j] != nullptr && g_direct[j] == false) {
                               if ((g_scalar_mask & (1u << j)) != 0u) {
                                     op.operands[j].node->adj_ += g[j][0];
                               } else {
@@ -6326,7 +6431,7 @@ struct kernel_of_a_recurrence {
             }
             if (rev_interior && any_packet_seg == false) {
                   carry = reverse_of_a_run(rec.segments[0], op, columns, g, y, before_the_chunk,
-                                           0, n - 1, carry, g_scalar_mask);
+                                           0, n - 1, carry, g_scalar_mask, &rec, st_ref.evaluations);
             } else {
                   int s = rec.n_segments - 1;
                   for (long i = n - 1; i >= 0; i--) {
@@ -6339,7 +6444,7 @@ struct kernel_of_a_recurrence {
                               } else {
                                     carry = reverse_of_a_run(rec.segments[s], op, columns, g, y, before_the_chunk,
                                                              first, i,
-                                                             carry, g_scalar_mask);
+                                                             carry, g_scalar_mask, &rec, st_ref.evaluations);
                               }
                               i = first;
                               continue;
@@ -7997,7 +8102,9 @@ inline bool written_handle_is_folded(V& x,
           && nodes_held_by_the_prediction(prediction) == prediction.n_nodes
           && y.vi_.raw() == prediction.expected_value_handle
           && prediction.rec->open && prediction.rec->n_segments == prediction.n_segments
-          && prediction.segment->last_row == i - 1 && prediction.op->n_operands == prediction.n_operands) {
+          && (prediction.segment->last_row == i - 1
+              || (prediction.lean_nodes > 0 && prediction.segment->last_row < i))
+          && prediction.op->n_operands == prediction.n_operands) {
             prediction.segment->last_row = i;
             if (prediction.lean_nodes > 0) {
                   *prediction.next_of_the_ring = sequence_of_a_handle(prediction.lean_base_handle) + prediction.n_nodes;
@@ -8638,7 +8745,9 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             return false;
       }
       }
-      prediction.segment->last_row = row;
+      if constexpr (false) {
+            prediction.segment->last_row = row;
+      }
       operation* const pred_op = prediction.op;
       recurrence_of_an_operation* const pred_rec = prediction.rec;
       if constexpr (false) {
@@ -8651,6 +8760,9 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             prediction.cols_written_in_row = 0;
       }
       if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
+            if (prediction.segment != nullptr) {
+                  prediction.segment->last_row = row;
+            }
             sync_lean_payloads(prediction);
             prediction.c09_noop_fast_slot = 0;
             if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {

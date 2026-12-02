@@ -4580,6 +4580,9 @@ inline double run_the_closing(const long k,
             clm1_pending_lo = b;
             clm1_pending_hi = b + n;
       };
+      bool fast_straight_chunk = false;
+      long fast_straight_first_active = -1;
+      long fast_straight_end_active = -1;
       const auto chunk = [&](const long b, const long n) {
 
             if (ws.current_chunk_size != static_cast<int>(n)) {
@@ -4587,6 +4590,54 @@ inline double run_the_closing(const long k,
             }
             //// (an index read's rows in this chunk, read above it first)
             prepare_the_connected_rows(c, b, n, false);
+            if constexpr (true) {
+                  if (fast_straight_chunk) {
+                        state_of_the_thread& s = state_of_this_thread();
+                        if (requests.followed && requests.straight_replay_ready
+                            && s.keepers.empty() && s.reports_on == false
+                            && c.rows == nullptr && n <= requests.straight_replay_min_bound
+                            && s.closings_entered == requests.closings_at_the_plan
+                            && requests.chunks_in_full_at_the_walk == requests.chunks_in_full
+                            && s.reverse_ran == requests.dead_fwd_rev_ran
+                            && requests.first_active == fast_straight_first_active
+                            && requests.end_active == fast_straight_end_active) {
+                              const operation_with_rows* const listed = s.active.data();
+                              for (long a = requests.end_active; a-- > requests.first_active;) {
+                                    operation& x = *listed[a].x;
+                                    x.forward(x, b, n);
+                              }
+                              c.first_row_of_the_chunk = b;
+                              c.check_ordinal_of_the_chunk = 0;
+                              double value_of_the_chunk = 0.0;
+                              const bool the_chunk_passed_its_checks = forward_of_the_closing_in_stocks_order(c, b, n, value_of_the_chunk);
+                              total += value_of_the_chunk;
+                              ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk_slice(c.R, b, n, true);
+                              if (the_chunk_passed_its_checks) {
+                                    c.reverse_of_the_closing(c, b, n, seed);
+                              }
+                              for (long a = requests.first_active; a < requests.end_active; a++) {
+                                    operation& x = *listed[a].x;
+                                    if (x.scans) {
+                                          const double prefix = x.running;
+                                          x.running = x.scan_adjoint;
+                                          if (x.written || x.running != 0.0) x.reverse(x, b, n);
+                                          x.scan_adjoint = x.running;
+                                          x.running = prefix;
+                                          x.written = false;
+                                    } else if (x.written) {
+                                          x.reverse(x, b, n);
+                                          x.written = false;
+                                    }
+                              }
+                              if (the_chunk_passed_its_checks && s.inside == 1
+                                  && off_tls_aux().clm1_allow_piece03_step) {
+                                    enqueue_clm1_chunk(b, n);
+                              }
+                              return;
+                        }
+                        fast_straight_chunk = false;
+                  }
+            }
             if (requests.followed) {
                   //// (a chunk that follows the plan: only the operations with rows in it, the operands of each before
                   ////  it; read from the thread's own, refreshed only after an inner closing)
@@ -4854,6 +4905,41 @@ inline double run_the_closing(const long k,
                         enqueue_clm1_chunk(b, n);
                   } else {
                         ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, b, n);
+                  }
+            }
+            if constexpr (true) {
+                  if (fast_straight_chunk == false && requests.followed && requests.straight_replay_ready
+                      && straight_slice_closing && seed != 0.0 && c.multiplies_chunks == false
+                      && c.rows == nullptr
+                      && closing_skips_value_in_reverse_pass(c, true) == false) {
+                        const state_of_the_thread& s_f = state_of_this_thread();
+                        if (s_f.keepers.empty() && s_f.reports_on == false
+                            && s_f.closings_entered == requests.closings_at_the_plan
+                            && requests.chunks_in_full_at_the_walk == requests.chunks_in_full
+                            && s_f.reverse_ran == requests.dead_fwd_rev_ran) {
+                              bool ok_fast = true;
+                              const operation_with_rows* const listed_f = s_f.active.data();
+                              for (long a = requests.first_active; a < requests.end_active; a++) {
+                                    const operation_with_rows& wr = listed_f[a];
+                                    const operation& x = *wr.x;
+                                    if (wr.first != b || wr.count != n || wr.count < 0
+                                        || x.rows != nullptr
+                                        || x.skips_its_dead_forward
+                                        || x.forward_reads_its_kept_values
+                                        || x.has_partial_restore
+                                        || x.connected_closing != nullptr
+                                        || x.forward == &rows_of_a_matrix_times_a_vector::forward
+                                        || x.reverse == &rows_of_a_matrix_times_a_vector::reverse) {
+                                          ok_fast = false;
+                                          break;
+                                    }
+                              }
+                              if (ok_fast) {
+                                    fast_straight_first_active = requests.first_active;
+                                    fast_straight_end_active = requests.end_active;
+                                    fast_straight_chunk = true;
+                              }
+                        }
                   }
             }
 

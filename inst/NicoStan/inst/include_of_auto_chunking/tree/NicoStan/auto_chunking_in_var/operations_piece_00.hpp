@@ -785,6 +785,24 @@ struct recurrence_of_an_operation {
       mutable bool rev_cache_any_packet = false;
       mutable unsigned rev_cache_seg_needed = 0u;
       mutable unsigned rev_cache_unique_use_mask = 0u;
+      mutable unsigned rev_cache_unique_nuisance_mask = 0u;
+      mutable long rev_run_cache_eval = -1;
+      mutable const void* rev_run_cache_op = nullptr;
+      mutable const void* rev_run_cache_seg = nullptr;
+      mutable unsigned rev_run_cache_g_nz_mask = 0u;
+      mutable unsigned rev_run_cache_g_scalar_mask = 0u;
+      mutable unsigned rev_run_cache_col_mask = 0u;
+      mutable bool rev_run_cache_valid = false;
+      mutable bool rev_run_cache_reads_before = false;
+      mutable bool rev_run_cache_const_slope = false;
+      mutable bool rev_run_cache_horner_ok = false;
+      mutable double rev_run_cache_d_before = 0.0;
+      mutable double rev_run_cache_d2 = 0.0;
+      mutable double rev_run_cache_d3 = 0.0;
+      mutable double rev_run_cache_d4 = 0.0;
+      mutable unsigned rev_run_cache_depends_mask = 0u;
+      mutable unsigned rev_run_cache_need_val_mask = 0u;
+      mutable unsigned rev_run_cache_deferred_shift_mask = 0u;
 
 };
 
