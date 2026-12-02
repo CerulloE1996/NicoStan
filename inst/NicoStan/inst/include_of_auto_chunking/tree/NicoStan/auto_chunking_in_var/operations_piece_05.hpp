@@ -7380,13 +7380,40 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
             off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
             bool note_needed = false;
             if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
-                  const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
-                  const std::uintptr_t anchor = ch.c09_stack_anchor;
-                  const bool is_noop = (aux.c09_ia_armed == 0
-                                        && state.reports_on == false
-                                        && ch.c09_n_kept_row_slots == 0
-                                        && self_addr <= anchor
-                                        && (anchor - self_addr) < (1ULL << 20));
+                  bool is_noop = false;
+                  if (aux.c09_ia_armed == 0 && state.reports_on == false) {
+                        const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
+                        const std::uintptr_t anchor = ch.c09_stack_anchor;
+                        const long k = static_cast<long>(operation_plus_one) - 1;
+                        const bool is_callee_local = (self_addr <= anchor && (anchor - self_addr) < (1ULL << 20));
+                        const int n_kept = ch.c09_n_kept_row_slots;
+                        int found_q = -1;
+                        for (int q = 0; q < n_kept; q++) {
+                              if (ch.c09_kept_row_slots[q] == self_addr) {
+                                    found_q = q;
+                                    break;
+                              }
+                        }
+                        if (found_q < 0) {
+                              if (is_callee_local || k < aux.c09_pool_at_open) {
+                                    is_noop = true;
+                              }
+                        } else if (ch.c09_kept_row_ops[found_q] == k
+                                   && (ch.c09_chunk_active & 1) != 0
+                                   && self_addr > anchor
+                                   && self_addr < reinterpret_cast<std::uintptr_t>(state.evaluation_frame)
+                                   && k >= aux.c09_pool_at_open
+                                   && k >= 0
+                                   && k < state.taken
+                                   && state.pool[k].holders > 0
+                                   && aux.c09_window_op_holders > 0) {
+                              const long rec_idx = state.pool[k].recurrence;
+                              if (rec_idx >= 0 && rec_idx < state.recurrences_taken
+                                  && state.recurrences[rec_idx].open) {
+                                    is_noop = true;
+                              }
+                        }
+                  }
                   note_needed = (is_noop == false);
             }
             if (__builtin_expect(note_needed, 0)) {

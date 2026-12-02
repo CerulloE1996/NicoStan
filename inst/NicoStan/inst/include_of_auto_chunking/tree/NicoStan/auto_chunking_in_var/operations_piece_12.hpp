@@ -4115,11 +4115,16 @@ __attribute__((always_inline)) inline std::uintptr_t bits_of_a_scalar(const T& a
 template <typename A>
 __attribute__((always_inline)) inline bool scalar_call_reads_a_handle(const A& a) {
 
+      if constexpr (true) {
+            if ((bits_of_a_scalar(a) & ::nico::auto_chunking::bit_of_a_handle) != 0) return true;
+            return __builtin_expect(::nico::auto_chunking::scalar_vec_loop_armed_of_this_chain() != 0, 0);
+      } else {
       return __builtin_expect(
           ((bits_of_a_scalar(a)
             | static_cast<std::uintptr_t>(::nico::auto_chunking::scalar_vec_loop_armed_of_this_chain()))
            & ::nico::auto_chunking::bit_of_a_handle) != 0,
           0);
+      }
 
 }
 template <typename A, typename B>
@@ -4127,6 +4132,12 @@ __attribute__((always_inline)) inline bool scalar_call_reads_a_handle(
     const A& a,
     const B& b) {
 
+      if constexpr (true) {
+            if (((bits_of_a_scalar(a) | bits_of_a_scalar(b)) & ::nico::auto_chunking::bit_of_a_handle) != 0) {
+                  return true;
+            }
+            return __builtin_expect(::nico::auto_chunking::scalar_vec_loop_armed_of_this_chain() != 0, 0);
+      } else {
       //// (s7h: the branch not taken on Stan's own path)
       return __builtin_expect(
           ((bits_of_a_scalar(a)
@@ -4134,6 +4145,7 @@ __attribute__((always_inline)) inline bool scalar_call_reads_a_handle(
             | static_cast<std::uintptr_t>(::nico::auto_chunking::scalar_vec_loop_armed_of_this_chain()))
            & ::nico::auto_chunking::bit_of_a_handle) != 0,
           0);
+      }
 
 }
 template <typename T>
