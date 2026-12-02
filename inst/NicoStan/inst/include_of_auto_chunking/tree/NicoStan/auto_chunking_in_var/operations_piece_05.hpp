@@ -6950,7 +6950,9 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                         //// (cut L1 c: the leaf of the row only inside an open loop chunk, which gives it back, as the
                         ////  replay-flag-2 branch below already tests; with no loop chunk open the row keeps its handle, as
                         ////  every other row's, so a scalar call records it and a loop with no add makes no leaf per row)
-                        if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) == 0) {
+                        //// (cut L1 d: nor while a vector loop is armed, whose scalar calls all record (they take the handle))
+                        if ((tape_of_the_read->nico_state_of_the_chain_.c09_chunk_active & 1) == 0
+                            || tape_of_the_read->nico_state_of_the_chain_.scalar_vec_loop_armed != 0) {
                               return handle;
                         }
                         if (keys[32 + e] == 2) {
