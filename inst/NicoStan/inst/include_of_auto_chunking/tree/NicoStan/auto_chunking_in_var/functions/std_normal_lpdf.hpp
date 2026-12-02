@@ -128,6 +128,17 @@ stan::return_type_t<T_y> std_normal_lpdf_by_chunks(const T_y& y) {
             const long m = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(y_o, y, s, m);
             if constexpr (y_is_a_column) {
+                  if constexpr (true) {
+                        const auto y_val = values_of_the_chunk(y_o, y, s, m);
+                        const double chunk_sq = y_val.square().sum();
+                        if (__builtin_expect(std::isnan(chunk_sq), 0)) {
+                              every_row_checks = false;
+                        }
+                        logp += chunk_sq;
+                        if (column_added_in_the_forward != nullptr) {
+                              y_o.add_the_partials_of_the_rows(s, m, -y_val);
+                        }
+                  } else {
                   //// (cut SN1: stock's own loop, logp += y_val * y_val, with Stan's not-nan test; the partial is kind 3,
                   ////  nothing stored)
                   for (long n = s; n < s + m; n++) {
@@ -138,6 +149,7 @@ stan::return_type_t<T_y> std_normal_lpdf_by_chunks(const T_y& y) {
                   //// (cut SN1-FW: the chunk's own partials, Stan's -y_val (:56), into the block's gradient)
                   if (column_added_in_the_forward != nullptr) {
                         y_o.add_the_partials_of_the_rows(s, m, -values_of_the_chunk(y_o, y, s, m));
+                  }
                   }
             } else {
                   for (long n = s; n < s + m; n++) {

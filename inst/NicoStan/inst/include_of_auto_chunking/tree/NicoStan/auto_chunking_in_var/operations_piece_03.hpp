@@ -4535,6 +4535,51 @@ inline double run_the_closing(const long k,
                   if (straight_slice_closing == false) break;
             }
       }
+      long clm1_pending_lo = -1;
+      long clm1_pending_hi = -1;
+      const auto flush_clm1_pending = [&]() {
+            if (clm1_pending_hi > clm1_pending_lo && clm1_pending_lo >= 0) {
+                  ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, clm1_pending_lo, clm1_pending_hi - clm1_pending_lo);
+            }
+            clm1_pending_lo = -1;
+            clm1_pending_hi = -1;
+      };
+      const auto enqueue_clm1_chunk = [&](const long b, const long n) {
+            stan::math::internal::nicostan_nuisance_block_t* const blk = stan::math::internal::nicostan_nuisance_block;
+            long pos = 0;
+            if (blk != nullptr && blk->pending_count == 1
+                && blk->pending_first[0] >= blk->gradient && blk->pending_first[0] < blk->gradient + blk->size) {
+                  pos = static_cast<long>(blk->pending_first[0] - blk->gradient);
+            }
+            if (clm1_pending_lo < 0) {
+                  clm1_pending_lo = b;
+                  clm1_pending_hi = b + n;
+                  return;
+            }
+            if (b + n == clm1_pending_lo) {
+                  clm1_pending_lo = b;
+                  const long step_block_lo = (pos + clm1_pending_lo + 63L) & ~63L;
+                  const long step_lo = step_block_lo - pos;
+                  if (step_lo < clm1_pending_hi && step_lo >= clm1_pending_lo) {
+                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, step_lo, clm1_pending_hi - step_lo);
+                        clm1_pending_hi = step_lo;
+                  }
+                  return;
+            }
+            if (b == clm1_pending_hi) {
+                  clm1_pending_hi = b + n;
+                  const long step_block_hi = (pos + clm1_pending_hi) & ~63L;
+                  const long step_hi = step_block_hi - pos;
+                  if (clm1_pending_lo < step_hi && step_hi <= clm1_pending_hi) {
+                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, clm1_pending_lo, step_hi - clm1_pending_lo);
+                        clm1_pending_lo = step_hi;
+                  }
+                  return;
+            }
+            flush_clm1_pending();
+            clm1_pending_lo = b;
+            clm1_pending_hi = b + n;
+      };
       const auto chunk = [&](const long b, const long n) {
 
             if (ws.current_chunk_size != static_cast<int>(n)) {
@@ -4805,7 +4850,11 @@ inline double run_the_closing(const long k,
             }
             if (the_chunk_passed_its_checks && slice_zero_ok && c.multiplies_chunks == false
                 && state_of_this_thread().inside == 1 && off_tls_aux().clm1_allow_piece03_step) {
-                  ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, b, n);
+                  if constexpr (true) {
+                        enqueue_clm1_chunk(b, n);
+                  } else {
+                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, b, n);
+                  }
             }
 
       };
@@ -5042,6 +5091,7 @@ inline double run_the_closing(const long k,
                   requests.rows_of_its_chunks = rows_cut_by_its_chunks;
                   for_each_chunk_of(c.R, requests.rows_of_its_chunks, chunk);
             }
+            flush_clm1_pending();
             //// (their reverse once, after the chunks, the last first; with a read of a few rows of a cut
             ////  operation among them: their chunk again, the values of the cut operations under those reads at
             ////  the rows read, then the reverse of every operation of it, the adjoints the chunks gave those run
@@ -5447,6 +5497,7 @@ inline double run_the_closing(const long k,
                   chunk(b, n);
 
             });
+            flush_clm1_pending();
             reverse_once_after_scans();
             //// (cut ME1: a mean's closing gives its whole sequential sum, divided by R once here, stock's a.mean())
             throw_the_kept_failure_of_a_check(c);
@@ -5501,6 +5552,7 @@ inline double run_the_closing(const long k,
 
       };
       replay(replay, 0, c.R, 0);
+      flush_clm1_pending();
       reverse_once_after_scans();
       throw_the_kept_failure_of_a_check(c);
       //// (cut SD1: the seed times each one-number operand's sum, once, after the last chunk)

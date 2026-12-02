@@ -2722,10 +2722,28 @@ struct kernel_of_a_chain_of_arithmetic {
                   else out.setConstant(one_val[s.in[0]] * one_val[s.in[1]]);
                   break;
             case chain_divide:
+                  if constexpr (true) {
+                        if (sx == false && sy == false) {
+                              out = x / y;
+                        } else if (sx == false && sy) {
+                              const double sv = one_val[s.in[1]];
+                              const double inv_s = 1.0 / sv;
+                              if (std::isfinite(sv) && sv != 0.0 && std::isfinite(inv_s) && inv_s != 0.0) {
+                                    out = x * inv_s;
+                              } else {
+                                    out = x / sv;
+                              }
+                        } else if (sx && sy == false) {
+                              out = one_val[s.in[0]] / y;
+                        } else {
+                              out.setConstant(one_val[s.in[0]] / one_val[s.in[1]]);
+                        }
+                  } else {
                   if (!sx && !sy) out = x / y;
                   else if (!sx && sy) out = x / one_val[s.in[1]];
                   else if (sx && !sy) out = one_val[s.in[0]] / y;
                   else out.setConstant(one_val[s.in[0]] / one_val[s.in[1]]);
+                  }
                   break;
             case chain_minus:
                   if (!sx) out = -x;
@@ -2856,7 +2874,12 @@ struct kernel_of_a_chain_of_arithmetic {
                                     if (k0 == chain_multiply) {
                                           for (long i = 0; i < n; i++) buf[i] = x[i] * s;
                                     } else if (k0 == chain_divide) {
-                                          for (long i = 0; i < n; i++) buf[i] = x[i] / s;
+                                          const double inv_s = 1.0 / s;
+                                          if (std::isfinite(s) && s != 0.0 && std::isfinite(inv_s) && inv_s != 0.0) {
+                                                for (long i = 0; i < n; i++) buf[i] = x[i] * inv_s;
+                                          } else {
+                                                for (long i = 0; i < n; i++) buf[i] = x[i] / s;
+                                          }
                                     } else if (k0 == chain_add) {
                                           for (long i = 0; i < n; i++) buf[i] = x[i] + s;
                                     } else if (v_is_first) {
@@ -2987,23 +3010,34 @@ struct kernel_of_a_chain_of_arithmetic {
                                   && small_vector(op.operands[v_idx]) == false
                                   && adjoints_go_to(op, s_idx) == false) {
                                     if (adjoints_go_to(op, v_idx) == false) return;
-                                    double* __restrict__ tmp = (n <= op.scratch.rows() && op.scratch.cols() > 0)
-                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
-                                    c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), tmp, n);
                                     const double s = number_of(op.operands[s_idx]);
-                                    const bool is_div = (k0 == chain_divide);
-                                    const double scale = (k0 == chain_multiply) ? s
-                                        : ((k0 == chain_subtract && v_is_first == false) ? -1.0 : 1.0);
+                                    const double inv_s = (k0 == chain_divide) ? (1.0 / s) : 1.0;
+                                    const bool use_inv_mul = (k0 == chain_divide)
+                                                             && std::isfinite(s) && s != 0.0
+                                                             && std::isfinite(inv_s) && inv_s != 0.0;
+                                    const bool is_div = (k0 == chain_divide) && (use_inv_mul == false);
+                                    const double scale = use_inv_mul ? inv_s
+                                        : ((k0 == chain_multiply) ? s
+                                           : ((k0 == chain_subtract && v_is_first == false) ? -1.0 : 1.0));
                                     const state_of_the_thread& st_ch = state_of_this_thread();
                                     const bool not_seeded
                                         = (static_cast<const heap_state_of_the_thread&>(st_ch).aux.c09_seeded_pass_of_the_evaluation
                                            != st_ch.evaluations);
                                     operation* const h = op.helds_in_the_plan[v_idx] != nullptr
                                         ? op.helds_in_the_plan[v_idx] : op.operands[v_idx].held_in_the_plan;
-                                    if (not_seeded && h != nullptr && h->adjoints.data() != nullptr
-                                        && h->adjoints.data() != op.adjoints.data()
-                                        && op.operands[v_idx].positions == nullptr
-                                        && rows_for(op, v_idx) == nullptr) {
+                                    const bool direct_h = not_seeded && h != nullptr && h->adjoints.data() != nullptr
+                                                          && h->adjoints.data() != op.adjoints.data()
+                                                          && op.operands[v_idx].positions == nullptr
+                                                          && rows_for(op, v_idx) == nullptr;
+                                    if (direct_h && h->written == false && is_div == false && scale == 1.0) {
+                                          c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), h->adjoints.data(), n);
+                                          h->written = true;
+                                          return;
+                                    }
+                                    double* __restrict__ tmp = (n <= op.scratch.rows() && op.scratch.cols() > 0)
+                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
+                                    c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), tmp, n);
+                                    if (direct_h) {
                                           double* __restrict__ dst = h->adjoints.data();
                                           if (h->written) {
                                                 if (is_div) {
@@ -3018,8 +3052,6 @@ struct kernel_of_a_chain_of_arithmetic {
                                           } else {
                                                 if (is_div) {
                                                       for (long i = 0; i < n; i++) dst[i] = tmp[i] / s;
-                                                } else if (scale == 1.0) {
-                                                      std::memcpy(dst, tmp, static_cast<std::size_t>(n) * sizeof(double));
                                                 } else if (scale == -1.0) {
                                                       for (long i = 0; i < n; i++) dst[i] = -tmp[i];
                                                 } else {
@@ -3295,8 +3327,14 @@ struct kernel_of_a_chain_of_arithmetic {
                         case chain_divide:
                               if (sy) {
                                     const double yv = one_val[st.in[1]];
-                                    give(st.in[0], a / yv);
-                                    give(st.in[1], -a * v / yv);
+                                    const double inv_y = 1.0 / yv;
+                                    if (std::isfinite(yv) && yv != 0.0 && std::isfinite(inv_y) && inv_y != 0.0) {
+                                          give(st.in[0], a * inv_y);
+                                          give(st.in[1], (-inv_y) * (a * v));
+                                    } else {
+                                          give(st.in[0], a / yv);
+                                          give(st.in[1], -a * v / yv);
+                                    }
                               } else {
                                     give(st.in[0], a / y);
                                     give(st.in[1], -a * v / y);
