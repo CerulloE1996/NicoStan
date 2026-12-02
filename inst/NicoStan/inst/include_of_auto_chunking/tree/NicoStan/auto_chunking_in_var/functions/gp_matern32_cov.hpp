@@ -620,7 +620,8 @@ public:
                   }
             });
             //// (the sums to the parameters: Stan's own reverse of the hoisted terms, once, on a nested tape; the pattern
-            ////  of the nested node above)
+            ////  of the nested node above; isolated with NT4 slot guard so it never charges the chunk calculator slot)
+            const the_callers_open_calculator_slot_kept nt4_gp_hoisted(0, 0);
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             const auto sigma = parameter_of_a_nested_chunk<T_s>(sigma_value_);
@@ -651,6 +652,13 @@ public:
       }
 
 };
+//// (cut GP3: forward declarations of the 6 existing GP element kernels for Stan callback execution on numbers)
+struct element_of_gp_matern32_cov;
+struct element_of_gp_matern52_cov;
+struct element_of_gp_exponential_cov;
+struct element_of_gp_exp_quad_cov;
+struct element_of_gp_dot_prod_cov;
+struct element_of_gp_periodic_cov;
 //// (the route of part (b): x1 = x2 = x for the square form, its diagonal Element::of_the_diagonal; else the cross form)
 template <typename R, typename Element, typename X1, typename X2, typename T_s, typename T_l, typename T_p>
 R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
@@ -683,79 +691,233 @@ R gp_covariance_by_forward_partials(const std::vector<X1>& x1,
       double* const adjoints = ac::numbers_of_the_evaluation(n1 * n2);
       //// (stock's hoisted terms on numbers, once: the same Element::parameters_of_the_kernel as the reverse)
       const auto kernel_of_the_numbers = Element::parameters_of_the_kernel(sigma_value, l_value, p_value);
+      constexpr bool gp3_number_callbacks
+          = std::is_same<Element, element_of_gp_matern32_cov>::value
+            || std::is_same<Element, element_of_gp_matern52_cov>::value
+            || std::is_same<Element, element_of_gp_exponential_cov>::value
+            || std::is_same<Element, element_of_gp_exp_quad_cov>::value
+            || std::is_same<Element, element_of_gp_dot_prod_cov>::value
+            || std::is_same<Element, element_of_gp_periodic_cov>::value;
       //// (cut GP1: column chunks by n1 * 40 bytes, matching :107-108)
       const long cols_of_a_chunk = std::max(1L, rows_of_a_chunk_by_the_calculator(n2, std::max(1L, n1) * 40L));
       ac::for_each_chunk_of(n2, cols_of_a_chunk, [&](const long s, const long len) {
-            if (square) {
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                  const stan::math::nested_rev_autodiff nested;
-                  ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-                  const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
-                  auto& stack = stan::math::ChainableStack::instance_->var_stack_;
-                  for (long j = s; j < s + len; j++) {
-                        const double d = Element::number_of_the_diagonal(x1[static_cast<std::size_t>(j)]);
-                        const std::size_t first_node = stack.size();
-                        const stan::math::var element = Element::of_the_diagonal(d, terms);
-                        values[j + j * n1] = element.val();
-                        element.vi_->adj_ += 1.0;
-                        for (std::size_t idx = stack.size(); idx > first_node; idx--) {
-                              stack[idx - 1]->chain();
-                        }
-                        diagonal_partials_0[j] = std::get<0>(terms).vi_->adj_;
-                        std::get<0>(terms).vi_->adj_ = 0.0;
-                        if constexpr (H > 1) {
-                              diagonal_partials_1[j] = std::get<1>(terms).vi_->adj_;
-                              std::get<1>(terms).vi_->adj_ = 0.0;
-                        }
-                        if constexpr (H > 2) {
-                              diagonal_partials_2[j] = std::get<2>(terms).vi_->adj_;
-                              std::get<2>(terms).vi_->adj_ = 0.0;
+            if constexpr (gp3_number_callbacks) {
+                  //// (cut GP3, as PR1/OF1/QFD4: Stan's own rev/core and rev/fun chain callbacks on numbers, zero
+                  ////  nested nodes per pair and adjoints zeroed in place beside values)
+                  if (square) {
+                        const double k0 = std::get<0>(kernel_of_the_numbers);
+                        for (long j = s; j < s + len; j++) {
+                              const long diag_idx = j + j * n1;
+                              adjoints[diag_idx] = 0.0;
+                              if constexpr (std::is_same<Element, element_of_gp_dot_prod_cov>::value) {
+                                    const double d = Element::number_of_the_diagonal(x1[static_cast<std::size_t>(j)]);
+                                    values[diag_idx] = k0 + d;
+                                    diagonal_partials_0[j] = 1.0;
+                              } else {
+                                    values[diag_idx] = k0;
+                                    diagonal_partials_0[j] = 1.0;
+                                    if constexpr (H > 1) diagonal_partials_1[j] = 0.0;
+                                    if constexpr (H > 2) diagonal_partials_2[j] = 0.0;
+                              }
                         }
                   }
-            }
-            //// (cut GP1: pair blocks sized by len * 40 bytes, each in its own nested scope)
-            const long block_start = square ? (s + 1) : 0;
-            const long block_step = std::max(1L, rows_of_a_chunk_by_the_calculator(n1, std::max(1L, len) * 40L));
-            for (long block = block_start; block < n1; block += block_step) {
-                  const long block_end = std::min(n1, block + block_step);
-                  ::nico::auto_chunking::inside_the_engine in_a_chunk;
-                  const stan::math::nested_rev_autodiff nested;
-                  ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
-                  const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
-                  auto& stack = stan::math::ChainableStack::instance_->var_stack_;
-                  for (long j = s; j < s + len; j++) {
-                        const long i0 = square ? std::max(block, j + 1) : block;
-                        if (i0 >= block_end) continue;
-                        long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1 + i0);
-                        for (long i = i0; i < block_end; i++, q++) {
-                              const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)], x2[static_cast<std::size_t>(j)]);
+                  const long block_start = square ? (s + 1) : 0;
+                  const long block_step = std::max(1L, rows_of_a_chunk_by_the_calculator(n1, std::max(1L, len) * 40L));
+                  for (long block = block_start; block < n1; block += block_step) {
+                        const long block_end = std::min(n1, block + block_step);
+                        for (long j = s; j < s + len; j++) {
+                              const long i0 = square ? std::max(block, j + 1) : block;
+                              if (i0 >= block_end) continue;
+                              long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1 + i0);
+                              for (long i = i0; i < block_end; i++, q++) {
+                                    const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)], x2[static_cast<std::size_t>(j)]);
+                                    if constexpr (std::is_same<Element, element_of_gp_matern32_cov>::value) {
+                                          const double k0 = std::get<0>(kernel_of_the_numbers);
+                                          const double k1 = std::get<1>(kernel_of_the_numbers);
+                                          const double t1 = k1 * number;
+                                          const double t2 = 1.0 + t1;
+                                          const double t3 = k0 * t2;
+                                          const double t4 = -k1;
+                                          const double t5 = t4 * number;
+                                          const double t6 = stan::math::exp(t5);
+                                          const double out = t3 * t6;
+                                          values[i + j * n1] = out;
+                                          adjoints[i + j * n1] = 0.0;
+                                          if (square) {
+                                                values[j + i * n1] = out;
+                                                adjoints[j + i * n1] = 0.0;
+                                          }
+                                          const double t3_a = t6;
+                                          const double t6_a = t3;
+                                          const double t5_a = t6_a * t6;
+                                          const double t4_a = t5_a * number;
+                                          const double k1_a_neg = -t4_a;
+                                          const double k0_a = t3_a * t2;
+                                          const double t2_a = t3_a * k0;
+                                          partials_0[q] = k0_a;
+                                          partials_1[q] = k1_a_neg + t2_a * number;
+                                    } else if constexpr (std::is_same<Element, element_of_gp_matern52_cov>::value) {
+                                          const double k0 = std::get<0>(kernel_of_the_numbers);
+                                          const double k1 = std::get<1>(kernel_of_the_numbers);
+                                          const double k2 = std::get<2>(kernel_of_the_numbers);
+                                          const double dist = stan::math::sqrt(number);
+                                          const double t1 = k1 * dist;
+                                          const double t2 = 1.0 + t1;
+                                          const double t3 = k2 * number;
+                                          const double t4 = t2 + t3;
+                                          const double t5 = k0 * t4;
+                                          const double t6 = -k1;
+                                          const double t7 = t6 * dist;
+                                          const double t8 = stan::math::exp(t7);
+                                          const double out = t5 * t8;
+                                          values[i + j * n1] = out;
+                                          adjoints[i + j * n1] = 0.0;
+                                          if (square) {
+                                                values[j + i * n1] = out;
+                                                adjoints[j + i * n1] = 0.0;
+                                          }
+                                          const double t5_a = t8;
+                                          const double t8_a = t5;
+                                          const double t7_a = t8_a * t8;
+                                          const double t6_a = t7_a * dist;
+                                          const double k1_a_neg = -t6_a;
+                                          const double k0_a = t5_a * t4;
+                                          const double t4_a = t5_a * k0;
+                                          partials_0[q] = k0_a;
+                                          partials_1[q] = k1_a_neg + t4_a * dist;
+                                          partials_2[q] = t4_a * number;
+                                    } else if constexpr (std::is_same<Element, element_of_gp_exponential_cov>::value
+                                                         || std::is_same<Element, element_of_gp_exp_quad_cov>::value) {
+                                          const double k0 = std::get<0>(kernel_of_the_numbers);
+                                          const double k1 = std::get<1>(kernel_of_the_numbers);
+                                          const double t1 = k1 * number;
+                                          const double t2 = stan::math::exp(t1);
+                                          const double out = k0 * t2;
+                                          values[i + j * n1] = out;
+                                          adjoints[i + j * n1] = 0.0;
+                                          if (square) {
+                                                values[j + i * n1] = out;
+                                                adjoints[j + i * n1] = 0.0;
+                                          }
+                                          const double k0_a = t2;
+                                          const double t2_a = k0;
+                                          const double t1_a = t2_a * t2;
+                                          partials_0[q] = k0_a;
+                                          partials_1[q] = t1_a * number;
+                                    } else if constexpr (std::is_same<Element, element_of_gp_dot_prod_cov>::value) {
+                                          const double k0 = std::get<0>(kernel_of_the_numbers);
+                                          const double out = k0 + number;
+                                          values[i + j * n1] = out;
+                                          adjoints[i + j * n1] = 0.0;
+                                          if (square) {
+                                                values[j + i * n1] = out;
+                                                adjoints[j + i * n1] = 0.0;
+                                          }
+                                          partials_0[q] = 1.0;
+                                    } else if constexpr (std::is_same<Element, element_of_gp_periodic_cov>::value) {
+                                          const double k0 = std::get<0>(kernel_of_the_numbers);
+                                          const double k1 = std::get<1>(kernel_of_the_numbers);
+                                          const double k2 = std::get<2>(kernel_of_the_numbers);
+                                          const double t1 = k2 * number;
+                                          const double t2 = stan::math::sin(t1);
+                                          const double t3 = stan::math::square(t2);
+                                          const double t4 = t3 * k1;
+                                          const double t5 = stan::math::exp(t4);
+                                          const double out = k0 * t5;
+                                          values[i + j * n1] = out;
+                                          adjoints[i + j * n1] = 0.0;
+                                          if (square) {
+                                                values[j + i * n1] = out;
+                                                adjoints[j + i * n1] = 0.0;
+                                          }
+                                          const double k0_a = t5;
+                                          const double t5_a = k0;
+                                          const double t4_a = t5_a * t5;
+                                          const double k1_a = t4_a * t3;
+                                          const double t3_a = t4_a * k1;
+                                          const double t2_a = t3_a * 2.0 * t2;
+                                          const double t1_a = t2_a * std::cos(t1);
+                                          partials_0[q] = k0_a;
+                                          partials_1[q] = k1_a;
+                                          partials_2[q] = t1_a * number;
+                                    }
+                              }
+                        }
+                  }
+            } else {
+                  if (square) {
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                        const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
+                        auto& stack = stan::math::ChainableStack::instance_->var_stack_;
+                        for (long j = s; j < s + len; j++) {
+                              const double d = Element::number_of_the_diagonal(x1[static_cast<std::size_t>(j)]);
                               const std::size_t first_node = stack.size();
-                              const stan::math::var element = Element::of_a_pair(number, terms);
-                              const double v = element.val();
-                              values[i + j * n1] = v;
-                              //// (stock's cov(j, i) = cov(i, j))
-                              if (square) values[j + i * n1] = v;
+                              const stan::math::var element = Element::of_the_diagonal(d, terms);
+                              values[j + j * n1] = element.val();
                               element.vi_->adj_ += 1.0;
                               for (std::size_t idx = stack.size(); idx > first_node; idx--) {
                                     stack[idx - 1]->chain();
                               }
-                              partials_0[q] = std::get<0>(terms).vi_->adj_;
+                              diagonal_partials_0[j] = std::get<0>(terms).vi_->adj_;
                               std::get<0>(terms).vi_->adj_ = 0.0;
                               if constexpr (H > 1) {
-                                    partials_1[q] = std::get<1>(terms).vi_->adj_;
+                                    diagonal_partials_1[j] = std::get<1>(terms).vi_->adj_;
                                     std::get<1>(terms).vi_->adj_ = 0.0;
                               }
                               if constexpr (H > 2) {
-                                    partials_2[q] = std::get<2>(terms).vi_->adj_;
+                                    diagonal_partials_2[j] = std::get<2>(terms).vi_->adj_;
                                     std::get<2>(terms).vi_->adj_ = 0.0;
+                              }
+                        }
+                  }
+                  //// (cut GP1: pair blocks sized by len * 40 bytes, each in its own nested scope)
+                  const long block_start = square ? (s + 1) : 0;
+                  const long block_step = std::max(1L, rows_of_a_chunk_by_the_calculator(n1, std::max(1L, len) * 40L));
+                  for (long block = block_start; block < n1; block += block_step) {
+                        const long block_end = std::min(n1, block + block_step);
+                        ::nico::auto_chunking::inside_the_engine in_a_chunk;
+                        const stan::math::nested_rev_autodiff nested;
+                        ::nico::auto_chunking::inside_stans_own_body in_stans_own_body;
+                        const auto terms = std::apply([](const auto&... v) { return std::make_tuple(stan::math::var(v)...); }, kernel_of_the_numbers);
+                        auto& stack = stan::math::ChainableStack::instance_->var_stack_;
+                        for (long j = s; j < s + len; j++) {
+                              const long i0 = square ? std::max(block, j + 1) : block;
+                              if (i0 >= block_end) continue;
+                              long q = square ? (j * n1 - j * (j + 1) / 2 + (i0 - j - 1)) : (j * n1 + i0);
+                              for (long i = i0; i < block_end; i++, q++) {
+                                    const double number = Element::number_of_a_pair(x1[static_cast<std::size_t>(i)], x2[static_cast<std::size_t>(j)]);
+                                    const std::size_t first_node = stack.size();
+                                    const stan::math::var element = Element::of_a_pair(number, terms);
+                                    const double v = element.val();
+                                    values[i + j * n1] = v;
+                                    //// (stock's cov(j, i) = cov(i, j))
+                                    if (square) values[j + i * n1] = v;
+                                    element.vi_->adj_ += 1.0;
+                                    for (std::size_t idx = stack.size(); idx > first_node; idx--) {
+                                          stack[idx - 1]->chain();
+                                    }
+                                    partials_0[q] = std::get<0>(terms).vi_->adj_;
+                                    std::get<0>(terms).vi_->adj_ = 0.0;
+                                    if constexpr (H > 1) {
+                                          partials_1[q] = std::get<1>(terms).vi_->adj_;
+                                          std::get<1>(terms).vi_->adj_ = 0.0;
+                                    }
+                                    if constexpr (H > 2) {
+                                          partials_2[q] = std::get<2>(terms).vi_->adj_;
+                                          std::get<2>(terms).vi_->adj_ = 0.0;
+                                    }
                               }
                         }
                   }
             }
       });
-      ac::for_each_chunk(n1 * n2, [adjoints](const long s, const long len) {
-            for (long k = s; k < s + len; k++) adjoints[k] = 0.0;
-      });
+      if constexpr (!gp3_number_callbacks) {
+            ac::for_each_chunk(n1 * n2, [adjoints](const long s, const long len) {
+                  for (long k = s; k < s + len; k++) adjoints[k] = 0.0;
+            });
+      }
       stan::math::vari* const sigma_node = node_of_a_parameter_of_a_gp_covariance(sigma);
       stan::math::vari* const l_node = node_of_a_parameter_of_a_gp_covariance(l);
       stan::math::vari* const p_node = node_of_a_parameter_of_a_gp_covariance(p);
