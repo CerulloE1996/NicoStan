@@ -4932,137 +4932,6 @@ struct closing_normal_lpdf {
                           const S& sigma) {
 
             static constexpr const char* function = "normal_lpdf";
-            values_t z(op.scratch.col(0).data(), n);
-            double sum_z2 = 0.0;
-            const bool need_log_sigma_vec = (op.propto == false || adjoints_go_to(op, 2))
-                                            && is_one(op.operands[2]) == false;
-            double sum_of_the_logs_of_sigma = 0.0;
-            if constexpr (true) {
-                  if constexpr (std::is_same<S, column_t>::value) {
-                        if (op.scratch.cols() >= 2) {
-                              double* __restrict__ zp = op.scratch.col(0).data();
-                              double* __restrict__ invp = op.scratch.col(1).data();
-                              const double* __restrict__ sp = sigma.data();
-                              double s0 = 0.0;
-                              double s1 = 0.0;
-                              double s2 = 0.0;
-                              double s3 = 0.0;
-                              if constexpr (std::is_same<Y, column_t>::value && std::is_same<M, column_t>::value) {
-                                    const double* __restrict__ yp = y.data();
-                                    const double* __restrict__ mp = mu.data();
-                                    long i = 0;
-                                    for (; i + 3 < n; i += 4) {
-                                          const double iv0 = 1.0 / sp[i];
-                                          const double iv1 = 1.0 / sp[i + 1];
-                                          const double iv2 = 1.0 / sp[i + 2];
-                                          const double iv3 = 1.0 / sp[i + 3];
-                                          invp[i] = iv0;
-                                          invp[i + 1] = iv1;
-                                          invp[i + 2] = iv2;
-                                          invp[i + 3] = iv3;
-                                          const double z0 = (yp[i] - mp[i]) * iv0;
-                                          const double z1 = (yp[i + 1] - mp[i + 1]) * iv1;
-                                          const double z2 = (yp[i + 2] - mp[i + 2]) * iv2;
-                                          const double z3 = (yp[i + 3] - mp[i + 3]) * iv3;
-                                          zp[i] = z0;
-                                          zp[i + 1] = z1;
-                                          zp[i + 2] = z2;
-                                          zp[i + 3] = z3;
-                                          s0 += z0 * z0;
-                                          s1 += z1 * z1;
-                                          s2 += z2 * z2;
-                                          s3 += z3 * z3;
-                                    }
-                                    for (; i < n; i++) {
-                                          const double iv = 1.0 / sp[i];
-                                          invp[i] = iv;
-                                          const double zi = (yp[i] - mp[i]) * iv;
-                                          zp[i] = zi;
-                                          s0 += zi * zi;
-                                    }
-                              } else if constexpr (std::is_same<Y, column_t>::value) {
-                                    const double* __restrict__ yp = y.data();
-                                    const double mv = number_of(op.operands[1]);
-                                    long i = 0;
-                                    for (; i + 3 < n; i += 4) {
-                                          const double iv0 = 1.0 / sp[i];
-                                          const double iv1 = 1.0 / sp[i + 1];
-                                          const double iv2 = 1.0 / sp[i + 2];
-                                          const double iv3 = 1.0 / sp[i + 3];
-                                          invp[i] = iv0;
-                                          invp[i + 1] = iv1;
-                                          invp[i + 2] = iv2;
-                                          invp[i + 3] = iv3;
-                                          const double z0 = (yp[i] - mv) * iv0;
-                                          const double z1 = (yp[i + 1] - mv) * iv1;
-                                          const double z2 = (yp[i + 2] - mv) * iv2;
-                                          const double z3 = (yp[i + 3] - mv) * iv3;
-                                          zp[i] = z0;
-                                          zp[i + 1] = z1;
-                                          zp[i + 2] = z2;
-                                          zp[i + 3] = z3;
-                                          s0 += z0 * z0;
-                                          s1 += z1 * z1;
-                                          s2 += z2 * z2;
-                                          s3 += z3 * z3;
-                                    }
-                                    for (; i < n; i++) {
-                                          const double iv = 1.0 / sp[i];
-                                          invp[i] = iv;
-                                          const double zi = (yp[i] - mv) * iv;
-                                          zp[i] = zi;
-                                          s0 += zi * zi;
-                                    }
-                              } else if constexpr (std::is_same<M, column_t>::value) {
-                                    const double yv = number_of(op.operands[0]);
-                                    const double* __restrict__ mp = mu.data();
-                                    for (long i = 0; i < n; i++) {
-                                          const double iv = 1.0 / sp[i];
-                                          invp[i] = iv;
-                                          const double zi = (yv - mp[i]) * iv;
-                                          zp[i] = zi;
-                                          s0 += zi * zi;
-                                    }
-                              } else {
-                                    const double diff = number_of(op.operands[0]) - number_of(op.operands[1]);
-                                    for (long i = 0; i < n; i++) {
-                                          const double iv = 1.0 / sp[i];
-                                          invp[i] = iv;
-                                          const double zi = diff * iv;
-                                          zp[i] = zi;
-                                          s0 += zi * zi;
-                                    }
-                              }
-                              sum_z2 = (s0 + s1) + (s2 + s3);
-                        } else {
-                              z = (y - mu) * inverse_of(sigma);
-                              sum_z2 = z.square().sum();
-                        }
-                  } else {
-                        z = (y - mu) * inverse_of(sigma);
-                        sum_z2 = z.square().sum();
-                  }
-                  if (need_log_sigma_vec) {
-                        sum_of_the_logs_of_sigma = sigma.log().sum();
-                  }
-                  check_once_or_each(op, 0, y, [&](const auto& v) {
-                        if (__builtin_expect(std::isnan(sum_z2) || n == 0, 0)) {
-                              if (may_hold_a_nan(v)) stan::math::check_not_nan(function, "Random variable", v);
-                        }
-                  });
-                  check_once_or_each(op, 1, mu, [&](const auto& v) {
-                        if (may_hold_a_value_not_finite(v)) stan::math::check_finite(function, "Location parameter", v);
-                  });
-                  check_once_or_each(op, 2, sigma, [&](const auto& v) {
-                        if (__builtin_expect(need_log_sigma_vec == false
-                                             || std::isfinite(sum_of_the_logs_of_sigma) == false || n == 0,
-                                             0)) {
-                              if (may_hold_a_value_not_positive(v)) {
-                                    stan::math::check_positive(function, "Scale parameter", v);
-                              }
-                        }
-                  });
-            } else {
             check_once_or_each(op, 0, y, [&](const auto& v) {
                   if (may_hold_a_nan(v)) stan::math::check_not_nan(function, "Random variable", v);
             });
@@ -5074,23 +4943,20 @@ struct closing_normal_lpdf {
                         stan::math::check_positive(function, "Scale parameter", v);
                   }
             });
+            values_t z(op.scratch.col(0).data(), n);
             z = (y - mu) * sigma.inverse();
-            sum_z2 = z.square().sum();
-            if (need_log_sigma_vec) {
-                  sum_of_the_logs_of_sigma = sigma.log().sum();
-            }
-            }
-            double logp = -0.5 * sum_z2;
+            double logp = -0.5 * z.square().sum();
             //// (cut SZ1: under the flag, stock's size terms are made once by value_made_once; a vector sigma's sum of
             ////  log(sigma) over all N is carried chunk by chunk for it. Else, a loop's consumer, the chunk's own terms)
             if (op.its_value_is_made_once) {
-                  if (need_log_sigma_vec) {
+                  if ((op.propto == false || adjoints_go_to(op, 2)) && is_one(op.operands[2]) == false) {
+                        const double sum_of_the_logs_of_sigma = sigma.log().sum();
                         carry_the_sums_of_the_closing(op, sum_of_the_logs_of_sigma);
                   }
             } else {
                   if (op.propto == false) logp += stan::math::NEG_LOG_SQRT_TWO_PI * n;
                   if (op.propto == false || adjoints_go_to(op, 2)) {
-                        logp -= is_one(op.operands[2]) ? n * std::log(number_of(op.operands[2])) : sum_of_the_logs_of_sigma;
+                        logp -= is_one(op.operands[2]) ? n * std::log(number_of(op.operands[2])) : sigma.log().sum();
                   }
             }
             return logp;
@@ -5125,23 +4991,9 @@ struct closing_normal_lpdf {
                            const S& sigma) {
 
             const column_t z(op.scratch.col(0).data(), n);
-            if constexpr (true) {
-                  if (is_one(op.operands[2]) == false && op.scratch.cols() >= 2) {
-                        const column_t inv_s(op.scratch.col(1).data(), n);
-                        give(op, 0, b, n, seed, -(inv_s * z));
-                        give(op, 1, b, n, seed, inv_s * z);
-                        give(op, 2, b, n, seed, inv_s * (z.square() - 1.0));
-                  } else {
-                        const auto inv_s = inverse_of(sigma);
-                        give(op, 0, b, n, seed, -(inv_s * z));
-                        give(op, 1, b, n, seed, inv_s * z);
-                        give(op, 2, b, n, seed, inv_s * (z.square() - 1.0));
-                  }
-            } else {
             give(op, 0, b, n, seed, -(sigma.inverse() * z));
             give(op, 1, b, n, seed, sigma.inverse() * z);
             give(op, 2, b, n, seed, sigma.inverse() * z.square() - sigma.inverse());
-            }
 
       }
 
@@ -5157,21 +5009,10 @@ struct closing_std_normal_lpdf {
                           const Y& y) {
 
             //// (cut MF1 (iv): stock's check, kept by check_in_stocks_order)
-            double logp = 0.0;
-            if constexpr (true) {
-                  const double sum_sq = y.square().sum();
-                  check_in_stocks_order(op, is_one(op.operands[0]) == false, [&]() {
-                        if (__builtin_expect(std::isnan(sum_sq) || n == 0, 0)) {
-                              if (may_hold_a_nan(y)) stan::math::check_not_nan("std_normal_lpdf", "Random variable", y);
-                        }
-                  });
-                  logp = -0.5 * sum_sq;
-            } else {
-            check_in_stocks_order(op, is_one(op.operands[0]) == false, [&]() {
+            check_in_stocks_order(op, !is_one(op.operands[0]), [&]() {
                   if (may_hold_a_nan(y)) stan::math::check_not_nan("std_normal_lpdf", "Random variable", y);
             });
-            logp = -0.5 * y.square().sum();
-            }
+            double logp = -0.5 * y.square().sum();
             //// (cut SZ1: stock's NEG_LOG_SQRT_TWO_PI N once after the last chunk, value_made_once; here only where the
             ////  value is not made once, a loop's consumer)
             if (op.propto == false && op.its_value_is_made_once == false) logp += stan::math::NEG_LOG_SQRT_TWO_PI * n;

@@ -762,47 +762,6 @@ struct recurrence_of_an_operation {
       long patterned_last = -1;
       long patterned_rows = 0;
       bool patterned_contiguous = true;
-      mutable long fwd_cache_eval = -1;
-      mutable const void* fwd_cache_op = nullptr;
-      mutable long fwd_cache_last_row = -1;
-      mutable int fwd_cache_n_operands = -1;
-      mutable int fwd_cache_b_col_op = -1;
-      mutable bool fwd_cache_has_flat = false;
-      mutable bool fwd_cache_horner_ok = false;
-      mutable double fwd_cache_a = 0.0;
-      mutable double fwd_cache_a2 = 0.0;
-      mutable double fwd_cache_a3 = 0.0;
-      mutable double fwd_cache_a4 = 0.0;
-      mutable double fwd_cache_b_sc = 0.0;
-      mutable double fwd_cache_b_off = 0.0;
-      mutable double fwd_cache_off03 = 0.0;
-      mutable long rev_cache_eval = -1;
-      mutable const void* rev_cache_op = nullptr;
-      mutable long rev_cache_last_row = -1;
-      mutable int rev_cache_n_operands = -1;
-      mutable bool rev_cache_valid = false;
-      mutable bool rev_cache_reads_before = false;
-      mutable bool rev_cache_any_packet = false;
-      mutable unsigned rev_cache_seg_needed = 0u;
-      mutable unsigned rev_cache_unique_use_mask = 0u;
-      mutable unsigned rev_cache_unique_nuisance_mask = 0u;
-      mutable long rev_run_cache_eval = -1;
-      mutable const void* rev_run_cache_op = nullptr;
-      mutable const void* rev_run_cache_seg = nullptr;
-      mutable unsigned rev_run_cache_g_nz_mask = 0u;
-      mutable unsigned rev_run_cache_g_scalar_mask = 0u;
-      mutable unsigned rev_run_cache_col_mask = 0u;
-      mutable bool rev_run_cache_valid = false;
-      mutable bool rev_run_cache_reads_before = false;
-      mutable bool rev_run_cache_const_slope = false;
-      mutable bool rev_run_cache_horner_ok = false;
-      mutable double rev_run_cache_d_before = 0.0;
-      mutable double rev_run_cache_d2 = 0.0;
-      mutable double rev_run_cache_d3 = 0.0;
-      mutable double rev_run_cache_d4 = 0.0;
-      mutable unsigned rev_run_cache_depends_mask = 0u;
-      mutable unsigned rev_run_cache_need_val_mask = 0u;
-      mutable unsigned rev_run_cache_deferred_shift_mask = 0u;
 
 };
 
@@ -847,7 +806,6 @@ struct chain_of_arithmetic {
       ////  column, and Stan's own function of one var for its replay; none for a chain of arithmetic only)
       void (*values_of_the_function)(const double*, double*, long) = nullptr;
       void (*adjoint_of_the_function)(const double*, const double*, const double*, double*, long) = nullptr;
-      void (*adjoint_scaled_of_the_function)(const double*, const double*, const double*, double*, long, double) = nullptr;
       stan::math::var (*function_of_a_var)(const stan::math::var&) = nullptr;
       //// (the function of every step that is one, at any place of the chain)
       void (*values_of_step[most_steps_of_a_chain])(const double*, double*, long) = {};
@@ -877,7 +835,6 @@ struct chain_of_arithmetic {
           : steps(0),
             values_of_the_function(nullptr),
             adjoint_of_the_function(nullptr),
-            adjoint_scaled_of_the_function(nullptr),
             function_of_a_var(nullptr),
             adjoint_skips_output_mask(0),
             adjoint_skips_input_mask(0),
@@ -1355,7 +1312,6 @@ struct prediction_of_a_recurrence {
 
       //// (hot confirmed-row fields packed together at the front of the struct)
       bool fast = false;
-      std::uint8_t lean_fast_outside = 0;
       std::uint16_t cols_written_in_row = 0;
       //// (the nodes of the row held so far, on the general path; on the lean path the ring's next sequence less
       ////  the row's first gives them, and this stays 0)
@@ -1365,7 +1321,6 @@ struct prediction_of_a_recurrence {
       int n_sources_with_no_recurrence = 0;
       int lean_nodes = 0;
       int lean_nodes_of_the_rows = 0;
-      int n_moving_payloads = 0;
       long held = -1;
       std::uintptr_t held_plus_one = 0;
       std::uintptr_t source0_plus_one = 0;
@@ -1374,11 +1329,6 @@ struct prediction_of_a_recurrence {
       long expected_next_sequence = 0;
       std::uintptr_t expected_value_handle = 0;
       long stride = 0;
-      std::uintptr_t lean_base_handle = 0;
-      std::uint16_t moving_row_mask = 0;
-      std::uint16_t moving_seq_mask = 0;
-      static_assert(most_nodes_of_a_row <= 8, "moving_row_mask and moving_seq_mask cover 2 x 8 slots");
-      std::uintptr_t c09_noop_fast_slot = 0;
       long* next_of_the_ring = nullptr;
       segment_of_a_recurrence* segment = nullptr;
       //// (the lean path of the scalar calls: a row whose every node takes its operands as payloads, none from a
@@ -1395,6 +1345,7 @@ struct prediction_of_a_recurrence {
       std::uintptr_t payloads[2][most_nodes_of_a_row] = {};
       std::uintptr_t moving_steps[2 * most_nodes_of_a_row] = {};
       unsigned char moving_indices[2 * most_nodes_of_a_row] = {};
+      int n_moving_payloads = 0;
       //// (stays: one slot for each operand, max_operands = 16 the engine's fixed count; never data of the model)
       long sources_with_no_recurrence[max_operands] = {};
       //// (cold setup and general-path fields)
@@ -1414,17 +1365,13 @@ struct prediction_of_a_recurrence {
 
 };
 static_assert(most_nodes_of_a_row == 8, "prediction_of_a_recurrence::keys holds 8");
-static_assert(offsetof(prediction_of_a_recurrence, cols_written_in_row) == 2,
-              "lean_fast_outside sits in existing padding before cols_written_in_row");
 //// (the nodes of the row the prediction holds: on the lean path the ring's next sequence less the row's first,
 //// none before the row's first call; else those counted)
 __attribute__((always_inline)) inline int nodes_held_by_the_prediction(const prediction_of_a_recurrence& prediction) {
 
-      if constexpr (false) {
-            if (prediction.lean_nodes > 0) {
-                  const long taken = *prediction.next_of_the_ring - prediction.sequence;
-                  return taken > 0 ? static_cast<int>(taken) : 0;
-            }
+      if (prediction.lean_nodes > 0) {
+            const long taken = *prediction.next_of_the_ring - prediction.sequence;
+            return taken > 0 ? static_cast<int>(taken) : 0;
       }
       return prediction.matched;
 
@@ -1808,18 +1755,20 @@ struct state_of_the_thread {
       //// (a closing with a scan: its pass, 1 the chunks in order, 2 from the last)
       int pass_of_the_scans = 0;
       bool in_scan_checkpoint_prepass = false;
-      bool open = false;
-      bool chunking_storage_prepared = false;
-      bool reports_on = false;
-      bool reverse_ran = false;
       const void* tape = nullptr;
       std::size_t depth = 0;
       std::size_t stack_at_the_start = 0;
+      bool open = false;
+      bool chunking_storage_prepared = false;
       long taken = 0;
       std::size_t whole_rotate_shift = 0;
       long evaluations = 0;
       long closings_run = 0;
+      //// (the evaluation whose kept values lie in the thread's blocks of kept values)
       long evaluation_of_the_kept_numbers = -1;
+      //// (the evaluations whose reverse pass ran: one the model stopped before it, at a point the model
+      ////  rejected, made only part of the workspaces, and the first after it makes the rest)
+      bool reverse_ran = false;
       long completed = 0;
       //// (the operation whose row a value read read last, every row of which this evaluation keeps: a read of
       ////  another of its rows in the same evaluation reads there at once; forgotten when its place is made
@@ -1828,9 +1777,9 @@ struct state_of_the_thread {
       //// (stays: four slots of kept reads, a fixed count; each names its read, never holds the model's data)
       fast_kept_read_slot fast_kept_slots[4] = {};
       int stan_bodies = 0;
-      int reader = -1;
       const char* evaluation_frame = nullptr;
       const char* stan_body_frame = nullptr;
+      int reader = -1;
       double workspace_bytes = 0;
       double indexed_write_bytes = 0;
       double made_after_the_first = 0;
@@ -1939,9 +1888,6 @@ struct off_tls_aux_tables {
       const operation* last_idx_op = nullptr;
       bool skip_closing_val = false;
       bool closing_has_gather = false;
-      bool clm1_allow_piece03_step = false;
-      bool clm1_has_later_grad_reader = false;
-      long earliest_closing_reading_block = -1;
       long eval_of_num_blocks = -1;
       //// (cut C2a part B: the evaluation of the engine storages' own blocks, as eval_of_num_blocks is the numbers')
       long eval_of_engine_blocks = -1;
@@ -2676,9 +2622,7 @@ struct inside_the_engine {
 
       inside_the_engine() {
 
-            state_of_the_thread& s = state_of_this_thread();
-            s.inside += 1;
-            s.recording.lean_fast_outside = 0;
+            ++state_of_this_thread().inside;
             //// (cut NT1 b: the same depth on the chain's state, which a nested scope reads)
             if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
                   ::nico::made_once_per_chain::state_of_this_chain().nt1_inside += 1;
@@ -2693,12 +2637,8 @@ struct inside_the_engine {
                   ::nico::made_once_per_chain::state_of_this_chain().nt1_inside -= 1;
             }
             state_of_the_thread& s = state_of_this_thread();
-            s.inside -= 1;
-            if (s.inside == 0) {
-                  s.recording.lean_fast_outside = s.recording.fast ? 1 : 0;
-                  if (s.reverse_ran == false && s.open) {
-                        fast_kept_reads_of_this_chain() = s.fast_kept_slots;
-                  }
+            if (--s.inside == 0 && !s.reverse_ran && s.open) {
+                  fast_kept_reads_of_this_chain() = s.fast_kept_slots;
             }
 
       }
@@ -2994,9 +2934,6 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       off_tls_aux().own_vec_clean_buf = nullptr;
       //// (cut NS1: no refused open of an earlier evaluation is ever measured against)
       off_tls_aux().c09_refused_set = false;
-      off_tls_aux().clm1_allow_piece03_step = false;
-      off_tls_aux().clm1_has_later_grad_reader = false;
-      off_tls_aux().earliest_closing_reading_block = -1;
       //// (cut NT1: no calculator slot is open at the start of an evaluation)
       if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
             ::nico::made_once_per_chain::state_of_this_chain().nt1_open_call = -1;
@@ -3264,13 +3201,11 @@ inline void start_of_an_evaluation_at(const void* const frame) {
       s.clones_taken = 0;
       s.recurrences_taken = 0;
       s.evaluations++;
-      s.reports_on = reports();
       for (int e = 0; e < 4; e++) {
             s.fast_kept_slots[e].op_tag = 0u;
       }
       fast_kept_reads_of_this_chain() = (s.inside == 0 && chunking_is_on()) ? s.fast_kept_slots : nullptr;
       disarm_scalar_vec_loop();
-      s.recording.c09_noop_fast_slot = 0;
       c09_chunk_active_of_this_chain() = 0;
       c09_chunk_escaped_of_this_chain() = 0;
       c09_stack_anchor_of_this_chain() = 0;
@@ -4456,10 +4391,7 @@ inline void a_vector_lets_go_of_the_operation(const std::uintptr_t number) {
       state_of_the_thread& s = state_of_this_thread();
       if (number == 0 || static_cast<long>(number) > s.taken) return;
       operation& op = s.pool[number - 1];
-      if (op.holders > 0) {
-            op.holders = op.holders - 1;
-            s.recording.c09_noop_fast_slot = 0;
-      }
+      if (op.holders > 0) --op.holders;
       //// (cut F1 d: the count goes down with it, never below 0; at 0 a flush the window's holders deferred may run)
       if (__builtin_expect(::nico::made_once_per_chain::this_thread_has_a_chain()
                            && (c09_chunk_active_of_this_chain() & 1) != 0, 0)) {

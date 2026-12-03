@@ -54,28 +54,6 @@ class arena_adjoints_zero_vari final : public stan::math::vari_base {
       }
 
 };
-inline bool clm1_at_top_level_main_tape() noexcept {
-
-      const stan::math::internal::nicostan_nuisance_block_t* const block
-          = stan::math::internal::nicostan_nuisance_block;
-      const stan::math::ChainableStack::AutodiffStackStorage* const inst = stan::math::ChainableStack::instance_;
-      return block != nullptr && block->chunk_local_leapfrog_step != nullptr && inst != nullptr
-             && inst == block->identity_of_the_main_tape
-             && inst->nested_var_stack_sizes_.size() == block->nested_depth_of_the_main_tape;
-
-}
-struct clm1_piece03_step_scope {
-
-      bool prev;
-      explicit clm1_piece03_step_scope(const bool enable) noexcept
-          : prev(off_tls_aux().clm1_allow_piece03_step) {
-            off_tls_aux().clm1_allow_piece03_step = enable;
-      }
-      ~clm1_piece03_step_scope() {
-            off_tls_aux().clm1_allow_piece03_step = prev;
-      }
-
-};
 class closing_node final : public stan::math::vari {
 
       const long operation_;
@@ -138,12 +116,10 @@ class closing_node final : public stan::math::vari {
                                             operation_);
                   }
                   closing_value_skip_scope skip_scope(true);
-                  const bool allow_clm1 = (operation_ == aux_of_the_closing.earliest_closing_reading_block
-                                           && clm1_at_top_level_main_tape()
-                                           && aux_of_the_closing.c09_seeded_pass_of_the_evaluation != st.evaluations
-                                           && aux_of_the_closing.c09_undo_of_the_probe_of_the_evaluation != st.evaluations);
-                  const clm1_piece03_step_scope step_scope(allow_clm1);
-                  run_the_closing(operation_, rest, -1);
+                  run_the_closing(
+                      operation_,
+                      rest,
+                      -1);
             }
 
       }
@@ -322,32 +298,7 @@ __attribute__((noinline)) inline stan::math::var node_recorded_in_the_ring(
     const int name,
     const operand_of_a_node& a,
     const operand_of_a_node& b);
-inline void run_the_held_closings_impl(const bool may_step);
 inline void run_the_held_closings();
-inline bool closing_reads_the_nuisance_block(const long k) {
-
-      const stan::math::internal::nicostan_nuisance_block_t* const block
-          = stan::math::internal::nicostan_nuisance_block;
-      bool reads = false;
-      walk_the_operations_under(k, [&](const operation& x, const long) {
-            if (reads) return;
-            if (x.reads_the_nuisance_block) {
-                  reads = true;
-                  return;
-            }
-            if (block == nullptr || block->gradient == nullptr) return;
-            for (int i = 0; i < x.n_operands; i++) {
-                  const operand& o = x.operands[i];
-                  if (o.kind == cut_numbers_with_adjoints && o.adjoints >= block->gradient
-                      && o.adjoints < block->gradient + block->size) {
-                        reads = true;
-                        return;
-                  }
-            }
-      });
-      return reads;
-
-}
 inline bool vec_collapse_record_or_consume_closing(const long k,
                                                    const double seed,
                                                    stan::math::var& out);
@@ -388,18 +339,9 @@ inline stan::math::var value_of_a_closing(const long k,
             held_closings_of_the_thread& pending = held_closings_of_this_evaluation();
             for (int i = 0; i < pending.count; i++) {
                   if (pending.held[i].made == nullptr) {
-                        run_the_held_closings_impl(false);
+                        run_the_held_closings();
                         break;
                   }
-            }
-            if (seed == 0.0 && closing_reads_the_nuisance_block(k)) {
-                  off_tls_aux_tables& aux_c = off_tls_aux();
-                  if (aux_c.clm1_has_later_grad_reader == false
-                      && aux_c.earliest_closing_reading_block == -1
-                      && clm1_at_top_level_main_tape()) {
-                        aux_c.earliest_closing_reading_block = k;
-                  }
-                  aux_c.clm1_has_later_grad_reader = true;
             }
             state_of_this_thread().pool[k].seed_of_the_closing = seed;
             const double value = run_the_closing(k, seed, -1);
@@ -507,16 +449,10 @@ inline void reverse_of_closings_together(operation& op,
 }
 //// (every pending closing run: those of the same rows whose operations meet together, each other alone; each
 ////  one's node made)
-inline void run_the_held_closings_impl(const bool may_step) {
+inline void run_the_held_closings() {
 
-      off_tls_aux_tables& aux_h = off_tls_aux();
-      held_closings_of_the_thread& h = aux_h.held_closings;
-      state_of_the_thread& st_h = state_of_this_thread();
-      records_on_large_pages<operation>& pool = st_h.pool;
-      const bool can_step = may_step && aux_h.clm1_has_later_grad_reader == false
-                            && st_h.inside == 0 && clm1_at_top_level_main_tape()
-                            && aux_h.c09_seeded_pass_of_the_evaluation != st_h.evaluations
-                            && aux_h.c09_undo_of_the_probe_of_the_evaluation != st_h.evaluations;
+      held_closings_of_the_thread& h = off_tls_aux().held_closings;
+      records_on_large_pages<operation>& pool = state_of_this_thread().pool;
       //// (cut R0C: the tables of the held closings, most_held_closings = 32 each, are made only while a chunk holds more
       ////  than their 32 elements, the rule's bound min(48, chunk_size - 1), each under its own test of it; else a stop
       ////  that names the chunk)
@@ -536,11 +472,7 @@ inline void run_the_held_closings_impl(const bool may_step) {
       if (n == 1 && !reports()) {
             held_closing& one = h.held[pending[0]];
             pool[one.k].seed_of_the_closing = one.seed;
-            double value = 0.0;
-            {
-                  const clm1_piece03_step_scope step_scope(can_step);
-                  value = run_the_closing(one.k, one.seed, -1);
-            }
+            const double value = run_the_closing(one.k, one.seed, -1);
             one.made = new closing_node(value, one.k, one.seed);
             return;
       }
@@ -560,17 +492,11 @@ inline void run_the_held_closings_impl(const bool may_step) {
             ws.held_read_q.data[n_read_vectors] = q_idx;
             ++n_read_vectors;
       };
-      unsigned closings_reading_block_mask = 0u;
-      const stan::math::internal::nicostan_nuisance_block_t* const block_clm1
-          = stan::math::internal::nicostan_nuisance_block;
       for (int q = 0; q < n; q++) {
             walk_the_operations_under(h.held[pending[q]].k, [&](const operation& x, const long j) {
 
                   if (under[j] == 0u) touched[n_touched++] = j;
                   under[j] |= 1u << q;
-                  if (x.reads_the_nuisance_block) {
-                        closings_reading_block_mask = closings_reading_block_mask | (1u << q);
-                  }
                   if (x.reads_the_nuisance_block && x.nuisance_values != nullptr) {
                         push_read_vector(x.nuisance_values, q);
                   }
@@ -579,11 +505,6 @@ inline void run_the_held_closings_impl(const bool may_step) {
                         const void* first = nullptr;
                         if (o.kind == cut_vars) first = o.vars;
                         if (o.kind == cut_numbers || o.kind == cut_numbers_with_adjoints) first = o.numbers;
-                        if (o.kind == cut_numbers_with_adjoints && block_clm1 != nullptr && block_clm1->gradient != nullptr
-                            && o.adjoints >= block_clm1->gradient
-                            && o.adjoints < block_clm1->gradient + block_clm1->size) {
-                              closings_reading_block_mask = closings_reading_block_mask | (1u << q);
-                        }
                         if (first != nullptr) push_read_vector(first, q);
                   }
 
@@ -650,22 +571,12 @@ inline void run_the_held_closings_impl(const bool may_step) {
             }
       }
       for (std::size_t ti = 0; ti < n_touched; ti++) under[touched[ti]] = 0u;
-      int last_block_g = -1;
-      for (int g = 0; g < n; g++) {
-            if (group_of[g] == g && (members[g] & closings_reading_block_mask) != 0u) {
-                  last_block_g = g;
-            }
-      }
       long together = 0;
       for (int g = 0; g < n; g++) {
             if (group_of[g] != g) continue;
             if (members[g] == (1u << g)) {
                   held_closing& one = h.held[pending[g]];
-                  double value = 0.0;
-                  {
-                        const clm1_piece03_step_scope step_scope(can_step && g == last_block_g);
-                        value = run_the_closing(one.k, one.seed, -1);
-                  }
+                  const double value = run_the_closing(one.k, one.seed, -1);
                   one.made = new closing_node(value, one.k, one.seed);
                   continue;
             }
@@ -734,10 +645,7 @@ inline void run_the_held_closings_impl(const bool may_step) {
                   const one_numbers_wait_for_the_seed_in_this_pass one_numbers_of_the_members(t->ops, t->count);
                   //// (cut GLM1 b: each member's value made once from its chunks' sum, below)
                   const the_value_is_made_once_in_this_call values_of_the_members_made_once(t->ops, t->count);
-                  {
-                        const clm1_piece03_step_scope step_scope(can_step && g == last_block_g);
-                        (void)run_the_closing(place, 1.0, -1);
-                  }
+                  (void)run_the_closing(place, 1.0, -1);
                   //// (cut MF1 (ii): stock runs the model's functions one after another, so the first member, in the
                   ////  model's order m, with a kept failure throws it)
                   for (int m = 0; m < t->count; m++) throw_the_kept_failure_of_a_check(*t->ops[m]);
@@ -781,11 +689,7 @@ inline void run_the_held_closings_impl(const bool may_step) {
       }
 
 }
-inline void run_the_held_closings() {
-
-      run_the_held_closings_impl(true);
-
-}
+//// (the var of held closing index of this evaluation: every pending one run first when it is)
 inline stan::math::vari* vari_of_a_held_closing(const long index) {
 
       held_closings_of_the_thread& h = off_tls_aux().held_closings;
@@ -2142,13 +2046,6 @@ __attribute__((always_inline)) inline const double* value_of_a_row_of_an_operati
 inline bool row_is_written(const recurrence_of_an_operation& rec,
                            const long i) {
 
-      if constexpr (true) {
-            prediction_of_a_recurrence& pr = state_of_this_thread().recording;
-            if (__builtin_expect(pr.fast, 0) && pr.rec == &rec && pr.segment != nullptr
-                && pr.row > pr.segment->last_row + 1) {
-                  pr.segment->last_row = pr.row - 1;
-            }
-      }
       if (rec.pattern_of_row != nullptr) {
             return i >= 0 && i < rec.patterned_rows && rec.pattern_of_row[i] >= 0;
       }
@@ -2163,13 +2060,6 @@ inline bool rows_hold_a_written_row(const recurrence_of_an_operation& rec,
                                     const long b,
                                     const long n) {
 
-      if constexpr (true) {
-            prediction_of_a_recurrence& pr = state_of_this_thread().recording;
-            if (__builtin_expect(pr.fast, 0) && pr.rec == &rec && pr.segment != nullptr
-                && pr.row > pr.segment->last_row + 1) {
-                  pr.segment->last_row = pr.row - 1;
-            }
-      }
       if (rec.pattern_of_row != nullptr) {
             return rec.patterned_last >= b && rec.patterned_first <= b + n - 1;
       }
@@ -2243,7 +2133,7 @@ __attribute__((noinline)) inline stan::math::var row_of_an_operation_the_whole_w
       //// (the row confirmed: the recurrence's last row written, and the rows of the operations it reads that
       ////  are no recurrence, are their handles)
       if (prediction.fast) {
-            if (k == prediction.held && i == prediction.row - 1) {
+            if (k == prediction.held && i == prediction.segment->last_row) {
                   return stan::math::var(reinterpret_cast<stan::math::vari*>(handle_of_a_row(k, i)));
             }
             for (int m = 0; m < prediction.n_sources_with_no_recurrence; m++) {
@@ -2364,10 +2254,6 @@ class soa_element_vari final : public stan::math::vari {
                   return;
             }
             if (adj_dst_ != nullptr) {
-                  if (adj_ != 0.0) {
-                        note_if_stepped_slice_overlaps(stan::math::internal::nicostan_nuisance_block_of_this_chain(),
-                                                       adj_dst_, 1);
-                  }
                   *adj_dst_ += adj_;
             }
 
@@ -2736,28 +2622,10 @@ struct kernel_of_a_chain_of_arithmetic {
                   else out.setConstant(one_val[s.in[0]] * one_val[s.in[1]]);
                   break;
             case chain_divide:
-                  if constexpr (true) {
-                        if (sx == false && sy == false) {
-                              out = x / y;
-                        } else if (sx == false && sy) {
-                              const double sv = one_val[s.in[1]];
-                              const double inv_s = 1.0 / sv;
-                              if (std::isfinite(sv) && sv != 0.0 && std::isfinite(inv_s) && inv_s != 0.0) {
-                                    out = x * inv_s;
-                              } else {
-                                    out = x / sv;
-                              }
-                        } else if (sx && sy == false) {
-                              out = one_val[s.in[0]] / y;
-                        } else {
-                              out.setConstant(one_val[s.in[0]] / one_val[s.in[1]]);
-                        }
-                  } else {
                   if (!sx && !sy) out = x / y;
                   else if (!sx && sy) out = x / one_val[s.in[1]];
                   else if (sx && !sy) out = one_val[s.in[0]] / y;
                   else out.setConstant(one_val[s.in[0]] / one_val[s.in[1]]);
-                  }
                   break;
             case chain_minus:
                   if (!sx) out = -x;
@@ -2864,54 +2732,6 @@ struct kernel_of_a_chain_of_arithmetic {
                   }
                   return;
             }
-            if constexpr (true) {
-                  if (op.n_operands == 2 && c.steps == 2 && n > 0
-                      && c.step[1].kind == chain_function && c.step[1].in[0] == first_step_of_a_chain
-                      && ((c.gather_table_mask | c.gather_index_mask) == 0)
-                      && op.keeps_its_values == false && op.original < 0) {
-                        const int k0 = c.step[0].kind;
-                        const int in0 = c.step[0].in[0];
-                        const int in1 = c.step[0].in[1];
-                        const bool o0_one = is_one(op.operands[0]);
-                        const bool o1_one = is_one(op.operands[1]);
-                        if ((k0 == chain_multiply || k0 == chain_divide || k0 == chain_add || k0 == chain_subtract)
-                            && ((in0 == 0 && in1 == 1) || (in0 == 1 && in1 == 0))
-                            && (o0_one != o1_one)) {
-                              const int v_idx = o0_one ? 1 : 0;
-                              const int s_idx = o0_one ? 0 : 1;
-                              const bool v_is_first = (in0 == v_idx);
-                              if ((k0 != chain_divide || v_is_first) && small_vector(op.operands[v_idx]) == false) {
-                                    const double* __restrict__ x = column_of(op, v_idx, b, n, true);
-                                    const double s = number_of(op.operands[s_idx]);
-                                    double* __restrict__ buf = (n <= op.scratch.rows() && op.scratch.cols() > 0)
-                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
-                                    if (k0 == chain_multiply) {
-                                          for (long i = 0; i < n; i++) buf[i] = x[i] * s;
-                                    } else if (k0 == chain_divide) {
-                                          const double inv_s = 1.0 / s;
-                                          if (std::isfinite(s) && s != 0.0 && std::isfinite(inv_s) && inv_s != 0.0) {
-                                                for (long i = 0; i < n; i++) buf[i] = x[i] * inv_s;
-                                          } else {
-                                                for (long i = 0; i < n; i++) buf[i] = x[i] / s;
-                                          }
-                                    } else if (k0 == chain_add) {
-                                          for (long i = 0; i < n; i++) buf[i] = x[i] + s;
-                                    } else if (v_is_first) {
-                                          for (long i = 0; i < n; i++) buf[i] = x[i] - s;
-                                    } else {
-                                          for (long i = 0; i < n; i++) buf[i] = s - x[i];
-                                    }
-                                    c.values_of_step[1](buf, op.values.data(), n);
-                                    if (op.adjoints.data() != nullptr && n <= op.scratch.rows()) {
-                                          op.chain_steps_of_chunk = chunks_begun_in_the_thread;
-                                          op.chain_steps_first = b;
-                                          op.chain_steps_count = n;
-                                    }
-                                    return;
-                              }
-                        }
-                  }
-            }
             const std::uint16_t omask = scalar_operand_mask(op);
             long at_place[max_operands];
             const long room = room_of_the_operands(op, n, 0xFFFFu, omask, at_place);
@@ -3003,105 +2823,6 @@ struct kernel_of_a_chain_of_arithmetic {
                         add_into_the_operand(op, 0, b, n, column_t(tmp, n));
                   }
                   return;
-            }
-            if constexpr (true) {
-                  if (L == 2 && c.steps == 2 && n > 0 && op.written
-                      && c.step[1].kind == chain_function && c.step[1].in[0] == first_step_of_a_chain
-                      && ((c.adjoint_skips_input_mask >> 1) & 1u) != 0u
-                      && ((c.gather_table_mask | c.gather_index_mask) == 0)) {
-                        const int k0 = c.step[0].kind;
-                        const int in0 = c.step[0].in[0];
-                        const int in1 = c.step[0].in[1];
-                        const bool o0_one = is_one(op.operands[0]);
-                        const bool o1_one = is_one(op.operands[1]);
-                        if ((k0 == chain_multiply || k0 == chain_divide || k0 == chain_add || k0 == chain_subtract)
-                            && ((in0 == 0 && in1 == 1) || (in0 == 1 && in1 == 0))
-                            && (o0_one != o1_one)) {
-                              const int v_idx = o0_one ? 1 : 0;
-                              const int s_idx = o0_one ? 0 : 1;
-                              const bool v_is_first = (in0 == v_idx);
-                              if ((k0 != chain_divide || v_is_first)
-                                  && small_vector(op.operands[v_idx]) == false
-                                  && adjoints_go_to(op, s_idx) == false) {
-                                    if (adjoints_go_to(op, v_idx) == false) return;
-                                    const double s = number_of(op.operands[s_idx]);
-                                    const double inv_s = (k0 == chain_divide) ? (1.0 / s) : 1.0;
-                                    const bool use_inv_mul = (k0 == chain_divide)
-                                                             && std::isfinite(s) && s != 0.0
-                                                             && std::isfinite(inv_s) && inv_s != 0.0;
-                                    const bool is_div = (k0 == chain_divide) && (use_inv_mul == false);
-                                    const double scale = use_inv_mul ? inv_s
-                                        : ((k0 == chain_multiply) ? s
-                                           : ((k0 == chain_subtract && v_is_first == false) ? -1.0 : 1.0));
-                                    const state_of_the_thread& st_ch = state_of_this_thread();
-                                    const bool not_seeded
-                                        = (static_cast<const heap_state_of_the_thread&>(st_ch).aux.c09_seeded_pass_of_the_evaluation
-                                           != st_ch.evaluations);
-                                    operation* const h = op.helds_in_the_plan[v_idx] != nullptr
-                                        ? op.helds_in_the_plan[v_idx] : op.operands[v_idx].held_in_the_plan;
-                                    const bool direct_h = not_seeded && h != nullptr && h->adjoints.data() != nullptr
-                                                          && h->adjoints.data() != op.adjoints.data()
-                                                          && op.operands[v_idx].positions == nullptr
-                                                          && rows_for(op, v_idx) == nullptr;
-                                    if (direct_h && h->written == false) {
-                                          double* __restrict__ dst = h->adjoints.data();
-                                          if (is_div == false && scale > 0.0 && std::isfinite(scale) && scale != 1.0
-                                              && c.adjoint_scaled_of_the_function != nullptr
-                                              && c.adjoint_of_step[1] == c.adjoint_of_the_function) {
-                                                c.adjoint_scaled_of_the_function(nullptr, op.values.data(), op.adjoints.data(), dst, n, scale);
-                                                h->written = true;
-                                                return;
-                                          }
-                                          c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), dst, n);
-                                          if (is_div) {
-                                                for (long i = 0; i < n; i++) dst[i] = dst[i] / s;
-                                          } else if (scale == -1.0) {
-                                                for (long i = 0; i < n; i++) dst[i] = -dst[i];
-                                          } else if (scale != 1.0) {
-                                                for (long i = 0; i < n; i++) dst[i] = dst[i] * scale;
-                                          }
-                                          h->written = true;
-                                          return;
-                                    }
-                                    double* __restrict__ tmp = (n <= op.scratch.rows() && op.scratch.cols() > 0)
-                                        ? op.scratch.col(0).data() : numbers_of_the_chains(n);
-                                    c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), tmp, n);
-                                    if (direct_h) {
-                                          double* __restrict__ dst = h->adjoints.data();
-                                          if (h->written) {
-                                                if (is_div) {
-                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i] / s;
-                                                } else if (scale == 1.0) {
-                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i];
-                                                } else if (scale == -1.0) {
-                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] - tmp[i];
-                                                } else {
-                                                      for (long i = 0; i < n; i++) dst[i] = dst[i] + tmp[i] * scale;
-                                                }
-                                          } else {
-                                                if (is_div) {
-                                                      for (long i = 0; i < n; i++) dst[i] = tmp[i] / s;
-                                                } else if (scale == -1.0) {
-                                                      for (long i = 0; i < n; i++) dst[i] = -tmp[i];
-                                                } else {
-                                                      for (long i = 0; i < n; i++) dst[i] = tmp[i] * scale;
-                                                }
-                                                h->written = true;
-                                          }
-                                    } else {
-                                          if (is_div) {
-                                                for (long i = 0; i < n; i++) tmp[i] = tmp[i] / s;
-                                          } else if (scale == -1.0) {
-                                                for (long i = 0; i < n; i++) tmp[i] = -tmp[i];
-                                          } else if (scale != 1.0) {
-                                                for (long i = 0; i < n; i++) tmp[i] = tmp[i] * scale;
-                                          }
-                                          add_into_the_operand(op, v_idx, b, n, column_t(tmp, n));
-                                    }
-                                    return;
-                              }
-                        }
-                  }
             }
             bool has_adj[max_operands] = {};
             bool any = false;
@@ -3356,14 +3077,8 @@ struct kernel_of_a_chain_of_arithmetic {
                         case chain_divide:
                               if (sy) {
                                     const double yv = one_val[st.in[1]];
-                                    const double inv_y = 1.0 / yv;
-                                    if (std::isfinite(yv) && yv != 0.0 && std::isfinite(inv_y) && inv_y != 0.0) {
-                                          give(st.in[0], a * inv_y);
-                                          give(st.in[1], (-inv_y) * (a * v));
-                                    } else {
-                                          give(st.in[0], a / yv);
-                                          give(st.in[1], -a * v / yv);
-                                    }
+                                    give(st.in[0], a / yv);
+                                    give(st.in[1], -a * v / yv);
                               } else {
                                     give(st.in[0], a / y);
                                     give(st.in[1], -a * v / y);
@@ -3672,21 +3387,6 @@ inline void adjoint_of_a_function_of_a_chain(const double* x,
 
 }
 template <typename Function>
-inline void adjoint_scaled_of_a_function_of_a_chain(const double* x,
-                                                    const double* y,
-                                                    const double* a,
-                                                    double* d,
-                                                    const long n,
-                                                    const double scale) {
-
-      const column_t in(x, n);
-      const column_t out(y, n);
-      const column_t incoming(a, n);
-      values_t into(d, n);
-      Function::adjoint_into(in, out, incoming * scale, into);
-
-}
-template <typename Function>
 inline stan::math::var function_of_a_chain_of_a_var(const stan::math::var& x) {
 
       const double v = x.val();
@@ -3708,7 +3408,6 @@ inline void function_of_the_call(chain_of_arithmetic& c) {
             using F = typename kernel_of<name>::function;
             c.values_of_the_function = &values_of_a_function_of_a_chain<F>;
             c.adjoint_of_the_function = &adjoint_of_a_function_of_a_chain<F>;
-            c.adjoint_scaled_of_the_function = &adjoint_scaled_of_a_function_of_a_chain<F>;
             c.function_of_a_var = &function_of_a_chain_of_a_var<F>;
             const int t = c.steps - 1;
             c.values_of_step[t] = c.values_of_the_function;

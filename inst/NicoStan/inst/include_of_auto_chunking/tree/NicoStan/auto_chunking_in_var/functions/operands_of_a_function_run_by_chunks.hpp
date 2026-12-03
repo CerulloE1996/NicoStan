@@ -389,8 +389,7 @@ struct operand_run_by_chunks {
                   ////  column are stepped here, whilst they and their gradient are in the cache, by the sampler's own step
                   ////  function, but only when the engine's one gate takes them into the record's run; this code sets no
                   ////  field of the record itself)
-                  if (__builtin_expect(block->chunk_local_leapfrog_step != nullptr
-                                       && ::nico::auto_chunking::off_tls_aux().earliest_closing_reading_block < 0, 0)) {
+                  if (__builtin_expect(block->chunk_local_leapfrog_step != nullptr, 0)) {
                         const long position = static_cast<long>(block_gradient - block->gradient);
                         const int first = static_cast<int>(position + s);
                         const int end = static_cast<int>(position + s + n);
@@ -1564,10 +1563,6 @@ inline operand_run_by_chunks operand_of(const T& x,
                               ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
                         }
                         auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
-                        ac::off_tls_aux().clm1_has_later_grad_reader = true;
-                        if (ac::off_tls_aux().earliest_closing_reading_block == -1) {
-                              ac::off_tls_aux().earliest_closing_reading_block = -2;
-                        }
                         o.reads_the_block = true;
                         o.block_values = block->values + position;
                         o.block_gradient = block->gradient + position;
@@ -1636,7 +1631,6 @@ inline operand_run_by_chunks operand_of(const T& x,
                                           for (long i = 0; i < n; i++) values[b + i] = part[i].val();
                                     });
                               }
-                              ac::off_tls_aux().clm1_has_later_grad_reader = true;
                               new node_that_replays_a_held_operand(o.replayed_operation, rows, o.replay_adjoints);
                               return o;
                         }
@@ -1644,10 +1638,6 @@ inline operand_run_by_chunks operand_of(const T& x,
                         if (::nico::made_once_per_chain::this_thread_has_a_chain()
                             && (ac::c09_chunk_active_of_this_chain() & 1) != 0) {
                               ac::off_tls_aux().c09_block_column_in_the_open_chunk = true;
-                        }
-                        ac::off_tls_aux().clm1_has_later_grad_reader = true;
-                        if (ac::off_tls_aux().earliest_closing_reading_block == -1) {
-                              ac::off_tls_aux().earliest_closing_reading_block = -2;
                         }
                         o.reads_the_block = true;
                         o.block_values = op.nuisance_values;
@@ -1701,7 +1691,19 @@ inline void fill_the_rows_of(operand_run_by_chunks& o,
 
       using D = std::decay_t<T>;
       if constexpr (!stan::is_stan_scalar<D>::value) {
-            //// (cut G40b: whole-chunk software prefetch burst removed so hardware stream prefetching handles contiguous forward chunks cleanly)
+            //// (the next chunk of this operand, [s + n, s + 2n), hinted to the cache while this chunk runs: one hint a
+            ////  cache line, as the engine's own hints of operations_piece_03.hpp; nothing read, nothing made; only the
+            ////  kinds whose elements lie one after the other. Here, not in values_of_the_chunk, since every route calls
+            ////  this at every chunk, the readers element by element (o.value(i)) as well)
+            {
+                  const double* const next = !o.has_vars ? o.numbers
+                      : o.replayed_operation >= 0 ? o.replay_values
+                      : (o.reads_the_block && o.stride == 1) ? o.block_values : nullptr;
+                  if (next != nullptr) {
+                        const long last = std::min(o.rows_of_the_operand, s + 2 * n);
+                        for (long i = s + n; i < last; i += doubles_of_a_cache_line) __builtin_prefetch(next + i, 0, 3);
+                  }
+            }
             //// (cut PV2: the same three plain kinds as PV1 get their values' place here, where every route passes before
             ////  it reads a chunk, so the forward's value(i) also reads with one test; the place is what value(i) reads)
             if (o.plain_values == nullptr && o.is_a_column && o.of_operand == nullptr) {
@@ -2192,7 +2194,29 @@ public:
                   }
                   ::nico::auto_chunking::for_each_chunk_of(rows_, rows_of_a_chunk_, [&](const long s, const long n) {
                         const long e = s + n;
-                        //// (cut G40b: whole-chunk software prefetch burst removed so hardware stream prefetching handles contiguous reverse chunks cleanly)
+                        //// (the next chunk, [e, e + n), of every column operand: its partials or values and what this body
+                        ////  adds into, hinted ahead)
+                        {
+                              const long last = std::min(rows_, e + n);
+                              for (int k = 0; k < K; k++) {
+                                    const operand_run_by_chunks& o = operands_[k];
+                                    if (!o.has_vars || !o.is_a_column) continue;
+                                    const double* values_ahead = nullptr;
+                                    double* adds_ahead = nullptr;
+                                    if (o.kind_of_the_partial == 0) values_ahead = o.partials;
+                                    if (o.replayed_operation >= 0) {
+                                          if (o.kind_of_the_partial == 2) values_ahead = o.replay_values;
+                                          adds_ahead = o.replay_adjoints;
+                                    } else if (o.reads_the_block && o.stride == 1) {
+                                          if (o.kind_of_the_partial == 2) values_ahead = o.block_values;
+                                          adds_ahead = o.block_gradient;
+                                    }
+                                    for (long i = e; i < last; i += doubles_of_a_cache_line) {
+                                          if (values_ahead != nullptr) __builtin_prefetch(values_ahead + i, 0, 3);
+                                          if (adds_ahead != nullptr) __builtin_prefetch(adds_ahead + i, 1, 3);
+                                    }
+                              }
+                        }
                         for (int k = 0; k < K; k++) {
                               const operand_run_by_chunks& o = operands_[k];
                               if (o.has_vars && o.is_a_column && o.reads_the_block) {
@@ -2359,7 +2383,23 @@ public:
                         const bool times_the_value = o.kind_of_the_partial == 2;
                         ::nico::auto_chunking::for_each_chunk_of(rows_, rows_of_a_chunk_, [&](const long s, const long n) {
                               const long e = s + n;
-                              //// (cut G40b: whole-chunk software prefetch burst removed so hardware stream prefetching handles contiguous kind 1/2 reverse chunks cleanly)
+                              //// (the next chunk, [e, e + n): what this body reads and adds into, hinted ahead)
+                              {
+                                    const long last = std::min(rows_, e + n);
+                                    const double* values_ahead = nullptr;
+                                    double* adds_ahead = nullptr;
+                                    if (o.replayed_operation >= 0) {
+                                          values_ahead = o.replay_values;
+                                          adds_ahead = o.replay_adjoints;
+                                    } else if (o.reads_the_block && o.stride == 1) {
+                                          values_ahead = o.block_values;
+                                          adds_ahead = o.block_gradient;
+                                    }
+                                    for (long i = e; i < last; i += doubles_of_a_cache_line) {
+                                          if (times_the_value && values_ahead != nullptr) __builtin_prefetch(values_ahead + i, 0, 3);
+                                          if (adds_ahead != nullptr) __builtin_prefetch(adds_ahead + i, 1, 3);
+                                    }
+                              }
                               if (o.of_operand != nullptr) {
                                     if (times_the_value) {
                                           for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * o.value(i));
@@ -2379,13 +2419,7 @@ public:
                                     const double* const x = o.block_values;
                                     const long stride = o.stride;
                                     o.zero_the_gradient_of_the_rows_where_first_written(s, e - s);
-                                    if (stride == 1) {
-                                          if (times_the_value) {
-                                                for (long i = s; i < e; i++) g[i] += a * x[i];
-                                          } else {
-                                                for (long i = s; i < e; i++) g[i] += a;
-                                          }
-                                    } else if (times_the_value) {
+                                    if (times_the_value) {
                                           for (long i = s; i < e; i++) g[i * stride] += a * x[i * stride];
                                     } else {
                                           for (long i = s; i < e; i++) g[i * stride] += a;
@@ -2414,7 +2448,20 @@ public:
                   }
                   ::nico::auto_chunking::for_each_chunk_of(rows_, rows_of_a_chunk_, [&](const long s, const long n) {
                         const long e = s + n;
-                        //// (cut G40b: whole-chunk software prefetch burst removed so hardware stream prefetching handles contiguous kind 0/3 reverse chunks cleanly)
+                        //// (the next chunk, [e, e + n): its partials and what this body adds into, hinted ahead)
+                        {
+                              const long last = std::min(rows_, e + n);
+                              double* adds_ahead = nullptr;
+                              if (o.replayed_operation >= 0) {
+                                    adds_ahead = o.replay_adjoints;
+                              } else if (o.reads_the_block && o.stride == 1) {
+                                    adds_ahead = o.block_gradient;
+                              }
+                              for (long i = e; i < last; i += doubles_of_a_cache_line) {
+                                    if (o.partials != nullptr) __builtin_prefetch(o.partials + i, 0, 3);
+                                    if (adds_ahead != nullptr) __builtin_prefetch(adds_ahead + i, 1, 3);
+                              }
+                        }
                         //// (the kind of the operand chosen once a chunk, so the loop over the chunk has no test in it)
                         //// (a column of kind 3: this chunk's partials worked out again by the function's own partial
                         ////  lines into the room of one chunk, row i at room[i - s], and added as the stored ones are
@@ -2489,52 +2536,43 @@ public:
                         const double a = factor_on_the_rows
                                              ? a_of_the_node
                                              : (a_of_the_node * o.factor_of_the_partials - o.multiple_of_the_partials_in_the_gradient);
-                        const bool use_f = factor_on_the_rows;
                         if (o.of_operand != nullptr) {
-                              if (use_f) {
-                                    for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * (p[i] * f_row));
-                              } else {
-                                    for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * p[i]);
-                              }
+                              // for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * p[i]);
+                              for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * (p[i] * f_row));
                         } else if (o.replayed_operation >= 0) {
+                              //// (#3 26 Nov: into the replayed operand's adjoints; node_that_replays_a_held_operand
+                              ////  takes them into the held operation's own operands after every reader)
                               double* const r = o.replay_adjoints;
-                              if (use_f) {
-                                    for (long i = s; i < e; i++) r[i] += a * (p[i] * f_row);
-                              } else {
-                                    for (long i = s; i < e; i++) r[i] += a * p[i];
-                              }
+                              // for (long i = s; i < e; i++) r[i] += a * p[i];
+                              for (long i = s; i < e; i++) r[i] += a * (p[i] * f_row);
                         } else if (o.reads_the_block) {
                               double* const g = o.block_gradient;
                               const long stride = o.stride;
+                              //// (the chunk's rows of the gradient zeroed where first written, as the engine's own
+                              ////  reverse of a nuisance column, before the adds; nothing when the gradient call
+                              ////  zeroed the whole gradient first)
                               o.zero_the_gradient_of_the_rows_where_first_written(s, e - s);
+                              //// (each element in the forward's order; the order from the last back is kept as a comment)
                               if (stride == 1) {
-                                    if (use_f) {
-                                          for (long i = s; i < e; i++) g[i] += a * (p[i] * f_row);
-                                    } else {
-                                          for (long i = s; i < e; i++) g[i] += a * p[i];
-                                    }
+                                    // for (long i = s; i < e; i++) g[i] += a * p[i];
+                                    for (long i = s; i < e; i++) g[i] += a * (p[i] * f_row);
+                                    // for (long i = e - 1; i >= s; i--) g[i] += a * p[i];
                               } else {
-                                    if (use_f) {
-                                          for (long i = s; i < e; i++) g[i * stride] += a * (p[i] * f_row);
-                                    } else {
-                                          for (long i = s; i < e; i++) g[i * stride] += a * p[i];
-                                    }
+                                    // for (long i = s; i < e; i++) g[i * stride] += a * p[i];
+                                    for (long i = s; i < e; i++) g[i * stride] += a * (p[i] * f_row);
+                                    // for (long i = e - 1; i >= s; i--) g[i * stride] += a * p[i];
                               }
                         } else if (o.vars != nullptr) {
                               const stan::math::var* const v = o.vars;
                               const long stride = o.stride;
-                              if (use_f) {
-                                    for (long i = s; i < e; i++) v[i * stride].vi_->adj_ += a * (p[i] * f_row);
-                              } else {
-                                    for (long i = s; i < e; i++) v[i * stride].vi_->adj_ += a * p[i];
-                              }
+                              // for (long i = s; i < e; i++) v[i * stride].vi_->adj_ += a * p[i];
+                              for (long i = s; i < e; i++) v[i * stride].vi_->adj_ += a * (p[i] * f_row);
+                              // for (long i = e - 1; i >= s; i--) v[i * stride].vi_->adj_ += a * p[i];
                         } else {
                               stan::math::vari* const* const nodes = o.nodes;
-                              if (use_f) {
-                                    for (long i = s; i < e; i++) nodes[i]->adj_ += a * (p[i] * f_row);
-                              } else {
-                                    for (long i = s; i < e; i++) nodes[i]->adj_ += a * p[i];
-                              }
+                              // for (long i = s; i < e; i++) nodes[i]->adj_ += a * p[i];
+                              for (long i = s; i < e; i++) nodes[i]->adj_ += a * (p[i] * f_row);
+                              // for (long i = e - 1; i >= s; i--) nodes[i]->adj_ += a * p[i];
                         }
                         // for (long i = s; i < e; i++) o.add_to_the_adjoint(i, a * o.partials[i]);
                   });

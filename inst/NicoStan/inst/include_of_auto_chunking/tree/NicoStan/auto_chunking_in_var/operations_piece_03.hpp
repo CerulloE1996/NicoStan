@@ -1593,8 +1593,6 @@ inline double run_the_closing(const long k,
             bool dead_fwd_rev_ran = false;
             long dead_fwd_n_act = -1;
             std::uint64_t dead_fwd_kf_hash = 0;
-            bool straight_replay_ready = false;
-            long straight_replay_min_bound = 0;
             const std::size_t first_bypass_cand = off_tls_aux().bypass_candidates.size();
             const std::size_t first_bypass_undo = off_tls_aux().bypass_undos.size();
             const std::size_t first_bypass_entry = off_tls_aux().active_bypasses.size();
@@ -1817,33 +1815,6 @@ inline double run_the_closing(const long k,
 
                   state_of_the_thread& s = state_of_this_thread();
                   if (s.closings_entered != closings_at_the_plan) return false;
-                  if (__builtin_expect(straight_replay_ready
-                                       && chunks_in_full_at_the_walk == chunks_in_full
-                                       && s.keepers.empty()
-                                       && values_only == false
-                                       && n > 0
-                                       && n <= straight_replay_min_bound
-                                       && closing.rows == nullptr
-                                       && s.reverse_ran == dead_fwd_rev_ran,
-                                       1)) {
-                        closing.first_of_its_rows = b;
-                        const long chunk = s.chunks_prepared + 1;
-                        s.chunks_prepared = chunk;
-                        s.active_used = end_active;
-                        operation_with_rows* const act = s.active.data();
-                        for (long a = first_active; a < end_active; a++) {
-                              act[a].first = b;
-                              act[a].count = n;
-                              operation& x = *act[a].x;
-                              x.chunk_of_its_rows = chunk;
-                              x.rows = nullptr;
-                              x.first_of_its_rows = b;
-                              x.requested_rows = n;
-                        }
-                        chunks_that_replayed_the_walk += 1;
-                        runs_in_the_chunks_that_followed += (end_active - first_active);
-                        return true;
-                  }
                   undo_bypasses();
                   const rows_as_slices_while_a_chunk_follows_a_plan slices;
                   closing.first_of_its_rows = b;
@@ -1896,7 +1867,6 @@ inline double run_the_closing(const long k,
                         for (long w = first_word; w <= last_word; w++) waiting[w] = 0;
                         walk_is_replayed = false;
                         dead_fwd_valid = false;
-                        straight_replay_ready = false;
                         return false;
 
                   };
@@ -2777,60 +2747,6 @@ inline double run_the_closing(const long k,
                                     dead_fwd_kf_hash = kf_h;
                               }
                               apply_chunk_bypasses(true, df_reused);
-                              if (straight_replay_ready == false
-                                  && s.keepers.empty()
-                                  && values_only == false
-                                  && dead_fwd_valid
-                                  && dead_fwd_kf_hash == 0ULL
-                                  && closing.rows == nullptr) {
-                                    const off_tls_aux_tables& aux_sr = off_tls_aux();
-                                    bool ok_sr = (aux_sr.bypass_candidates.size() == first_bypass_cand
-                                                  && aux_sr.active_bypasses.size() == first_bypass_entry
-                                                  && aux_sr.bypass_undos.size() == first_bypass_undo);
-                                    long min_bound = std::numeric_limits<long>::max();
-                                    for (long a = first_active; a < end_active && ok_sr; a++) {
-                                          const operation_with_rows& w = s.active[a];
-                                          const operation& x = *w.x;
-                                          if (w.first != b || w.count != n
-                                              || x.original >= 0 || x.rows_kept > 0
-                                              || x.rows != nullptr || x.first_of_its_rows != b
-                                              || x.requested_rows != n
-                                              || x.reads_its_kept_values || x.forward_reads_its_kept_values
-                                              || x.has_partial_restore || x.skips_its_dead_forward
-                                              || x.gathers || x.concatenates || x.multi_sources != 0
-                                              || x.connected_closing != nullptr || x.once) {
-                                                ok_sr = false;
-                                                break;
-                                          }
-                                          if (x.bound_rows < min_bound) min_bound = x.bound_rows;
-                                    }
-                                    for (long k = static_cast<long>(first_step); k <= last_step_walked && ok_sr; k++) {
-                                          const step_of_the_plan& step = s.steps[k];
-                                          if (step.walked == 0) continue;
-                                          if (step.walked != 1 || step.one_source == false
-                                              || step.count_from != nullptr
-                                              || step.rows_from == nullptr || *step.rows_from != nullptr
-                                              || step.first_from == nullptr || *step.first_from != b) {
-                                                ok_sr = false;
-                                                break;
-                                          }
-                                          bool rows_src_ok = (step.rows_from == &closing.rows);
-                                          bool first_src_ok = (step.first_from == &closing.first_of_its_rows);
-                                          for (long a = first_active; a < end_active && (rows_src_ok == false || first_src_ok == false); a++) {
-                                                const operation* const y_op = s.active[a].x;
-                                                if (step.rows_from == &y_op->rows) rows_src_ok = true;
-                                                if (step.first_from == &y_op->first_of_its_rows) first_src_ok = true;
-                                          }
-                                          if (rows_src_ok == false || first_src_ok == false) {
-                                                ok_sr = false;
-                                                break;
-                                          }
-                                    }
-                                    if (ok_sr) {
-                                          straight_replay_min_bound = min_bound;
-                                          straight_replay_ready = true;
-                                    }
-                              }
                               return true;
                         }
                         dead_fwd_valid = false;
@@ -3800,7 +3716,6 @@ inline double run_the_closing(const long k,
                   aux_f.bypass_kept_active.resize(first_kept_active);
                   bypass_recipe_valid = false;
                   bypass_enabled = false;
-                  straight_replay_ready = false;
                   //// (with the report on: its steps read at lists that differ, and those with their lists put
                   ////  end to end; the most of the closing's plans)
                   if (plan_made && reports()) {
@@ -4488,101 +4403,6 @@ inline double run_the_closing(const long k,
                         static_cast<int>(c.R));
       }
       ws.reset_sizes();
-      bool straight_slice_closing = (only_row < 0
-                                     && c.one_piece == false
-                                     && c.gathers == false
-                                     && c.concatenates == false
-                                     && c.selects_one_row == false
-                                     && c.connected_closing == nullptr
-                                     && c.multi_sources == 0
-                                     && c.rows == nullptr
-                                     && c.source_rows_of == nullptr
-                                     && c.folds == false);
-      if (straight_slice_closing) {
-            for (int j = 0; j < c.n_operands; j++) {
-                  const operand& oj = c.operands[j];
-                  if (oj.positions != nullptr
-                      || (oj.kind == cut_numbers_with_adjoints
-                          && (oj.rows != c.R || oj.stride != 1 || oj.cols != 1))) {
-                        straight_slice_closing = false;
-                        break;
-                  }
-            }
-      }
-      if (straight_slice_closing) {
-            const state_of_the_thread& st_ss = state_of_this_thread();
-            for (std::size_t oi = 0; oi < order.size(); oi++) {
-                  const operation* const x = order[oi];
-                  if (x->gathers || x->concatenates || x->selects_one_row
-                      || x->connected_closing != nullptr || x->multi_sources != 0
-                      || x->once || x->rows != nullptr || x->R != c.R
-                      || x->has_partial_restore || x->original >= 0
-                      || x->source_rows_of != nullptr || x->folds
-                      || (x->chain != nullptr && (x->chain->gather_table_mask | x->chain->gather_index_mask) != 0)
-                      || (x->recurrence >= 0 && st_ss.recurrences[x->recurrence].pattern_of_row != nullptr)) {
-                        straight_slice_closing = false;
-                        break;
-                  }
-                  for (int j = 0; j < x->n_operands; j++) {
-                        const operand& oj = x->operands[j];
-                        if (oj.positions != nullptr
-                            || (oj.kind == cut_numbers_with_adjoints
-                                && (oj.rows != c.R || oj.stride != 1 || oj.cols != 1))) {
-                              straight_slice_closing = false;
-                              break;
-                        }
-                  }
-                  if (straight_slice_closing == false) break;
-            }
-      }
-      long clm1_pending_lo = -1;
-      long clm1_pending_hi = -1;
-      const auto flush_clm1_pending = [&]() {
-            if (clm1_pending_hi > clm1_pending_lo && clm1_pending_lo >= 0) {
-                  ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, clm1_pending_lo, clm1_pending_hi - clm1_pending_lo);
-            }
-            clm1_pending_lo = -1;
-            clm1_pending_hi = -1;
-      };
-      const auto enqueue_clm1_chunk = [&](const long b, const long n) {
-            stan::math::internal::nicostan_nuisance_block_t* const blk = stan::math::internal::nicostan_nuisance_block;
-            long pos = 0;
-            if (blk != nullptr && blk->pending_count == 1
-                && blk->pending_first[0] >= blk->gradient && blk->pending_first[0] < blk->gradient + blk->size) {
-                  pos = static_cast<long>(blk->pending_first[0] - blk->gradient);
-            }
-            if (clm1_pending_lo < 0) {
-                  clm1_pending_lo = b;
-                  clm1_pending_hi = b + n;
-                  return;
-            }
-            if (b + n == clm1_pending_lo) {
-                  clm1_pending_lo = b;
-                  const long step_block_lo = (pos + clm1_pending_lo + 63L) & ~63L;
-                  const long step_lo = step_block_lo - pos;
-                  if (step_lo < clm1_pending_hi && step_lo >= clm1_pending_lo) {
-                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, step_lo, clm1_pending_hi - step_lo);
-                        clm1_pending_hi = step_lo;
-                  }
-                  return;
-            }
-            if (b == clm1_pending_hi) {
-                  clm1_pending_hi = b + n;
-                  const long step_block_hi = (pos + clm1_pending_hi) & ~63L;
-                  const long step_hi = step_block_hi - pos;
-                  if (clm1_pending_lo < step_hi && step_hi <= clm1_pending_hi) {
-                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, clm1_pending_lo, step_hi - clm1_pending_lo);
-                        clm1_pending_lo = step_hi;
-                  }
-                  return;
-            }
-            flush_clm1_pending();
-            clm1_pending_lo = b;
-            clm1_pending_hi = b + n;
-      };
-      bool fast_straight_chunk = false;
-      long fast_straight_first_active = -1;
-      long fast_straight_end_active = -1;
       const auto chunk = [&](const long b, const long n) {
 
             if (ws.current_chunk_size != static_cast<int>(n)) {
@@ -4590,54 +4410,6 @@ inline double run_the_closing(const long k,
             }
             //// (an index read's rows in this chunk, read above it first)
             prepare_the_connected_rows(c, b, n, false);
-            if constexpr (true) {
-                  if (fast_straight_chunk) {
-                        state_of_the_thread& s = state_of_this_thread();
-                        if (requests.followed && requests.straight_replay_ready
-                            && s.keepers.empty() && s.reports_on == false
-                            && c.rows == nullptr && n <= requests.straight_replay_min_bound
-                            && s.closings_entered == requests.closings_at_the_plan
-                            && requests.chunks_in_full_at_the_walk == requests.chunks_in_full
-                            && s.reverse_ran == requests.dead_fwd_rev_ran
-                            && requests.first_active == fast_straight_first_active
-                            && requests.end_active == fast_straight_end_active) {
-                              const operation_with_rows* const listed = s.active.data();
-                              for (long a = requests.end_active; a-- > requests.first_active;) {
-                                    operation& x = *listed[a].x;
-                                    x.forward(x, b, n);
-                              }
-                              c.first_row_of_the_chunk = b;
-                              c.check_ordinal_of_the_chunk = 0;
-                              double value_of_the_chunk = 0.0;
-                              const bool the_chunk_passed_its_checks = forward_of_the_closing_in_stocks_order(c, b, n, value_of_the_chunk);
-                              total += value_of_the_chunk;
-                              ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk_slice(c.R, b, n, true);
-                              if (the_chunk_passed_its_checks) {
-                                    c.reverse_of_the_closing(c, b, n, seed);
-                              }
-                              for (long a = requests.first_active; a < requests.end_active; a++) {
-                                    operation& x = *listed[a].x;
-                                    if (x.scans) {
-                                          const double prefix = x.running;
-                                          x.running = x.scan_adjoint;
-                                          if (x.written || x.running != 0.0) x.reverse(x, b, n);
-                                          x.scan_adjoint = x.running;
-                                          x.running = prefix;
-                                          x.written = false;
-                                    } else if (x.written) {
-                                          x.reverse(x, b, n);
-                                          x.written = false;
-                                    }
-                              }
-                              if (the_chunk_passed_its_checks && s.inside == 1
-                                  && off_tls_aux().clm1_allow_piece03_step) {
-                                    enqueue_clm1_chunk(b, n);
-                              }
-                              return;
-                        }
-                        fast_straight_chunk = false;
-                  }
-            }
             if (requests.followed) {
                   //// (a chunk that follows the plan: only the operations with rows in it, the operands of each before
                   ////  it; read from the thread's own, refreshed only after an inner closing)
@@ -4748,13 +4520,7 @@ inline double run_the_closing(const long k,
             } else {
                   forward_of_the_connected_chunk(b, n, false);
             }
-            bool report_chunk = false;
-            if constexpr (true) {
-                  report_chunk = __builtin_expect(state_of_this_thread().reports_on, 0);
-            } else {
-            report_chunk = __builtin_expect(reports(), 0);
-            }
-            if (__builtin_expect(report_chunk, 0)) {
+            if (__builtin_expect(reports(), 0)) {
                   state_of_the_thread& s = state_of_this_thread();
                   long runs = 0, rows = 0, kept = 0;
                   const auto counted = [&](operation& x) {
@@ -4822,19 +4588,7 @@ inline double run_the_closing(const long k,
             }
             //// (a value only: nothing to give back)
             if (seed == 0.0) return;
-            bool slice_zero_ok = straight_slice_closing && (order.empty() || requests.followed);
-            if (slice_zero_ok && requests.followed && requests.straight_replay_ready == false) {
-                  const state_of_the_thread& s_z = state_of_this_thread();
-                  const operation_with_rows* const listed_z = s_z.active.data();
-                  for (long a = requests.first_active; a < requests.end_active; a++) {
-                        const operation_with_rows& wr = listed_z[a];
-                        if (wr.first != b || wr.count != n || wr.x->rows != nullptr) {
-                              slice_zero_ok = false;
-                              break;
-                        }
-                  }
-            }
-            ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk_slice(c.R, b, n, slice_zero_ok);
+            ::nico::auto_chunking::zero_the_bound_reads_of_a_chunk(c.R, b, n);
             if (the_chunk_passed_its_checks) c.reverse_of_the_closing(c, b, n, seed);
             if (requests.followed) {
                   //// (the operations with rows in this chunk, readers first; one whose adjoints nothing wrote has
@@ -4898,49 +4652,6 @@ inline double run_the_closing(const long k,
                   }
             } else {
                   for (std::size_t p = order.size(); p-- > 0;) reverse_of(*order[p], b, n);
-            }
-            if (the_chunk_passed_its_checks && slice_zero_ok && c.multiplies_chunks == false
-                && state_of_this_thread().inside == 1 && off_tls_aux().clm1_allow_piece03_step) {
-                  if constexpr (true) {
-                        enqueue_clm1_chunk(b, n);
-                  } else {
-                        ::nico::auto_chunking::step_the_bound_nuisance_chunk(c.R, b, n);
-                  }
-            }
-            if constexpr (true) {
-                  if (fast_straight_chunk == false && requests.followed && requests.straight_replay_ready
-                      && straight_slice_closing && seed != 0.0 && c.multiplies_chunks == false
-                      && c.rows == nullptr
-                      && closing_skips_value_in_reverse_pass(c, true) == false) {
-                        const state_of_the_thread& s_f = state_of_this_thread();
-                        if (s_f.keepers.empty() && s_f.reports_on == false
-                            && s_f.closings_entered == requests.closings_at_the_plan
-                            && requests.chunks_in_full_at_the_walk == requests.chunks_in_full
-                            && s_f.reverse_ran == requests.dead_fwd_rev_ran) {
-                              bool ok_fast = true;
-                              const operation_with_rows* const listed_f = s_f.active.data();
-                              for (long a = requests.first_active; a < requests.end_active; a++) {
-                                    const operation_with_rows& wr = listed_f[a];
-                                    const operation& x = *wr.x;
-                                    if (wr.first != b || wr.count != n || wr.count < 0
-                                        || x.rows != nullptr
-                                        || x.skips_its_dead_forward
-                                        || x.forward_reads_its_kept_values
-                                        || x.has_partial_restore
-                                        || x.connected_closing != nullptr
-                                        || x.forward == &rows_of_a_matrix_times_a_vector::forward
-                                        || x.reverse == &rows_of_a_matrix_times_a_vector::reverse) {
-                                          ok_fast = false;
-                                          break;
-                                    }
-                              }
-                              if (ok_fast) {
-                                    fast_straight_first_active = requests.first_active;
-                                    fast_straight_end_active = requests.end_active;
-                                    fast_straight_chunk = true;
-                              }
-                        }
-                  }
             }
 
       };
@@ -5177,7 +4888,6 @@ inline double run_the_closing(const long k,
                   requests.rows_of_its_chunks = rows_cut_by_its_chunks;
                   for_each_chunk_of(c.R, requests.rows_of_its_chunks, chunk);
             }
-            flush_clm1_pending();
             //// (their reverse once, after the chunks, the last first; with a read of a few rows of a cut
             ////  operation among them: their chunk again, the values of the cut operations under those reads at
             ////  the rows read, then the reverse of every operation of it, the adjoints the chunks gave those run
@@ -5369,45 +5079,6 @@ inline double run_the_closing(const long k,
                   //// (cut EQ2: the scan's prepass names its chunks' rows, so its remainder is set up at its own rows as
                   ////  the other passes' are; its checkpoints, one column a chunk in its own storage, are unchanged)
                   requests.rows_of_its_chunks = rows_cut_by_its_chunks;
-                  bool can_direct_scan_prepass = false;
-                  bool direct_scan_prepass_ready = false;
-                  if constexpr (true) {
-                        can_direct_scan_prepass = state_of_this_thread().keepers.empty()
-                            && c.gathers == false && c.concatenates == false && c.selects_one_row == false
-                            && c.connected_closing == nullptr && c.multi_sources == 0;
-                        bool any_upstream_scan = false;
-                        for (std::size_t oi = 0; oi < order.size() && can_direct_scan_prepass; oi++) {
-                              const operation* const x = order[oi];
-                              if (x->gathers || x->concatenates || x->selects_one_row
-                                  || x->connected_closing != nullptr || x->multi_sources != 0
-                                  || x->once || x->original >= 0 || x->R != c.R) {
-                                    can_direct_scan_prepass = false;
-                                    break;
-                              }
-                              if (x->upstream) {
-                                    if (x->scans == false || x->carry_only_in_scan_pass == false
-                                        || x->recurrence < 0 || x->folds || x->has_partial_restore
-                                        || x->keeps_its_values) {
-                                          can_direct_scan_prepass = false;
-                                          break;
-                                    }
-                                    any_upstream_scan = true;
-                                    for (int j = 0; j < x->n_operands; j++) {
-                                          const operand& oj = x->operands[j];
-                                          if (oj.kind == held_operation || oj.kind == held_clone
-                                              || oj.positions != nullptr || oj.column_in_the_plan != nullptr) {
-                                                can_direct_scan_prepass = false;
-                                                break;
-                                          }
-                                          if (j < operands_in_the_first_lines && x->columns_in_the_plan[j] != nullptr) {
-                                                can_direct_scan_prepass = false;
-                                                break;
-                                          }
-                                    }
-                              }
-                        }
-                        if (any_upstream_scan == false) can_direct_scan_prepass = false;
-                  }
                   for_each_chunk_of(c.R, requests.rows_of_its_chunks, [&](const long b, const long n) {
 
                   save(static_cast<int>(p++));
@@ -5415,49 +5086,7 @@ inline double run_the_closing(const long k,
                   if (ws.current_chunk_size != static_cast<int>(n)) {
                         ws.resize_for_chunk(static_cast<int>(n));
                   }
-                  if constexpr (true) {
-                        if (direct_scan_prepass_ready) {
-                              for (std::size_t oi = 0; oi < order.size(); oi++) {
-                                    operation* const x = order[oi];
-                                    if (x->upstream == false) continue;
-                                    x->rows = nullptr;
-                                    x->first_of_its_rows = b;
-                                    x->requested_rows = n;
-                                    x->forward(*x, b, n);
-                              }
-                              return;
-                        }
-                  }
                   prepare_the_connected_rows(c, b, n, false);
-                  if constexpr (true) {
-                        if (can_direct_scan_prepass && direct_scan_prepass_ready == false && requests.followed) {
-                              const long prepared_now = state_of_this_thread().chunks_prepared;
-                              bool verified_direct = true;
-                              for (std::size_t oi = 0; oi < order.size() && verified_direct; oi++) {
-                                    const operation* const x = order[oi];
-                                    if (x->upstream == false) continue;
-                                    if (x->chunk_of_its_rows != prepared_now || x->rows != nullptr
-                                        || x->first_of_its_rows != b || x->requested_rows != n
-                                        || x->reads_its_kept_values || x->forward_reads_its_kept_values
-                                        || x->has_partial_restore) {
-                                          verified_direct = false;
-                                          break;
-                                    }
-                                    for (int j = 0; j < x->n_operands; j++) {
-                                          const operand& oj = x->operands[j];
-                                          if (oj.positions != nullptr || oj.column_in_the_plan != nullptr) {
-                                                verified_direct = false;
-                                                break;
-                                          }
-                                          if (j < operands_in_the_first_lines && x->columns_in_the_plan[j] != nullptr) {
-                                                verified_direct = false;
-                                                break;
-                                          }
-                                    }
-                              }
-                              if (verified_direct) direct_scan_prepass_ready = true;
-                        }
-                  }
                   if (requests.followed) {
                         //// (this pass gives nothing back: an operation the scans read whose asked rows are all
                         ////  kept in this evaluation reads them, and one that no operation run in this pass reads
@@ -5583,7 +5212,6 @@ inline double run_the_closing(const long k,
                   chunk(b, n);
 
             });
-            flush_clm1_pending();
             reverse_once_after_scans();
             //// (cut ME1: a mean's closing gives its whole sequential sum, divided by R once here, stock's a.mean())
             throw_the_kept_failure_of_a_check(c);
@@ -5638,7 +5266,6 @@ inline double run_the_closing(const long k,
 
       };
       replay(replay, 0, c.R, 0);
-      flush_clm1_pending();
       reverse_once_after_scans();
       throw_the_kept_failure_of_a_check(c);
       //// (cut SD1: the seed times each one-number operand's sum, once, after the last chunk)
