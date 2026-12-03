@@ -8535,10 +8535,7 @@ lean_read_of_a_confirmed_row_slow(state_of_the_thread& state,
 
 }
 __attribute__((noinline, cold)) inline std::uintptr_t
-lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
-                                      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
-                                      state_of_the_thread& state,
-                                      const std::uintptr_t operation_plus_one,
+lean_read_of_a_confirmed_row_fallback(const std::uintptr_t operation_plus_one,
                                       const long row);
 __attribute__((always_inline)) inline std::uintptr_t
 lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
@@ -8552,39 +8549,38 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       if (__builtin_expect(state_ptr == nullptr, 0)) return 0;
       state_of_the_thread& state = *state_ptr;
       const long row = static_cast<long>(i);
-      if constexpr (true) {
-            const prediction_of_a_recurrence& pred_fast = state.recording;
-            if (__builtin_expect(pred_fast.lean_fast_outside != 0, 1)) {
-                  const std::uintptr_t held_diff
-                      = (operation_plus_one ^ pred_fast.held_plus_one)
-                        | (static_cast<std::uintptr_t>(row)
-                           ^ static_cast<std::uintptr_t>(pred_fast.row - 1));
-                  if (held_diff == 0) {
-                        return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
-                               | bit_of_a_handle;
-                  }
-                  if (operation_plus_one == pred_fast.source0_plus_one
-                      && static_cast<unsigned long>(row) < static_cast<unsigned long>(most_rows_of_a_handle)) {
-                        if (__builtin_expect((chain_of_the_read.c09_chunk_active & 3) != 1
-                                                 || (chain_of_the_read.scalar_vec_loop_armed != 0
-                                                     && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0),
-                                             1)) {
-                              return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
-                                     | bit_of_a_handle;
-                        }
-                  }
+      const prediction_of_a_recurrence& pred_fast = state.recording;
+      if (__builtin_expect(pred_fast.lean_fast_outside != 0, 1)) {
+            static_assert(most_rows_of_a_handle == (1L << 39), "most_rows_of_a_handle is 2^39");
+            const std::uintptr_t held_diff
+                = (operation_plus_one ^ pred_fast.held_plus_one)
+                  | (static_cast<std::uintptr_t>(row)
+                     ^ static_cast<std::uintptr_t>(pred_fast.row - 1));
+            if (__builtin_expect(held_diff == 0
+                                     || (operation_plus_one == pred_fast.source0_plus_one
+                                         && ((static_cast<std::uint64_t>(row) >> 39) == 0)
+                                         && ((chain_of_the_read.c09_chunk_active & 3) != 1
+                                             || (chain_of_the_read.scalar_vec_loop_armed != 0
+                                                 && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0))),
+                                 1)) {
+                  return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
+                         | bit_of_a_handle;
             }
       }
-      return lean_read_of_a_confirmed_row_fallback(tape_of_the_read, chain_of_the_read, state, operation_plus_one, row);
+      return lean_read_of_a_confirmed_row_fallback(operation_plus_one, row);
 
 }
 __attribute__((noinline, cold)) inline std::uintptr_t
-lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
-                                      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
-                                      state_of_the_thread& state,
-                                      const std::uintptr_t operation_plus_one,
+lean_read_of_a_confirmed_row_fallback(const std::uintptr_t operation_plus_one,
                                       const long row) {
 
+      stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read = stan::math::ChainableStack::instance_;
+      if (tape_of_the_read == nullptr) return 0;
+      const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read
+          = tape_of_the_read->nico_state_of_the_chain_;
+      state_of_the_thread* const state_ptr = chain_of_the_read.state_of_the_engine;
+      if (state_ptr == nullptr) return 0;
+      state_of_the_thread& state = *state_ptr;
       if (state.inside != 0) return 0;
       const std::uintptr_t handle = [&]() __attribute__((always_inline)) -> std::uintptr_t {
             const prediction_of_a_recurrence& prediction = state.recording;

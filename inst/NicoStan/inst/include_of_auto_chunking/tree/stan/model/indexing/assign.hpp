@@ -117,22 +117,25 @@ __attribute__((always_inline)) inline void assign(Vec&& x,
                 && std::is_same<std::decay_t<U>, stan::math::var_value<double>>::value) {
     constexpr bool y_is_rvalue = (std::is_lvalue_reference<U>::value == false);
     const auto* nico_data = reinterpret_cast<const std::uintptr_t*>(&x);
-    if ((nico_data[0] & 1) != 0 && nico_data[0] != 1 && (y.vi_.raw() & 1) != 0 && idx.n_ >= 1
-        && idx.n_ <= x.size()) {
-      if constexpr (y_is_rvalue) {
-        if (::nico::auto_chunking::lean_write_of_a_confirmed_row_rvalue(nico_data[0] >> 3, idx.n_ - 1, y.vi_.raw())) {
-          return;
+    if (idx.n_ >= 1 && idx.n_ <= x.size()) {
+      const std::uintptr_t nico_d0 = nico_data[0];
+      if ((nico_d0 & 1) != 0) {
+        if (nico_d0 != 1 && (y.vi_.raw() & 1) != 0) {
+          if constexpr (y_is_rvalue) {
+            if (::nico::auto_chunking::lean_write_of_a_confirmed_row_rvalue(nico_d0 >> 3, idx.n_ - 1, y.vi_.raw())) {
+              return;
+            }
+          } else {
+            if (::nico::auto_chunking::lean_write_of_a_confirmed_row(nico_d0 >> 3, idx.n_ - 1, y)) {
+              return;
+            }
+          }
         }
       } else {
-        if (::nico::auto_chunking::lean_write_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1, y)) {
+        if (::nico::auto_chunking::plain_write_into_stans_own_vector(x, y, idx.n_ - 1)) {
           return;
         }
       }
-    }
-    //// (NicoStan v2: a plain var into Stan's own vector: Stan's own write, inline)
-    if (idx.n_ >= 1 && idx.n_ <= x.size()
-        && ::nico::auto_chunking::plain_write_into_stans_own_vector(x, y, idx.n_ - 1)) {
-      return;
     }
     nico_assign_into_a_vector_of_var_not_lean(x, y, name, idx);
     return;

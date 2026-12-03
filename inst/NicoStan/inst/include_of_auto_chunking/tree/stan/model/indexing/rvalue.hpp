@@ -191,18 +191,20 @@ __attribute__((always_inline)) inline auto rvalue(
   if constexpr (std::is_same<std::decay_t<Vec>,
                              Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value) {
     const std::uintptr_t* nico_data = reinterpret_cast<const std::uintptr_t*>(&v);
-    if ((nico_data[0] & 1) != 0 && nico_data[0] != 1 && idx.n_ >= 1 && idx.n_ <= v.size()) {
-      const std::uintptr_t nico_handle
-          = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1);
-      if (nico_handle != 0) {
-        return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_handle));
+    if (idx.n_ >= 1 && idx.n_ <= v.size()) {
+      const std::uintptr_t nico_d0 = nico_data[0];
+      if ((nico_d0 & 1) != 0) {
+        if (nico_d0 != 1) {
+          const std::uintptr_t nico_handle
+              = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_d0 >> 3, idx.n_ - 1);
+          if (nico_handle != 0) {
+            return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_handle));
+          }
+        }
+      } else if ((nico_d0 & 6) != 6 && nico_d0 != 0) {
+        const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_d0 & ~static_cast<std::uintptr_t>(6));
+        return stan::math::var_value<double>(ptr[idx.n_ - 1]);
       }
-    }
-    //// (NicoStan v2: an element of Stan's own vector, a plain pointer with no mark: Stan's own read, inline)
-    if ((nico_data[0] & 1) == 0 && (nico_data[0] & 6) != 6 && nico_data[0] != 0 && idx.n_ >= 1
-        && idx.n_ <= v.size()) {
-      const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_data[0] & ~static_cast<std::uintptr_t>(6));
-      return stan::math::var_value<double>(ptr[idx.n_ - 1]);
     }
     return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
   }
