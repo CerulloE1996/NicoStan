@@ -1829,7 +1829,7 @@ inline bool node_is_in_the_ring(const ring_of_the_thread& recorded,
       return node.sequence == q && q >= recorded.next - nodes_of_the_ring;
 
 }
-__attribute__((noinline)) inline void sync_lean_payloads(prediction_of_a_recurrence& prediction) {
+__attribute__((noinline, cold)) inline void sync_lean_payloads(prediction_of_a_recurrence& prediction) {
 
       if constexpr (true) {
             if (prediction.fast && prediction.segment != nullptr
@@ -1841,28 +1841,6 @@ __attribute__((noinline)) inline void sync_lean_payloads(prediction_of_a_recurre
             const long cur_seq = sequence_of_a_handle(prediction.lean_base_handle);
             prediction.sequence = cur_seq;
             prediction.expected_next_sequence = cur_seq + prediction.n_nodes;
-      }
-      const std::uintptr_t row_d = prediction.moving_steps[1];
-      const std::uintptr_t seq_d = prediction.moving_steps[3];
-      if (row_d == 0 && seq_d == 0) return;
-      std::uintptr_t* const flat_payloads = &prediction.payloads[0][0];
-      if (row_d != 0) {
-            unsigned rm = prediction.moving_row_mask;
-            while (rm != 0u) {
-                  const int idx = __builtin_ctz(rm);
-                  rm = rm & (rm - 1u);
-                  flat_payloads[idx] = flat_payloads[idx] + row_d;
-            }
-            prediction.moving_steps[1] = 0;
-      }
-      if (seq_d != 0) {
-            unsigned sm = prediction.moving_seq_mask;
-            while (sm != 0u) {
-                  const int idx = __builtin_ctz(sm);
-                  sm = sm & (sm - 1u);
-                  flat_payloads[idx] = flat_payloads[idx] + seq_d;
-            }
-            prediction.moving_steps[3] = 0;
       }
 
 }
@@ -1954,6 +1932,7 @@ inline void stop_the_confirmed_row(prediction_of_a_recurrence& prediction) {
 
       write_the_held_nodes_into_the_ring(prediction, true);
       prediction.fast = false;
+      prediction.lean_fast_outside = 0;
       prediction.lean_nodes = 0;
 
 }
@@ -2201,7 +2180,7 @@ __attribute__((always_inline)) inline std::uintptr_t payload_of_an_operand_of_a_
 }
 //// (the row confirmed, its calls on the general path: the next node of the predicted row held, else the ring;
 //// the operands taken by value, made only where this is called)
-__attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_path(const int name,
+__attribute__((noinline, cold)) inline stan::math::var node_recorded_on_the_general_path(const int name,
                                                                                 const operand_of_a_node a,
                                                                                 const operand_of_a_node b);
 //// (the row confirmed: a call that is the next node of the predicted row, at its sequence, on the operands its
@@ -2228,24 +2207,18 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
             ////  matched)
             if (lean > 0) {
                   if constexpr (true) {
-                        const int k = prediction.matched;
-                        if (__builtin_expect(k < lean, 1)) {
+                        const std::uint32_t k = static_cast<std::uint32_t>(prediction.matched);
+                        if (__builtin_expect(k < static_cast<std::uint32_t>(lean), 1)) {
                               const int key = key_of_a_call(name, a.is_a_number, b.is_a_number);
                               const std::uintptr_t first_payload = payload_of_an_operand_of_a_call(a);
                               const std::uintptr_t second_payload = payload_of_an_operand_of_a_call(b);
-                              const std::uintptr_t norm0 = a.is_a_number
-                                  ? first_payload
-                                  : (first_payload - prediction.moving_steps[first_payload & 3]);
-                              const std::uintptr_t norm1 = b.is_a_number
-                                  ? second_payload
-                                  : (second_payload - prediction.moving_steps[second_payload & 3]);
-                              if (__builtin_expect(prediction.keys[k] == key
-                                                   && ((norm0 ^ prediction.payloads[0][k])
-                                                       | (norm1 ^ prediction.payloads[1][k])) == 0,
+                              if (__builtin_expect((static_cast<std::uintptr_t>(static_cast<unsigned>(prediction.keys[k] ^ key))
+                                                    | (first_payload ^ prediction.payloads[0][k])
+                                                    | (second_payload ^ prediction.payloads[1][k])) == 0,
                                                    1)) {
-                                    prediction.matched = k + 1;
                                     const std::uintptr_t h
                                         = prediction.lean_base_handle + (static_cast<std::uintptr_t>(k) << 2);
+                                    prediction.matched = static_cast<int>(k + 1u);
                                     return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
                               }
                         }
@@ -2303,6 +2276,17 @@ __attribute__((always_inline)) inline stan::math::var node_recorded(const int na
       return node_recorded_on_the_general_path(name, a, b);
 
 }
+__attribute__((noinline, cold)) inline stan::math::var node_recorded_of_two_vars_general(const int name,
+                                                                                         const std::uintptr_t a_bits,
+                                                                                         const std::uintptr_t b_bits) {
+
+      operand_of_a_node oa;
+      oa.bits = a_bits;
+      operand_of_a_node ob;
+      ob.bits = b_bits;
+      return node_recorded_on_the_general_path(name, oa, ob);
+
+}
 template <int Name, typename A, typename B>
 __attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(const A& a,
                                                                                const B& b) {
@@ -2314,8 +2298,8 @@ __attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(c
       state_of_the_thread* const state = pointer_to_the_state_of_this_chain();
       if (__builtin_expect(state != nullptr, 1)) {
             prediction_of_a_recurrence& prediction = state->recording;
-            const int k = prediction.matched;
-            if (__builtin_expect(static_cast<unsigned>(k) < static_cast<unsigned>(prediction.lean_nodes), 1)) {
+            const std::uint32_t k = static_cast<std::uint32_t>(prediction.matched);
+            if (__builtin_expect(k < static_cast<std::uint32_t>(prediction.lean_nodes), 1)) {
                   std::uintptr_t first_payload = 0;
                   if constexpr (a_is_num) {
                         const double v = static_cast<double>(a);
@@ -2330,41 +2314,39 @@ __attribute__((always_inline)) inline stan::math::var node_recorded_of_scalars(c
                   } else {
                         second_payload = b.vi_.raw();
                   }
-                  const std::uintptr_t norm0 = a_is_num
-                      ? first_payload
-                      : (first_payload - prediction.moving_steps[first_payload & 3]);
-                  const std::uintptr_t norm1 = b_is_num
-                      ? second_payload
-                      : (second_payload - prediction.moving_steps[second_payload & 3]);
-                  if (__builtin_expect(prediction.keys[k] == key
-                                       && ((norm0 ^ prediction.payloads[0][k])
-                                           | (norm1 ^ prediction.payloads[1][k])) == 0,
+                  if (__builtin_expect((static_cast<std::uintptr_t>(static_cast<unsigned>(prediction.keys[k] ^ key))
+                                        | (first_payload ^ prediction.payloads[0][k])
+                                        | (second_payload ^ prediction.payloads[1][k])) == 0,
                                        1)) {
-                        prediction.matched = k + 1;
                         const std::uintptr_t h
                             = prediction.lean_base_handle + (static_cast<std::uintptr_t>(k) << 2);
+                        prediction.matched = static_cast<int>(k + 1u);
                         return stan::math::var(reinterpret_cast<stan::math::vari*>(h));
                   }
             }
       }
-      operand_of_a_node oa;
-      if constexpr (a_is_num) {
-            oa.is_a_number = true;
-            oa.number = static_cast<double>(a);
+      if constexpr (a_is_num == false && b_is_num == false) {
+            return node_recorded_of_two_vars_general(Name, a.vi_.raw(), b.vi_.raw());
       } else {
-            oa.bits = a.vi_.raw();
+            operand_of_a_node oa;
+            if constexpr (a_is_num) {
+                  oa.is_a_number = true;
+                  oa.number = static_cast<double>(a);
+            } else {
+                  oa.bits = a.vi_.raw();
+            }
+            operand_of_a_node ob;
+            if constexpr (b_is_num) {
+                  ob.is_a_number = true;
+                  ob.number = static_cast<double>(b);
+            } else {
+                  ob.bits = b.vi_.raw();
+            }
+            return node_recorded_on_the_general_path(Name, oa, ob);
       }
-      operand_of_a_node ob;
-      if constexpr (b_is_num) {
-            ob.is_a_number = true;
-            ob.number = static_cast<double>(b);
-      } else {
-            ob.bits = b.vi_.raw();
-      }
-      return node_recorded_on_the_general_path(Name, oa, ob);
 
 }
-__attribute__((noinline)) inline stan::math::var node_recorded_on_the_general_path(const int name,
+__attribute__((noinline, cold)) inline stan::math::var node_recorded_on_the_general_path(const int name,
                                                                                 const operand_of_a_node a,
                                                                                 const operand_of_a_node b) {
 
@@ -4434,22 +4416,362 @@ struct kernel_of_a_recurrence {
             return before;
 
       }
-      //// (rows last down to first of the chunk, all of one segment, the carry from the row after given: every
-      ////  node's values column by column (every row before known), each row's derivative in its row before, the
-      ////  rows' adjoints by one scan, then the nodes' and the operands' adjoints column by column; the carry to
-      ////  the row before the first returned)
-      static double reverse_of_a_run(const segment_of_a_recurrence& seg,
-                                     const operation& op,
-                                     const double* const* columns,
-                                     double* const* g,
-                                     const double* y,
-                                     const double before_the_chunk,
-                                     const long first,
-                                     const long last,
-                                     double carry,
-                                     const unsigned g_scalar_mask,
-                                     const recurrence_of_an_operation* const rev_cache_rec,
-                                     const long rev_cache_eval_id) {
+      struct rev_run_meta {
+            bool reads_before = false;
+            unsigned depends_mask = 0u;
+            bool const_slope = false;
+            double d_before_scalar = 0.0;
+            double d2 = 0.0;
+            double d3 = 0.0;
+            double d4 = 0.0;
+            bool horner_ok = false;
+            unsigned need_val_mask = 0u;
+            unsigned deferred_shift_mask = 0u;
+      };
+      struct rev_run_scale_table {
+            double s0 = 0.0;
+            double s1 = 0.0;
+            double s2 = 0.0;
+            double s3 = 0.0;
+            double s4 = 0.0;
+            double s5 = 0.0;
+            double s6 = 0.0;
+            double s7 = 0.0;
+            double& at(const int idx) {
+                  switch (idx) {
+                  case 0: return s0;
+                  case 1: return s1;
+                  case 2: return s2;
+                  case 3: return s3;
+                  case 4: return s4;
+                  case 5: return s5;
+                  case 6: return s6;
+                  default: return s7;
+                  }
+            }
+      };
+      __attribute__((noinline, cold)) static void compute_rev_run_metadata(const segment_of_a_recurrence& seg,
+                                                                           const operation& op,
+                                                                           const double* const* columns,
+                                                                           double* const* g,
+                                                                           const unsigned g_nz_mask,
+                                                                           const unsigned g_scalar_mask,
+                                                                           const unsigned col_mask,
+                                                                           const recurrence_of_an_operation* const rev_cache_rec,
+                                                                           const long rev_cache_eval_id,
+                                                                           rev_run_meta& meta) {
+
+            const int n_nodes = seg.n_nodes;
+            const auto arg_needs_val = [&](const argument_of_a_row& other) {
+                  return (other.kind == an_operand && g[other.index] != nullptr)
+                      || other.kind == a_node_before;
+            };
+            meta.reads_before = a_row_reads_the_row_before(seg);
+            meta.depends_mask = 0u;
+            if (meta.reads_before) {
+                  for (int k = 0; k < n_nodes; k++) {
+                        const node_of_a_row& nd_dep = seg.nodes[k];
+                        if (nd_dep.arguments[0].kind == the_row_before
+                            || nd_dep.arguments[1].kind == the_row_before
+                            || (nd_dep.arguments[0].kind == a_node_before && nd_dep.arguments[0].index < k
+                                && ((meta.depends_mask >> nd_dep.arguments[0].index) & 1u) != 0u)
+                            || (nd_dep.arguments[1].kind == a_node_before && nd_dep.arguments[1].index < k
+                                && ((meta.depends_mask >> nd_dep.arguments[1].index) & 1u) != 0u)) {
+                              meta.depends_mask |= (1u << k);
+                        }
+                  }
+            }
+            meta.const_slope = meta.reads_before;
+            meta.d_before_scalar = 0.0;
+            meta.d2 = 0.0;
+            meta.d3 = 0.0;
+            meta.d4 = 0.0;
+            meta.horner_ok = false;
+            meta.need_val_mask = 0u;
+            meta.deferred_shift_mask = 0u;
+            if (meta.const_slope) {
+                  static_assert(most_nodes_of_a_row == 8, "rev_run_scale_table holds 8 nodes");
+                  rev_run_scale_table slope;
+                  const auto arg_is_dep = [&](const argument_of_a_row& t) {
+                        return t.kind == the_row_before
+                               || (t.kind == a_node_before && ((meta.depends_mask >> t.index) & 1u) != 0u);
+                  };
+                  const auto arg_slope = [&](const argument_of_a_row& t) {
+                        return t.kind == the_row_before
+                            ? 1.0
+                            : (t.kind == a_node_before && ((meta.depends_mask >> t.index) & 1u) != 0u
+                                   ? slope.at(t.index) : 0.0);
+                  };
+                  const auto arg_scalar = [&](const argument_of_a_row& t, double& out_val) {
+                        if (t.kind == a_number) { out_val = t.number; return true; }
+                        if (t.kind == an_operand && is_one(op.operands[t.index])) {
+                              out_val = number_of(op.operands[t.index]);
+                              return true;
+                        }
+                        return false;
+                  };
+                  int dependent_multiplies = 0;
+                  for (int k = 0; k < n_nodes; k++) {
+                        if (((meta.depends_mask >> k) & 1u) == 0u) { slope.at(k) = 0.0; continue; }
+                        const node_of_a_row& nd = seg.nodes[k];
+                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                        const bool both_dependent = arg_is_dep(nd.arguments[0]) && arg_is_dep(nd.arguments[1]);
+                        if ((nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract)
+                            && both_dependent) {
+                              meta.const_slope = false;
+                              break;
+                        }
+                        if (nm == ::nico::chunked_var::call::of_multiply) {
+                              dependent_multiplies = dependent_multiplies + 1;
+                              if (dependent_multiplies > 1) {
+                                    meta.const_slope = false;
+                                    break;
+                              }
+                        }
+                        if (nm == ::nico::chunked_var::call::of_add) {
+                              slope.at(k) = arg_slope(nd.arguments[0]) + arg_slope(nd.arguments[1]);
+                        } else if (nm == ::nico::chunked_var::call::of_subtract) {
+                              slope.at(k) = arg_slope(nd.arguments[0]) - arg_slope(nd.arguments[1]);
+                        } else if (nm == ::nico::chunked_var::call::of_multiply) {
+                              const bool d0 = arg_is_dep(nd.arguments[0]);
+                              const bool d1 = arg_is_dep(nd.arguments[1]);
+                              double sv = 0.0;
+                              if (d0 && d1) {
+                                    meta.const_slope = false;
+                                    break;
+                              } else if (d0 && arg_scalar(nd.arguments[1], sv)) {
+                                    slope.at(k) = arg_slope(nd.arguments[0]) * sv;
+                              } else if (d1 && arg_scalar(nd.arguments[0], sv)) {
+                                    slope.at(k) = sv * arg_slope(nd.arguments[1]);
+                              } else {
+                                    meta.const_slope = false;
+                                    break;
+                              }
+                        } else {
+                              meta.const_slope = false;
+                              break;
+                        }
+                  }
+                  if (meta.const_slope) {
+                        meta.d_before_scalar = seg.value.kind == the_row_before
+                            ? 1.0
+                            : (seg.value.kind == a_node_before && ((meta.depends_mask >> seg.value.index) & 1u) != 0u
+                                   ? slope.at(seg.value.index)
+                                   : 0.0);
+                        if (std::isfinite(meta.d_before_scalar) == false) meta.const_slope = false;
+                  }
+            }
+            if (meta.const_slope) {
+                  for (int k = n_nodes - 1; k >= 0; k--) {
+                        const node_of_a_row& nd = seg.nodes[k];
+                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                        if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) continue;
+                        if (nm == ::nico::chunked_var::call::of_multiply) {
+                              if (nd.arguments[0].kind == a_node_before
+                                  && arg_needs_val(nd.arguments[1])) {
+                                    meta.need_val_mask |= (1u << nd.arguments[0].index);
+                              }
+                              if (nd.arguments[1].kind == a_node_before
+                                  && arg_needs_val(nd.arguments[0])) {
+                                    meta.need_val_mask |= (1u << nd.arguments[1].index);
+                              }
+                              continue;
+                        }
+                        meta.need_val_mask |= (1u << k);
+                        if (nd.arguments[0].kind == a_node_before) meta.need_val_mask |= (1u << nd.arguments[0].index);
+                        if (nd.arguments[1].kind == a_node_before) meta.need_val_mask |= (1u << nd.arguments[1].index);
+                  }
+                  for (int k = n_nodes - 1; k >= 0; k--) {
+                        if (((meta.need_val_mask >> k) & 1u) == 0u) continue;
+                        const node_of_a_row& nd = seg.nodes[k];
+                        if (nd.arguments[0].kind == a_node_before) meta.need_val_mask |= (1u << nd.arguments[0].index);
+                        if (nd.arguments[1].kind == a_node_before) meta.need_val_mask |= (1u << nd.arguments[1].index);
+                  }
+                  for (int k = 0; k < n_nodes; k++) {
+                        if (((meta.need_val_mask >> k) & 1u) == 0u) continue;
+                        const node_of_a_row& nd = seg.nodes[k];
+                        const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
+                        if (nm != ::nico::chunked_var::call::of_add && nm != ::nico::chunked_var::call::of_subtract) {
+                              continue;
+                        }
+                        const auto is_direct_col = [&](const argument_of_a_row& t) -> bool {
+                              return t.kind == the_row_before
+                                     || (t.kind == an_operand && columns[t.index] != nullptr);
+                        };
+                        double dummy_c = 0.0;
+                        const bool c0_s1 = is_direct_col(nd.arguments[0])
+                                           && number_of_an_argument(nd.arguments[1], op, columns, dummy_c);
+                        const bool s0_c1 = number_of_an_argument(nd.arguments[0], op, columns, dummy_c)
+                                           && is_direct_col(nd.arguments[1]);
+                        if (c0_s1 == false && s0_c1 == false) continue;
+                        bool can_defer = true;
+                        for (int j = k + 1; j < n_nodes && can_defer; j++) {
+                              const node_of_a_row& u = seg.nodes[j];
+                              const bool u0_k = (u.arguments[0].kind == a_node_before && u.arguments[0].index == k);
+                              const bool u1_k = (u.arguments[1].kind == a_node_before && u.arguments[1].index == k);
+                              if (u0_k == false && u1_k == false) continue;
+                              const ::nico::chunked_var::call unm = static_cast<::nico::chunked_var::call>(u.name);
+                              if (unm == ::nico::chunked_var::call::of_add || unm == ::nico::chunked_var::call::of_subtract) {
+                                    if (((meta.need_val_mask >> j) & 1u) != 0u) can_defer = false;
+                              } else if (unm == ::nico::chunked_var::call::of_multiply) {
+                                    if (u0_k && u1_k) {
+                                          can_defer = false;
+                                    } else if (u0_k && arg_needs_val(u.arguments[1])) {
+                                          if (u.arguments[1].kind != an_operand
+                                              || (g_scalar_mask & (1u << u.arguments[1].index)) == 0u) {
+                                                can_defer = false;
+                                          }
+                                    } else if (u1_k && arg_needs_val(u.arguments[0])) {
+                                          if (u.arguments[0].kind != an_operand
+                                              || (g_scalar_mask & (1u << u.arguments[0].index)) == 0u) {
+                                                can_defer = false;
+                                          }
+                                    }
+                                    if (((meta.need_val_mask >> j) & 1u) != 0u) can_defer = false;
+                              } else {
+                                    can_defer = false;
+                              }
+                        }
+                        if (can_defer) {
+                              meta.deferred_shift_mask |= (1u << k);
+                              meta.need_val_mask &= ~(1u << k);
+                        }
+                  }
+                  meta.d2 = meta.d_before_scalar * meta.d_before_scalar;
+                  meta.d3 = meta.d2 * meta.d_before_scalar;
+                  meta.d4 = meta.d2 * meta.d2;
+                  meta.horner_ok = std::isfinite(meta.d4) && std::abs(meta.d_before_scalar) <= 1e50;
+            } else {
+                  meta.need_val_mask = (1u << n_nodes) - 1u;
+            }
+            if (rev_cache_rec != nullptr) {
+                  rev_cache_rec->rev_run_cache_eval = rev_cache_eval_id;
+                  rev_cache_rec->rev_run_cache_op = static_cast<const void*>(&op);
+                  rev_cache_rec->rev_run_cache_seg = static_cast<const void*>(&seg);
+                  rev_cache_rec->rev_run_cache_g_nz_mask = g_nz_mask;
+                  rev_cache_rec->rev_run_cache_g_scalar_mask = g_scalar_mask;
+                  rev_cache_rec->rev_run_cache_col_mask = col_mask;
+                  rev_cache_rec->rev_run_cache_reads_before = meta.reads_before;
+                  rev_cache_rec->rev_run_cache_depends_mask = meta.depends_mask;
+                  rev_cache_rec->rev_run_cache_const_slope = meta.const_slope;
+                  rev_cache_rec->rev_run_cache_horner_ok = meta.horner_ok;
+                  rev_cache_rec->rev_run_cache_d_before = meta.d_before_scalar;
+                  rev_cache_rec->rev_run_cache_d2 = meta.d2;
+                  rev_cache_rec->rev_run_cache_d3 = meta.d3;
+                  rev_cache_rec->rev_run_cache_d4 = meta.d4;
+                  rev_cache_rec->rev_run_cache_need_val_mask = meta.need_val_mask;
+                  rev_cache_rec->rev_run_cache_deferred_shift_mask = meta.deferred_shift_mask;
+                  rev_cache_rec->rev_run_cache_valid = true;
+            }
+
+      }
+      template <int NA, int ND>
+      __attribute__((noinline)) static double run_const_slope_single_pass(const double* __restrict__ own,
+                                                                          const double* __restrict__ y_cur,
+                                                                          const double before0,
+                                                                          const long m,
+                                                                          double carry,
+                                                                          const double d,
+                                                                          const double d2,
+                                                                          const double d3,
+                                                                          const double d4,
+                                                                          double* __restrict__ ax0,
+                                                                          const double asc0,
+                                                                          double* __restrict__ ax1,
+                                                                          const double asc1,
+                                                                          const double* __restrict__ dc0,
+                                                                          const bool db0,
+                                                                          const double* __restrict__ dc1,
+                                                                          const bool db1,
+                                                                          double& out_sum_a,
+                                                                          double& out_dot0,
+                                                                          double& out_dot1) {
+
+            (void)y_cur;
+            (void)before0;
+            (void)ax0;
+            (void)asc0;
+            (void)ax1;
+            (void)asc1;
+            (void)dc0;
+            (void)db0;
+            (void)dc1;
+            (void)db1;
+            double sum_a = 0.0;
+            double dot0 = 0.0;
+            double dot1 = 0.0;
+            const double* __restrict__ p0 = (ND >= 1) ? (db0 ? y_cur : dc0) : nullptr;
+            const double* __restrict__ p1 = (ND >= 2) ? (db1 ? y_cur : dc1) : nullptr;
+            long i = m - 1;
+            long j0 = (ND >= 1) ? (i - (db0 ? 1L : 0L)) : 0L;
+            long j1 = (ND >= 2) ? (i - (db1 ? 1L : 0L)) : 0L;
+            for (; i >= 4; i = i - 4) {
+                  const double o0 = own[i];
+                  const double o1 = own[i - 1];
+                  const double o2 = own[i - 2];
+                  const double o3 = own[i - 3];
+                  const double q1 = d * o0 + o1;
+                  const double q2 = d * q1 + o2;
+                  const double q3 = d * q2 + o3;
+                  const double a0 = o0 + carry;
+                  const double a1 = q1 + d * carry;
+                  const double a2 = q2 + d2 * carry;
+                  const double a3 = q3 + d3 * carry;
+                  sum_a = sum_a + ((a0 + a1) + (a2 + a3));
+                  if constexpr (NA >= 1) {
+                        ax0[i] = ax0[i] + asc0 * a0;
+                        ax0[i - 1] = ax0[i - 1] + asc0 * a1;
+                        ax0[i - 2] = ax0[i - 2] + asc0 * a2;
+                        ax0[i - 3] = ax0[i - 3] + asc0 * a3;
+                  }
+                  if constexpr (NA >= 2) {
+                        ax1[i] = ax1[i] + asc1 * a0;
+                        ax1[i - 1] = ax1[i - 1] + asc1 * a1;
+                        ax1[i - 2] = ax1[i - 2] + asc1 * a2;
+                        ax1[i - 3] = ax1[i - 3] + asc1 * a3;
+                  }
+                  if constexpr (ND >= 1) {
+                        dot0 = dot0 + ((a0 * p0[j0] + a1 * p0[j0 - 1]) + (a2 * p0[j0 - 2] + a3 * p0[j0 - 3]));
+                        j0 = j0 - 4;
+                  }
+                  if constexpr (ND >= 2) {
+                        dot1 = dot1 + ((a0 * p1[j1] + a1 * p1[j1 - 1]) + (a2 * p1[j1 - 2] + a3 * p1[j1 - 3]));
+                        j1 = j1 - 4;
+                  }
+                  carry = d * q3 + d4 * carry;
+            }
+            for (; i >= 0; i--) {
+                  const double adjoint = own[i] + carry;
+                  sum_a = sum_a + adjoint;
+                  if constexpr (NA >= 1) ax0[i] = ax0[i] + asc0 * adjoint;
+                  if constexpr (NA >= 2) ax1[i] = ax1[i] + asc1 * adjoint;
+                  if constexpr (ND >= 1) {
+                        const double v0 = db0 ? (i > 0 ? y_cur[i - 1] : before0) : dc0[i];
+                        dot0 = dot0 + adjoint * v0;
+                  }
+                  if constexpr (ND >= 2) {
+                        const double v1 = db1 ? (i > 0 ? y_cur[i - 1] : before0) : dc1[i];
+                        dot1 = dot1 + adjoint * v1;
+                  }
+                  carry = adjoint * d;
+            }
+            out_sum_a = sum_a;
+            out_dot0 = dot0;
+            out_dot1 = dot1;
+            return carry;
+
+      }
+      __attribute__((noinline, cold)) static double reverse_of_a_run_general(const segment_of_a_recurrence& seg,
+                                                                             const operation& op,
+                                                                             const double* const* columns,
+                                                                             double* const* g,
+                                                                             const double* y,
+                                                                             const double before_the_chunk,
+                                                                             const long first,
+                                                                             const long last,
+                                                                             double carry,
+                                                                             const unsigned g_scalar_mask,
+                                                                             const rev_run_meta& meta) {
 
             const long m = last - first + 1;
             const int n_nodes = seg.n_nodes;
@@ -4550,260 +4872,20 @@ struct kernel_of_a_recurrence {
                         return carry;
                   }
             }
-            unsigned g_nz_mask = 0u;
-            unsigned col_mask = 0u;
-            bool rev_run_hit = false;
-            if (rev_cache_rec != nullptr) {
-                  for (int j = 0; j < op.n_operands; j++) {
-                        if (g[j] != nullptr) g_nz_mask |= (1u << j);
-                        if (columns[j] != nullptr) col_mask |= (1u << j);
-                  }
-                  rev_run_hit = (rev_cache_rec->rev_run_cache_valid
-                                 && rev_cache_rec->rev_run_cache_eval == rev_cache_eval_id
-                                 && rev_cache_rec->rev_run_cache_op == static_cast<const void*>(&op)
-                                 && rev_cache_rec->rev_run_cache_seg == static_cast<const void*>(&seg)
-                                 && rev_cache_rec->rev_run_cache_g_nz_mask == g_nz_mask
-                                 && rev_cache_rec->rev_run_cache_g_scalar_mask == g_scalar_mask
-                                 && rev_cache_rec->rev_run_cache_col_mask == col_mask);
-            }
-            bool reads_before = false;
-            unsigned depends_mask = 0u;
-            bool const_slope = false;
-            double d_before_scalar = 0.0;
-            double d2_cached = 0.0;
-            double d3_cached = 0.0;
-            double d4_cached = 0.0;
-            bool horner_ok_cached = false;
-            unsigned need_val_mask = 0u;
-            unsigned deferred_shift_mask = 0u;
+            const bool reads_before = meta.reads_before;
+            const unsigned depends_mask = meta.depends_mask;
+            const bool const_slope = meta.const_slope;
+            const double d_before_scalar = meta.d_before_scalar;
+            const double d2_cached = meta.d2;
+            const double d3_cached = meta.d3;
+            const double d4_cached = meta.d4;
+            const bool horner_ok_cached = meta.horner_ok;
+            const unsigned need_val_mask = meta.need_val_mask;
+            const unsigned deferred_shift_mask = meta.deferred_shift_mask;
             const auto arg_needs_val = [&](const argument_of_a_row& other) {
                   return (other.kind == an_operand && g[other.index] != nullptr)
                       || other.kind == a_node_before;
             };
-            if (rev_run_hit) {
-                  reads_before = rev_cache_rec->rev_run_cache_reads_before;
-                  depends_mask = rev_cache_rec->rev_run_cache_depends_mask;
-                  const_slope = rev_cache_rec->rev_run_cache_const_slope;
-                  d_before_scalar = rev_cache_rec->rev_run_cache_d_before;
-                  d2_cached = rev_cache_rec->rev_run_cache_d2;
-                  d3_cached = rev_cache_rec->rev_run_cache_d3;
-                  d4_cached = rev_cache_rec->rev_run_cache_d4;
-                  horner_ok_cached = rev_cache_rec->rev_run_cache_horner_ok;
-                  need_val_mask = rev_cache_rec->rev_run_cache_need_val_mask;
-                  deferred_shift_mask = rev_cache_rec->rev_run_cache_deferred_shift_mask;
-            } else {
-                  reads_before = a_row_reads_the_row_before(seg);
-                  if (reads_before) {
-                        for (int k = 0; k < n_nodes; k++) {
-                              const node_of_a_row& nd_dep = seg.nodes[k];
-                              if (nd_dep.arguments[0].kind == the_row_before
-                                  || nd_dep.arguments[1].kind == the_row_before
-                                  || (nd_dep.arguments[0].kind == a_node_before && nd_dep.arguments[0].index < k
-                                      && ((depends_mask >> nd_dep.arguments[0].index) & 1u) != 0u)
-                                  || (nd_dep.arguments[1].kind == a_node_before && nd_dep.arguments[1].index < k
-                                      && ((depends_mask >> nd_dep.arguments[1].index) & 1u) != 0u)) {
-                                    depends_mask |= (1u << k);
-                              }
-                        }
-                  }
-                  const_slope = reads_before;
-                  if (const_slope) {
-                        struct slope_table {
-                              double s0 = 0.0;
-                              double s1 = 0.0;
-                              double s2 = 0.0;
-                              double s3 = 0.0;
-                              double s4 = 0.0;
-                              double s5 = 0.0;
-                              double s6 = 0.0;
-                              double s7 = 0.0;
-                              double& at(const int idx) {
-                                    switch (idx) {
-                                    case 0: return s0;
-                                    case 1: return s1;
-                                    case 2: return s2;
-                                    case 3: return s3;
-                                    case 4: return s4;
-                                    case 5: return s5;
-                                    case 6: return s6;
-                                    default: return s7;
-                                    }
-                              }
-                        };
-                        static_assert(most_nodes_of_a_row == 8, "slope_table holds 8 nodes");
-                        slope_table slope;
-                        const auto arg_is_dep = [&](const argument_of_a_row& t) {
-                              return t.kind == the_row_before
-                                     || (t.kind == a_node_before && ((depends_mask >> t.index) & 1u) != 0u);
-                        };
-                        const auto arg_slope = [&](const argument_of_a_row& t) {
-                              return t.kind == the_row_before
-                                  ? 1.0
-                                  : (t.kind == a_node_before && ((depends_mask >> t.index) & 1u) != 0u
-                                         ? slope.at(t.index) : 0.0);
-                        };
-                        const auto arg_scalar = [&](const argument_of_a_row& t, double& out_val) {
-                              if (t.kind == a_number) { out_val = t.number; return true; }
-                              if (t.kind == an_operand && is_one(op.operands[t.index])) {
-                                    out_val = number_of(op.operands[t.index]);
-                                    return true;
-                              }
-                              return false;
-                        };
-                        int dependent_multiplies = 0;
-                        for (int k = 0; k < n_nodes; k++) {
-                              if (((depends_mask >> k) & 1u) == 0u) { slope.at(k) = 0.0; continue; }
-                              const node_of_a_row& nd = seg.nodes[k];
-                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
-                              const bool both_dependent = arg_is_dep(nd.arguments[0]) && arg_is_dep(nd.arguments[1]);
-                              if ((nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract)
-                                  && both_dependent) {
-                                    const_slope = false;
-                                    break;
-                              }
-                              if (nm == ::nico::chunked_var::call::of_multiply) {
-                                    dependent_multiplies = dependent_multiplies + 1;
-                                    if (dependent_multiplies > 1) {
-                                          const_slope = false;
-                                          break;
-                                    }
-                              }
-                              if (nm == ::nico::chunked_var::call::of_add) {
-                                    slope.at(k) = arg_slope(nd.arguments[0]) + arg_slope(nd.arguments[1]);
-                              } else if (nm == ::nico::chunked_var::call::of_subtract) {
-                                    slope.at(k) = arg_slope(nd.arguments[0]) - arg_slope(nd.arguments[1]);
-                              } else if (nm == ::nico::chunked_var::call::of_multiply) {
-                                    const bool d0 = arg_is_dep(nd.arguments[0]);
-                                    const bool d1 = arg_is_dep(nd.arguments[1]);
-                                    double sv = 0.0;
-                                    if (d0 && d1) {
-                                          const_slope = false;
-                                          break;
-                                    } else if (d0 && arg_scalar(nd.arguments[1], sv)) {
-                                          slope.at(k) = arg_slope(nd.arguments[0]) * sv;
-                                    } else if (d1 && arg_scalar(nd.arguments[0], sv)) {
-                                          slope.at(k) = sv * arg_slope(nd.arguments[1]);
-                                    } else {
-                                          const_slope = false;
-                                          break;
-                                    }
-                              } else {
-                                    const_slope = false;
-                                    break;
-                              }
-                        }
-                        if (const_slope) {
-                              d_before_scalar = seg.value.kind == the_row_before
-                                  ? 1.0
-                                  : (seg.value.kind == a_node_before && ((depends_mask >> seg.value.index) & 1u) != 0u
-                                         ? slope.at(seg.value.index)
-                                         : 0.0);
-                              if (std::isfinite(d_before_scalar) == false) const_slope = false;
-                        }
-                  }
-                  if (const_slope) {
-                        for (int k = n_nodes - 1; k >= 0; k--) {
-                              const node_of_a_row& nd = seg.nodes[k];
-                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
-                              if (nm == ::nico::chunked_var::call::of_add || nm == ::nico::chunked_var::call::of_subtract) continue;
-                              if (nm == ::nico::chunked_var::call::of_multiply) {
-                                    if (nd.arguments[0].kind == a_node_before
-                                        && arg_needs_val(nd.arguments[1])) {
-                                          need_val_mask |= (1u << nd.arguments[0].index);
-                                    }
-                                    if (nd.arguments[1].kind == a_node_before
-                                        && arg_needs_val(nd.arguments[0])) {
-                                          need_val_mask |= (1u << nd.arguments[1].index);
-                                    }
-                                    continue;
-                              }
-                              need_val_mask |= (1u << k);
-                              if (nd.arguments[0].kind == a_node_before) need_val_mask |= (1u << nd.arguments[0].index);
-                              if (nd.arguments[1].kind == a_node_before) need_val_mask |= (1u << nd.arguments[1].index);
-                        }
-                        for (int k = n_nodes - 1; k >= 0; k--) {
-                              if (((need_val_mask >> k) & 1u) == 0u) continue;
-                              const node_of_a_row& nd = seg.nodes[k];
-                              if (nd.arguments[0].kind == a_node_before) need_val_mask |= (1u << nd.arguments[0].index);
-                              if (nd.arguments[1].kind == a_node_before) need_val_mask |= (1u << nd.arguments[1].index);
-                        }
-                        for (int k = 0; k < n_nodes; k++) {
-                              if (((need_val_mask >> k) & 1u) == 0u) continue;
-                              const node_of_a_row& nd = seg.nodes[k];
-                              const ::nico::chunked_var::call nm = static_cast<::nico::chunked_var::call>(nd.name);
-                              if (nm != ::nico::chunked_var::call::of_add && nm != ::nico::chunked_var::call::of_subtract) {
-                                    continue;
-                              }
-                              const auto is_direct_col = [&](const argument_of_a_row& t) -> bool {
-                                    return t.kind == the_row_before
-                                           || (t.kind == an_operand && columns[t.index] != nullptr);
-                              };
-                              double dummy_c = 0.0;
-                              const bool c0_s1 = is_direct_col(nd.arguments[0])
-                                                 && number_of_an_argument(nd.arguments[1], op, columns, dummy_c);
-                              const bool s0_c1 = number_of_an_argument(nd.arguments[0], op, columns, dummy_c)
-                                                 && is_direct_col(nd.arguments[1]);
-                              if (c0_s1 == false && s0_c1 == false) continue;
-                              bool can_defer = true;
-                              for (int j = k + 1; j < n_nodes && can_defer; j++) {
-                                    const node_of_a_row& u = seg.nodes[j];
-                                    const bool u0_k = (u.arguments[0].kind == a_node_before && u.arguments[0].index == k);
-                                    const bool u1_k = (u.arguments[1].kind == a_node_before && u.arguments[1].index == k);
-                                    if (u0_k == false && u1_k == false) continue;
-                                    const ::nico::chunked_var::call unm = static_cast<::nico::chunked_var::call>(u.name);
-                                    if (unm == ::nico::chunked_var::call::of_add || unm == ::nico::chunked_var::call::of_subtract) {
-                                          if (((need_val_mask >> j) & 1u) != 0u) can_defer = false;
-                                    } else if (unm == ::nico::chunked_var::call::of_multiply) {
-                                          if (u0_k && u1_k) {
-                                                can_defer = false;
-                                          } else if (u0_k && arg_needs_val(u.arguments[1])) {
-                                                if (u.arguments[1].kind != an_operand
-                                                    || (g_scalar_mask & (1u << u.arguments[1].index)) == 0u) {
-                                                      can_defer = false;
-                                                }
-                                          } else if (u1_k && arg_needs_val(u.arguments[0])) {
-                                                if (u.arguments[0].kind != an_operand
-                                                    || (g_scalar_mask & (1u << u.arguments[0].index)) == 0u) {
-                                                      can_defer = false;
-                                                }
-                                          }
-                                          if (((need_val_mask >> j) & 1u) != 0u) can_defer = false;
-                                    } else {
-                                          can_defer = false;
-                                    }
-                              }
-                              if (can_defer) {
-                                    deferred_shift_mask |= (1u << k);
-                                    need_val_mask &= ~(1u << k);
-                              }
-                        }
-                        d2_cached = d_before_scalar * d_before_scalar;
-                        d3_cached = d2_cached * d_before_scalar;
-                        d4_cached = d2_cached * d2_cached;
-                        horner_ok_cached = std::isfinite(d4_cached) && std::abs(d_before_scalar) <= 1e50;
-                  } else {
-                        need_val_mask = (1u << n_nodes) - 1u;
-                  }
-                  if (rev_cache_rec != nullptr) {
-                        rev_cache_rec->rev_run_cache_eval = rev_cache_eval_id;
-                        rev_cache_rec->rev_run_cache_op = static_cast<const void*>(&op);
-                        rev_cache_rec->rev_run_cache_seg = static_cast<const void*>(&seg);
-                        rev_cache_rec->rev_run_cache_g_nz_mask = g_nz_mask;
-                        rev_cache_rec->rev_run_cache_g_scalar_mask = g_scalar_mask;
-                        rev_cache_rec->rev_run_cache_col_mask = col_mask;
-                        rev_cache_rec->rev_run_cache_reads_before = reads_before;
-                        rev_cache_rec->rev_run_cache_depends_mask = depends_mask;
-                        rev_cache_rec->rev_run_cache_const_slope = const_slope;
-                        rev_cache_rec->rev_run_cache_horner_ok = horner_ok_cached;
-                        rev_cache_rec->rev_run_cache_d_before = d_before_scalar;
-                        rev_cache_rec->rev_run_cache_d2 = d2_cached;
-                        rev_cache_rec->rev_run_cache_d3 = d3_cached;
-                        rev_cache_rec->rev_run_cache_d4 = d4_cached;
-                        rev_cache_rec->rev_run_cache_need_val_mask = need_val_mask;
-                        rev_cache_rec->rev_run_cache_deferred_shift_mask = deferred_shift_mask;
-                        rev_cache_rec->rev_run_cache_valid = true;
-                  }
-            }
             if (need_val_mask != 0u) for (int k = 0; k < n_nodes; k++) {
                   if (((need_val_mask >> k) & 1u) == 0u) continue;
                   const node_of_a_row& node = seg.nodes[k];
@@ -5263,225 +5345,347 @@ struct kernel_of_a_recurrence {
                   }
                   return carry;
             }
-            const auto add_into = [&](double* __restrict__ out, const double* __restrict__ src)
-                __attribute__((always_inline)) {
-                  for (long i = 0; i < m; i++) out[i] += src[i];
-            };
-            const auto sub_into = [&](double* __restrict__ out, const double* __restrict__ src)
-                __attribute__((always_inline)) {
-                  for (long i = 0; i < m; i++) out[i] -= src[i];
-            };
-            const auto give_stable = [&](const argument_of_a_row& t, const double* d)
-                __attribute__((always_inline)) {
-                  if (t.kind == an_operand) {
-                        if (g[t.index] == nullptr) return;
-                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
-                              double s = 0.0;
-                              for (long i = 0; i < m; i++) s += d[i];
-                              g[t.index][0] += s;
-                              return;
-                        }
-                        add_into(g[t.index] + first, d);
-                  } else if (t.kind == a_node_before) {
-                        const int idx = t.index;
-                        if (node_adj[idx] == nullptr) {
-                              node_adj[idx] = d;
-                        } else if (!node_adj_in_second[idx]) {
-                              double* __restrict__ out = second + static_cast<long>(idx) * m;
-                              const double* __restrict__ prev = node_adj[idx];
-                              const double* __restrict__ src = d;
-                              for (long i = 0; i < m; i++) out[i] = prev[i] + src[i];
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else {
-                              add_into(second + static_cast<long>(idx) * m, d);
-                        }
+
+      }
+      static double reverse_of_a_run(const segment_of_a_recurrence& seg,
+                                     const operation& op,
+                                     const double* const* columns,
+                                     double* const* g,
+                                     const double* y,
+                                     const double before_the_chunk,
+                                     const long first,
+                                     const long last,
+                                     double carry,
+                                     const unsigned g_scalar_mask,
+                                     const recurrence_of_an_operation* const rev_cache_rec,
+                                     const long rev_cache_eval_id) {
+
+            const long m = last - first + 1;
+            const int n_nodes = seg.n_nodes;
+            unsigned g_nz_mask = 0u;
+            unsigned col_mask = 0u;
+            bool rev_run_hit = false;
+            if (rev_cache_rec != nullptr) {
+                  for (int j = 0; j < op.n_operands; j++) {
+                        if (g[j] != nullptr) g_nz_mask |= (1u << j);
+                        if (columns[j] != nullptr) col_mask |= (1u << j);
                   }
-            };
-            const auto give_transient = [&](const argument_of_a_row& t, const double* d)
-                __attribute__((always_inline)) {
-                  if (t.kind == an_operand) {
-                        if (g[t.index] == nullptr) return;
-                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
-                              double s = 0.0;
-                              for (long i = 0; i < m; i++) s += d[i];
-                              g[t.index][0] += s;
-                              return;
-                        }
-                        add_into(g[t.index] + first, d);
-                  } else if (t.kind == a_node_before) {
-                        const int idx = t.index;
-                        double* __restrict__ out = second + static_cast<long>(idx) * m;
-                        if (node_adj[idx] == nullptr) {
-                              std::memcpy(out, d, static_cast<std::size_t>(m) * sizeof(double));
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else if (!node_adj_in_second[idx]) {
-                              const double* __restrict__ prev = node_adj[idx];
-                              const double* __restrict__ src = d;
-                              for (long i = 0; i < m; i++) out[i] = prev[i] + src[i];
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else {
-                              add_into(out, d);
-                        }
-                  }
-            };
-            const auto give_neg = [&](const argument_of_a_row& t, const double* d)
-                __attribute__((always_inline)) {
-                  if (t.kind == an_operand) {
-                        if (g[t.index] == nullptr) return;
-                        if ((g_scalar_mask & (1u << t.index)) != 0u) {
-                              double s = 0.0;
-                              for (long i = 0; i < m; i++) s += d[i];
-                              g[t.index][0] -= s;
-                              return;
-                        }
-                        sub_into(g[t.index] + first, d);
-                  } else if (t.kind == a_node_before) {
-                        const int idx = t.index;
-                        double* __restrict__ out = second + static_cast<long>(idx) * m;
-                        const double* __restrict__ src = d;
-                        if (node_adj[idx] == nullptr) {
-                              for (long i = 0; i < m; i++) out[i] = -src[i];
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else if (!node_adj_in_second[idx]) {
-                              const double* __restrict__ prev = node_adj[idx];
-                              for (long i = 0; i < m; i++) out[i] = prev[i] - src[i];
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else {
-                              sub_into(out, src);
-                        }
-                  }
-            };
-            const auto give_mul = [&](const argument_of_a_row& target,
-                                      const argument_of_a_row& other,
-                                      const double* __restrict__ adj_k,
-                                      double* fill_buf) __attribute__((always_inline)) {
-                  double sv = 0.0;
-                  const bool is_num = number_of_an_argument(other, op, columns, sv);
-                  const double* ocol = is_num ? nullptr
-                      : column_of_an_argument(other, op, columns, first, m, before, values, fill_buf);
-                  if (target.kind == an_operand) {
-                        if (g[target.index] == nullptr) return;
-                        if ((g_scalar_mask & (1u << target.index)) != 0u) {
-                              double s = 0.0;
-                              if (is_num) {
-                                    for (long j = 0; j < m; j++) s += adj_k[j] * sv;
-                              } else {
-                                    const double* __restrict__ oc = ocol;
-                                    for (long j = 0; j < m; j++) s += adj_k[j] * oc[j];
-                              }
-                              g[target.index][0] += s;
-                              return;
-                        }
-                        double* out = g[target.index] + first;
-                        if (is_num) {
-                              double* __restrict__ dst = out;
-                              double buf[32];
-                              long j = 0;
-                              for (; j + 32 <= m; j += 32) {
-                                    for (int q = 0; q < 32; q++) buf[q] = adj_k[j + q] * sv;
-                                    for (int q = 0; q < 32; q++) dst[j + q] += buf[q];
-                              }
-                              const long rem = m - j;
-                              for (long q = 0; q < rem; q++) buf[q] = adj_k[j + q] * sv;
-                              for (long q = 0; q < rem; q++) dst[j + q] += buf[q];
-                        } else if (out != ocol) {
-                              double* __restrict__ dst = out;
-                              const double* __restrict__ oc = ocol;
-                              double buf[32];
-                              long j = 0;
-                              for (; j + 32 <= m; j += 32) {
-                                    for (int q = 0; q < 32; q++) buf[q] = adj_k[j + q] * oc[j + q];
-                                    for (int q = 0; q < 32; q++) dst[j + q] += buf[q];
-                              }
-                              const long rem = m - j;
-                              for (long q = 0; q < rem; q++) buf[q] = adj_k[j + q] * oc[j + q];
-                              for (long q = 0; q < rem; q++) dst[j + q] += buf[q];
-                        } else {
-                              double buf[32];
-                              long j = 0;
-                              for (; j + 32 <= m; j += 32) {
-                                    for (int q = 0; q < 32; q++) buf[q] = adj_k[j + q] * ocol[j + q];
-                                    for (int q = 0; q < 32; q++) out[j + q] += buf[q];
-                              }
-                              const long rem = m - j;
-                              for (long q = 0; q < rem; q++) buf[q] = adj_k[j + q] * ocol[j + q];
-                              for (long q = 0; q < rem; q++) out[j + q] += buf[q];
-                        }
-                  } else if (target.kind == a_node_before) {
-                        const int idx = target.index;
-                        double* __restrict__ out = second + static_cast<long>(idx) * m;
-                        if (node_adj[idx] == nullptr) {
-                              if (is_num) {
-                                    for (long j = 0; j < m; j++) out[j] = adj_k[j] * sv;
-                              } else {
-                                    const double* __restrict__ oc = ocol;
-                                    for (long j = 0; j < m; j++) out[j] = adj_k[j] * oc[j];
-                              }
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else if (!node_adj_in_second[idx]) {
-                              const double* __restrict__ prev = node_adj[idx];
-                              if (is_num) {
-                                    for (long j = 0; j < m; j++) out[j] = prev[j] + adj_k[j] * sv;
-                              } else {
-                                    const double* __restrict__ oc = ocol;
-                                    for (long j = 0; j < m; j++) out[j] = prev[j] + adj_k[j] * oc[j];
-                              }
-                              node_adj[idx] = out;
-                              node_adj_in_second[idx] = true;
-                        } else {
-                              if (is_num) {
-                                    for (long j = 0; j < m; j++) out[j] += adj_k[j] * sv;
-                              } else {
-                                    const double* __restrict__ oc = ocol;
-                                    for (long j = 0; j < m; j++) out[j] += adj_k[j] * oc[j];
-                              }
-                        }
-                  }
-            };
-            give_stable(seg.value, a);
-            for (int k = n_nodes - 1; k >= 0; k--) {
-                  const double* const adj_k = node_adj[k];
-                  if (adj_k == nullptr) continue;
-                  const node_of_a_row& node = seg.nodes[k];
-                  if (node.name == static_cast<int>(::nico::chunked_var::call::of_add)) {
-                        give_stable(node.arguments[0], adj_k);
-                        give_stable(node.arguments[1], adj_k);
-                        continue;
-                  }
-                  if (node.name == static_cast<int>(::nico::chunked_var::call::of_subtract)) {
-                        give_stable(node.arguments[0], adj_k);
-                        give_neg(node.arguments[1], adj_k);
-                        continue;
-                  }
-                  if (const_slope && node.name == static_cast<int>(::nico::chunked_var::call::of_multiply)) {
-                        if (arg_needs_val(node.arguments[0])) {
-                              give_mul(node.arguments[0], node.arguments[1], adj_k, fill_c);
-                        }
-                        if (arg_needs_val(node.arguments[1])) {
-                              give_mul(node.arguments[1], node.arguments[0], adj_k, fill_a);
-                        }
-                        continue;
-                  }
-                  const double* x = column_of_an_argument(node.arguments[0], op, columns, first, m, before,
-                                                          values,
-                                                          fill_a);
-                  const double* c = column_of_an_argument(node.arguments[1], op, columns, first, m, before,
-                                                          values,
-                                                          fill_c);
-                  adjoints_of_a_call_on_columns(node.name, x, c, values + static_cast<long>(k) * m,
-                                                argument_is_a_number(node.arguments[0], op),
-                                                argument_is_a_number(node.arguments[1], op),
-                                                adj_k, to_a, to_c, m);
-                  give_transient(node.arguments[0], to_a);
-                  give_transient(node.arguments[1], to_c);
+                  rev_run_hit = (rev_cache_rec->rev_run_cache_valid
+                                 && rev_cache_rec->rev_run_cache_eval == rev_cache_eval_id
+                                 && rev_cache_rec->rev_run_cache_op == static_cast<const void*>(&op)
+                                 && rev_cache_rec->rev_run_cache_seg == static_cast<const void*>(&seg)
+                                 && rev_cache_rec->rev_run_cache_g_nz_mask == g_nz_mask
+                                 && rev_cache_rec->rev_run_cache_g_scalar_mask == g_scalar_mask
+                                 && rev_cache_rec->rev_run_cache_col_mask == col_mask);
             }
-            return carry;
+            rev_run_meta meta;
+            if (__builtin_expect(rev_run_hit, 1)) {
+                  meta.reads_before = rev_cache_rec->rev_run_cache_reads_before;
+                  meta.depends_mask = rev_cache_rec->rev_run_cache_depends_mask;
+                  meta.const_slope = rev_cache_rec->rev_run_cache_const_slope;
+                  meta.d_before_scalar = rev_cache_rec->rev_run_cache_d_before;
+                  meta.d2 = rev_cache_rec->rev_run_cache_d2;
+                  meta.d3 = rev_cache_rec->rev_run_cache_d3;
+                  meta.d4 = rev_cache_rec->rev_run_cache_d4;
+                  meta.horner_ok = rev_cache_rec->rev_run_cache_horner_ok;
+                  meta.need_val_mask = rev_cache_rec->rev_run_cache_need_val_mask;
+                  meta.deferred_shift_mask = rev_cache_rec->rev_run_cache_deferred_shift_mask;
+            } else {
+                  compute_rev_run_metadata(seg, op, columns, g, g_nz_mask, g_scalar_mask, col_mask,
+                                           rev_cache_rec, rev_cache_eval_id, meta);
+            }
+            const double* const own = op.written ? (op.adjoints.data() + first) : nullptr;
+            if (__builtin_expect(meta.const_slope && meta.need_val_mask == 0u && own != nullptr
+                                 && meta.horner_ok && m > 0 && seg.value.kind == a_node_before
+                                 && seg.value.index >= 0 && seg.value.index < n_nodes, 1)) {
+                  rev_run_scale_table node_scale;
+                  unsigned node_active = (1u << seg.value.index);
+                  node_scale.at(seg.value.index) = 1.0;
+                  double* sum_dst0 = nullptr;
+                  double* sum_dst1 = nullptr;
+                  double* sum_dst2 = nullptr;
+                  double* sum_dst3 = nullptr;
+                  double sum_sc0 = 0.0;
+                  double sum_sc1 = 0.0;
+                  double sum_sc2 = 0.0;
+                  double sum_sc3 = 0.0;
+                  int n_sum = 0;
+                  double* ax_dst0 = nullptr;
+                  double* ax_dst1 = nullptr;
+                  double ax_sc0 = 0.0;
+                  double ax_sc1 = 0.0;
+                  int n_axpy = 0;
+                  double* dot_dst0 = nullptr;
+                  double* dot_dst1 = nullptr;
+                  const double* dot_col0 = nullptr;
+                  const double* dot_col1 = nullptr;
+                  double dot_sc0 = 0.0;
+                  double dot_sc1 = 0.0;
+                  bool dot_bef0 = false;
+                  bool dot_bef1 = false;
+                  int n_dot = 0;
+                  const auto add_sum = [&](double* const dst, const double sc) -> bool {
+                        if (n_sum >= 1 && sum_dst0 == dst) { sum_sc0 = sum_sc0 + sc; return true; }
+                        if (n_sum >= 2 && sum_dst1 == dst) { sum_sc1 = sum_sc1 + sc; return true; }
+                        if (n_sum >= 3 && sum_dst2 == dst) { sum_sc2 = sum_sc2 + sc; return true; }
+                        if (n_sum >= 4 && sum_dst3 == dst) { sum_sc3 = sum_sc3 + sc; return true; }
+                        if (n_sum == 0) { sum_dst0 = dst; sum_sc0 = sc; n_sum = 1; return true; }
+                        if (n_sum == 1) { sum_dst1 = dst; sum_sc1 = sc; n_sum = 2; return true; }
+                        if (n_sum == 2) { sum_dst2 = dst; sum_sc2 = sc; n_sum = 3; return true; }
+                        if (n_sum == 3) { sum_dst3 = dst; sum_sc3 = sc; n_sum = 4; return true; }
+                        return false;
+                  };
+                  const auto add_axpy = [&](double* const dst, const double sc) -> bool {
+                        if (n_axpy >= 1 && ax_dst0 == dst) { ax_sc0 = ax_sc0 + sc; return true; }
+                        if (n_axpy >= 2 && ax_dst1 == dst) { ax_sc1 = ax_sc1 + sc; return true; }
+                        if (n_axpy == 0) { ax_dst0 = dst; ax_sc0 = sc; n_axpy = 1; return true; }
+                        if (n_axpy == 1) { ax_dst1 = dst; ax_sc1 = sc; n_axpy = 2; return true; }
+                        return false;
+                  };
+                  const auto add_dot = [&](double* const dst,
+                                           const double* const col,
+                                           const double sc,
+                                           const bool is_bef) -> bool {
+                        if (n_dot == 0) {
+                              dot_dst0 = dst;
+                              dot_col0 = col;
+                              dot_sc0 = sc;
+                              dot_bef0 = is_bef;
+                              n_dot = 1;
+                              return true;
+                        }
+                        if (n_dot == 1) {
+                              dot_dst1 = dst;
+                              dot_col1 = col;
+                              dot_sc1 = sc;
+                              dot_bef1 = is_bef;
+                              n_dot = 2;
+                              return true;
+                        }
+                        return false;
+                  };
+                  const auto propagate_arg = [&](const argument_of_a_row& t, const double sc) -> bool {
+                        if (t.kind == a_node_before) {
+                              const int idx = t.index;
+                              if (idx < 0 || idx >= n_nodes) return false;
+                              if (((node_active >> idx) & 1u) == 0u) {
+                                    node_active |= (1u << idx);
+                                    node_scale.at(idx) = sc;
+                              } else {
+                                    node_scale.at(idx) = node_scale.at(idx) + sc;
+                              }
+                              return true;
+                        }
+                        if (t.kind == an_operand) {
+                              if (g[t.index] == nullptr) return true;
+                              if (((g_scalar_mask >> t.index) & 1u) != 0u) {
+                                    return add_sum(g[t.index], sc);
+                              }
+                              return add_axpy(g[t.index] + first, sc);
+                        }
+                        if (t.kind == the_row_before || t.kind == a_number) return true;
+                        return false;
+                  };
+                  const auto arg_needs_val = [&](const argument_of_a_row& other) {
+                        return (other.kind == an_operand && g[other.index] != nullptr)
+                            || other.kind == a_node_before;
+                  };
+                  bool plan_ok = true;
+                  for (int k = n_nodes - 1; k >= 0; k--) {
+                        if (((node_active >> k) & 1u) == 0u) continue;
+                        const double sc_k = node_scale.at(k);
+                        const node_of_a_row& node = seg.nodes[k];
+                        const int nm = node.name;
+                        if (nm == static_cast<int>(::nico::chunked_var::call::of_add)) {
+                              if (propagate_arg(node.arguments[0], sc_k) == false
+                                  || propagate_arg(node.arguments[1], sc_k) == false) {
+                                    plan_ok = false;
+                                    break;
+                              }
+                              continue;
+                        }
+                        if (nm == static_cast<int>(::nico::chunked_var::call::of_subtract)) {
+                              if (propagate_arg(node.arguments[0], sc_k) == false
+                                  || propagate_arg(node.arguments[1], -sc_k) == false) {
+                                    plan_ok = false;
+                                    break;
+                              }
+                              continue;
+                        }
+                        if (nm == static_cast<int>(::nico::chunked_var::call::of_multiply)) {
+                              const auto handle_mul_side = [&](const argument_of_a_row& target,
+                                                               const argument_of_a_row& other) -> bool {
+                                    if (arg_needs_val(target) == false) return true;
+                                    double sv = 0.0;
+                                    if (number_of_an_argument(other, op, columns, sv)) {
+                                          return propagate_arg(target, sc_k * sv);
+                                    }
+                                    if (other.kind == a_node_before
+                                        && ((meta.deferred_shift_mask >> other.index) & 1u) != 0u) {
+                                          if (target.kind != an_operand
+                                              || ((g_scalar_mask >> target.index) & 1u) == 0u) {
+                                                return false;
+                                          }
+                                          const node_of_a_row& sn = seg.nodes[other.index];
+                                          const bool is_sub = (static_cast<::nico::chunked_var::call>(sn.name)
+                                                               == ::nico::chunked_var::call::of_subtract);
+                                          double scalar_c = 0.0;
+                                          const bool a0_is_num = number_of_an_argument(sn.arguments[0], op, columns, scalar_c);
+                                          const argument_of_a_row& col_arg = a0_is_num ? sn.arguments[1] : sn.arguments[0];
+                                          if (a0_is_num == false) {
+                                                if (number_of_an_argument(sn.arguments[1], op, columns, scalar_c) == false) {
+                                                      return false;
+                                                }
+                                          }
+                                          const bool col_is_bef = (col_arg.kind == the_row_before);
+                                          if (col_is_bef == false
+                                              && (col_arg.kind != an_operand || columns[col_arg.index] == nullptr)) {
+                                                return false;
+                                          }
+                                          if (g[target.index] == nullptr) return true;
+                                          const double sign_col = (a0_is_num && is_sub) ? -1.0 : 1.0;
+                                          const double sign_c = (a0_is_num == false && is_sub) ? -1.0 : 1.0;
+                                          const double* const col_ptr = col_is_bef ? nullptr : (columns[col_arg.index] + first);
+                                          return add_dot(g[target.index], col_ptr, sc_k * sign_col, col_is_bef)
+                                                 && add_sum(g[target.index], sc_k * (sign_c * scalar_c));
+                                    }
+                                    if (other.kind == the_row_before) {
+                                          if (target.kind != an_operand
+                                              || ((g_scalar_mask >> target.index) & 1u) == 0u) {
+                                                return false;
+                                          }
+                                          if (g[target.index] == nullptr) return true;
+                                          return add_dot(g[target.index], nullptr, sc_k, true);
+                                    }
+                                    if (other.kind == an_operand && columns[other.index] != nullptr) {
+                                          if (target.kind != an_operand
+                                              || ((g_scalar_mask >> target.index) & 1u) == 0u) {
+                                                return false;
+                                          }
+                                          if (g[target.index] == nullptr) return true;
+                                          return add_dot(g[target.index], columns[other.index] + first, sc_k, false);
+                                    }
+                                    return false;
+                              };
+                              if (handle_mul_side(node.arguments[0], node.arguments[1]) == false
+                                  || handle_mul_side(node.arguments[1], node.arguments[0]) == false) {
+                                    plan_ok = false;
+                                    break;
+                              }
+                              continue;
+                        }
+                        plan_ok = false;
+                        break;
+                  }
+                  if (plan_ok && n_axpy > 0) {
+                        const auto ranges_overlap = [](const double* p, const double* q, const long len) noexcept {
+                              if (p == nullptr || q == nullptr || len <= 0) return false;
+                              const std::uintptr_t a0 = reinterpret_cast<std::uintptr_t>(p);
+                              const std::uintptr_t b0 = reinterpret_cast<std::uintptr_t>(q);
+                              const std::uintptr_t bytes = static_cast<std::uintptr_t>(len) * sizeof(double);
+                              return (a0 < b0 + bytes) && (b0 < a0 + bytes);
+                        };
+                        const bool any_bef = (n_dot >= 1 && dot_bef0) || (n_dot >= 2 && dot_bef1);
+                        const auto check_ax = [&](const double* const ax) -> bool {
+                              if (ranges_overlap(ax, own, m)) return false;
+                              if (n_dot >= 1 && dot_bef0 == false && ranges_overlap(ax, dot_col0, m)) return false;
+                              if (n_dot >= 2 && dot_bef1 == false && ranges_overlap(ax, dot_col1, m)) return false;
+                              if (any_bef) {
+                                    if (ranges_overlap(ax, y + first, m)) return false;
+                                    if (first > 0 && ranges_overlap(ax, y + first - 1, m)) return false;
+                              }
+                              return true;
+                        };
+                        if (check_ax(ax_dst0) == false) plan_ok = false;
+                        if (plan_ok && n_axpy == 2) {
+                              if (check_ax(ax_dst1) == false || ranges_overlap(ax_dst0, ax_dst1, m)) {
+                                    plan_ok = false;
+                              }
+                        }
+                  }
+                  if (__builtin_expect(plan_ok, 1)) {
+                        const double before0 = first > 0 ? y[first - 1] : before_the_chunk;
+                        const double* const y_cur = y + first;
+                        double sum_a = 0.0;
+                        double dot0 = 0.0;
+                        double dot1 = 0.0;
+                        const int mode = (n_axpy << 2) | n_dot;
+                        switch (mode) {
+                        case 0:
+                              carry = run_const_slope_single_pass<0, 0>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 1:
+                              carry = run_const_slope_single_pass<0, 1>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 2:
+                              carry = run_const_slope_single_pass<0, 2>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 4:
+                              carry = run_const_slope_single_pass<1, 0>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 5:
+                              carry = run_const_slope_single_pass<1, 1>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 6:
+                              carry = run_const_slope_single_pass<1, 2>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 8:
+                              carry = run_const_slope_single_pass<2, 0>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        case 9:
+                              carry = run_const_slope_single_pass<2, 1>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        default:
+                              carry = run_const_slope_single_pass<2, 2>(own, y_cur, before0, m, carry,
+                                                                        meta.d_before_scalar, meta.d2, meta.d3, meta.d4,
+                                                                        ax_dst0, ax_sc0, ax_dst1, ax_sc1,
+                                                                        dot_col0, dot_bef0, dot_col1, dot_bef1,
+                                                                        sum_a, dot0, dot1);
+                              break;
+                        }
+                        if (n_sum >= 1) sum_dst0[0] = sum_dst0[0] + sum_sc0 * sum_a;
+                        if (n_sum >= 2) sum_dst1[0] = sum_dst1[0] + sum_sc1 * sum_a;
+                        if (n_sum >= 3) sum_dst2[0] = sum_dst2[0] + sum_sc2 * sum_a;
+                        if (n_sum >= 4) sum_dst3[0] = sum_dst3[0] + sum_sc3 * sum_a;
+                        if (n_dot >= 1) dot_dst0[0] = dot_dst0[0] + dot_sc0 * dot0;
+                        if (n_dot >= 2) dot_dst1[0] = dot_dst1[0] + dot_sc1 * dot1;
+                        return carry;
+                  }
+            }
+            return reverse_of_a_run_general(seg, op, columns, g, y, before_the_chunk, first, last, carry,
+                                            g_scalar_mask, meta);
 
       }
       //// (s7f: each segment's rows after the one before's, none empty)
@@ -7372,10 +7576,6 @@ inline bool advance_the_recording_prediction(prediction_of_a_recurrence& predict
       prediction.expected_next_sequence = sequence + prediction.n_nodes;
       prediction.expected_value_handle = handle_of_a_node(sequence + prediction.value_index);
       prediction.lean_base_handle = handle_of_a_node(sequence);
-      prediction.moving_steps[0] = 0;
-      prediction.moving_steps[1] = 0;
-      prediction.moving_steps[2] = 0;
-      prediction.moving_steps[3] = 0;
       for (int k = 0; k < prediction.n_nodes; k++) {
             pattern_of_a_recorded_node& node = prediction.nodes[k];
             for (int j = 0; j < 2; j++) {
@@ -7391,19 +7591,33 @@ inline bool advance_the_recording_prediction(prediction_of_a_recurrence& predict
       return true;
 
 }
-__attribute__((always_inline)) inline bool advance_the_confirmed_prediction(
-    prediction_of_a_recurrence& prediction) {
+__attribute__((always_inline)) inline bool advance_the_confirmed_prediction(prediction_of_a_recurrence& prediction) {
 
       constexpr long last_sequence = (std::numeric_limits<long>::max() >> 2) - most_nodes_of_a_row;
-      if (prediction.row + 1 >= most_rows_of_a_handle
-          || sequence_of_a_handle(prediction.lean_base_handle) > last_sequence - prediction.stride) return false;
+      constexpr std::uintptr_t last_base_handle
+          = (static_cast<std::uintptr_t>(last_sequence) << 2) | bit_of_a_handle | bit_of_a_node;
       if constexpr (true) {
-            prediction.row = prediction.row + 1;
             const std::uintptr_t seq_step = static_cast<std::uintptr_t>(prediction.stride) << 2;
-            prediction.lean_base_handle = prediction.lean_base_handle + seq_step;
+            const std::uintptr_t next_base = prediction.lean_base_handle + seq_step;
+            if (prediction.row + 1 >= most_rows_of_a_handle || next_base > last_base_handle) return false;
+            prediction.row = prediction.row + 1;
+            prediction.lean_base_handle = next_base;
             prediction.expected_value_handle = prediction.expected_value_handle + seq_step;
-            prediction.moving_steps[1] = prediction.moving_steps[1] + (static_cast<std::uintptr_t>(1) << 24);
-            prediction.moving_steps[3] = prediction.moving_steps[3] + seq_step;
+            const int n_row = static_cast<int>(prediction.moving_row_mask);
+            const int nm = prediction.n_moving_payloads;
+            constexpr std::uintptr_t row_step = static_cast<std::uintptr_t>(1) << 24;
+            static_assert(most_nodes_of_a_row == 8
+                              && sizeof(prediction.payloads) == 2 * most_nodes_of_a_row * sizeof(std::uintptr_t),
+                          "prediction.payloads is contiguous 2x8");
+            std::uintptr_t* const flat = reinterpret_cast<std::uintptr_t*>(&prediction.payloads);
+            for (int i = 0; i < n_row; i = i + 1) {
+                  const std::size_t idx = prediction.moving_indices[i];
+                  flat[idx] = flat[idx] + row_step;
+            }
+            for (int i = n_row; i < nm; i = i + 1) {
+                  const std::size_t idx = prediction.moving_indices[i];
+                  flat[idx] = flat[idx] + seq_step;
+            }
             return true;
       } else {
       written_on_its_own(prediction.row, prediction.row + 1);
@@ -7441,6 +7655,7 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       long sequence;
       if (__builtin_mul_overflow(rows, seg.stride, &offset)
           || __builtin_add_overflow(seg.first_sequence, offset, &sequence)
+          || seg.stride > (1L << 50)
           || sequence < 0 || seg.last_row >= most_rows_of_a_handle - 1) return;
       prediction.rec = &rec;
       prediction.segment = &seg;
@@ -7510,26 +7725,32 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
       prediction.n_moving_payloads = 0;
       prediction.moving_row_mask = 0;
       prediction.moving_seq_mask = 0;
-      prediction.moving_steps[0] = 0;
-      prediction.moving_steps[1] = 0;
-      prediction.moving_steps[2] = 0;
-      prediction.moving_steps[3] = 0;
-      for (int i = 0; i < 2 * most_nodes_of_a_row; i++) prediction.moving_indices[i] = 0;
+      for (int i = 0; i < 2 * most_nodes_of_a_row; i++) {
+            prediction.moving_steps[i] = 0;
+            prediction.moving_indices[i] = 0;
+      }
+      int n_row_moving = 0;
       for (int k = 0; k < seg.n_nodes; k++) {
-            pattern_of_a_recorded_node& node = prediction.nodes[k];
+            const pattern_of_a_recorded_node& node = prediction.nodes[k];
             for (int j = 0; j < 2; j++) {
-                  const int flat_idx = (j << 3) | k;
                   if (node.kinds[j] == the_row_before || (node.kinds[j] == an_operand && node.indices[j] >= 0)) {
-                        prediction.moving_indices[flat_idx] = 1;
-                        prediction.moving_row_mask
-                            = static_cast<std::uint16_t>(prediction.moving_row_mask | (1u << flat_idx));
-                  } else if (node.kinds[j] == a_node_before) {
-                        prediction.moving_indices[flat_idx] = 2;
-                        prediction.moving_seq_mask
-                            = static_cast<std::uint16_t>(prediction.moving_seq_mask | (1u << flat_idx));
+                        prediction.moving_indices[n_row_moving] = static_cast<unsigned char>((j << 3) | k);
+                        n_row_moving = n_row_moving + 1;
                   }
             }
       }
+      int nm = n_row_moving;
+      for (int k = 0; k < seg.n_nodes; k++) {
+            const pattern_of_a_recorded_node& node = prediction.nodes[k];
+            for (int j = 0; j < 2; j++) {
+                  if (node.kinds[j] == a_node_before) {
+                        prediction.moving_indices[nm] = static_cast<unsigned char>((j << 3) | k);
+                        nm = nm + 1;
+                  }
+            }
+      }
+      prediction.moving_row_mask = static_cast<std::uint16_t>(n_row_moving);
+      prediction.n_moving_payloads = nm;
       op.shared = true;
       prediction.n_sources_with_no_recurrence = 0;
       for (int m = 0; m < op.n_operands; m++) {
@@ -7548,9 +7769,11 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
             prediction.cols_written_in_row = 0;
       }
       prediction.fast = true;
+      prediction.lean_fast_outside = (state.inside == 0) ? 1 : 0;
       //// (the lean path: every node's key, and the row taken by it when no node reads a column of vars made in
       ////  the rows)
       bool every_node_takes_payloads = true;
+      bool every_node_reads_a_handle = true;
       for (int k = 0; k < seg.n_nodes; k++) {
             const pattern_of_a_recorded_node& node = prediction.nodes[k];
             prediction.keys[k] = key_of_a_call(node.name, node.numbers[0], node.numbers[1]);
@@ -7561,6 +7784,21 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
                 || (node.kinds[1] == an_operand && node.indices[1] == -1 && (prediction.payloads[1][k] & 3) != 0)) {
                   every_node_takes_payloads = false;
             }
+            const bool arg0_handle = (node.numbers[0] == false)
+                && (node.kinds[0] == a_node_before
+                    || node.kinds[0] == the_row_before
+                    || (node.kinds[0] == an_operand
+                        && (node.indices[0] >= 0
+                            || (prediction.payloads[0][k] & bit_of_a_handle) != 0)));
+            const bool arg1_handle = (node.numbers[1] == false)
+                && (node.kinds[1] == a_node_before
+                    || node.kinds[1] == the_row_before
+                    || (node.kinds[1] == an_operand
+                        && (node.indices[1] >= 0
+                            || (prediction.payloads[1][k] & bit_of_a_handle) != 0)));
+            if (arg0_handle == false && arg1_handle == false) {
+                  every_node_reads_a_handle = false;
+            }
       }
       prediction.next_of_the_ring = &prediction.ring->next;
       prediction.lean_nodes_of_the_rows = every_node_takes_payloads ? prediction.n_nodes : 0;
@@ -7570,6 +7808,10 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
             prediction.lean_nodes = (prediction.stride == prediction.n_nodes
                                      && *prediction.next_of_the_ring == prediction.sequence)
                                         ? prediction.lean_nodes_of_the_rows : 0;
+            if (prediction.lean_nodes > 0 && every_node_reads_a_handle
+                && ::nico::made_once_per_chain::state_of_this_chain().c09_chunk_active == 0) {
+                  disarm_scalar_vec_loop();
+            }
       } else {
       prediction.lean_nodes = *prediction.next_of_the_ring <= prediction.sequence
                                   ? prediction.lean_nodes_of_the_rows : 0;
@@ -7700,9 +7942,10 @@ inline bool predicted_row_is_recorded(prediction_of_a_recurrence& prediction,
             node.row = row;
             node.node = k;
       }
-      if (!advance_the_recording_prediction(prediction)) {
+      if (advance_the_recording_prediction(prediction) == false) {
             prediction.op = nullptr;
             prediction.fast = false;
+            prediction.lean_fast_outside = 0;
       }
       //// (the row recorded in the ring and confirmed: the lean path takes the next row again, the ring's next
       ////  sequence now the row's own count again)
@@ -8115,6 +8358,7 @@ inline bool written_handle_is_folded(V& x,
                   sync_lean_payloads(prediction);
                   prediction.op = nullptr;
                   prediction.fast = false;
+                  prediction.lean_fast_outside = 0;
                   prediction.lean_nodes = 0;
             }
             y.vi_.hold_a_handle(
@@ -8290,7 +8534,7 @@ lean_read_of_a_confirmed_row_slow(state_of_the_thread& state,
       return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2) | bit_of_a_handle;
 
 }
-__attribute__((noinline)) inline std::uintptr_t
+__attribute__((noinline, cold)) inline std::uintptr_t
 lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
                                       const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
                                       state_of_the_thread& state,
@@ -8307,16 +8551,20 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       state_of_the_thread* const state_ptr = chain_of_the_read.state_of_the_engine;
       if (__builtin_expect(state_ptr == nullptr, 0)) return 0;
       state_of_the_thread& state = *state_ptr;
-      if (__builtin_expect(state.inside != 0, 0)) return 0;
       const long row = static_cast<long>(i);
       if constexpr (true) {
             const prediction_of_a_recurrence& pred_fast = state.recording;
-            if (__builtin_expect(pred_fast.fast, 1)) {
-                  const bool direct_hit
-                      = (operation_plus_one == pred_fast.held_plus_one && row == pred_fast.row - 1)
-                        || (operation_plus_one == pred_fast.source0_plus_one
-                            && static_cast<unsigned long>(row) < static_cast<unsigned long>(most_rows_of_a_handle));
-                  if (__builtin_expect(direct_hit, 1)) {
+            if (__builtin_expect(pred_fast.lean_fast_outside != 0, 1)) {
+                  const std::uintptr_t held_diff
+                      = (operation_plus_one ^ pred_fast.held_plus_one)
+                        | (static_cast<std::uintptr_t>(row)
+                           ^ static_cast<std::uintptr_t>(pred_fast.row - 1));
+                  if (held_diff == 0) {
+                        return (static_cast<std::uintptr_t>(row) << 24) | (operation_plus_one << 2)
+                               | bit_of_a_handle;
+                  }
+                  if (operation_plus_one == pred_fast.source0_plus_one
+                      && static_cast<unsigned long>(row) < static_cast<unsigned long>(most_rows_of_a_handle)) {
                         if (__builtin_expect((chain_of_the_read.c09_chunk_active & 3) != 1
                                                  || (chain_of_the_read.scalar_vec_loop_armed != 0
                                                      && static_cast<const heap_state_of_the_thread*>(&state)->aux.c09_ia_armed == 0),
@@ -8330,13 +8578,14 @@ lean_read_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       return lean_read_of_a_confirmed_row_fallback(tape_of_the_read, chain_of_the_read, state, operation_plus_one, row);
 
 }
-__attribute__((noinline)) inline std::uintptr_t
+__attribute__((noinline, cold)) inline std::uintptr_t
 lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackStorage* const tape_of_the_read,
                                       const ::nico::made_once_per_chain::state_of_a_chain& chain_of_the_read,
                                       state_of_the_thread& state,
                                       const std::uintptr_t operation_plus_one,
                                       const long row) {
 
+      if (state.inside != 0) return 0;
       const std::uintptr_t handle = [&]() __attribute__((always_inline)) -> std::uintptr_t {
             const prediction_of_a_recurrence& prediction = state.recording;
             if (__builtin_expect(prediction.fast, 1)) {
@@ -8627,18 +8876,18 @@ lean_read_of_a_confirmed_row_fallback(stan::math::ChainableStack::AutodiffStackS
 //// (Stan's v[i] = y of a column vector of vars that holds operation k, inline in the tree's Stan copy: the row
 ////  the confirmed prediction gives folded as written_handle_is_folded folds it; false for any other write,
 ////  which takes the whole path)
-__attribute__((noinline)) inline bool
+__attribute__((noinline, cold)) inline bool
 lean_write_direct_row_if_any(state_of_the_thread& state,
                              const std::uintptr_t operation_plus_one,
                              const Eigen::Index i,
-                             const stan::math::var& y) {
+                             const std::uintptr_t raw) {
 
       if (tail_row_fold_of_this_thread == nullptr || state.inside != 0) return false;
       tail_row_fold_state& aux = *tail_row_fold_of_this_thread;
       for (auto& dw : aux.direct_row_writes) {
             if (dw.op_plus_1 == operation_plus_one && dw.evaluation == state.evaluations) {
                   const long row = static_cast<long>(i);
-                  if (row == dw.next_row && y.vi_.raw() == handle_of_a_row(dw.src_op, row)) {
+                  if (row == dw.next_row && raw == handle_of_a_row(dw.src_op, row)) {
                         ++dw.next_row;
                         if (dw.next_row >= dw.rows) {
                               dw = tail_row_fold_state::direct_row_write_entry{};
@@ -8705,6 +8954,42 @@ lean_write_c09_fallback(const ::nico::made_once_per_chain::state_of_a_chain& ch,
       y.vi_.hold_a_handle(out_handle, is_noop == false);
 
 }
+__attribute__((noinline, cold)) inline bool
+lean_write_miss_cold(state_of_the_thread& state,
+                     const std::uintptr_t operation_plus_one,
+                     const Eigen::Index i,
+                     const std::uintptr_t raw,
+                     const bool fast_outside) {
+
+      if ((raw & bit_of_a_node) == 0) {
+            return lean_write_direct_row_if_any(state, operation_plus_one, i, raw);
+      }
+      if (fast_outside) {
+            prediction_of_a_recurrence& prediction = state.recording;
+            sync_lean_payloads(prediction);
+            prediction.c09_noop_fast_slot = 0;
+      }
+      return false;
+
+}
+__attribute__((noinline, cold)) inline void
+lean_write_stop_after_advance_fail(prediction_of_a_recurrence& prediction,
+                                   const long row) {
+
+      if (prediction.segment != nullptr) {
+            prediction.segment->last_row = row;
+      }
+      sync_lean_payloads(prediction);
+      prediction.c09_noop_fast_slot = 0;
+      if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
+            *prediction.next_of_the_ring = prediction.expected_next_sequence;
+      }
+      prediction.op = nullptr;
+      prediction.fast = false;
+      prediction.lean_fast_outside = 0;
+      prediction.lean_nodes = 0;
+
+}
 __attribute__((always_inline)) inline bool
 lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                               const Eigen::Index i,
@@ -8717,79 +9002,53 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
       if (__builtin_expect(state_ptr == nullptr, 0)) return false;
       state_of_the_thread& state = *state_ptr;
       const std::uintptr_t raw = y.vi_.raw();
-      if (__builtin_expect((raw & bit_of_a_node) == 0, 0)) {
-            return lean_write_direct_row_if_any(state, operation_plus_one, i, y);
-      }
       prediction_of_a_recurrence& prediction = state.recording;
-      if (__builtin_expect(prediction.fast == false || state.inside != 0, 0)) return false;
+      if (__builtin_expect(prediction.lean_fast_outside == 0, 0)) {
+            return lean_write_miss_cold(state, operation_plus_one, i, raw, false);
+      }
       const long row = static_cast<long>(i);
-      if constexpr (true) {
-            const bool row_ok = (operation_plus_one == prediction.held_plus_one
-                                 && row == prediction.row
-                                 && raw == prediction.expected_value_handle
-                                 && prediction.matched == prediction.n_nodes);
-            if (__builtin_expect(row_ok == false, 0)) {
-                  sync_lean_payloads(prediction);
-                  prediction.c09_noop_fast_slot = 0;
-                  return false;
-            }
-      } else {
-      if (__builtin_expect(
-              operation_plus_one != prediction.held_plus_one
-              || row != prediction.row
-              || raw != prediction.expected_value_handle
-              || (prediction.lean_nodes > 0
-                      ? *prediction.next_of_the_ring != prediction.expected_next_sequence
-                      : prediction.matched != prediction.n_nodes),
-              0)) {
-            return false;
-      }
-      }
-      if constexpr (false) {
-            prediction.segment->last_row = row;
-      }
-      operation* const pred_op = prediction.op;
-      recurrence_of_an_operation* const pred_rec = prediction.rec;
-      if constexpr (false) {
-            if (prediction.lean_nodes > 0) {
-                  *prediction.next_of_the_ring = prediction.expected_next_sequence;
-            }
+      const std::uintptr_t diff
+          = (operation_plus_one ^ prediction.held_plus_one)
+            | (static_cast<std::uintptr_t>(row) ^ static_cast<std::uintptr_t>(prediction.row))
+            | (raw ^ prediction.expected_value_handle)
+            | static_cast<std::uintptr_t>(static_cast<unsigned>(prediction.matched ^ prediction.n_nodes));
+      if (__builtin_expect(diff != 0, 0)) {
+            return lean_write_miss_cold(state, operation_plus_one, i, raw, true);
       }
       prediction.matched = 0;
       if (__builtin_expect(prediction.cols_written_in_row != 0, 0)) {
             prediction.cols_written_in_row = 0;
       }
-      if (__builtin_expect(advance_the_confirmed_prediction(prediction) == false, 0)) {
-            if (prediction.segment != nullptr) {
-                  prediction.segment->last_row = row;
-            }
-            sync_lean_payloads(prediction);
-            prediction.c09_noop_fast_slot = 0;
-            if (prediction.lean_nodes > 0 && prediction.next_of_the_ring != nullptr) {
-                  *prediction.next_of_the_ring = prediction.expected_next_sequence;
-            }
-            prediction.op = nullptr;
-            prediction.fast = false;
-            prediction.lean_nodes = 0;
+      operation* pred_op = nullptr;
+      recurrence_of_an_operation* pred_rec = nullptr;
+      const bool advanced = advance_the_confirmed_prediction(prediction);
+      if (__builtin_expect(advanced == false, 0)) {
+            pred_op = prediction.op;
+            pred_rec = prediction.rec;
+            lean_write_stop_after_advance_fail(prediction, row);
       }
       if constexpr (true) {
             const std::uintptr_t out_handle = (static_cast<std::uintptr_t>(row) << 24)
                                               | (operation_plus_one << 2) | bit_of_a_handle;
             off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
-            if (ch.c09_chunk_active != 0 && ch.c09_chunk_escaped == 0) {
+            if (__builtin_expect(ch.c09_chunk_active == 0 || ch.c09_chunk_escaped != 0, 0)) {
+                  y.vi_.hold_a_handle(out_handle, false);
+            } else {
                   const std::uintptr_t self_addr = reinterpret_cast<std::uintptr_t>(&y.vi_);
-                  if (__builtin_expect(prediction.c09_noop_fast_slot == self_addr
-                                       && (ch.c09_chunk_active & 1) != 0
-                                       && ch.c09_n_kept_row_slots == 1
-                                       && aux.c09_ia_armed == 0,
+                  if (__builtin_expect(((prediction.c09_noop_fast_slot ^ self_addr)
+                                        | static_cast<std::uintptr_t>(static_cast<unsigned>((ch.c09_chunk_active & 1) ^ 1))
+                                        | static_cast<std::uintptr_t>(static_cast<unsigned>(ch.c09_n_kept_row_slots ^ 1))
+                                        | static_cast<std::uintptr_t>(aux.c09_ia_armed)) == 0,
                                        1)) {
                         y.vi_.hold_a_handle(out_handle, false);
                   } else {
+                        if (advanced) {
+                              pred_op = prediction.op;
+                              pred_rec = prediction.rec;
+                        }
                         lean_write_c09_fallback(ch, state, aux, prediction, pred_op, pred_rec,
                                                 operation_plus_one, out_handle, y);
                   }
-            } else {
-                  y.vi_.hold_a_handle(out_handle, false);
             }
             if (ch.scalar_vec_loop_armed != 0) {
                   if (__builtin_expect(row == aux.scalar_vec_loop_last_row + 1
@@ -8812,6 +9071,57 @@ lean_write_of_a_confirmed_row(const std::uintptr_t operation_plus_one,
                   disarm_scalar_vec_loop();
             }
       }
+      }
+      return true;
+
+}
+__attribute__((always_inline)) inline bool
+lean_write_of_a_confirmed_row_rvalue(const std::uintptr_t operation_plus_one,
+                                     const Eigen::Index i,
+                                     const std::uintptr_t raw) {
+
+      stan::math::ChainableStack::AutodiffStackStorage* const tape_w = stan::math::ChainableStack::instance_;
+      if (__builtin_expect(tape_w == nullptr, 0)) return false;
+      const ::nico::made_once_per_chain::state_of_a_chain& ch = tape_w->nico_state_of_the_chain_;
+      state_of_the_thread* const state_ptr = ch.state_of_the_engine;
+      if (__builtin_expect(state_ptr == nullptr, 0)) return false;
+      state_of_the_thread& state = *state_ptr;
+      prediction_of_a_recurrence& prediction = state.recording;
+      if (__builtin_expect(prediction.lean_fast_outside == 0, 0)) {
+            return lean_write_miss_cold(state, operation_plus_one, i, raw, false);
+      }
+      const long row = static_cast<long>(i);
+      const std::uintptr_t diff
+          = (operation_plus_one ^ prediction.held_plus_one)
+            | (static_cast<std::uintptr_t>(row) ^ static_cast<std::uintptr_t>(prediction.row))
+            | (raw ^ prediction.expected_value_handle)
+            | static_cast<std::uintptr_t>(static_cast<unsigned>(prediction.matched ^ prediction.n_nodes));
+      if (__builtin_expect(diff != 0, 0)) {
+            return lean_write_miss_cold(state, operation_plus_one, i, raw, true);
+      }
+      prediction.matched = 0;
+      if (__builtin_expect(prediction.cols_written_in_row != 0, 0)) {
+            prediction.cols_written_in_row = 0;
+      }
+      const bool advanced = advance_the_confirmed_prediction(prediction);
+      if (__builtin_expect(advanced == false, 0)) {
+            lean_write_stop_after_advance_fail(prediction, row);
+      }
+      if (__builtin_expect(ch.c09_chunk_active != 0, 0)) {
+            off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
+            if (ch.c09_chunk_escaped == 0 && aux.c09_ia_armed != 0) {
+                  aux.c09_events_since_add = aux.c09_events_since_add + 1;
+            }
+      }
+      if (ch.scalar_vec_loop_armed != 0) {
+            off_tls_aux_tables& aux = static_cast<heap_state_of_the_thread&>(state).aux;
+            if (__builtin_expect(row == aux.scalar_vec_loop_last_row + 1
+                                 && row + 1 < aux.scalar_vec_loop_rows, 1)) {
+                  aux.scalar_vec_loop_last_row = row;
+                  aux.scalar_vec_loop_nodes_since_write = 0;
+            } else {
+                  disarm_scalar_vec_loop();
+            }
       }
       return true;
 

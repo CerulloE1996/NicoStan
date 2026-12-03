@@ -3043,8 +3043,23 @@ struct kernel_of_a_chain_of_arithmetic {
                                                           && h->adjoints.data() != op.adjoints.data()
                                                           && op.operands[v_idx].positions == nullptr
                                                           && rows_for(op, v_idx) == nullptr;
-                                    if (direct_h && h->written == false && is_div == false && scale == 1.0) {
-                                          c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), h->adjoints.data(), n);
+                                    if (direct_h && h->written == false) {
+                                          double* __restrict__ dst = h->adjoints.data();
+                                          if (is_div == false && scale > 0.0 && std::isfinite(scale) && scale != 1.0
+                                              && c.adjoint_scaled_of_the_function != nullptr
+                                              && c.adjoint_of_step[1] == c.adjoint_of_the_function) {
+                                                c.adjoint_scaled_of_the_function(nullptr, op.values.data(), op.adjoints.data(), dst, n, scale);
+                                                h->written = true;
+                                                return;
+                                          }
+                                          c.adjoint_of_step[1](nullptr, op.values.data(), op.adjoints.data(), dst, n);
+                                          if (is_div) {
+                                                for (long i = 0; i < n; i++) dst[i] = dst[i] / s;
+                                          } else if (scale == -1.0) {
+                                                for (long i = 0; i < n; i++) dst[i] = -dst[i];
+                                          } else if (scale != 1.0) {
+                                                for (long i = 0; i < n; i++) dst[i] = dst[i] * scale;
+                                          }
                                           h->written = true;
                                           return;
                                     }
@@ -3657,6 +3672,21 @@ inline void adjoint_of_a_function_of_a_chain(const double* x,
 
 }
 template <typename Function>
+inline void adjoint_scaled_of_a_function_of_a_chain(const double* x,
+                                                    const double* y,
+                                                    const double* a,
+                                                    double* d,
+                                                    const long n,
+                                                    const double scale) {
+
+      const column_t in(x, n);
+      const column_t out(y, n);
+      const column_t incoming(a, n);
+      values_t into(d, n);
+      Function::adjoint_into(in, out, incoming * scale, into);
+
+}
+template <typename Function>
 inline stan::math::var function_of_a_chain_of_a_var(const stan::math::var& x) {
 
       const double v = x.val();
@@ -3678,6 +3708,7 @@ inline void function_of_the_call(chain_of_arithmetic& c) {
             using F = typename kernel_of<name>::function;
             c.values_of_the_function = &values_of_a_function_of_a_chain<F>;
             c.adjoint_of_the_function = &adjoint_of_a_function_of_a_chain<F>;
+            c.adjoint_scaled_of_the_function = &adjoint_scaled_of_a_function_of_a_chain<F>;
             c.function_of_a_var = &function_of_a_chain_of_a_var<F>;
             const int t = c.steps - 1;
             c.values_of_step[t] = c.values_of_the_function;

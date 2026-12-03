@@ -629,6 +629,10 @@ __attribute__((always_inline)) inline bool
 lean_write_of_a_confirmed_row(std::uintptr_t operation_plus_one,
                               Eigen::Index i,
                               const stan::math::var_value<double>& y);
+__attribute__((always_inline)) inline bool
+lean_write_of_a_confirmed_row_rvalue(std::uintptr_t operation_plus_one,
+                                     Eigen::Index i,
+                                     std::uintptr_t raw);
 template <typename T>
 inline bool array_element_is_written(std::vector<stan::math::var_value<double>>& x,
                                       const T& value,

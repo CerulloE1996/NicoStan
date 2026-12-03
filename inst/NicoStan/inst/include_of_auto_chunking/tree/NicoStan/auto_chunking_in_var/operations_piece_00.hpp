@@ -847,6 +847,7 @@ struct chain_of_arithmetic {
       ////  column, and Stan's own function of one var for its replay; none for a chain of arithmetic only)
       void (*values_of_the_function)(const double*, double*, long) = nullptr;
       void (*adjoint_of_the_function)(const double*, const double*, const double*, double*, long) = nullptr;
+      void (*adjoint_scaled_of_the_function)(const double*, const double*, const double*, double*, long, double) = nullptr;
       stan::math::var (*function_of_a_var)(const stan::math::var&) = nullptr;
       //// (the function of every step that is one, at any place of the chain)
       void (*values_of_step[most_steps_of_a_chain])(const double*, double*, long) = {};
@@ -876,6 +877,7 @@ struct chain_of_arithmetic {
           : steps(0),
             values_of_the_function(nullptr),
             adjoint_of_the_function(nullptr),
+            adjoint_scaled_of_the_function(nullptr),
             function_of_a_var(nullptr),
             adjoint_skips_output_mask(0),
             adjoint_skips_input_mask(0),
@@ -1353,6 +1355,7 @@ struct prediction_of_a_recurrence {
 
       //// (hot confirmed-row fields packed together at the front of the struct)
       bool fast = false;
+      std::uint8_t lean_fast_outside = 0;
       std::uint16_t cols_written_in_row = 0;
       //// (the nodes of the row held so far, on the general path; on the lean path the ring's next sequence less
       ////  the row's first gives them, and this stays 0)
@@ -1411,6 +1414,8 @@ struct prediction_of_a_recurrence {
 
 };
 static_assert(most_nodes_of_a_row == 8, "prediction_of_a_recurrence::keys holds 8");
+static_assert(offsetof(prediction_of_a_recurrence, cols_written_in_row) == 2,
+              "lean_fast_outside sits in existing padding before cols_written_in_row");
 //// (the nodes of the row the prediction holds: on the lean path the ring's next sequence less the row's first,
 //// none before the row's first call; else those counted)
 __attribute__((always_inline)) inline int nodes_held_by_the_prediction(const prediction_of_a_recurrence& prediction) {
@@ -2671,7 +2676,9 @@ struct inside_the_engine {
 
       inside_the_engine() {
 
-            ++state_of_this_thread().inside;
+            state_of_the_thread& s = state_of_this_thread();
+            s.inside += 1;
+            s.recording.lean_fast_outside = 0;
             //// (cut NT1 b: the same depth on the chain's state, which a nested scope reads)
             if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
                   ::nico::made_once_per_chain::state_of_this_chain().nt1_inside += 1;
@@ -2686,8 +2693,12 @@ struct inside_the_engine {
                   ::nico::made_once_per_chain::state_of_this_chain().nt1_inside -= 1;
             }
             state_of_the_thread& s = state_of_this_thread();
-            if (--s.inside == 0 && !s.reverse_ran && s.open) {
-                  fast_kept_reads_of_this_chain() = s.fast_kept_slots;
+            s.inside -= 1;
+            if (s.inside == 0) {
+                  s.recording.lean_fast_outside = s.recording.fast ? 1 : 0;
+                  if (s.reverse_ran == false && s.open) {
+                        fast_kept_reads_of_this_chain() = s.fast_kept_slots;
+                  }
             }
 
       }

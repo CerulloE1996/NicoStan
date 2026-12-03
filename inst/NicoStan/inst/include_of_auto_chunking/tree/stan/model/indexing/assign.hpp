@@ -92,7 +92,7 @@ inline void assign(T&& x, U&& y, const char* name) {
  * @throw std::out_of_range If the index is out of bounds.
  */
 #ifdef NICOSTAN_AUTO_CHUNKING
-__attribute__((noinline)) inline void nico_assign_into_a_vector_of_var_not_lean(
+__attribute__((noinline, cold)) inline void nico_assign_into_a_vector_of_var_not_lean(
     Eigen::Matrix<stan::math::var_value<double>, -1, 1>& x, const stan::math::var_value<double>& y,
     const char* name, index_uni idx) {
   stan::math::check_range("vector[uni] assign", name, x.size(), idx.n_);
@@ -107,17 +107,26 @@ __attribute__((noinline)) inline void nico_assign_into_a_vector_of_var_not_lean(
 #endif
 template <typename Vec, typename U, require_eigen_vector_t<Vec>* = nullptr,
           require_stan_scalar_t<U>* = nullptr>
-__attribute__((always_inline)) inline void assign(
-    Vec&& x, const U& y, const char* name, index_uni idx) {
+__attribute__((always_inline)) inline void assign(Vec&& x,
+                                                  U&& y,
+                                                  const char* name,
+                                                  index_uni idx) {
 #ifdef NICOSTAN_AUTO_CHUNKING
   if constexpr (std::is_same<std::decay_t<Vec>,
                              Eigen::Matrix<stan::math::var_value<double>, -1, 1>>::value
                 && std::is_same<std::decay_t<U>, stan::math::var_value<double>>::value) {
+    constexpr bool y_is_rvalue = (std::is_lvalue_reference<U>::value == false);
     const auto* nico_data = reinterpret_cast<const std::uintptr_t*>(&x);
     if ((nico_data[0] & 1) != 0 && nico_data[0] != 1 && (y.vi_.raw() & 1) != 0 && idx.n_ >= 1
         && idx.n_ <= x.size()) {
-      if (::nico::auto_chunking::lean_write_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1, y)) {
-        return;
+      if constexpr (y_is_rvalue) {
+        if (::nico::auto_chunking::lean_write_of_a_confirmed_row_rvalue(nico_data[0] >> 3, idx.n_ - 1, y.vi_.raw())) {
+          return;
+        }
+      } else {
+        if (::nico::auto_chunking::lean_write_of_a_confirmed_row(nico_data[0] >> 3, idx.n_ - 1, y)) {
+          return;
+        }
       }
     }
     //// (NicoStan v2: a plain var into Stan's own vector: Stan's own write, inline)

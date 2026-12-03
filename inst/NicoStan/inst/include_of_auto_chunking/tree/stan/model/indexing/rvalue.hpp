@@ -141,7 +141,7 @@ inline const T& rvalue(const T& x, const char* name, index_omni /*idx1*/,
  * @return Result of indexing vector.
  */
 #ifdef NICOSTAN_AUTO_CHUNKING
-__attribute__((noinline)) inline stan::math::var_value<double> nico_rvalue_of_a_vector_of_var_not_lean(
+__attribute__((noinline, cold)) inline stan::math::var_value<double> nico_rvalue_of_a_vector_of_var_not_lean(
     const Eigen::Matrix<stan::math::var_value<double>, -1, 1>& v, const char* name, index_uni idx) {
   math::check_range("vector[uni] indexing", name, v.size(), idx.n_);
   if (::nico::auto_chunking::element_is_the_engines(v)) {
@@ -203,31 +203,6 @@ __attribute__((always_inline)) inline auto rvalue(
         && idx.n_ <= v.size()) {
       const stan::math::var_value<double>* ptr = reinterpret_cast<const stan::math::var_value<double>*>(nico_data[0] & ~static_cast<std::uintptr_t>(6));
       return stan::math::var_value<double>(ptr[idx.n_ - 1]);
-    }
-    //// (an element of the nuisance block, not a column array: nuisance_value, its node made at the first read of this
-    ////  gradient or taken from the block's node table, as the read below gives it; the vector is not held, so
-    ////  element_is_the_engines is false for it, and the index is checked here)
-    if ((nico_data[0] & 7) == 6 && idx.n_ >= 1 && idx.n_ <= v.size()
-        && !::nico::auto_chunking::is_col_array_row_pos(nico_data[0] >> 3)) {
-      //// (cut NH1: a column cut by chunks in an evaluation, outside the engine, is held once as the block's read, the
-      ////  operation a read of the whole column makes; this read and every later one then take the held column's row
-      ////  handle above, so no node is made for each read. Otherwise nuisance_value, as before)
-      if (::nico::auto_chunking::rows_are_cut(static_cast<long>(v.size())) && !::nico::auto_chunking::inside_a_chunk()
-          && ::nico::auto_chunking::evaluation_runs()) {
-        ::nico::auto_chunking::read_of_the_nuisance_block(const_cast<std::decay_t<Vec>&>(v), nico_data[0] >> 3,
-                                                          v.size());
-        //// (cut NH1 b, c: the held column's row handle written out, as this always_inline function cannot call itself;
-        ////  the new word read through the storage that wrote it, else the not-lean read)
-        const auto& nico_held_st = reinterpret_cast<const Eigen::DenseStorage<stan::math::var_value<double>, -1, -1, 1, 0>&>(v);
-        if (nico_held_st.nico_holds_an_operation() && nico_held_st.nico_operation() != 0) {
-          const std::uintptr_t nico_held = ::nico::auto_chunking::lean_read_of_a_confirmed_row(nico_held_st.nico_operation(), idx.n_ - 1);
-          if (nico_held != 0) {
-            return stan::math::var_value<double>(reinterpret_cast<stan::math::vari_value<double>*>(nico_held));
-          }
-        }
-        return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
-      }
-      return ::nico::auto_chunking::nuisance_value((nico_data[0] >> 3) + static_cast<std::size_t>(idx.n_ - 1));
     }
     return nico_rvalue_of_a_vector_of_var_not_lean(v, name, idx);
   }
