@@ -15,7 +15,7 @@ with between-chain
 adaptation,
 diffusion-pathspace HMC,
 and an aggressively optimised
-Stan maths library
+Stan maths C++ library
 ---
 ## ---------------------------------------------------------------------------------
 - NicoStan is an R package that works for statistical models programmed in the
@@ -35,15 +35,16 @@ Stan maths library
   the previous one) and need double precision, so they run poorly on GPUs (and GPUs with fast double precision, 
   i.e. data-centre-class GPUs, are very expensive); NicoStan instead makes them fast on ordinary CPUs.
 ## ---------------------------------------------------------------------------------
-- It also uses between-chain adaptation to achieve more efficient burnin/warmup,
+- NicoStan also uses between-chain adaptation to achieve more efficient burnin/warmup,
   as well as recent burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC).
 ## ---------------------------------------------------------------------------------
-- **NicoSIMD:** hand-written SIMD maths functions, for AVX-512 and AVX2 on Intel / AMD CPUs and for NEON (through
-  SIMDe) on 64-bit ARM CPUs (e.g., Apple Silicon Macs), including fused functions with partially manual gradients,
-  all of which are chunked.
+- **NicoSIMD:** The NicoSIMD extension package to NicoStan includes fused functions with partially manual gradients,
+  all of which are chunked, as well as hard-coded/manual SIMD maths functions, 
+  for AVX-512 and AVX2 on Intel / AMD x86 architecture CPUs, 
+  and also for NEON (via SIMDe) on ARM architecture CPUs (e.g., Apple CPUs).
 ## ---------------------------------------------------------------------------------
 - **Auto-chunking, with an aggressively optimised Stan maths library:** NicoStan comes with its own version of the
-  Stan maths library, with both its core (autodiff) engine and its 500+ functions rewritten, so that the log density
+  Stan maths C++ library, with both its core (autodiff) engine and its 500+ functions rewritten, so that the log density
   and its gradient are evaluated chunk by chunk (with the number of chunks set by the CPU's L2 and L3 caches), on the
   unchanged Stan model; the speed-ups over the standard (non-chunked) Stan model grow with N, and, in a full fit, they
   multiply with the sampler's own gains: at large N, NicoStan is up to 100-fold faster than Stan (NUTS) with Stan's
