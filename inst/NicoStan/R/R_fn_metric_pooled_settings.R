@@ -18,7 +18,7 @@
 ##                                          reset to zero. The resets therefore apply to the pooled main
 ##                                          covariance AND to the pooled nuisance variances
 ##                                          (var_draws_all[index_nuisance]):
-##                                            "stan_style" - (default; NULL = "stan_style") round(c(0.30, 0.60) *
+##                                            "stan_style" - BANNED (stop()); was round(c(0.30, 0.60) *
 ##                                                           n_adapt), the resets used by every run before this
 ##                                                           option existed; the final metric then uses only the
 ##                                                           draws after iteration round(0.60 * n_adapt).
@@ -48,22 +48,26 @@
 ##
 #' Validate metric_pooled_window_resets (pooled metric estimator)
 #'
-#' @param metric_pooled_window_resets NULL or "stan_style" (round(c(0.30, 0.60) * n_adapt), the default), "none"
+#' @param metric_pooled_window_resets NULL or "none" (the default; "stan_style" is banned), "none"
 #'   (no reset; one window), or a numeric vector of whole numbers >= 0 (reset at the start of iteration r + 1 for
 #'   each value r).
-#' @return "none", "stan_style" or a plain numeric vector. NULL returns "stan_style" (the earlier rule); a
+#' @return "none" or a plain numeric vector. NULL returns "none" (one window); "stan_style" stops; a
 #'   zero-length numeric vector (no reset iterations) returns "none".
 #' @noRd
 fn_validate_metric_pooled_window_resets <-  function(metric_pooled_window_resets) {
 
         if (is.null(metric_pooled_window_resets)) {
-              return("stan_style")
+              return("none")
+        }
+        ##
+        if (identical(metric_pooled_window_resets, "stan_style")) {
+              stop("metric_pooled_window_resets = 'stan_style' is banned: never the Stan windows. Use 'none' (one window, the default).")
         }
         ##
         if (is.character(metric_pooled_window_resets)) {
               if (length(metric_pooled_window_resets) != 1 || is.na(metric_pooled_window_resets) ||
-                  !(metric_pooled_window_resets %in% c("none", "stan_style"))) {
-                    stop(paste0("metric_pooled_window_resets must be 'none', 'stan_style' or a numeric vector ",
+                  !(metric_pooled_window_resets %in% c("none"))) {
+                    stop(paste0("metric_pooled_window_resets must be 'none' or a numeric vector ",
                                 "of whole numbers >= 0; got: ",
                                 paste(as.character(metric_pooled_window_resets), collapse = ", ")))
               }
@@ -84,7 +88,7 @@ fn_validate_metric_pooled_window_resets <-  function(metric_pooled_window_resets
               return(as.numeric(metric_pooled_window_resets))
         }
         ##
-        stop(paste0("metric_pooled_window_resets must be 'none', 'stan_style' or a numeric vector of whole ",
+        stop(paste0("metric_pooled_window_resets must be 'none' or a numeric vector of whole ",
                     "numbers >= 0; got an object of class ",
                     paste(class(metric_pooled_window_resets), collapse = "/")))
 

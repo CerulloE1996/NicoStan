@@ -4871,7 +4871,22 @@ R_fn_sample_model  <-    function(      debug,
                                 start_of_call_evaluations_per_chain = if (bulk_local_tuner_joint_diffusion) 1 else 0,
                                 n_iter_sampling = n_iter)
                     }
-                    burnin_object <-                 fn_burnin(  init_object = init_object,
+                    ##
+                    ## ---- a fit in pieces, with ONE burn-in: NICOSTAN_REUSE_THE_BURNIN_SAVED_IN names the file of a burn-in record
+                    ##      (the burnin_object returned by an earlier run of the same model, data and settings, saved with saveRDS).
+                    ##      The main burn-in is then NOT run: the saved record is taken in its place, with its eps, tau, metric and
+                    ##      final states, and everything after the burn-in goes on as it does after a burn-in of this run.
+                    ##
+                    file_of_the_saved_burnin <-  Sys.getenv("NICOSTAN_REUSE_THE_BURNIN_SAVED_IN", unset = "")
+                    fn_main_burnin <-  fn_burnin
+                    if (file_of_the_saved_burnin != "") {
+                          fn_main_burnin <-  function(...) {
+                                cat("main burn-in NOT run: the burn-in saved in ", file_of_the_saved_burnin,
+                                    " is taken in its place\n", sep = "")
+                                return(readRDS(file_of_the_saved_burnin))
+                          }
+                    }
+                    burnin_object <-            fn_main_burnin(  init_object = init_object,
                                                                  ## debug = TRUE: the burn-in keeps its debug record
                                                                  ## (R_fn_init_and_run_burnin_CHESS.R):
                                                                  debug = debug,

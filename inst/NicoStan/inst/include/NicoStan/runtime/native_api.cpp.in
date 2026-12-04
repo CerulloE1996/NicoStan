@@ -2729,6 +2729,13 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     ////  copy / store trace:
     Eigen::Matrix<double, -1, -1> p_jump_main_output;
     Eigen::Matrix<double, -1, -1> p_jump_nuisance_output;
+    //// each chain's LAST position (main and nuisance), written over the copies of the starting positions made before the
+    //// sampling (no new container), BEFORE move_results_to_output() clears the chains, so that a later sampling call can
+    //// continue the same chains with no burn-in:
+    for (int i = 0; i < n_threads_R; i++) {
+        theta_main_vectors_all_chains_output_to_R.col(i) = parallel_hmc_sampling.HMC_inputs[i].main_theta_vec();
+        theta_us_vectors_all_chains_output_to_R.col(i) = parallel_hmc_sampling.HMC_inputs[i].us_theta_vec();
+    }
     parallel_hmc_sampling.move_results_to_output(p_jump_main_output, p_jump_nuisance_output);
     //// (return_main_trace_to_R = FALSE: the main trace is freed here, after every chain has finished, so no
     ////  chain still being timed is interrupted by the release; element 1 of the result is then an empty list)
@@ -2773,7 +2780,9 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
                                //     Rcpp::Named("p_jump_nuisance") = p_jump_nuisance_output)
                                // );
  //// (the same list, built above, with the debug record)
-                               Rcpp::Named("sampling_diagnostics") = sampling_diagnostics
+                               Rcpp::Named("sampling_diagnostics") = sampling_diagnostics,
+                               Rcpp::Named("theta_main_last_position_of_each_chain") = theta_main_vectors_all_chains_output_to_R,
+                               Rcpp::Named("theta_us_last_position_of_each_chain") = theta_us_vectors_all_chains_output_to_R
                                );
 
     //// ---- where the sampling wall time went. Chain start/end times are relative to the start of parallelFor;
