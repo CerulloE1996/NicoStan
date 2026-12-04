@@ -1012,6 +1012,14 @@ struct gp_matrix_slot {
       long readers_of_the_covariance = 0;
       long direct_G_slot = -1;
       bool upper_holds_cov_k = false;
+      //// (GEN-6: 2D row-major tile-packed lower-triangular factor & reverse gradient storage)
+      long tile_B = 0;
+      long tile_T = 0;
+      bool tiled_L_ready = false;
+      bool tiled_mat_unpacked = false;
+      bool sensitivities_fused_done = false;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> L_tiles;
+      ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1> G_tiles;
 
 };
 struct gp_lt_mv_slot {
@@ -1112,6 +1120,11 @@ inline long alloc_gp_matrix_slot(const long N) {
       slot.readers_of_the_covariance = 0;
       slot.direct_G_slot = -1;
       slot.upper_holds_cov_k = false;
+      slot.tile_B = 0;
+      slot.tile_T = 0;
+      slot.tiled_L_ready = false;
+      slot.tiled_mat_unpacked = false;
+      slot.sensitivities_fused_done = false;
       return idx;
 
 }
@@ -1173,18 +1186,131 @@ inline void gp_scaled_exp_0ulp(double* const dst,
 
 }
 #endif
+inline bool gp_has_sq_dist_source(const gp_matrix_slot& owner) {
+
+      if (owner.cached_dist_sq_low != nullptr) return true;
+      return (owner.work_low_D > 0)
+             && (owner.work_low_N == owner.N)
+             && (owner.work_low_coords.size() == owner.N * static_cast<long>(owner.work_low_D));
+
+}
+inline double gp_sq_dist_of_pair(const gp_matrix_slot& owner,
+                                 const long i,
+                                 const long j) {
+
+      if (owner.cached_dist_sq_low != nullptr) {
+            const long lo = (i < j) ? i : j;
+            const long hi = (i < j) ? j : i;
+            const long pos = lo * (owner.N - 1L) - (lo * (lo - 1L)) / 2L + (hi - lo - 1L);
+            return owner.cached_dist_sq_low[pos];
+      }
+      const int D = owner.work_low_D;
+      const double* const wc = owner.work_low_coords.data();
+      if (D == 1) {
+            const double diff = wc[i] - wc[j];
+            return diff * diff;
+      }
+      if (D == 2) {
+            const double d0 = wc[i * 2L] - wc[j * 2L];
+            const double d1 = wc[i * 2L + 1L] - wc[j * 2L + 1L];
+            return d0 * d0 + d1 * d1;
+      }
+      double s = 0.0;
+      const double* const wi = wc + i * static_cast<long>(D);
+      const double* const wj = wc + j * static_cast<long>(D);
+      for (int d = 0; d < D; d++) {
+            const double diff = wi[d] - wj[d];
+            s += diff * diff;
+      }
+      return s;
+
+}
+inline long gp_tile_index(const long ti,
+                          const long tj) {
+
+      return (ti * (ti + 1L)) / 2L + tj;
+
+}
+inline long gp_tile_storage_elems(const long N,
+                                  const long B) {
+
+      if (N <= 0L || B <= 0L) return 0L;
+      const long T = (N + B - 1L) / B;
+      return ((T * (T + 1L)) / 2L) * B * B;
+
+}
+inline long gp_tile_max_storage_elems(const long N) {
+
+      if (N <= 0L) return 0L;
+      const long b32 = (N < 32L) ? N : 32L;
+      const long b48 = (N < 48L) ? N : 48L;
+      const long b64 = (N < 64L) ? N : 64L;
+      long m = gp_tile_storage_elems(N, b32);
+      const long m48 = gp_tile_storage_elems(N, b48);
+      if (m48 > m) m = m48;
+      const long m64 = gp_tile_storage_elems(N, b64);
+      if (m64 > m) m = m64;
+      return m;
+
+}
+inline void gp_ensure_tile_buf(::nico::made_once_per_chain::matrix_of_the_workspace<double, -1, 1>& buf,
+                               const long N,
+                               const long need) {
+
+      if (buf.size() >= need) return;
+      const long cap = gp_tile_max_storage_elems(N);
+      const long target = (cap > need) ? cap : need;
+      if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+            throw std::runtime_error("auto-chunking: a GP tiled matrix buffer asked for "
+                                     + std::to_string(need)
+                                     + " elements during sampling, outside the workspace of the chain made once"
+                                     + " before sampling (sealed at "
+                                     + std::to_string(buf.size())
+                                     + ")");
+      }
+      gp_resize_persistent_vec(buf, target);
+
+}
+inline void gp_ensure_tile_work(gp_matrix_slot& chol,
+                                const long N) {
+
+      if (N <= 0L) return;
+      const long max_B = (N < 64L) ? N : 64L;
+      const long need = max_B * max_B;
+      if (chol.work.size() >= need) return;
+      if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+            throw std::runtime_error("auto-chunking: a GP tile scratch buffer asked for "
+                                     + std::to_string(need)
+                                     + " elements during sampling, outside the workspace of the chain made once"
+                                     + " before sampling (sealed at "
+                                     + std::to_string(chol.work.size())
+                                     + ")");
+      }
+      gp_resize_persistent_vec(chol.work, need);
+
+}
 inline void ensure_gp_offdiag_k(gp_matrix_slot& owner) {
 
       if (owner.offdiag_ready) return;
       const long N = owner.N;
       const long M = N * (N - 1) / 2;
       gp_resize_persistent_vec(owner.offdiag_k, M);
-      if (M > 0 && owner.cached_dist_sq_low != nullptr) {
+      if (M > 0) {
             const double sigma_sq = owner.sigma_val * owner.sigma_val;
             const double neg_half_inv_l2
                 = -0.5 / (owner.ls_scalar_val * owner.ls_scalar_val);
-            gp_scaled_exp_0ulp(
-                owner.offdiag_k.data(), owner.cached_dist_sq_low, M, neg_half_inv_l2, sigma_sq);
+            if (owner.cached_dist_sq_low != nullptr) {
+                  gp_scaled_exp_0ulp(owner.offdiag_k.data(), owner.cached_dist_sq_low, M, neg_half_inv_l2, sigma_sq);
+            } else if (gp_has_sq_dist_source(owner)) {
+                  double* const dst = owner.offdiag_k.data();
+                  long pos = 0;
+                  for (long j = 0; j < N - 1; j++) {
+                        for (long i = j + 1; i < N; i++) {
+                              dst[pos] = sigma_sq * std::exp(gp_sq_dist_of_pair(owner, i, j) * neg_half_inv_l2);
+                              pos += 1;
+                        }
+                  }
+            }
       }
       owner.offdiag_ready = true;
 
@@ -1271,6 +1397,27 @@ inline void check_finite_gp_matrix(const char* function,
             const long M = ok.size();
             for (long p = 0; p < M; p++) {
                   stan::math::check_finite(function, name, ok.coeff(p));
+            }
+      } else if (slot.tiled_L_ready) {
+            const long B = slot.tile_B;
+            const long T = slot.tile_T;
+            const long B2 = B * B;
+            const double* const lbase = slot.L_tiles.data();
+            for (long tj = 0; tj < T; tj++) {
+                  const long j0 = tj * B;
+                  const long bj = (B < (N - j0)) ? B : (N - j0);
+                  for (long ti = tj; ti < T; ti++) {
+                        const long i0 = ti * B;
+                        const long bi = (B < (N - i0)) ? B : (N - i0);
+                        const double* const tptr = lbase + gp_tile_index(ti, tj) * B2;
+                        for (long c = 0; c < bj; c++) {
+                              const long r_start = (ti == tj) ? c : 0L;
+                              const double* const col_p = tptr + c * bi;
+                              for (long r = r_start; r < bi; r++) {
+                                    stan::math::check_finite(function, name, col_p[r]);
+                              }
+                        }
+                  }
             }
       } else {
             ensure_gp_chol_mat(slot);
@@ -1436,6 +1583,32 @@ inline void accumulate_gp_cov_sensitivities(gp_chol_thread_state& st,
                                     }
                               }
                         }
+                  } else if (gp_has_sq_dist_source(owner)) {
+                        constexpr long block_size = 10;
+                        for (long jb = 0; jb < N; jb += block_size) {
+                              const long j_end = std::min(N, jb + block_size);
+                              for (long ib = jb; ib < N; ib += block_size) {
+                                    const long i_end = std::min(N, ib + block_size);
+                                    for (long j = jb; j < j_end; j++) {
+                                          const long start_of_column = j * (N - 1) - (j * (j - 1)) / 2;
+                                          for (long i = std::max(ib, j + 1); i < i_end; i++) {
+                                                const double sq_d = gp_sq_dist_of_pair(owner, i, j);
+                                                double val = 0.0;
+                                                if (ok_ptr != nullptr) {
+                                                      const long q = start_of_column + (i - j - 1);
+                                                      val = ok_ptr[q];
+                                                } else if (upper_k_mat != nullptr) {
+                                                      val = upper_k_mat[j + i * upper_k_ld];
+                                                } else {
+                                                      val = sigma_sq * std::exp(sq_d * neg_half_inv_l_sq);
+                                                }
+                                                const double prod_add = val * G.coeff(i, j);
+                                                adjl += prod_add * sq_d;
+                                                if (need_sigma) adjsigma += prod_add;
+                                          }
+                                    }
+                              }
+                        }
                   }
                   if (need_sigma) {
                         double d = 0.0;
@@ -1481,6 +1654,21 @@ inline void accumulate_gp_cov_sensitivities(gp_chol_thread_state& st,
                                           for (long i = i_end - 1; i >= std::max(ib, j + 1); i--) {
                                                 const long q = start_of_column + (i - j - 1);
                                                 S += G.coeff(i, j) * std::exp(dsq[q] * neg_half_inv_l_sq);
+                                          }
+                                    }
+                              }
+                        }
+                  } else if (gp_has_sq_dist_source(owner)) {
+                        constexpr long block_size = 10;
+                        const long last_block = ((N - 1) / block_size) * block_size;
+                        for (long jb = last_block; jb >= 0; jb -= block_size) {
+                              const long j_end = std::min(N, jb + block_size);
+                              for (long ib = last_block; ib >= jb; ib -= block_size) {
+                                    const long i_end = std::min(N, ib + block_size);
+                                    for (long j = j_end - 1; j >= jb; j--) {
+                                          for (long i = i_end - 1; i >= std::max(ib, j + 1); i--) {
+                                                const double sq_d = gp_sq_dist_of_pair(owner, i, j);
+                                                S += G.coeff(i, j) * std::exp(sq_d * neg_half_inv_l_sq);
                                           }
                                     }
                               }
@@ -1547,6 +1735,22 @@ inline void accumulate_gp_cov_sensitivities(gp_chol_thread_state& st,
 #endif
                   adjsigma += ssig;
                   adjl += sls;
+            } else if (gp_has_sq_dist_source(owner)) {
+                  const double l_val = cov_slot.ls_scalar_val;
+                  const double neg_half_inv_l_sq = -0.5 / (l_val * l_val);
+                  long pos = 0;
+                  for (long j = 0; j < N - 1; j++) {
+                        for (long i = j + 1; i < N; i++) {
+                              const double sq_d = gp_sq_dist_of_pair(owner, i, j);
+                              const double val = (ok_ptr != nullptr)
+                                  ? ok_ptr[pos]
+                                  : (sigma_sq * std::exp(sq_d * neg_half_inv_l_sq));
+                              const double gk = G.coeff(i, j) * val;
+                              if (need_sigma) adjsigma += gk;
+                              if (need_ls_scalar) adjl += gk * sq_d;
+                              pos += 1;
+                        }
+                  }
             }
             if (need_sigma) {
                   adjsigma += sigma_sq * untouched_diag_sum;
@@ -1695,9 +1899,22 @@ inline void add_gp_rank1_to_dense_L_adj(gp_matrix_slot& chol,
             for (long j = 0; j < N; j++) chol.L_adj.col(j).tail(N - j).setZero();
       }
       if (inv_d_scale != 0.0) {
-            const bool use_lr_d = chol.lr_rank > 0 && !chol.lr_mat_initialized;
-            for (long j = 0; j < N; j++) {
-                  chol.L_adj.coeffRef(j, j) += inv_d_scale / (use_lr_d ? chol.lr_d[j] : chol.mat.coeff(j, j));
+            const bool use_lr_d = chol.lr_rank > 0 && (chol.lr_mat_initialized == false);
+            if (chol.tiled_L_ready && (chol.tiled_mat_unpacked == false)) {
+                  const long B = chol.tile_B;
+                  const long B2 = B * B;
+                  const double* const lbase = chol.L_tiles.data();
+                  for (long j = 0; j < N; j++) {
+                        const long tk = j / B;
+                        const long local = j - tk * B;
+                        const long bk = (B < (N - tk * B)) ? B : (N - tk * B);
+                        const double d_val = lbase[gp_tile_index(tk, tk) * B2 + local + local * bk];
+                        chol.L_adj.coeffRef(j, j) += inv_d_scale / d_val;
+                  }
+            } else {
+                  for (long j = 0; j < N; j++) {
+                        chol.L_adj.coeffRef(j, j) += inv_d_scale / (use_lr_d ? chol.lr_d[j] : chol.mat.coeff(j, j));
+                  }
             }
       }
       if (diag != nullptr) {
@@ -1755,7 +1972,7 @@ inline void accumulate_gp_chol_rank1(gp_matrix_slot& chol,
                                      const double* const u,
                                      const double* const diag) {
 
-      if (!chol.L_adj_initialized && chol.lr_rank > 0) {
+      if ((chol.L_adj_initialized == false) && (chol.lr_rank > 0 || chol.tiled_L_ready)) {
             auto* const node = new (bytes_on_the_arena(sizeof(gp_lr_rank1_node))) gp_lr_rank1_node;
             node->scale = scale;
             node->inv_d_scale = 0.0;
@@ -2277,6 +2494,528 @@ inline void gp_chol_reverse_recursive(const ::Eigen::Ref<const ::Eigen::Matrix<d
       gp_chol_reverse_recursive(L11, G11);
 
 }
+inline void gp_fill_cov_tile(const gp_matrix_slot& cov_slot,
+                             const gp_matrix_slot& owner,
+                             double* const dst,
+                             const long i0,
+                             const long k0,
+                             const long bi,
+                             const long bk,
+                             const bool is_diag_tile) {
+
+      const long N = cov_slot.N;
+      const bool use_direct_sq = (owner.offdiag_ready == false)
+                                 && (cov_slot.ard_length_scale == false)
+                                 && gp_has_sq_dist_source(owner);
+      if (use_direct_sq) {
+            const double sigma_sq = cov_slot.sigma_val * cov_slot.sigma_val;
+            const double neg_half_inv_l2 = -0.5 / (cov_slot.ls_scalar_val * cov_slot.ls_scalar_val);
+            if (owner.cached_dist_sq_low == nullptr && owner.work_low_D == 2) {
+                  const double* const wc = owner.work_low_coords.data();
+                  for (long c = 0; c < bk; c++) {
+                        const long j = k0 + c;
+                        double* const col_p = dst + c * bi;
+                        const double xj0 = wc[j * 2L];
+                        const double xj1 = wc[j * 2L + 1L];
+                        if (is_diag_tile) {
+                              for (long r = 0; r < c; r++) col_p[r] = 0.0;
+                              col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
+                              for (long r = c + 1; r < bi; r++) {
+                                    const long i = i0 + r;
+                                    const double d0 = wc[i * 2L] - xj0;
+                                    const double d1 = wc[i * 2L + 1L] - xj1;
+                                    col_p[r] = sigma_sq * std::exp((d0 * d0 + d1 * d1) * neg_half_inv_l2);
+                              }
+                        } else {
+                              for (long r = 0; r < bi; r++) {
+                                    const long i = i0 + r;
+                                    const double d0 = wc[i * 2L] - xj0;
+                                    const double d1 = wc[i * 2L + 1L] - xj1;
+                                    col_p[r] = sigma_sq * std::exp((d0 * d0 + d1 * d1) * neg_half_inv_l2);
+                              }
+                        }
+                  }
+                  return;
+            }
+            if (owner.cached_dist_sq_low == nullptr && owner.work_low_D == 1) {
+                  const double* const wc = owner.work_low_coords.data();
+                  for (long c = 0; c < bk; c++) {
+                        const long j = k0 + c;
+                        double* const col_p = dst + c * bi;
+                        const double xj0 = wc[j];
+                        if (is_diag_tile) {
+                              for (long r = 0; r < c; r++) col_p[r] = 0.0;
+                              col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
+                              for (long r = c + 1; r < bi; r++) {
+                                    const double d0 = wc[i0 + r] - xj0;
+                                    col_p[r] = sigma_sq * std::exp((d0 * d0) * neg_half_inv_l2);
+                              }
+                        } else {
+                              for (long r = 0; r < bi; r++) {
+                                    const double d0 = wc[i0 + r] - xj0;
+                                    col_p[r] = sigma_sq * std::exp((d0 * d0) * neg_half_inv_l2);
+                              }
+                        }
+                  }
+                  return;
+            }
+            for (long c = 0; c < bk; c++) {
+                  const long j = k0 + c;
+                  double* const col_p = dst + c * bi;
+                  if (is_diag_tile) {
+                        for (long r = 0; r < c; r++) col_p[r] = 0.0;
+                        col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
+                        for (long r = c + 1; r < bi; r++) {
+                              const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
+                              col_p[r] = sigma_sq * std::exp(sq_d * neg_half_inv_l2);
+                        }
+                  } else {
+                        for (long r = 0; r < bi; r++) {
+                              const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
+                              col_p[r] = sigma_sq * std::exp(sq_d * neg_half_inv_l2);
+                        }
+                  }
+            }
+            return;
+      }
+      const double* const ok = owner.offdiag_k.data();
+      for (long c = 0; c < bk; c++) {
+            const long j = k0 + c;
+            double* const col_p = dst + c * bi;
+            const long col_start = j * (N - 1L) - (j * (j - 1L)) / 2L;
+            if (is_diag_tile) {
+                  for (long r = 0; r < c; r++) col_p[r] = 0.0;
+                  col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
+                  const long rem = bi - 1L - c;
+                  if (rem > 0L) {
+                        std::memcpy(col_p + c + 1L, ok + col_start, static_cast<std::size_t>(rem) * sizeof(double));
+                  }
+            } else {
+                  const long off = col_start + (i0 - j - 1L);
+                  std::memcpy(col_p, ok + off, static_cast<std::size_t>(bi) * sizeof(double));
+            }
+      }
+
+}
+inline void gp_fill_plain_tile(const stan::math::var* const raw,
+                               const long N,
+                               double* const dst,
+                               const long i0,
+                               const long k0,
+                               const long bi,
+                               const long bk,
+                               const bool is_diag_tile) {
+
+      for (long c = 0; c < bk; c++) {
+            const long j = k0 + c;
+            double* const col_p = dst + c * bi;
+            if (is_diag_tile) {
+                  for (long r = 0; r < c; r++) col_p[r] = 0.0;
+                  col_p[c] = raw[j + j * N].val();
+                  for (long r = c + 1; r < bi; r++) {
+                        const long i = i0 + r;
+                        col_p[r] = 0.5 * (raw[i + j * N].val() + raw[j + i * N].val());
+                  }
+            } else {
+                  for (long r = 0; r < bi; r++) {
+                        const long i = i0 + r;
+                        col_p[r] = 0.5 * (raw[i + j * N].val() + raw[j + i * N].val());
+                  }
+            }
+      }
+
+}
+inline bool gp_chol_forward_tiled(gp_matrix_slot& chol,
+                                  const gp_matrix_slot* const cov_slot,
+                                  const gp_matrix_slot* const owner,
+                                  const stan::math::var* const raw_plain,
+                                  const long N) {
+
+      if (N <= 0L) {
+            chol.tile_B = 0;
+            chol.tile_T = 0;
+            chol.tiled_L_ready = true;
+            chol.tiled_mat_unpacked = false;
+            return true;
+      }
+      const long leaf_B = gp_matrix_tile_leaf_size();
+      const long B = (N < leaf_B) ? N : leaf_B;
+      const long T = (N + B - 1L) / B;
+      const long B2 = B * B;
+      const long need = ((T * (T + 1L)) / 2L) * B2;
+      gp_ensure_tile_buf(chol.L_tiles, N, need);
+      gp_ensure_tile_work(chol, N);
+      double* const lbase = chol.L_tiles.data();
+      for (long tk = 0; tk < T; tk++) {
+            const long k0 = tk * B;
+            const long bk = (B < (N - k0)) ? B : (N - k0);
+            double* const ptr_kk = lbase + gp_tile_index(tk, tk) * B2;
+            if (cov_slot != nullptr) {
+                  gp_fill_cov_tile(*cov_slot, *owner, ptr_kk, k0, k0, bk, bk, true);
+            } else {
+                  gp_fill_plain_tile(raw_plain, N, ptr_kk, k0, k0, bk, bk, true);
+            }
+            ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> L_kk(ptr_kk, bk, bk);
+            for (long tj = 0; tj < tk; tj++) {
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_kj(lbase + gp_tile_index(tk, tj) * B2, bk, B);
+                  L_kk.selfadjointView<::Eigen::Lower>().rankUpdate(L_kj, -1.0);
+            }
+            if (gp_llt_lower_recursive(L_kk) == false) return false;
+            for (long c = 0; c < bk; c++) {
+                  for (long r = 0; r < c; r++) L_kk.coeffRef(r, c) = 0.0;
+                  const double dv = L_kk.coeff(c, c);
+                  if (((dv > 0.0) == false) || (std::isfinite(dv) == false)) return false;
+            }
+            for (long ti = tk + 1; ti < T; ti++) {
+                  const long i0 = ti * B;
+                  const long bi = (B < (N - i0)) ? B : (N - i0);
+                  double* const ptr_ik = lbase + gp_tile_index(ti, tk) * B2;
+                  if (cov_slot != nullptr) {
+                        gp_fill_cov_tile(*cov_slot, *owner, ptr_ik, i0, k0, bi, bk, false);
+                  } else {
+                        gp_fill_plain_tile(raw_plain, N, ptr_ik, i0, k0, bi, bk, false);
+                  }
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> L_ik(ptr_ik, bi, bk);
+                  for (long tj = 0; tj < tk; tj++) {
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, B);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_kj(lbase + gp_tile_index(tk, tj) * B2, bk, B);
+                        L_ik.noalias() -= L_ij * L_kj.transpose();
+                  }
+                  L_kk.adjoint().triangularView<::Eigen::Upper>().solveInPlace<::Eigen::OnTheRight>(L_ik);
+            }
+      }
+      chol.tile_B = B;
+      chol.tile_T = T;
+      chol.tiled_L_ready = true;
+      chol.tiled_mat_unpacked = false;
+      return true;
+
+}
+inline void gp_tiled_tril_mul_vec(const gp_matrix_slot& chol,
+                                  const double* const z,
+                                  double* const out) {
+
+      const long N = chol.N;
+      const long B = chol.tile_B;
+      const long T = chol.tile_T;
+      const long B2 = B * B;
+      const double* const lbase = chol.L_tiles.data();
+      for (long ti = 0; ti < T; ti++) {
+            const long i0 = ti * B;
+            const long bi = (B < (N - i0)) ? B : (N - i0);
+            ::Eigen::Map<::Eigen::Matrix<double, -1, 1>> out_i(out + i0, bi);
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ii(lbase + gp_tile_index(ti, ti) * B2, bi, bi);
+            out_i.noalias() = L_ii.triangularView<::Eigen::Lower>() * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(z + i0, bi);
+            for (long tj = 0; tj < ti; tj++) {
+                  const long j0 = tj * B;
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, B);
+                  out_i.noalias() += L_ij * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(z + j0, B);
+            }
+      }
+
+}
+inline void gp_tiled_tril_T_mul_add(const gp_matrix_slot& chol,
+                                    const double* const f,
+                                    double* const out,
+                                    const bool overwrite) {
+
+      const long N = chol.N;
+      const long B = chol.tile_B;
+      const long T = chol.tile_T;
+      const long B2 = B * B;
+      const double* const lbase = chol.L_tiles.data();
+      if (overwrite) std::fill(out, out + N, 0.0);
+      for (long ti = 0; ti < T; ti++) {
+            const long i0 = ti * B;
+            const long bi = (B < (N - i0)) ? B : (N - i0);
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>> f_i(f + i0, bi);
+            for (long tj = 0; tj < ti; tj++) {
+                  const long j0 = tj * B;
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, B);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, 1>>(out + j0, B).noalias() += L_ij.transpose() * f_i;
+            }
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ii(lbase + gp_tile_index(ti, ti) * B2, bi, bi);
+            ::Eigen::Map<::Eigen::Matrix<double, -1, 1>>(out + i0, bi).noalias() += L_ii.triangularView<::Eigen::Lower>().transpose() * f_i;
+      }
+
+}
+inline void gp_tiled_tril_solve_vec(const gp_matrix_slot& chol,
+                                    double* const x) {
+
+      const long N = chol.N;
+      const long B = chol.tile_B;
+      const long T = chol.tile_T;
+      const long B2 = B * B;
+      const double* const lbase = chol.L_tiles.data();
+      for (long ti = 0; ti < T; ti++) {
+            const long i0 = ti * B;
+            const long bi = (B < (N - i0)) ? B : (N - i0);
+            ::Eigen::Map<::Eigen::Matrix<double, -1, 1>> x_i(x + i0, bi);
+            for (long tj = 0; tj < ti; tj++) {
+                  const long j0 = tj * B;
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, B);
+                  x_i.noalias() -= L_ij * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(x + j0, B);
+            }
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ii(lbase + gp_tile_index(ti, ti) * B2, bi, bi);
+            L_ii.triangularView<::Eigen::Lower>().solveInPlace(x_i);
+      }
+
+}
+inline void gp_tiled_tril_T_solve_vec(const gp_matrix_slot& chol,
+                                      double* const x) {
+
+      const long N = chol.N;
+      const long B = chol.tile_B;
+      const long T = chol.tile_T;
+      const long B2 = B * B;
+      const double* const lbase = chol.L_tiles.data();
+      for (long ti = T - 1; ti >= 0; ti--) {
+            const long i0 = ti * B;
+            const long bi = (B < (N - i0)) ? B : (N - i0);
+            ::Eigen::Map<::Eigen::Matrix<double, -1, 1>> x_i(x + i0, bi);
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ii(lbase + gp_tile_index(ti, ti) * B2, bi, bi);
+            L_ii.triangularView<::Eigen::Lower>().transpose().solveInPlace(x_i);
+            for (long tj = 0; tj < ti; tj++) {
+                  const long j0 = tj * B;
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, B);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, 1>>(x + j0, B).noalias() -= L_ij.transpose() * x_i;
+            }
+      }
+
+}
+inline void gp_accumulate_hot_tile_cov_sens(const gp_matrix_slot& owner,
+                                            const double* const g_tile,
+                                            const long i0,
+                                            const long k0,
+                                            const long bi,
+                                            const long bk,
+                                            const bool is_diag_tile,
+                                            const double neg_half_inv_l2,
+                                            const bool need_sigma,
+                                            const bool need_ls_scalar,
+                                            double& adjsigma_exp,
+                                            double& adjl_exp) {
+
+      if ((need_sigma == false) && (need_ls_scalar == false)) return;
+      if (owner.cached_dist_sq_low == nullptr && owner.work_low_D == 2) {
+            const double* const wc = owner.work_low_coords.data();
+            for (long c = 0; c < bk; c++) {
+                  const long j = k0 + c;
+                  const double* const col_p = g_tile + c * bi;
+                  const double xj0 = wc[j * 2L];
+                  const double xj1 = wc[j * 2L + 1L];
+                  const long r_start = is_diag_tile ? (c + 1L) : 0L;
+                  for (long r = r_start; r < bi; r++) {
+                        const long i = i0 + r;
+                        const double d0 = wc[i * 2L] - xj0;
+                        const double d1 = wc[i * 2L + 1L] - xj1;
+                        const double sq_d = d0 * d0 + d1 * d1;
+                        const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
+                        if (need_sigma) adjsigma_exp += g_exp;
+                        if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+                  }
+            }
+            return;
+      }
+      if (owner.cached_dist_sq_low == nullptr && owner.work_low_D == 1) {
+            const double* const wc = owner.work_low_coords.data();
+            for (long c = 0; c < bk; c++) {
+                  const long j = k0 + c;
+                  const double* const col_p = g_tile + c * bi;
+                  const double xj0 = wc[j];
+                  const long r_start = is_diag_tile ? (c + 1L) : 0L;
+                  for (long r = r_start; r < bi; r++) {
+                        const double d0 = wc[i0 + r] - xj0;
+                        const double sq_d = d0 * d0;
+                        const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
+                        if (need_sigma) adjsigma_exp += g_exp;
+                        if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+                  }
+            }
+            return;
+      }
+      for (long c = 0; c < bk; c++) {
+            const long j = k0 + c;
+            const double* const col_p = g_tile + c * bi;
+            const long r_start = is_diag_tile ? (c + 1L) : 0L;
+            for (long r = r_start; r < bi; r++) {
+                  const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
+                  const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
+                  if (need_sigma) adjsigma_exp += g_exp;
+                  if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+            }
+      }
+
+}
+inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
+                                  gp_matrix_slot* const cov_slot,
+                                  const gp_matrix_slot* const owner,
+                                  const bool fuse_cov_sens) {
+
+      const long N = chol.N;
+      const long B = chol.tile_B;
+      const long T = chol.tile_T;
+      if (N <= 0L || B <= 0L || T <= 0L) return;
+      const long B2 = B * B;
+      const long need = ((T * (T + 1L)) / 2L) * B2;
+      gp_ensure_tile_buf(chol.G_tiles, N, need);
+      gp_ensure_tile_work(chol, N);
+      const double* const lbase = chol.L_tiles.data();
+      double* const gbase = chol.G_tiles.data();
+      double* const sbuf = chol.work.data();
+      const bool seed_from_dense_L_adj = chol.L_adj_initialized;
+      const double* const held_diag = chol.held_diagonal_of_L_adj;
+      const double mnc_a = chol.mnc_adj;
+      const double* const mnc_g = chol.mnc_g;
+      const double* const mnc_u = chol.mnc_u;
+      const gp_lr_rank1_node* const r1_head = chol.rank1_head;
+      const bool need_sigma = fuse_cov_sens && (cov_slot->sigma_vari != nullptr);
+      const bool need_ls_scalar = fuse_cov_sens && (cov_slot->ard_length_scale == false) && (cov_slot->ls_scalar_vari != nullptr);
+      const double l_val = fuse_cov_sens ? cov_slot->ls_scalar_val : 1.0;
+      const double neg_half_inv_l2 = fuse_cov_sens ? (-0.5 / (l_val * l_val)) : 0.0;
+      double adjsigma_exp = 0.0;
+      double adjl_exp = 0.0;
+      double untouched_diag_sum = 0.0;
+      for (long tk = T - 1; tk >= 0; tk--) {
+            const long k0 = tk * B;
+            const long bk = (B < (N - k0)) ? B : (N - k0);
+            const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_kk(lbase + gp_tile_index(tk, tk) * B2, bk, bk);
+            double* const ptr_gkk = gbase + gp_tile_index(tk, tk) * B2;
+            ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_kk(ptr_gkk, bk, bk);
+            if (seed_from_dense_L_adj) {
+                  for (long c = 0; c < bk; c++) {
+                        for (long r = 0; r < c; r++) G_kk.coeffRef(r, c) = 0.0;
+                        for (long r = c; r < bk; r++) G_kk.coeffRef(r, c) = chol.L_adj.coeff(k0 + r, k0 + c);
+                  }
+            } else {
+                  G_kk.setZero();
+            }
+            for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
+                  if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
+                        for (long c = 0; c < bk; c++) {
+                              const double a_uj = rn->scale * rn->u[k0 + c];
+                              if (a_uj != 0.0) {
+                                    double* const col_p = ptr_gkk + c * bk;
+                                    for (long r = c; r < bk; r++) col_p[r] += a_uj * rn->g[k0 + r];
+                              }
+                        }
+                  }
+                  if (rn->inv_d_scale != 0.0) {
+                        for (long c = 0; c < bk; c++) G_kk.coeffRef(c, c) += rn->inv_d_scale / L_kk.coeff(c, c);
+                  }
+                  if (rn->diag != nullptr) {
+                        for (long c = 0; c < bk; c++) G_kk.coeffRef(c, c) += rn->diag[k0 + c];
+                  }
+            }
+            if (held_diag != nullptr) {
+                  for (long c = 0; c < bk; c++) G_kk.coeffRef(c, c) += held_diag[k0 + c];
+            }
+            if (mnc_a != 0.0) {
+                  if (mnc_g != nullptr && mnc_u != nullptr) {
+                        for (long c = 0; c < bk; c++) {
+                              const double a_uj = mnc_a * mnc_u[k0 + c];
+                              double* const col_p = ptr_gkk + c * bk;
+                              for (long r = c; r < bk; r++) col_p[r] += a_uj * mnc_g[k0 + r];
+                        }
+                  }
+                  for (long c = 0; c < bk; c++) G_kk.coeffRef(c, c) += (-mnc_a) / L_kk.coeff(c, c);
+            }
+            for (long ti = tk + 1; ti < T; ti++) {
+                  const long i0 = ti * B;
+                  const long bi = (B < (N - i0)) ? B : (N - i0);
+                  double* const ptr_gik = gbase + gp_tile_index(ti, tk) * B2;
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ik(ptr_gik, bi, bk);
+                  if (seed_from_dense_L_adj) {
+                        G_ik = chol.L_adj.block(i0, k0, bi, bk);
+                  } else {
+                        G_ik.setZero();
+                  }
+                  for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
+                        if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
+                              G_ik.noalias() += rn->scale * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->g + i0, bi)
+                                                             * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->u + k0, bk).transpose());
+                        }
+                  }
+                  if (mnc_a != 0.0 && mnc_g != nullptr && mnc_u != nullptr) {
+                        G_ik.noalias() += mnc_a * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_g + i0, bi)
+                                                   * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_u + k0, bk).transpose());
+                  }
+                  for (long tm = tk + 1; tm < ti; tm++) {
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_im(gbase + gp_tile_index(ti, tm) * B2, bi, B);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_mk(lbase + gp_tile_index(tm, tk) * B2, B, bk);
+                        G_ik.noalias() -= G_im * L_mk;
+                  }
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ii(gbase + gp_tile_index(ti, ti) * B2, bi, bi);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> S_ii(sbuf, bi, bi);
+                  for (long c = 0; c < bi; c++) {
+                        S_ii.coeffRef(c, c) = 2.0 * G_ii.coeff(c, c);
+                        for (long r = c + 1; r < bi; r++) {
+                              const double v = G_ii.coeff(r, c);
+                              S_ii.coeffRef(r, c) = v;
+                              S_ii.coeffRef(c, r) = v;
+                        }
+                  }
+                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ik(lbase + gp_tile_index(ti, tk) * B2, bi, bk);
+                  G_ik.noalias() -= S_ii * L_ik;
+                  for (long tm = ti + 1; tm < T; tm++) {
+                        const long m0 = tm * B;
+                        const long bm = (B < (N - m0)) ? B : (N - m0);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_mi(gbase + gp_tile_index(tm, ti) * B2, bm, bi);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_mk(lbase + gp_tile_index(tm, tk) * B2, bm, bk);
+                        G_ik.noalias() -= G_mi.transpose() * L_mk;
+                  }
+                  L_kk.triangularView<::Eigen::Lower>().solveInPlace<::Eigen::OnTheRight>(G_ik);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> D_tmp(sbuf, bk, bk);
+                  D_tmp.noalias() = G_ik.transpose() * L_ik;
+                  G_kk.triangularView<::Eigen::Lower>() -= D_tmp;
+                  if (fuse_cov_sens) {
+                        gp_accumulate_hot_tile_cov_sens(*owner, ptr_gik, i0, k0, bi, bk, false, neg_half_inv_l2, need_sigma, need_ls_scalar, adjsigma_exp, adjl_exp);
+                  }
+            }
+            gp_chol_reverse_colmajor_leaf(L_kk, G_kk);
+            if (fuse_cov_sens) {
+                  gp_accumulate_hot_tile_cov_sens(*owner, ptr_gkk, k0, k0, bk, bk, true, neg_half_inv_l2, need_sigma, need_ls_scalar, adjsigma_exp, adjl_exp);
+                  for (long c = 0; c < bk; c++) {
+                        const long idx = k0 + c;
+                        const double gi = G_kk.coeff(c, c);
+                        if (cov_slot->diag_varis != nullptr && cov_slot->diag_varis[idx] != nullptr) {
+                              if (reinterpret_cast<std::uintptr_t>(cov_slot->diag_varis[idx]) > 1U) {
+                                    cov_slot->diag_varis[idx]->adj_ += gi;
+                              }
+                        } else {
+                              untouched_diag_sum += gi;
+                              for (const gp_jitter_node* jn = cov_slot->jitter_head; jn != nullptr; jn = jn->next) {
+                                    if (jn->mode == 2 && jn->vec_varis != nullptr && jn->vec_varis[idx] != nullptr) {
+                                          jn->vec_varis[idx]->adj_ += gi;
+                                    }
+                              }
+                        }
+                  }
+            }
+      }
+      chol.held_diagonal_of_L_adj = nullptr;
+      chol.rank1_head = nullptr;
+      chol.mnc_adj = 0.0;
+      chol.mnc_u = nullptr;
+      chol.mnc_g = nullptr;
+      if (fuse_cov_sens) {
+            for (const gp_jitter_node* jn = cov_slot->jitter_head; jn != nullptr; jn = jn->next) {
+                  if (jn->mode == 1 && jn->scalar_vari != nullptr) {
+                        jn->scalar_vari->adj_ += untouched_diag_sum;
+                  }
+            }
+            const double sigma = cov_slot->sigma_val;
+            if (need_sigma) {
+                  cov_slot->sigma_vari->adj_ += 2.0 * sigma * (adjsigma_exp + untouched_diag_sum);
+            }
+            if (need_ls_scalar) {
+                  cov_slot->ls_scalar_vari->adj_ += ((sigma * sigma) / (l_val * l_val * l_val)) * adjl_exp;
+            }
+            cov_slot->sensitivities_fused_done = true;
+            cov_slot->L_adj_initialized = true;
+      }
+
+}
 inline void gp_cholesky_reverse_blocked(const ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& L_A,
                                         ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& L_adj,
                                         ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,1>& work) {
@@ -2357,14 +3096,14 @@ inline void gp_cholesky_reverse_blocked(const ::nico::made_once_per_chain::matri
 inline const double* gp_points_of_a_covariance(const gp_chol_thread_state& st,
                                                const gp_matrix_slot& owner) {
 
-      if (owner.cached_dist_sq_low == nullptr) return nullptr;
-      for (const gp_dist_cache* const ref : st.dist_refs) {
-            if (ref->dist_sq_low.data() == owner.cached_dist_sq_low && ref->D == 1 && ref->N == owner.N) {
-                  return ref->coords.data();
+      if (owner.cached_dist_sq_low != nullptr) {
+            for (const gp_dist_cache* const ref : st.dist_refs) {
+                  if (ref->dist_sq_low.data() == owner.cached_dist_sq_low && ref->D == 1 && ref->N == owner.N) {
+                        return ref->coords.data();
+                  }
             }
       }
-      if (owner.work_low.data() == owner.cached_dist_sq_low && owner.work_low_D == 1
-          && owner.work_low_N == owner.N) {
+      if (owner.work_low_D == 1 && owner.work_low_N == owner.N && owner.work_low_coords.size() == owner.N) {
             return owner.work_low_coords.data();
       }
       return nullptr;
@@ -2521,6 +3260,43 @@ inline bool gp_factor_from_the_expansion(const gp_chol_thread_state& st,
 }
 inline void ensure_gp_chol_mat(gp_matrix_slot& chol) {
 
+      if (chol.tiled_L_ready && (chol.tiled_mat_unpacked == false)) {
+            const long N = chol.N;
+            if ((chol.mat.rows() != N || chol.mat.cols() != N)
+                && ::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
+                  throw std::runtime_error("auto-chunking: a GP Cholesky dense matrix asked for a new size during"
+                                           " sampling, outside the workspace of the chain made once before sampling");
+            }
+            if (chol.mat.rows() != N || chol.mat.cols() != N) {
+                  chol.mat.setZero(N, N);
+            } else {
+                  chol.mat.setZero();
+            }
+            const long B = chol.tile_B;
+            const long T = chol.tile_T;
+            const long B2 = B * B;
+            const double* const lbase = chol.L_tiles.data();
+            for (long ti = 0; ti < T; ti++) {
+                  const long i0 = ti * B;
+                  const long bi = (B < (N - i0)) ? B : (N - i0);
+                  for (long tj = 0; tj <= ti; tj++) {
+                        const long j0 = tj * B;
+                        const long bj = (B < (N - j0)) ? B : (N - j0);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ij(lbase + gp_tile_index(ti, tj) * B2, bi, bj);
+                        if (ti == tj) {
+                              for (long c = 0; c < bj; c++) {
+                                    for (long r = c; r < bi; r++) {
+                                          chol.mat.coeffRef(i0 + r, j0 + c) = L_ij.coeff(r, c);
+                                    }
+                              }
+                        } else {
+                              chol.mat.block(i0, j0, bi, bj) = L_ij;
+                        }
+                  }
+            }
+            chol.tiled_mat_unpacked = true;
+            return;
+      }
       if (chol.lr_rank <= 0 || chol.lr_mat_initialized) return;
       const long N = chol.N;
       const long r = chol.lr_rank;
@@ -2960,6 +3736,105 @@ class gp_cholesky_vari final : public stan::math::vari_base {
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations, 0)) {
                   never_run_unchunked("a loop chunk's seeded pass runs gp_cholesky_vari (its adds change the GP slot)", 0);
             }
+            if (chol_slot.tiled_L_ready) {
+                  if (chol_slot.materialized_tri_varis != nullptr) {
+                        add_the_held_diagonal_of_L_adj(chol_slot);
+                        ensure_gp_chol_L_adj(chol_slot);
+                        const long N = chol_slot.N;
+                        long k = 0;
+                        if (chol_slot.L_adj_initialized == false) {
+                              for (long j = 0; j < N; j++) {
+                                    for (long i = j; i < N; i++) {
+                                          chol_slot.L_adj.coeffRef(i, j)
+                                              = chol_slot.materialized_tri_varis[k]->adj_;
+                                          k += 1;
+                                    }
+                              }
+                              chol_slot.L_adj_initialized = true;
+                        } else {
+                              for (long j = 0; j < N; j++) {
+                                    for (long i = j; i < N; i++) {
+                                          chol_slot.L_adj.coeffRef(i, j)
+                                              += chol_slot.materialized_tri_varis[k]->adj_;
+                                          k += 1;
+                                    }
+                              }
+                        }
+                  }
+                  if ((chol_slot.L_adj_initialized == false)
+                      && (chol_slot.mnc_adj == 0.0)
+                      && (chol_slot.rank1_head == nullptr)
+                      && (chol_slot.held_diagonal_of_L_adj == nullptr)) {
+                        return;
+                  }
+                  gp_matrix_slot* cov_ptr = nullptr;
+                  const gp_matrix_slot* owner_ptr = nullptr;
+                  bool fuse_cov_sens = false;
+                  if (chol_slot.source_cov_slot >= 0) {
+                        cov_ptr = &st.slots[static_cast<std::size_t>(chol_slot.source_cov_slot)];
+                        owner_ptr = &gp_offdiag_owner(st, *cov_ptr);
+                        fuse_cov_sens = (cov_ptr->readers_of_the_covariance == 1)
+                                        && (cov_ptr->materialized_tri_varis == nullptr)
+                                        && (cov_ptr->L_adj_initialized == false)
+                                        && (cov_ptr->direct_G_slot < 0)
+                                        && (cov_ptr->ard_length_scale == false)
+                                        && (cov_ptr->N == chol_slot.N)
+                                        && gp_has_sq_dist_source(*owner_ptr);
+                  }
+                  gp_chol_reverse_tiled(chol_slot, cov_ptr, owner_ptr, fuse_cov_sens);
+                  if (fuse_cov_sens) {
+                        return;
+                  }
+                  const long N = chol_slot.N;
+                  const long B = chol_slot.tile_B;
+                  const long T = chol_slot.tile_T;
+                  const long B2 = B * B;
+                  const double* const gbase = chol_slot.G_tiles.data();
+                  if (chol_slot.source_cov_slot >= 0) {
+                        ensure_gp_chol_L_adj(*cov_ptr);
+                        const bool the_first_reader = (cov_ptr->L_adj_initialized == false);
+                        for (long tj = 0; tj < T; tj++) {
+                              const long j0 = tj * B;
+                              const long bj = (B < (N - j0)) ? B : (N - j0);
+                              for (long ti = tj; ti < T; ti++) {
+                                    const long i0 = ti * B;
+                                    const long bi = (B < (N - i0)) ? B : (N - i0);
+                                    const double* const gptr = gbase + gp_tile_index(ti, tj) * B2;
+                                    for (long c = 0; c < bj; c++) {
+                                          const long r_start = (ti == tj) ? c : 0L;
+                                          const double* const col_p = gptr + c * bi;
+                                          for (long r = r_start; r < bi; r++) {
+                                                const double before = the_first_reader
+                                                    ? 0.0
+                                                    : cov_ptr->L_adj.coeff(i0 + r, j0 + c);
+                                                cov_ptr->L_adj.coeffRef(i0 + r, j0 + c) = before + col_p[r];
+                                          }
+                                    }
+                              }
+                        }
+                        cov_ptr->L_adj_initialized = true;
+                  } else if (chol_slot.plain_A_varis != nullptr) {
+                        for (long tj = 0; tj < T; tj++) {
+                              const long j0 = tj * B;
+                              const long bj = (B < (N - j0)) ? B : (N - j0);
+                              for (long ti = tj; ti < T; ti++) {
+                                    const long i0 = ti * B;
+                                    const long bi = (B < (N - i0)) ? B : (N - i0);
+                                    const double* const gptr = gbase + gp_tile_index(ti, tj) * B2;
+                                    for (long c = 0; c < bj; c++) {
+                                          const long r_start = (ti == tj) ? c : 0L;
+                                          const double* const col_p = gptr + c * bi;
+                                          const long col_off = (j0 + c) * N;
+                                          for (long r = r_start; r < bi; r++) {
+                                                stan::math::vari* const vi = chol_slot.plain_A_varis[(i0 + r) + col_off];
+                                                if (vi != nullptr) vi->adj_ += col_p[r];
+                                          }
+                                    }
+                              }
+                        }
+                  }
+                  return;
+            }
             add_the_held_diagonal_of_L_adj(chol_slot);
             if (chol_slot.materialized_tri_varis != nullptr) {
                   ensure_gp_chol_L_adj(chol_slot);
@@ -3134,6 +4009,9 @@ class gp_cov_vari final : public stan::math::vari_base {
             if (__builtin_expect(off_tls_aux().c09_seeded_pass_of_the_evaluation == state_of_this_thread().evaluations, 0)) {
                   never_run_unchunked("a loop chunk's seeded pass runs gp_cov_vari (its adds change the GP slot)", 0);
             }
+            if (slot.sensitivities_fused_done) {
+                  return;
+            }
             const long N = slot.N;
             if (materialized) {
                   //// (cut CV1 (2): materialized readers and direct readers of one covariance add in two channels, not in
@@ -3185,6 +4063,7 @@ class gp_cov_vari final : public stan::math::vari_base {
             //// (cut CV1 (d): the direct readers' sum starts again from 0 in the next reverse)
             slot.L_adj_initialized = false;
             slot.direct_G_slot = -1;
+            slot.sensitivities_fused_done = false;
 
       }
 
@@ -3344,9 +4223,13 @@ class gp_lt_mv_vari final : public stan::math::vari_base {
                   return;
             }
             if (mv.mode == 1) {
-                  ensure_gp_chol_mat(chol);
                   mv.tmp_z_adj = mv.f_adj;
-                  chol.mat.triangularView<Eigen::Lower>().transpose().solveInPlace(mv.tmp_z_adj);
+                  if (chol.tiled_L_ready) {
+                        gp_tiled_tril_T_solve_vec(chol, mv.tmp_z_adj.data());
+                  } else {
+                        ensure_gp_chol_mat(chol);
+                        chol.mat.triangularView<Eigen::Lower>().transpose().solveInPlace(mv.tmp_z_adj);
+                  }
                   if (mv.z_adjoints != nullptr) {
                         Eigen::Map<Eigen::Matrix<double, -1, 1>>(mv.z_adjoints, N).noalias()
                             += mv.tmp_z_adj;
@@ -3358,12 +4241,13 @@ class gp_lt_mv_vari final : public stan::math::vari_base {
                               }
                         }
                   }
-                  accumulate_gp_chol_rank1(
-                      chol, -1.0, mv.tmp_z_adj.data(), mv.f_vals.data(), nullptr);
+                  accumulate_gp_chol_rank1(chol, -1.0, mv.tmp_z_adj.data(), mv.f_vals.data(), nullptr);
                   return;
             }
             if (mv.z_adjoints != nullptr) {
-                  if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
+                  if (chol.tiled_L_ready) {
+                        gp_tiled_tril_T_mul_add(chol, mv.f_adj.data(), mv.z_adjoints, false);
+                  } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
                         gp_lr_tril_T_mul_add(chol, mv.f_adj.data(), mv.z_adjoints, false);
                   } else {
                         mv.tmp_z_adj.noalias()
@@ -3373,7 +4257,9 @@ class gp_lt_mv_vari final : public stan::math::vari_base {
                   }
             }
             if (mv.z_varis != nullptr) {
-                  if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
+                  if (chol.tiled_L_ready) {
+                        gp_tiled_tril_T_mul_add(chol, mv.f_adj.data(), mv.tmp_z_adj.data(), true);
+                  } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
                         gp_lr_tril_T_mul_add(chol, mv.f_adj.data(), mv.tmp_z_adj.data(), true);
                   } else {
                         mv.tmp_z_adj.noalias()
@@ -3600,6 +4486,20 @@ inline bool clone_gp_matrix_if_tagged(var_matrix& dst,
             if (s_slot.source_cov_slot >= 0 && s_slot.source_cov_slot < st.used_slots) {
                   st.slots[static_cast<std::size_t>(s_slot.source_cov_slot)].readers_of_the_covariance += 1;
             }
+            if (s_slot.tiled_L_ready) {
+                  d_slot.upper_holds_cov_k = false;
+                  d_slot.lr_mat_initialized = false;
+                  d_slot.tile_B = s_slot.tile_B;
+                  d_slot.tile_T = s_slot.tile_T;
+                  d_slot.tiled_L_ready = true;
+                  d_slot.tiled_mat_unpacked = false;
+                  const long tile_elems = gp_tile_storage_elems(N, s_slot.tile_B);
+                  if (tile_elems > 0L) {
+                        gp_ensure_tile_buf(d_slot.L_tiles, N, tile_elems);
+                        gp_ensure_tile_work(d_slot, N);
+                        std::memcpy(d_slot.L_tiles.data(), s_slot.L_tiles.data(), static_cast<std::size_t>(tile_elems) * sizeof(double));
+                  }
+            } else {
             d_slot.upper_holds_cov_k = (s_slot.lr_rank <= 0 || s_slot.lr_mat_initialized)
                 ? s_slot.upper_holds_cov_k
                 : false;
@@ -3618,6 +4518,7 @@ inline bool clone_gp_matrix_if_tagged(var_matrix& dst,
                   d_slot.mat = s_slot.mat;
             }
             if (!bigger_than_min_of_50_and_chunk_size(N) && (d_slot.L_adj.rows() != N || d_slot.L_adj.cols() != N)) d_slot.L_adj.resize(N, N);
+            }
             d_slot.L_adj_initialized = false;
             d_slot.held_diagonal_of_L_adj = nullptr;
             d_slot.plain_A_varis = s_slot.plain_A_varis;

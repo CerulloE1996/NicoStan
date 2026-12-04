@@ -1616,8 +1616,8 @@ inline void gp_cov_slice_forward(
             const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
             if (owner.offdiag_ready && pos < static_cast<long>(owner.offdiag_k.size())) {
                   out[r] = owner.offdiag_k.coeff(pos);
-            } else if (!slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
-                  out[r] = sigma_sq * std::exp(owner.cached_dist_sq_low[pos] * neg_half_inv_l2);
+            } else if ((slot.ard_length_scale == false) && gp_has_sq_dist_source(owner)) {
+                  out[r] = sigma_sq * std::exp(gp_sq_dist_of_pair(owner, row_i, j) * neg_half_inv_l2);
             } else {
                   double sq_scaled = 0.0;
                   for (int d = 0; d < owner.D; d++) {
@@ -1689,16 +1689,9 @@ inline void gp_cov_slice_reverse(
             if (slot.sigma_vari != nullptr) {
                   adjsigma += gk;
             }
-            if (!slot.ard_length_scale) {
-                  if (slot.ls_scalar_vari != nullptr && owner.cached_dist_sq_low != nullptr) {
-                        const long lo = std::min(
-                            row_i,
-                            j);
-                        const long hi = std::max(
-                            row_i,
-                            j);
-                        const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
-                        adjl += gk * owner.cached_dist_sq_low[pos];
+            if (slot.ard_length_scale == false) {
+                  if (slot.ls_scalar_vari != nullptr && gp_has_sq_dist_source(owner)) {
+                        adjl += gk * gp_sq_dist_of_pair(owner, row_i, j);
                   }
             } else if (slot.ls_vec_varis != nullptr) {
                   for (int d = 0; d < owner.D; d++) {
@@ -1735,9 +1728,7 @@ inline void gp_chol_slice_forward(
       const gp_cov_slice_payload& pl = *reinterpret_cast<const gp_cov_slice_payload*>(op.call_object);
       gp_chol_thread_state& st = gp_chol_state();
       gp_matrix_slot& slot = st.slots[static_cast<std::size_t>(pl.slot_idx)];
-      if (slot.lr_rank > 0 && !slot.lr_mat_initialized) {
-            ensure_gp_chol_mat(slot);
-      }
+      ensure_gp_chol_mat(slot);
       double* const out = op.values.data();
       for (long r = 0; r < n; r++) {
             const long var_idx = op.rows != nullptr ? op.rows[r] : (b + r);
@@ -1946,16 +1937,9 @@ class gp_slice_replay_vari final : public stan::math::vari_base {
                         if (slot.sigma_vari != nullptr) {
                               adjsigma += gk;
                         }
-                        if (!slot.ard_length_scale) {
-                              if (slot.ls_scalar_vari != nullptr && owner.cached_dist_sq_low != nullptr) {
-                                    const long lo = std::min(
-                                        row_i,
-                                        j);
-                                    const long hi = std::max(
-                                        row_i,
-                                        j);
-                                    const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
-                                    adjl += gk * owner.cached_dist_sq_low[pos];
+                        if (slot.ard_length_scale == false) {
+                              if (slot.ls_scalar_vari != nullptr && gp_has_sq_dist_source(owner)) {
+                                    adjl += gk * gp_sq_dist_of_pair(owner, row_i, j);
                               }
                         } else if (slot.ls_vec_varis != nullptr) {
                               for (int d = 0; d < owner.D; d++) {
@@ -2048,8 +2032,8 @@ inline const stan::math::var_value<double>* gp_slice_replay(operation& op) {
                         const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
                         if (owner.offdiag_ready && pos < static_cast<long>(owner.offdiag_k.size())) {
                               val = owner.offdiag_k.coeff(pos);
-                        } else if (!slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
-                              val = sigma_sq * std::exp(owner.cached_dist_sq_low[pos] * neg_half_inv_l2);
+                        } else if ((slot.ard_length_scale == false) && gp_has_sq_dist_source(owner)) {
+                              val = sigma_sq * std::exp(gp_sq_dist_of_pair(owner, row_i, j) * neg_half_inv_l2);
                         } else {
                               double sq_scaled = 0.0;
                               for (int d = 0; d < owner.D; d++) {
@@ -2071,9 +2055,7 @@ inline const stan::math::var_value<double>* gp_slice_replay(operation& op) {
                   new (&out[row_i]) stan::math::var_value<double>(vis[row_i]);
             }
       } else {
-            if (slot.lr_rank > 0 && !slot.lr_mat_initialized) {
-                  ensure_gp_chol_mat(slot);
-            }
+            ensure_gp_chol_mat(slot);
             for (long var_idx = 0; var_idx < N; var_idx++) {
                   const long row_i = (pl.is_column != 0) ? var_idx : j;
                   const long col_j = (pl.is_column != 0) ? j : var_idx;
