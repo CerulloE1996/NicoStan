@@ -759,15 +759,54 @@ constexpr bool is_an_operand_beside_a_held_matrix() {
              || std::is_same<std::decay_t<X>, Eigen::Map<const Eigen::Matrix<double, -1, -1>>>::value;
 
 }
+//// (cut FIX-7: pure read-only check mirroring read_a_matrix_held_in_columns_or_rows loop 1 with zero mutation and zero
+////  allocations, so an unreadable held matrix yields to every_call_is_taken instead of throwing in
+////  var_matrix_view_of_a_held_matrix)
+template <typename X>
+inline bool a_held_matrix_is_read_by_chunks(const X& x) {
+
+      if constexpr (std::is_same<std::decay_t<X>, ::nico::auto_chunking::var_matrix>::value) {
+            namespace ac = ::nico::auto_chunking;
+            const auto& st = reinterpret_cast<const ac::var_matrix_storage&>(x);
+            const bool in_columns = st.nico_in_columns();
+            const bool in_rows = st.nico_in_rows();
+            if (in_columns == false && in_rows == false) return false;
+            if (ac::is_gp_tagged_storage(st)) return false;
+            const long R = static_cast<long>(x.rows());
+            const long C = static_cast<long>(x.cols());
+            const long lines = in_columns ? C : R;
+            const long length = in_columns ? R : C;
+            for (long l = 0; l < lines; l++) {
+                  const std::uintptr_t h
+                      = in_columns ? st.nico_operation_of_the_column(l) : st.nico_operation_of_the_row(l);
+                  if (h == 0) return false;
+                  ac::var_vector line;
+                  ac::storage_of(line).nico_hold(h, length);
+                  if (rows_are_read_by_chunks(line) == false) return false;
+            }
+            return true;
+      } else {
+            (void)x;
+            return false;
+      }
+
+}
 template <typename A, typename B>
 inline bool held_matrix_pair_runs_by_chunks(const A& a,
                                             const B& b) {
 
+      //// (cut FIX-6c: inside an open c09 loop chunk, yield to every_call_taken as EF_HELD1b / EFP_HELD1 do)
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()
+          && (::nico::auto_chunking::c09_chunk_active_of_this_chain() & 1) != 0) {
+            return false;
+      }
       const bool a_is_held = a_matrix_of_vars_held_in_columns_or_rows(a);
       const bool b_is_held = a_matrix_of_vars_held_in_columns_or_rows(b);
-      if (!a_is_held && !b_is_held) return false;
-      if (!a_is_held && !is_an_operand_beside_a_held_matrix<A>()) return false;
-      if (!b_is_held && !is_an_operand_beside_a_held_matrix<B>()) return false;
+      if (a_is_held == false && b_is_held == false) return false;
+      if (a_is_held == false && is_an_operand_beside_a_held_matrix<A>() == false) return false;
+      if (b_is_held == false && is_an_operand_beside_a_held_matrix<B>() == false) return false;
+      if (a_is_held && a_held_matrix_is_read_by_chunks(a) == false) return false;
+      if (b_is_held && a_held_matrix_is_read_by_chunks(b) == false) return false;
       return runs_by_chunks(a_is_held ? elements_of_an_operand_of_a_var_matrix_pair(a)
                                       : elements_of_an_operand_of_a_var_matrix_pair(b));
 

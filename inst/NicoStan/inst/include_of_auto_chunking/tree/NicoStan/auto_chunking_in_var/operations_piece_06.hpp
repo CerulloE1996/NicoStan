@@ -1010,6 +1010,8 @@ struct gp_matrix_slot {
       //// (cut MN1: the readers of a covariance in this evaluation; a second is a named stop, since stock runs the
       ////  covariance's reverse once on the sum of its readers' adjoints)
       long readers_of_the_covariance = 0;
+      long direct_G_slot = -1;
+      bool upper_holds_cov_k = false;
 
 };
 struct gp_lt_mv_slot {
@@ -1108,6 +1110,8 @@ inline long alloc_gp_matrix_slot(const long N) {
       slot.lr_ckpt = nullptr;
       slot.lr_seg = 0;
       slot.readers_of_the_covariance = 0;
+      slot.direct_G_slot = -1;
+      slot.upper_holds_cov_k = false;
       return idx;
 
 }
@@ -1319,7 +1323,9 @@ __attribute__((noinline)) inline void accumulate_gp_cov_sens_recompute(
 }
 inline void accumulate_gp_cov_sensitivities(gp_chol_thread_state& st,
                                             const gp_matrix_slot& cov_slot,
-                                            const ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& G) {
+                                            const ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& G,
+                                            const double* const upper_k_mat,
+                                            const long upper_k_ld) {
 
       const long N = cov_slot.N;
       double untouched_diag_sum = 0.0;
@@ -1378,20 +1384,54 @@ inline void accumulate_gp_cov_sensitivities(gp_chol_thread_state& st,
                   double adjsigma = 0.0;
                   if (dsq != nullptr) {
                         constexpr long block_size = 10;
-                        for (long jb = 0; jb < N; jb += block_size) {
-                              const long j_end = std::min(N, jb + block_size);
-                              for (long ib = jb; ib < N; ib += block_size) {
-                                    const long i_end = std::min(N, ib + block_size);
-                                    for (long j = jb; j < j_end; j++) {
-                                          const long start_of_column = j * (N - 1) - (j * (j - 1)) / 2;
-                                          for (long i = std::max(ib, j + 1); i < i_end; i++) {
-                                                const long q = start_of_column + (i - j - 1);
-                                                const double val = ok_ptr != nullptr
-                                                                       ? ok_ptr[q]
-                                                                       : sigma_sq * std::exp(dsq[q] * neg_half_inv_l_sq);
-                                                const double prod_add = val * G.coeff(i, j);
-                                                adjl += prod_add * dsq[q];
-                                                if (need_sigma) adjsigma += prod_add;
+                        if (ok_ptr != nullptr) {
+                              for (long jb = 0; jb < N; jb += block_size) {
+                                    const long j_end = std::min(N, jb + block_size);
+                                    for (long ib = jb; ib < N; ib += block_size) {
+                                          const long i_end = std::min(N, ib + block_size);
+                                          for (long j = jb; j < j_end; j++) {
+                                                const long start_of_column = j * (N - 1) - (j * (j - 1)) / 2;
+                                                for (long i = std::max(ib, j + 1); i < i_end; i++) {
+                                                      const long q = start_of_column + (i - j - 1);
+                                                      const double prod_add = ok_ptr[q] * G.coeff(i, j);
+                                                      adjl += prod_add * dsq[q];
+                                                      if (need_sigma) adjsigma += prod_add;
+                                                }
+                                          }
+                                    }
+                              }
+                        } else if (upper_k_mat != nullptr) {
+                              for (long jb = 0; jb < N; jb += block_size) {
+                                    const long j_end = std::min(N, jb + block_size);
+                                    for (long ib = jb; ib < N; ib += block_size) {
+                                          const long i_end = std::min(N, ib + block_size);
+                                          for (long j = jb; j < j_end; j++) {
+                                                const long start_of_column = j * (N - 1) - (j * (j - 1)) / 2;
+                                                for (long i = std::max(ib, j + 1); i < i_end; i++) {
+                                                      const long q = start_of_column + (i - j - 1);
+                                                      const double prod_add
+                                                          = upper_k_mat[j + i * upper_k_ld] * G.coeff(i, j);
+                                                      adjl += prod_add * dsq[q];
+                                                      if (need_sigma) adjsigma += prod_add;
+                                                }
+                                          }
+                                    }
+                              }
+                        } else {
+                              for (long jb = 0; jb < N; jb += block_size) {
+                                    const long j_end = std::min(N, jb + block_size);
+                                    for (long ib = jb; ib < N; ib += block_size) {
+                                          const long i_end = std::min(N, ib + block_size);
+                                          for (long j = jb; j < j_end; j++) {
+                                                const long start_of_column = j * (N - 1) - (j * (j - 1)) / 2;
+                                                for (long i = std::max(ib, j + 1); i < i_end; i++) {
+                                                      const long q = start_of_column + (i - j - 1);
+                                                      const double val
+                                                          = sigma_sq * std::exp(dsq[q] * neg_half_inv_l_sq);
+                                                      const double prod_add = val * G.coeff(i, j);
+                                                      adjl += prod_add * dsq[q];
+                                                      if (need_sigma) adjsigma += prod_add;
+                                                }
                                           }
                                     }
                               }
@@ -1771,11 +1811,23 @@ inline void gp_gemm_update(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> C,
       }
 
 }
+//// (GEN-3a: 2D matrix tile leaf dimension derived from one chunk's budget (4 active b x b tiles),
+////  clamped to [32, 64] so dense Cholesky/TRSM/SYRK leaves stay L1/L2-resident and never collapse
+////  to 2x2 when 1D chunk_size is small; returns max leaf 64L pre-seal so workspace sizing covers max carve)
+inline long gp_matrix_tile_leaf_size() {
+
+      if (the_bytes_of_one_chunk_are_set() == false) return 64L;
+      const long budget = numbers_of_one_chunk() / 4L;
+      if (budget >= 4096L) return 64L;
+      if (budget >= 2304L) return 48L;
+      return 32L;
+
+}
 inline void gp_trsm_left_lower_rec(const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& L,
                                    ::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> B) {
 
       const long n = L.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             for (long j0 = 0; j0 < B.cols(); j0 += 144L) {
                   const long jc = std::min(144L, B.cols() - j0);
                   L.triangularView<::Eigen::Lower>().solveInPlace(B.middleCols(j0, jc));
@@ -1795,11 +1847,10 @@ inline void gp_trsm_right_lower_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>
                                     const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& L) {
 
       const long n = L.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             for (long i0 = 0; i0 < X.rows(); i0 += 144L) {
                   const long ir = std::min(144L, X.rows() - i0);
-                  L.triangularView<::Eigen::Lower>().solveInPlace<::Eigen::OnTheRight>(
-                      X.middleRows(i0, ir));
+                  L.triangularView<::Eigen::Lower>().solveInPlace<::Eigen::OnTheRight>(X.middleRows(i0, ir));
             }
             return;
       }
@@ -1812,16 +1863,14 @@ inline void gp_trsm_right_lower_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>
       gp_trsm_right_lower_rec(X.leftCols(m1), L.topLeftCorner(m1, m1));
 
 }
-inline void gp_trsm_right_lower_trans_rec(
-    ::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> X,
-    const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& L) {
+inline void gp_trsm_right_lower_trans_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> X,
+                                          const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& L) {
 
       const long n = L.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             for (long i0 = 0; i0 < X.rows(); i0 += 144L) {
                   const long ir = std::min(144L, X.rows() - i0);
-                  L.adjoint().triangularView<::Eigen::Upper>().solveInPlace<::Eigen::OnTheRight>(
-                      X.middleRows(i0, ir));
+                  L.adjoint().triangularView<::Eigen::Upper>().solveInPlace<::Eigen::OnTheRight>(X.middleRows(i0, ir));
             }
             return;
       }
@@ -1838,7 +1887,7 @@ inline void gp_syrk_lower_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> C,
                               const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& A) {
 
       const long n = C.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             C.selfadjointView<::Eigen::Lower>().rankUpdate(A, -1.0);
             return;
       }
@@ -1856,8 +1905,19 @@ inline void gp_atb_lower_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> C,
                              const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& B) {
 
       const long n = C.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
-            C.triangularView<::Eigen::Lower>() -= A.transpose() * B;
+      if (n <= 0L) return;
+      if (n == 1L) {
+            C.coeffRef(0, 0) -= A.col(0).dot(B.col(0));
+            return;
+      }
+      if (n <= gp_matrix_tile_leaf_size()) {
+            if (A.rows() > 0L) {
+                  double* const tmp = numbers_of_the_evaluation(n * n);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> T(tmp, n, n);
+                  T.noalias() = A.transpose() * B;
+                  C.triangularView<::Eigen::Lower>() -= T;
+                  give_back_the_last_numbers_of_the_evaluation(tmp, n * n);
+            }
             return;
       }
       const long half = ((n / 2L) + 7L) & ~7L;
@@ -2048,11 +2108,10 @@ inline void gp_lauum_lower_rec(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> M) 
       gp_lauum_lower_rec(M22);
 
 }
-#ifdef NICOSTAN_A4_FUSED
 inline bool gp_llt_lower_recursive(::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> A) {
 
       const long n = A.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             ::Eigen::LLT<::Eigen::Ref<::Eigen::Matrix<double, -1, -1>>, ::Eigen::Lower> llt(A);
             return llt.info() == ::Eigen::Success;
       }
@@ -2177,11 +2236,10 @@ inline void gp_chol_reverse_colmajor_leaf(
 
 }
 inline void gp_chol_reverse_recursive(const ::Eigen::Ref<const ::Eigen::Matrix<double, -1, -1>>& L,
-                                      ::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> G,
-                                      ::Eigen::Matrix<double, -1, 1>& work) {
+                                      ::Eigen::Ref<::Eigen::Matrix<double, -1, -1>> G) {
 
       const long n = L.rows();
-      if (n <= 1L || !bigger_than_min_of_50_and_chunk_size(n)) {
+      if (n <= 1L || n <= gp_matrix_tile_leaf_size()) {
             gp_chol_reverse_colmajor_leaf(L, G);
             return;
       }
@@ -2194,18 +2252,31 @@ inline void gp_chol_reverse_recursive(const ::Eigen::Ref<const ::Eigen::Matrix<d
       auto G11 = G.topLeftCorner(m, m);
       auto G21 = G.bottomLeftCorner(r, m);
       auto G22 = G.bottomRightCorner(r, r);
-      gp_chol_reverse_recursive(L22, G22, work);
-      G22.triangularView<::Eigen::StrictlyUpper>()
-          = G22.adjoint().triangularView<::Eigen::StrictlyUpper>();
+      gp_chol_reverse_recursive(L22, G22);
+      double* const g22_base = G22.data();
+      const long ldg = G22.outerStride();
+      constexpr long tile = 32L;
+      for (long jb = 0; jb < r; jb += tile) {
+            const long j_end = std::min(r, jb + tile);
+            for (long ib = jb; ib < r; ib += tile) {
+                  const long i_end = std::min(r, ib + tile);
+                  for (long i = ib; i < i_end; i++) {
+                        const long j_lim = std::min(j_end, i);
+                        double* const dst_col = g22_base + i * ldg;
+                        for (long j = jb; j < j_lim; j++) {
+                              dst_col[j] = g22_base[i + j * ldg];
+                        }
+                  }
+            }
+      }
       G22.diagonal() *= 2.0;
       gp_gemm_update(G21, G22, L21, false, false, -1.0);
       G22.diagonal() *= 0.5;
       gp_trsm_right_lower_rec(G21, L11);
       gp_atb_lower_rec(G11, G21, L21);
-      gp_chol_reverse_recursive(L11, G11, work);
+      gp_chol_reverse_recursive(L11, G11);
 
 }
-#endif
 inline void gp_cholesky_reverse_blocked(const ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& L_A,
                                         ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& L_adj,
                                         ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,1>& work) {
@@ -2933,6 +3004,7 @@ class gp_cholesky_vari final : public stan::math::vari_base {
                                                "form of the factor's reverse, which only an A4 build has (cut ZS1)");
 #endif
                         const long N = chol_slot.N;
+                        chol_slot.upper_holds_cov_k = false;
                         gp_trtri_lower_rec(chol_slot.mat);
                         gp_lauum_lower_rec(chol_slot.mat);
                         const ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>> g(chol_slot.mnc_g, N);
@@ -2955,37 +3027,34 @@ class gp_cholesky_vari final : public stan::math::vari_base {
                         gp_reverse_of_a_factor_from_the_expansion(st, chol_slot);
                         return;
                   }
-#ifdef NICOSTAN_A4_FUSED
-                  //// (stays: A4 only, under the #ifdef NICOSTAN_A4_FUSED above; A1 never reaches it)
-                  if (chol_slot.N >= 128L) {
-                        gp_chol_reverse_recursive(
-                            chol_slot.mat, chol_slot.L_adj, chol_slot.work);
-                  } else {
-                        gp_chol_reverse_colmajor_leaf(chol_slot.mat, chol_slot.L_adj);
-                  }
-#else
-                  //// (Stan's own reverse of cholesky_decompose, at every N)
-                  gp_cholesky_reverse_blocked(chol_slot.mat, chol_slot.L_adj, chol_slot.work);
-#endif
+                  //// (GEN-2a: pure-scalar cache-oblivious chunked reverse of cholesky_decompose at every N)
+                  gp_chol_reverse_recursive(chol_slot.mat, chol_slot.L_adj);
                   G_ptr = &chol_slot.L_adj;
             }
             const ::nico::made_once_per_chain::matrix_of_the_workspace<double, -1,-1>& G = *G_ptr;
             if (chol_slot.source_cov_slot >= 0) {
-                  //// (cut CV1 (b), the checker's condition (1): stock's A.adj().triangularView<Lower>() += L_adj into the
-                  ////  covariance's shared varis (rev/fun/cholesky_decompose.hpp :117), here into the covariance slot's
-                  ////  L_adj, each lower element once, onto what a later reader left (the first reader's from 0); the
-                  ////  covariance's own node, gp_cov_vari, runs its reverse once on the sum)
+                  //// (cut CV1 (b) + GEN-2b: when a covariance has a single direct reader and no materialized
+                  ////  varis, forward chol_slot.L_adj directly by index (zero allocation, zero copy); multi-reader
+                  ////  covariances accumulate into cov_slot.L_adj in exact tape order as before)
                   gp_matrix_slot& cov_slot = st.slots[static_cast<std::size_t>(chol_slot.source_cov_slot)];
-                  ensure_gp_chol_L_adj(cov_slot);
-                  const bool the_first_reader = !cov_slot.L_adj_initialized;
-                  const long N_of_the_covariance = cov_slot.N;
-                  for (long j = 0; j < N_of_the_covariance; j++) {
-                        for (long i = j; i < N_of_the_covariance; i++) {
-                              const double before = the_first_reader ? 0.0 : cov_slot.L_adj.coeff(i, j);
-                              cov_slot.L_adj.coeffRef(i, j) = before + G.coeff(i, j);
+                  if (G_ptr == &chol_slot.L_adj && cov_slot.readers_of_the_covariance == 1
+                      && cov_slot.materialized_tri_varis == nullptr
+                      && cov_slot.L_adj_initialized == false && cov_slot.direct_G_slot < 0
+                      && cov_slot.N == chol_slot.N) {
+                        cov_slot.direct_G_slot = slot_idx_;
+                        cov_slot.L_adj_initialized = true;
+                  } else {
+                        ensure_gp_chol_L_adj(cov_slot);
+                        const bool the_first_reader = (cov_slot.L_adj_initialized == false);
+                        const long N_of_the_covariance = cov_slot.N;
+                        for (long j = 0; j < N_of_the_covariance; j++) {
+                              for (long i = j; i < N_of_the_covariance; i++) {
+                                    const double before = the_first_reader ? 0.0 : cov_slot.L_adj.coeff(i, j);
+                                    cov_slot.L_adj.coeffRef(i, j) = before + G.coeff(i, j);
+                              }
                         }
+                        cov_slot.L_adj_initialized = true;
                   }
-                  cov_slot.L_adj_initialized = true;
             } else if (chol_slot.plain_A_varis != nullptr) {
                   const long N = chol_slot.N;
                   for (long j = 0; j < N; j++) {
@@ -3081,7 +3150,19 @@ class gp_cov_vari final : public stan::math::vari_base {
                         }
                   }
             }
-            accumulate_gp_cov_sensitivities(st, slot, slot.L_adj);
+            const bool use_direct_G = (materialized == false)
+                && (slot.direct_G_slot >= 0) && (slot.direct_G_slot < st.used_slots)
+                && (st.slots[static_cast<std::size_t>(slot.direct_G_slot)].eval == evaluation_);
+            if (use_direct_G) {
+                  const gp_matrix_slot& src_chol = st.slots[static_cast<std::size_t>(slot.direct_G_slot)];
+                  const bool has_upper_k = src_chol.upper_holds_cov_k
+                      && (src_chol.mat.rows() == N) && (src_chol.mat.cols() == N);
+                  const double* const upper_k_mat = has_upper_k ? src_chol.mat.data() : nullptr;
+                  const long upper_k_ld = has_upper_k ? static_cast<long>(src_chol.mat.outerStride()) : 0L;
+                  accumulate_gp_cov_sensitivities(st, slot, src_chol.L_adj, upper_k_mat, upper_k_ld);
+            } else {
+                  accumulate_gp_cov_sensitivities(st, slot, slot.L_adj, nullptr, 0L);
+            }
 
       }
       void set_zero_adjoint() noexcept final {
@@ -3103,6 +3184,7 @@ class gp_cov_vari final : public stan::math::vari_base {
             }
             //// (cut CV1 (d): the direct readers' sum starts again from 0 in the next reverse)
             slot.L_adj_initialized = false;
+            slot.direct_G_slot = -1;
 
       }
 
@@ -3515,6 +3597,12 @@ inline bool clone_gp_matrix_if_tagged(var_matrix& dst,
                         static_cast<std::size_t>(N) * sizeof(stan::math::vari*));
       }
       if (s_slot.kind == gp_slot_chol) {
+            if (s_slot.source_cov_slot >= 0 && s_slot.source_cov_slot < st.used_slots) {
+                  st.slots[static_cast<std::size_t>(s_slot.source_cov_slot)].readers_of_the_covariance += 1;
+            }
+            d_slot.upper_holds_cov_k = (s_slot.lr_rank <= 0 || s_slot.lr_mat_initialized)
+                ? s_slot.upper_holds_cov_k
+                : false;
             d_slot.lr_mat_initialized = s_slot.lr_mat_initialized;
             //// (sized by the sizing gradients before the seal; a new size after it is an error naming it)
             if (::nico::made_once_per_chain::state_of_this_chain().is_sealed

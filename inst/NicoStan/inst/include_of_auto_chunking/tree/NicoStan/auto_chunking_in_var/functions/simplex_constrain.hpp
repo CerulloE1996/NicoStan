@@ -70,11 +70,19 @@ public:
                         stick_len_val += x_values_[k];
                         double y_adj_k = 0.0;
                         if constexpr (Jacobian) {
-                              const double log_N_minus_k = std::log(static_cast<double>(N_ - k));
-                              const double adj_y_k = y_.value(k) - log_N_minus_k;
-                              y_adj_k -= lp_adj * stan::math::inv_logit(adj_y_k);
-                              y_adj_k += lp_adj * stan::math::inv_logit(-adj_y_k);
-                              stick_len_adj += lp_adj / stick_len_val;
+                              //// (cut SX1: z_[k] is already inv_logit(adj_y_k) from forward, so inv_logit(-a) - inv_logit(a)
+                              ////  = 1.0 - 2.0 * z_[k]; eliminates 3 transcendentals per element in reverse; old code kept in else)
+                              constexpr bool sx1_reuse_z = true;
+                              if constexpr (sx1_reuse_z) {
+                                    y_adj_k += lp_adj * (1.0 - 2.0 * z_[k]);
+                                    stick_len_adj += lp_adj / stick_len_val;
+                              } else {
+                                    const double log_N_minus_k = std::log(static_cast<double>(N_ - k));
+                                    const double adj_y_k = y_.value(k) - log_N_minus_k;
+                                    y_adj_k -= lp_adj * stan::math::inv_logit(adj_y_k);
+                                    y_adj_k += lp_adj * stan::math::inv_logit(-adj_y_k);
+                                    stick_len_adj += lp_adj / stick_len_val;
+                              }
                         }
                         stick_len_adj += x_adj_k * z_[k];
                         const double z_adj = x_adj_k * stick_len_val;
@@ -126,13 +134,30 @@ stan::plain_type_t<T> simplex_constrain_by_chunks(const T& y,
             for (long k = s; k < e; k++) {
                   const double log_N_minus_k = std::log(static_cast<double>(N - k));
                   const double adj_y_k = y_o.value(k) - log_N_minus_k;
-                  z[k] = inv_logit(adj_y_k);
-                  x_values[k] = stick_len * z[k];
-                  x_adjoints[k] = 0.0;
-                  if constexpr (Jacobian) {
-                        jacobian += std::log(stick_len);
-                        jacobian -= log1p_exp(-adj_y_k);
-                        jacobian -= log1p_exp(adj_y_k);
+                  //// (cut SX1: share single e = exp(-fabs(adj_y_k)) and log1p(e) across exact Stan inv_logit and
+                  ////  log1p_exp(-a) + log1p_exp(a); original calls kept in else)
+                  constexpr bool sx1_share_exp = true;
+                  if constexpr (sx1_share_exp) {
+                        const double e_neg_abs = std::exp(-std::fabs(adj_y_k));
+                        const double inv_1pe = 1.0 / (1.0 + e_neg_abs);
+                        z[k] = (adj_y_k >= 0.0) ? inv_1pe : (e_neg_abs * inv_1pe);
+                        x_values[k] = stick_len * z[k];
+                        x_adjoints[k] = 0.0;
+                        if constexpr (Jacobian) {
+                              const double l1p = std::log1p(e_neg_abs);
+                              jacobian += std::log(stick_len);
+                              jacobian -= (adj_y_k >= 0.0) ? l1p : (-adj_y_k + l1p);
+                              jacobian -= (adj_y_k >= 0.0) ? (adj_y_k + l1p) : l1p;
+                        }
+                  } else {
+                        z[k] = inv_logit(adj_y_k);
+                        x_values[k] = stick_len * z[k];
+                        x_adjoints[k] = 0.0;
+                        if constexpr (Jacobian) {
+                              jacobian += std::log(stick_len);
+                              jacobian -= log1p_exp(-adj_y_k);
+                              jacobian -= log1p_exp(adj_y_k);
+                        }
                   }
                   stick_len -= x_values[k];
             }

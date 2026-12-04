@@ -407,6 +407,26 @@ inline const stan::math::var* replay_of_columns_each_times_a_value(operation& op
       return x;
 
 }
+//// (cut FIX-7b: element-chunked replay twin of replay_of_columns_each_times_a_value so vars_of_the_operation_at_rows
+////  replays a linear combination at the asked chunk elements instead of forcing whole_vars_of_the_operation)
+inline const stan::math::var_value<double>* replay_of_columns_each_times_a_value_at_rows(operation& op,
+                                                                                         const long* indices,
+                                                                                         const long n) {
+
+      inside_the_engine inside;
+      stan::math::var_value<double>* x = vars_kept_for_a_read(n);
+      const int terms = op.n_operands / 2;
+      for (int k = 0; k < terms; k++) {
+            const stan::math::var_value<double>* const v = vars_at_rows(op.operands[2 * k], indices, n);
+            const stan::math::var_value<double> c = var_of_the_replay(op.operands[2 * k + 1], nullptr, 0);
+            for (long i = 0; i < n; i++) {
+                  if (k == 0) x[i] = v[i] * c;
+                  else x[i] = x[i] + v[i] * c;
+            }
+      }
+      return x;
+
+}
 //// (terms columns of rows rows, each times its value, added: the operation of their sum; more terms than an
 ////  operation holds: one for every 8 of them, added)
 inline long connect_columns_each_times_a_value(const operand* columns,
@@ -440,6 +460,8 @@ inline long connect_columns_each_times_a_value(const operand* columns,
             op.whole = nullptr;
             op.part = nullptr;
             op.replay = &replay_of_columns_each_times_a_value;
+            op.replay_at_rows = &replay_of_columns_each_times_a_value_at_rows;
+            op.replay_at_rows_of = op.replay;
             op.forward = &kernel_of_columns_each_times_a_value::forward;
             op.reverse = &kernel_of_columns_each_times_a_value::reverse;
             size_the_workspace(op, 0, 0);
@@ -1134,16 +1156,73 @@ inline void connect_the_glm_predictor(operand* operands) {
       constexpr bool ordered = name == ::nico::chunked_var::call::of_ordered_logistic_glm_lpmf
           || name == ::nico::chunked_var::call::of_nico_ordered_logistic_glm_lpmf;
       constexpr int beta_index = ordered ? 2 : 3;
-      const operand x = operands[1];
+      operand x = operands[1];
       const operand beta = operands[beta_index];
-      const bool connected_design = x.kind == held_columns
+      bool connected_design = x.kind == held_columns
           || (ordered && (x.kind == held_operation || x.kind == cut_numbers_with_adjoints));
-      if (!connected_design && (x.kind == cut_numbers || x.kind == small_numbers)
+      //// (cut FIX-7h: if a GLM design matrix held in columns is one contiguous two-store (values, adjoints) matrix,
+      ////  collapse it directly to cut_numbers_with_adjoints instead of exploding X * beta into 3 * x.cols DAG ops;
+      ////  matches a_held_matrix_as_one_store_of_arena_columns bit-exact, keeping GP-tagged storage on its own path)
+      if constexpr (ordered == false) {
+            if (x.kind == held_columns && x.object != nullptr && x.rows > 0 && x.cols > 0) {
+                  const auto& storage = *static_cast<const var_matrix_storage*>(x.object);
+                  if (storage.nico_in_columns() && is_gp_tagged_storage(storage) == false) {
+                        const state_of_the_thread& st_glm = state_of_this_thread();
+                        const double* v0 = nullptr;
+                        double* a0 = nullptr;
+                        bool one_store = true;
+                        for (long j = 0; j < x.cols && one_store; j++) {
+                              const std::uintptr_t h = storage.nico_operation_of_the_column(j);
+                              if (h == 0 || static_cast<long>(h) > st_glm.taken) {
+                                    one_store = false;
+                                    break;
+                              }
+                              const operation& col_op = st_glm.pool[static_cast<long>(h) - 1];
+                              one_store = col_op.n_operands == 0 && col_op.reads_the_nuisance_block
+                                          && col_op.rows == nullptr
+                                          && col_op.nuisance_values != nullptr
+                                          && col_op.nuisance_gradient != nullptr
+                                          && col_op.forward == &forward_of_a_nuisance_column
+                                          && col_op.R == x.rows
+                                          && col_op.replay == &replay_of_arena_column_with_adjoints
+                                          && col_op.nuisance_stride == 1;
+                              if (one_store == false) break;
+                              if (j == 0) {
+                                    v0 = col_op.nuisance_values;
+                                    a0 = col_op.nuisance_gradient;
+                              } else {
+                                    one_store = col_op.nuisance_values == v0 + j * x.rows
+                                                && col_op.nuisance_gradient == a0 + j * x.rows;
+                              }
+                        }
+                        if (one_store && v0 != nullptr && a0 != nullptr) {
+                              for (long j = 0; j < x.cols; j++) {
+                                    operation_is_shared(storage.nico_operation_of_the_column(j));
+                              }
+                              a_read_bound_to_the_nuisance_gradient(a0, x.rows * x.cols, 1);
+                              zero_the_nuisance_gradient_first_written(a0, x.rows * x.cols);
+                              operand flat;
+                              flat.kind = cut_numbers_with_adjoints;
+                              flat.numbers = v0;
+                              flat.adjoints = a0;
+                              flat.rows = x.rows;
+                              flat.cols = x.cols;
+                              flat.leading = x.rows;
+                              flat.stride = 1;
+                              flat.object = nullptr;
+                              operands[1] = flat;
+                              x = flat;
+                              connected_design = false;
+                        }
+                  }
+            }
+      }
+      if (connected_design == false && (x.kind == cut_numbers || x.kind == small_numbers)
           && x.leading != 0 && x.numbers != nullptr && x.cols > 1
           && beta.cols == 1 && beta.stride == 1) {
             if (beta.kind == held_operation && beta.operation >= 0
                 && state_of_this_thread().pool[beta.operation].R == x.cols
-                && !rows_are_cut(x.cols)) {
+                && rows_are_cut(x.cols) == false) {
                   const stan::math::var* const whole = whole_vars_of_the_operation(
                       static_cast<std::uintptr_t>(beta.operation + 1));
                   operand w;
@@ -1163,7 +1242,8 @@ inline void connect_the_glm_predictor(operand* operands) {
                   return;
             }
       }
-      if (beta.kind == cut_numbers_with_adjoints && beta.object != nullptr) return;
+      if (connected_design == false && beta.kind == cut_numbers_with_adjoints
+          && beta.operation < 0 && beta.object != nullptr) return;
       if (!connected_design && beta.kind != held_operation
           && !(ordered && beta.kind == cut_numbers_with_adjoints)) return;
       const long rows = x.leading == 0 ? operands[0].rows : x.rows;
@@ -4889,10 +4969,12 @@ inline bool same_operand(const operand& a,
 inline bool operand_of_the_row(const operand& o,
                                operand* operands,
                                int& n_operands,
+                               const std::uint16_t lagged_mask,
                                argument_of_a_row& out) {
 
       out.kind = an_operand;
       for (int j = 0; j < n_operands; j++) {
+            if ((lagged_mask & (static_cast<std::uint16_t>(1U) << j)) != 0U) continue;
             if (!same_operand(operands[j], o)) continue;
             out.index = j;
             return true;
@@ -4913,8 +4995,34 @@ struct row_being_written {
       int n_operands = 1;
       long sequences[most_nodes_of_a_row] = {};
       segment_of_a_recurrence row;
+      std::uint16_t lagged_operand_mask = 0U;
+      std::uint16_t lagged_sliced_mask = 0U;
 
 };
+inline long lagged_source_op_of_operand(const state_of_the_thread& st,
+                                        const operand& o,
+                                        const bool is_sliced) {
+
+      if (o.kind == held_operation && o.operation >= 0 && o.operation < st.taken) {
+            const operation& pad = st.pool[o.operation];
+            if (pad.concatenates && pad.n_operands == 2) {
+                  const operand& tail = pad.operands[1];
+                  if (is_sliced && tail.kind == held_operation
+                      && tail.operation >= 0 && tail.operation < st.taken) {
+                        operand base;
+                        long f = 0;
+                        long s = 0;
+                        if (view_of_an_operand(st.pool[tail.operation], base, f, s)
+                            && (base.kind == held_operation || base.kind == cut_numbers_with_adjoints)) {
+                              return base.operation;
+                        }
+                  }
+                  return tail.operation;
+            }
+      }
+      return o.operation;
+
+}
 inline bool argument_of_the_row(row_being_written& w,
                                 const std::uintptr_t bits,
                                 argument_of_a_row& out) {
@@ -4923,7 +5031,7 @@ inline bool argument_of_the_row(row_being_written& w,
             operand one;
             one.kind = one_var;
             one.node = reinterpret_cast<stan::math::vari*>(bits);
-            return operand_of_the_row(one, w.operands, w.n_operands, out);
+            return operand_of_the_row(one, w.operands, w.n_operands, w.lagged_operand_mask, out);
       }
       state_of_the_thread& st = state_of_this_thread();
       if ((bits & bit_of_a_node) == 0) {
@@ -4938,11 +5046,46 @@ inline bool argument_of_the_row(row_being_written& w,
             }
             const bool is_nuis_src = k >= 0 && k < st.taken
                 && st.pool[k].reads_the_nuisance_block;
+            //// (cut FIX-3c-a: lagged operand read at index (i - 1) of an op of length >= w.R - 1)
+            if (k != w.F && w.i >= 1 && r == w.i - 1 && (k <= w.F || is_nuis_src)
+                && k >= 0 && k < st.taken && st.pool[k].R >= 1 && st.pool[k].R >= w.R - 1) {
+                  bool ok_len = st.pool[k].R == w.R - 1;
+                  if (ok_len == false) {
+                        operand tmp_src;
+                        long tmp_first = 0;
+                        long tmp_stride = 0;
+                        ok_len = st.pool[k].concatenates == false
+                            && st.pool[k].forward_is_pointwise_of_one == false
+                            && view_of_an_operand(st.pool[k], tmp_src, tmp_first, tmp_stride) == false;
+                  }
+                  if (ok_len) {
+                        for (int j = 1; j < w.n_operands; j++) {
+                              const std::uint16_t bit_j = static_cast<std::uint16_t>(1U) << j;
+                              if ((w.lagged_operand_mask & bit_j) == 0U) continue;
+                              const long src_k = w.rec != nullptr
+                                  ? lagged_source_op_of_operand(st, w.operands[j], (w.lagged_sliced_mask & bit_j) != 0U)
+                                  : w.operands[j].operation;
+                              if (src_k == k) {
+                                    out.kind = an_operand;
+                                    out.index = j;
+                                    return true;
+                              }
+                        }
+                        if (w.rec != nullptr || w.n_operands == max_operands) return false;
+                        const int idx = w.n_operands;
+                        w.n_operands = idx + 1;
+                        w.operands[idx] = operand_of_an_operation(k);
+                        w.lagged_operand_mask = static_cast<std::uint16_t>(w.lagged_operand_mask | (static_cast<std::uint16_t>(1U) << idx));
+                        out.kind = an_operand;
+                        out.index = idx;
+                        return true;
+                  }
+            }
             if (k == w.F || r != w.i || (k > w.F && !is_nuis_src)
                 || st.pool[k].R != w.R) {
                   return false;
             }
-            return operand_of_the_row(operand_of_an_operation(k), w.operands, w.n_operands, out);
+            return operand_of_the_row(operand_of_an_operation(k), w.operands, w.n_operands, w.lagged_operand_mask, out);
       }
       const long q = sequence_of_a_handle(bits);
       const ring_of_the_thread& ring = static_cast<heap_state_of_the_thread&>(st).ring;
@@ -5169,6 +5312,11 @@ inline bool recurrence_argument_matches(const operation& op,
       if (source.kind == one_var) return bits == reinterpret_cast<std::uintptr_t>(source.node);
       if ((bits & (bit_of_a_handle | bit_of_a_node)) != bit_of_a_handle) return false;
       const long held = operation_of_a_handle(bits);
+      const std::uint16_t bit_e = static_cast<std::uint16_t>(1U) << expected.index;
+      if ((rec.lagged_operand_mask & bit_e) != 0U) {
+            return held == lagged_source_op_of_operand(state_of_this_thread(), source, (rec.lagged_sliced_mask & bit_e) != 0U)
+                   && row_of_a_handle(bits) == row - 1;
+      }
       if (held == rec.operation || row_of_a_handle(bits) != row) return false;
       const operation& actual_operation = state_of_this_thread().pool[held];
       const bool is_leaf_read = actual_operation.reads_the_nuisance_block
@@ -5756,6 +5904,8 @@ inline void prepare_the_recording_prediction(state_of_the_thread& state,
                               node.indices[j] = -2 - m;
                               node.numbers[j] = true;
                               prediction.payloads[j][k] = 0;
+                        } else if ((rec.lagged_operand_mask & (static_cast<std::uint16_t>(1U) << m)) != 0U) {
+                              return;
                         } else {
                               if ((source.kind != held_operation && source.kind != cut_numbers_with_adjoints)
                                   || source.operation < 0
@@ -5985,6 +6135,8 @@ inline long folded_into_a_recurrence(const operand& source,
             w.rec = rec;
             w.n_operands = op.n_operands;
             for (int j = 0; j < op.n_operands; j++) w.operands[j] = op.operands[j];
+            w.lagged_operand_mask = rec->lagged_operand_mask;
+            w.lagged_sliced_mask = rec->lagged_sliced_mask;
       } else {
             w.operands[0] = source;
       }
@@ -6003,7 +6155,21 @@ inline long folded_into_a_recurrence(const operand& source,
             op.n_operands = w.n_operands;
             op.scratch_columns = std::max(3, w.n_operands + 3);
       } else {
+            //// (cut FIX-3c-a: wrap lagged operands BEFORE taking F so padded.operation < F)
+            for (int j = 1; j < w.n_operands; j++) {
+                  const std::uint16_t bit_j = static_cast<std::uint16_t>(1U) << j;
+                  if ((w.lagged_operand_mask & bit_j) != 0U) {
+                        const operand src_j = w.operands[j];
+                        const operand head_j = range_of_an_operand(src_j, 0, 1, 1);
+                        const operand tail_j = (src_j.rows == R - 1) ? src_j : range_of_an_operand(src_j, 0, R - 1, 1);
+                        if (tail_j.operation != src_j.operation) {
+                              w.lagged_sliced_mask = static_cast<std::uint16_t>(w.lagged_sliced_mask | bit_j);
+                        }
+                        w.operands[j] = connect_columns_of_a_vector(head_j, tail_j);
+                  }
+            }
             const long k = next_operation();
+            w.F = k;
             operation& op = state.pool[k];
             op.name = static_cast<int>(::nico::chunked_var::call::of_a_recurrence);
             op.propto = false;
@@ -6040,6 +6206,8 @@ inline long folded_into_a_recurrence(const operand& source,
                   made.vars_made_in_the_rows[j] = false;
                   made.numbers_made_in_the_rows[j] = false;
             }
+            made.lagged_operand_mask = w.lagged_operand_mask;
+            made.lagged_sliced_mask = w.lagged_sliced_mask;
             made.pattern_of_row = nullptr;
             made.first_seq_of_row = nullptr;
             made.rows_with_nodes = nullptr;
@@ -6088,13 +6256,24 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
                   return vec_collapse_write_row(x, y, i);
             }
       }
-      if ((y.vi_.raw() & bit_of_a_handle) == 0 || !in_turn) {
+      if ((y.vi_.raw() & bit_of_a_handle) == 0 || in_turn == false) {
             if constexpr (is_col || is_row) {
                   if (in_turn && i == 0) {
                         const int anchor_probe = 0;
                         vec_collapse_set_caller_anchor(reinterpret_cast<std::uintptr_t>(&anchor_probe));
-                        return vec_collapse_arm_at_row(x, y, 0);
+                        if (vec_collapse_arm_at_row(x, y, 0)) {
+                              return true;
+                        }
+                        if (chunking_is_on() && pointer_to_the_state_of_this_chain() != nullptr) {
+                              arm_scalar_vec_loop(self,
+                                                  0,
+                                                  static_cast<long>(x.size()));
+                        }
+                        return false;
                   }
+            }
+            if (pointer_to_the_state_of_this_chain() != nullptr && scalar_vec_loop_armed_of_this_chain() != 0) {
+                  disarm_scalar_vec_loop();
             }
             return false;
       }
@@ -6130,8 +6309,15 @@ inline bool a_handle_written_into_stans_own_vector(V& x,
                   probe.i = i;
                   probe.row.first_row = i;
                   probe.row.last_row = i;
-                  if (!argument_of_the_row(probe, y.vi_.raw(), probe.row.value)
-                      || !nodes_in_their_order(probe)) {
+                  const bool arg_ok = argument_of_the_row(probe, y.vi_.raw(), probe.row.value);
+                  const bool ord_ok = arg_ok && nodes_in_their_order(probe);
+                  if (arg_ok == false || ord_ok == false) {
+                        if (__builtin_expect(reports(), 0)) {
+                              std::fprintf(stderr,
+                                           "REC PRECHECK FAIL: vec %p, len %ld, idx %ld, arg_ok %d, ord_ok %d, raw %#lx\n",
+                                           static_cast<const void*>(&x), R, i, arg_ok ? 1 : 0, ord_ok ? 1 : 0,
+                                           static_cast<unsigned long>(y.vi_.raw()));
+                        }
                         disarm_scalar_vec_loop();
                         if (rows_are_cut(R)) {
                               vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), R);
@@ -6422,31 +6608,27 @@ inline bool written_handle_is_folded(V& x,
             if (rows_are_cut(R)) {
                   if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
                         vec_collapse_throw_if_recurrence_owner_failed(static_cast<const void*>(&x), R);
-                  } else if constexpr (is_a_column_of_var<V>::value) {
+                  } else if constexpr (is_a_column_of_var<V>::value
+                                       || std::is_same<std::decay_t<V>, Eigen::Matrix<stan::math::var_value<double>, 1, -1>>::value) {
                         vec_collapse_note_recurrence_failed(static_cast<const void*>(&x), R, held);
                   }
             }
             return false;
       }
       operation& folded = state.pool[F];
-      prepare_the_recording_prediction(
-          state,
-          folded,
-          state.recurrences[folded.recurrence]);
+      prepare_the_recording_prediction(state,
+                                       folded,
+                                       state.recurrences[folded.recurrence]);
       const std::uintptr_t number = static_cast<std::uintptr_t>(F + 1);
       if (number_held() != number) {
             if constexpr (is_a_column_of_var<V>::value) {
-                  storage_of(x).nico_hold(
-                      number,
-                      R);
-                  if (!::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
-                        vec_collapse_update_probe_held_op(static_cast<const void*>(&x), F);
-                        vec_collapse_note_owned_by_other_path(static_cast<const void*>(&x), R, F, false);
-                  }
+                  storage_of(x).nico_hold(number, R);
             } else {
-                  reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(x).nico_hold(
-                      number,
-                      R);
+                  reinterpret_cast<Eigen::DenseStorage<stan::math::var_value<double>, -1, 1, -1, Eigen::RowMajor>&>(x).nico_hold(number, R);
+            }
+            if (::nico::made_once_per_chain::state_of_this_chain().is_sealed == false) {
+                  vec_collapse_update_probe_held_op(static_cast<const void*>(&x), F);
+                  vec_collapse_note_owned_by_other_path(static_cast<const void*>(&x), R, F, false);
             }
       }
       y.vi_.hold_a_handle(

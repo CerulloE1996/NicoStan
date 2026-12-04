@@ -3987,7 +3987,7 @@ inline bool held_bind_wide_row(::nico::auto_chunking::operand& out,
             out.stride = a.outerStride();
             ac::keep_slice_numbers_on_arena_if_local(out, a);
             return true;
-      } else if constexpr (std::is_same<T, Eigen::Matrix<double, 1, -1>>::value) {
+      } else if constexpr (held_is_direct_double_vector<T>::value && T::RowsAtCompileTime == 1) {
             if (i != 0) return false;
             out.kind = ac::rows_are_cut(a.cols()) ? ac::cut_numbers : ac::small_numbers;
             out.numbers = a.data();
@@ -4058,7 +4058,7 @@ inline bool held_bind_tall_col(::nico::auto_chunking::operand& out,
             out.stride = 1;
             ac::keep_slice_numbers_on_arena_if_local(out, b);
             return true;
-      } else if constexpr (std::is_same<T, Eigen::Matrix<double, -1, 1>>::value) {
+      } else if constexpr (held_is_direct_double_vector<T>::value && T::ColsAtCompileTime == 1) {
             if (j != 0) return false;
             out.kind = ac::rows_are_cut(b.rows()) ? ac::cut_numbers : ac::small_numbers;
             out.numbers = b.data();
@@ -4099,8 +4099,8 @@ inline bool held_contracted_is_taken(const A& a,
                          || std::is_same<Plain, ac::var_matrix>::value)) {
             return false;
       } else {
-            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
-                || !ac::evaluation_runs()) {
+            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
+                || ac::evaluation_runs() == false) {
                   return false;
             }
             const long K = static_cast<long>(a.rows());
@@ -4325,8 +4325,8 @@ inline bool held_small_left_wide_right_is_taken(const A& a,
                          || std::is_same<Plain, Eigen::Matrix<stan::math::var, 1, -1>>::value)) {
             return false;
       } else {
-            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
-                || !ac::evaluation_runs()) {
+            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
+                || ac::evaluation_runs() == false) {
                   return false;
             }
             if constexpr (b_is_var_mat) {
@@ -4489,21 +4489,23 @@ inline bool held_outer_product_is_taken(const A& a,
       namespace ac = ::nico::auto_chunking;
       using TA = std::decay_t<A>;
       using TB = std::decay_t<B>;
-      if constexpr (!std::is_same<Plain, ac::var_matrix>::value
-                    || !(std::is_same<TA, ac::var_vector>::value
-                         || std::is_same<TA, Eigen::Matrix<double, -1, 1>>::value)
-                    || !(std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
-                         || std::is_same<TB, Eigen::Matrix<double, 1, -1>>::value)
-                    || !(held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value)) {
+      if constexpr (std::is_same<Plain, ac::var_matrix>::value == false
+                    || (std::is_same<TA, ac::var_vector>::value
+                        || (held_is_double_eigen<TA>::value && TA::ColsAtCompileTime == 1)) == false
+                    || (std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                        || (held_is_double_eigen<TB>::value && TB::RowsAtCompileTime == 1)) == false
+                    || (held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value) == false) {
             return false;
       } else {
-            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
-                || !ac::evaluation_runs()) {
+            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
+                || ac::evaluation_runs() == false) {
                   return false;
             }
             const long R = static_cast<long>(a.rows());
             const long C = static_cast<long>(b.cols());
-            if (!::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C) && !product_operand_is_held_storage(a) && !product_operand_is_held_storage(b)) {
+            if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C) == false
+                && product_operand_is_held_storage(a) == false
+                && product_operand_is_held_storage(b) == false) {
                   return false;
             }
             const bool tall = ac::rows_are_cut(R) && C >= 1 && C <= R;
@@ -4520,6 +4522,14 @@ inline Plain held_outer_product_taken(const A& a,
       namespace ac = ::nico::auto_chunking;
       using TA = std::decay_t<A>;
       using TB = std::decay_t<B>;
+      if constexpr (std::is_same<Plain, ac::var_matrix>::value == false
+                    || (std::is_same<TA, ac::var_vector>::value
+                        || (held_is_double_eigen<TA>::value && TA::ColsAtCompileTime == 1)) == false
+                    || (std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                        || (held_is_double_eigen<TB>::value && TB::RowsAtCompileTime == 1)) == false
+                    || (held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value) == false) {
+            return Plain{};
+      } else {
       stan::math::check_multiplicable("multiply", "A", a, "B", b);
       const long R = static_cast<long>(a.rows());
       const long C = static_cast<long>(b.cols());
@@ -4531,9 +4541,9 @@ inline Plain held_outer_product_taken(const A& a,
             st.nico_wait(R, C);
             for (long j = 0; j < C; j++) {
                   ac::operand sj;
-                  if constexpr (std::is_same<TB, Eigen::Matrix<double, 1, -1>>::value) {
+                  if constexpr (held_is_double_eigen<TB>::value) {
                         sj.kind = ac::one_number;
-                        sj.number = b.coeff(j);
+                        sj.number = b.coeff(0, j);
                         sj.rows = 1;
                   } else {
                         const stan::math::var bj = ac::element_of_a_connected_row(b, j);
@@ -4550,9 +4560,9 @@ inline Plain held_outer_product_taken(const A& a,
       st.nico_wait_in_rows(R, C);
       for (long i = 0; i < R; i++) {
             ac::operand si;
-            if constexpr (std::is_same<TA, Eigen::Matrix<double, -1, 1>>::value) {
+            if constexpr (held_is_double_eigen<TA>::value) {
                   si.kind = ac::one_number;
-                  si.number = a.coeff(i);
+                  si.number = a.coeff(i, 0);
                   si.rows = 1;
             } else {
                   const stan::math::var ai = ac::element_of_a_held_vector(a, i);
@@ -4563,6 +4573,7 @@ inline Plain held_outer_product_taken(const A& a,
             st.nico_hold_the_row(i, static_cast<std::uintptr_t>(op_i + 1));
       }
       return result;
+      }
 
 }
 
@@ -4581,8 +4592,8 @@ inline bool held_tall_double_expr_times_var_is_taken(const A& a,
                          || std::is_same<Plain, ac::var_vector>::value)) {
             return false;
       } else {
-            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
-                || !ac::evaluation_runs()) {
+            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
+                || ac::evaluation_runs() == false) {
                   return false;
             }
             const long R = static_cast<long>(a.rows());

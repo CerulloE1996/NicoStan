@@ -101,7 +101,13 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
                 x_values + s, n, K, Eigen::OuterStride<>(R));
             Eigen::Map<Eigen::Array<double, -1, -1>> lin(w_lin.place, n, C);
             Eigen::Map<Eigen::Array<double, -1, -1>> exp_lin(w_exp_lin.place, n, C);
-            lin.matrix().noalias() = x_val.lazyProduct(beta_val);
+            //// (cut CG2: standard Eigen blocked BLAS3 GEMM instead of scalar lazyProduct; old lazyProduct kept in else)
+            constexpr bool cg2_blocked_gemm = true;
+            if constexpr (cg2_blocked_gemm) {
+                  lin.matrix().noalias() = x_val * beta_val;
+            } else {
+                  lin.matrix().noalias() = x_val.lazyProduct(beta_val);
+            }
             lin.rowwise() += alpha_val_vec;
             const auto lin_max = w_lin_max.hold(lin.rowwise().maxCoeff(), n);
             exp_lin = (lin.colwise() - lin_max).exp();
@@ -139,7 +145,11 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
                         alpha_partials_of_neg_softmax += exp_lin.colwise().sum();
                   }
                   if constexpr (beta_has_vars) {
-                        beta_partials_of_neg_softmax.noalias() += x_val.transpose().lazyProduct(exp_lin.matrix());
+                        if constexpr (cg2_blocked_gemm) {
+                              beta_partials_of_neg_softmax.noalias() += x_val.transpose() * exp_lin.matrix();
+                        } else {
+                              beta_partials_of_neg_softmax.noalias() += x_val.transpose().lazyProduct(exp_lin.matrix());
+                        }
                   }
             }
       }

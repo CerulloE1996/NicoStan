@@ -211,8 +211,42 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> multi_student_t_lpdf_by_chunks(c
       using nu_t = std::conditional_t<nu_has_vars, stan::math::var, double>;
       double lp = 0.0;
       double d_nu = 0.0;
-      //// (the terms read once, in stock's order)
-      {
+      //// (cut MST4: Stan's rev/fun/lgamma.hpp + rev/fun/log.hpp + BLAS3 Cholesky TRSM on work_of_the_inverse for
+      ////  log_det(Sigma), zero nested_rev_autodiff. Original nested_rev_autodiff preserved in else)
+      constexpr bool mst4_once_on_numbers = true;
+      if constexpr (mst4_once_on_numbers) {
+            if constexpr (include_summand<propto, T_dof>::value) {
+                  const double half_nu_K = 0.5 * (nu_val + static_cast<double>(K));
+                  const double half_nu = 0.5 * nu_val;
+                  lp += stan::math::lgamma(half_nu_K) * R;
+                  lp -= stan::math::lgamma(half_nu) * R;
+                  lp -= (0.5 * static_cast<double>(K)) * stan::math::log(nu_val) * R;
+                  if constexpr (nu_has_vars) {
+                        d_nu += (0.5 * stan::math::digamma(half_nu_K) - 0.5 * stan::math::digamma(half_nu)
+                                 - (0.5 * static_cast<double>(K)) / nu_val)
+                                * R;
+                  }
+            }
+            if constexpr (include_summand<propto>::value) {
+                  lp -= (0.5 * static_cast<double>(K)) * stan::math::LOG_PI * R;
+            }
+            if constexpr (include_summand<propto, T_scale_elem>::value) {
+                  const double log_det_Sigma = 2.0 * factor.diagonal().array().log().sum();
+                  lp -= 0.5 * log_det_Sigma * R;
+                  if constexpr (Sigma_has_vars) {
+                        const double scale_S = -0.5 * static_cast<double>(R);
+                        for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
+                              const long m = std::min(K - c0, columns_of_a_chunk);
+                              block_t inv_c(work_of_the_inverse, K, m);
+                              inv_c.setZero();
+                              for (long jj = 0; jj < m; jj++) inv_c(c0 + jj, jj) = 1.0;
+                              factor.template triangularView<Eigen::Lower>().solveInPlace(inv_c);
+                              factor.template triangularView<Eigen::Lower>().transpose().solveInPlace(inv_c);
+                              block_t(Sigma_adjoints + c0 * K, K, m).noalias() += scale_S * inv_c;
+                        }
+                  }
+            }
+      } else {
             ::nico::auto_chunking::inside_the_engine in_a_chunk; const stan::math::nested_rev_autodiff nested;
             nu_t nu_v = nu_val;
             stan::math::var lp_once = ::nico::chunked_var::stans_own_body([&]() -> stan::math::var {

@@ -624,6 +624,47 @@ stan::return_type_t<T_y, T_loc, T_scale> normal_lpdf_by_chunks(const T_y& y,
                   }
             }
       }
+      //// (cut FIX-7b: inside an open c09 loop chunk or when any operand holds a non-leaf engine operation that SD2/13/24
+      ////  could not stream, delegate to every_call_taken<of_normal_lpdf> as SU_HELD1 / FIX-6c do, avoiding operand_of)
+      if constexpr (::nico::chunked_var::every_call_may_be_taken<
+                        stan::return_type_t<T_y, T_loc, T_scale>, const T_y&, const T_loc&, const T_scale&>::value) {
+            namespace ac = ::nico::auto_chunking;
+            const bool open_chunk = ::nico::made_once_per_chain::this_thread_has_a_chain()
+                                    && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
+            const auto is_non_leaf_held = [](const auto& x) -> bool {
+                  if constexpr (stan::is_eigen_col_vector<std::decay_t<decltype(x)>>::value
+                                && stan::is_var<stan::value_type_t<std::decay_t<decltype(x)>>>::value
+                                && std::is_same<std::decay_t<decltype(x)>, stan::plain_type_t<std::decay_t<decltype(x)>>>::value) {
+                        const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<decltype(x)>&>(x));
+                        if (storage_of_x.nico_holds_an_operation()) {
+                              const ac::operation& op
+                                  = ac::state_of_this_thread().pool[static_cast<long>(storage_of_x.nico_operation()) - 1];
+                              const auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+                              const bool reads_the_real_block
+                                  = op.reads_the_nuisance_block && op.nuisance_values != nullptr
+                                    && op.nuisance_gradient != nullptr && block != nullptr
+                                    && block->values != nullptr && block->size > 0
+                                    && op.nuisance_values >= block->values
+                                    && op.nuisance_values < block->values + block->size;
+                              const bool a_leaf = reads_the_real_block || is_a_read_of_the_parameters(op)
+                                                  || op.forward == &forward_of_an_elementwise_of_an_operand;
+                              if (a_leaf == false) return true;
+                        }
+                  }
+                  return false;
+            };
+            if ((open_chunk || is_non_leaf_held(y) || is_non_leaf_held(mu) || is_non_leaf_held(sigma))
+                && ::nico::chunked_var::every_call_is_taken<
+                    ::nico::chunked_var::plain_result_of_every_call_t<stan::return_type_t<T_y, T_loc, T_scale>>,
+                    ::nico::chunked_var::call::of_normal_lpdf>(y, mu, sigma)) {
+                  return ::nico::chunked_var::every_call_taken<
+                      ::nico::chunked_var::plain_result_of_every_call_t<stan::return_type_t<T_y, T_loc, T_scale>>,
+                      ::nico::chunked_var::call::of_normal_lpdf, propto>([](const auto&... nico_a) { return stan::math::normal_lpdf<propto>(nico_a...); },
+                                                                         y,
+                                                                         mu,
+                                                                         sigma);
+            }
+      }
       const long rows_of_a_chunk = rows_of_a_chunk_by_the_calculator(R, bytes_of_a_row_of<T_y>() + bytes_of_a_row_of<T_loc>() + bytes_of_a_row_of<T_scale>());
       //// (kind 3 for the columns of vars when the partials room of N would exceed a chunk: the reverse works the
       ////  chunk's partials out again from the values and nothing N-sized is written; as inv_gamma_lpdf.hpp :34-46)

@@ -273,7 +273,46 @@ stan::return_type_t<T_y, T_loc, T_scale, T_shape> lkj_cov_lpdf_by_chunks(const T
       const long columns_of_the_inverse = std::min(K, columns_of_a_chunk);
       double* const work = ::nico::auto_chunking::numbers_of_the_evaluation(K * columns_of_the_inverse);
       const double eta_val = stan::math::value_of(eta);
-      {
+      //// (cut LKC5: Stan's rev/fun/lgamma.hpp callback for do_lkj_constant + direct chunked BLAS3 LDLT TRSM for
+      ////  log_det(corr), zero nested_rev_autodiff. Original nested_rev_autodiff preserved in else)
+      constexpr bool lkc5_on_numbers = true;
+      if constexpr (lkc5_on_numbers) {
+            double d_eta_lkj = 0.0;
+            if constexpr (include_summand<propto, T_shape>::value) {
+                  lp += stan::math::do_lkj_constant(eta_val, static_cast<unsigned int>(K));
+                  if constexpr (eta_has_vars) {
+                        if (eta_val != 1.0) {
+                              const long Km1 = K - 1;
+                              double d_c = static_cast<double>(Km1) * stan::math::digamma(eta_val + 0.5 * static_cast<double>(Km1));
+                              for (long k_i = 1; k_i <= Km1; k_i++) {
+                                    d_c -= stan::math::digamma(eta_val + 0.5 * static_cast<double>(Km1 - k_i));
+                              }
+                              d_eta_lkj += d_c;
+                        }
+                  }
+            }
+            if constexpr (include_summand<propto, T_y, T_shape>::value) {
+                  const Eigen::Map<Eigen::Matrix<double, -1, -1>> corr_factor(h.factor, K, K);
+                  const double sum_values = corr_factor.diagonal().array().log().sum();
+                  const double coef = eta_val - 1.0;
+                  lp += coef * sum_values;
+                  if constexpr (eta_has_vars) d_eta_lkj += sum_values;
+                  if constexpr (y_has_vars) {
+                        if (coef != 0.0) {
+                              for (long c0 = 0; c0 < K; c0 += columns_of_the_inverse) {
+                                    const long m = std::min(K - c0, columns_of_the_inverse);
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>> inv_c(work, K, m);
+                                    inv_c.setZero();
+                                    for (long jj = 0; jj < m; jj++) inv_c(c0 + jj, jj) = 1.0;
+                                    solve_in_place_by_the_ldlt_of_a_block(corr_factor, h.transpositions, inv_c);
+                                    Eigen::Map<Eigen::Matrix<double, -1, -1>>(corr_adjoints + c0 * K, K, m).noalias()
+                                        += coef * inv_c;
+                              }
+                        }
+                  }
+            }
+            if constexpr (eta_has_vars) eta_o.take_the_partial(0, d_eta_lkj);
+      } else {
             ::nico::auto_chunking::inside_the_engine in_a_chunk;
             const stan::math::nested_rev_autodiff nested;
             eta_t eta_v = eta_val;

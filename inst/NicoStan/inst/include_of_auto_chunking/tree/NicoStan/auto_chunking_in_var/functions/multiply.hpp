@@ -255,6 +255,19 @@ template <typename A, typename B>
 bool product_of_plain_matrices_of_vars_runs_by_chunks(const A& a,
                                                       const B& b) {
 
+      if constexpr (::nico::chunked_var::every_call_may_be_taken<
+                        stan::plain_type_t<decltype(std::declval<const A&>() * std::declval<const B&>())>,
+                        const A&, const B&>::value
+                    || ::nico::chunked_var::every_call_makes_a_row_product<
+                        stan::plain_type_t<decltype(std::declval<const A&>() * std::declval<const B&>())>>::value) {
+            if (a.cols() == b.rows()
+                && ::nico::chunked_var::every_call_is_taken_by_its_route<
+                    ::nico::chunked_var::plain_result_of_every_call_t<
+                        stan::plain_type_t<decltype(std::declval<const A&>() * std::declval<const B&>())>>,
+                    ::nico::chunked_var::call::of_multiply>(a, b)) {
+                  return false;
+            }
+      }
       long most = static_cast<long>(a.size());
       if (static_cast<long>(b.size()) > most) most = static_cast<long>(b.size());
       if (static_cast<long>(a.rows()) * static_cast<long>(b.cols()) > most) {

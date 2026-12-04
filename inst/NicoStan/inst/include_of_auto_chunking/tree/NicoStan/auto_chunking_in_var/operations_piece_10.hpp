@@ -3547,12 +3547,13 @@ inline stan::math::var_value<double> held_trace_taken(const M& m) {
                 m.rows(),
                 m.cols());
             if (slot_idx >= 0) {
-                  const ::nico::auto_chunking::gp_matrix_slot& slot
+                  ::nico::auto_chunking::gp_matrix_slot& slot
                       = ::nico::auto_chunking::gp_chol_state()
                             .slots[static_cast<std::size_t>(slot_idx)];
                   const long N = slot.N;
                   double sum_diag = 0.0;
                   if (slot.kind == ::nico::auto_chunking::gp_slot_cov) {
+                        slot.readers_of_the_covariance += 1;
                         if (slot.has_diag_vec) {
                               for (long j = 0; j < N; j++) {
                                     sum_diag += slot.diag_vec.coeff(j);
@@ -4568,10 +4569,11 @@ inline bool gp_chol_call_is_taken(const M& m) {
 inline void gp_fill_the_lower_of_a_covariance(const ::nico::auto_chunking::gp_matrix_slot& cov_slot,
                                               const ::nico::auto_chunking::gp_matrix_slot& owner,
                                               double* const dst_base,
-                                              const long N) {
+                                              const long N,
+                                              const bool save_upper_k) {
 
       namespace ac = ::nico::auto_chunking;
-      if (!owner.offdiag_ready && !cov_slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
+      if (owner.offdiag_ready == false && cov_slot.ard_length_scale == false && owner.cached_dist_sq_low != nullptr) {
             const double* const dsq = owner.cached_dist_sq_low;
             const double sigma_sq = cov_slot.sigma_val * cov_slot.sigma_val;
             const double neg_half_inv_l2 = -0.5 / (cov_slot.ls_scalar_val * cov_slot.ls_scalar_val);
@@ -4582,6 +4584,22 @@ inline void gp_fill_the_lower_of_a_covariance(const ::nico::auto_chunking::gp_ma
                   if (len > 0) {
                         ac::gp_scaled_exp_0ulp(dst_base + (j + 1) + j * N, dsq + pos, len, neg_half_inv_l2, sigma_sq);
                         pos += len;
+                  }
+            }
+            if (save_upper_k) {
+                  constexpr long tile = 32L;
+                  for (long jb = 0; jb < N; jb += tile) {
+                        const long j_end = std::min(N, jb + tile);
+                        for (long ib = jb; ib < N; ib += tile) {
+                              const long i_end = std::min(N, ib + tile);
+                              for (long i = ib; i < i_end; i++) {
+                                    const long j_lim = std::min(j_end, i);
+                                    double* const dst_col = dst_base + i * N;
+                                    for (long j = jb; j < j_lim; j++) {
+                                          dst_col[j] = dst_base[i + j * N];
+                                    }
+                              }
+                        }
                   }
             }
       } else {
@@ -4641,12 +4659,18 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
                   made_from_the_expansion = ac::gp_factor_from_the_expansion(st, cov_slot, chol_slot, N);
             }
 #endif
-            if (!made_from_the_expansion) {
+            if (made_from_the_expansion == false) {
                   if (chol_slot.mat.rows() != N || chol_slot.mat.cols() != N) {
                         chol_slot.mat.setZero(N, N);
                   }
-                  //// (cut MN1: the one fill of a covariance's lower, shared with multi_normal_lpdf's LDLT)
-                  gp_fill_the_lower_of_a_covariance(cov_slot, owner, chol_slot.mat.data(), N);
+                  //// (cut MN1 + GEN-2c: fill lower of covariance; when ls_scalar_vari is live and offdiag_k is not
+                  ////  held, also mirror strictly lower to strictly upper of chol_slot.mat so reverse avoids recomputing exp)
+                  const bool save_upper_k = (owner.offdiag_ready == false)
+                      && (cov_slot.ard_length_scale == false)
+                      && (owner.cached_dist_sq_low != nullptr)
+                      && (cov_slot.ls_scalar_vari != nullptr);
+                  gp_fill_the_lower_of_a_covariance(cov_slot, owner, chol_slot.mat.data(), N, save_upper_k);
+                  chol_slot.upper_holds_cov_k = save_upper_k;
             }
       } else {
             if (chol_slot.mat.rows() != N || chol_slot.mat.cols() != N) {
@@ -4675,22 +4699,9 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
                   }
             }
       }
-#ifdef NICOSTAN_A4_FUSED
-      const bool chol_ok = made_from_the_expansion ? true
-          : ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(N))
-          ? ac::gp_llt_lower_recursive(chol_slot.mat)
-          : (Eigen::LLT<Eigen::Ref<Eigen::Matrix<double, -1, -1>>, Eigen::Lower>(
-                 chol_slot.mat)
-                 .info()
-             == Eigen::Success);
-#else
-      //// (Stan's own forward of cholesky_decompose: Eigen's LLT in place, at every N)
-      const bool chol_ok = made_from_the_expansion ? true
-          : (Eigen::LLT<Eigen::Ref<Eigen::Matrix<double, -1, -1>>, Eigen::Lower>(
-                 chol_slot.mat)
-                 .info()
-             == Eigen::Success);
-#endif
+      //// (GEN-2a: pure-scalar cache-oblivious chunked forward Cholesky at every N; leaves <= min(50, chunk_size)
+      ////  dispatch straight to in-place Eigen::LLT<Lower>)
+      const bool chol_ok = made_from_the_expansion ? true : ac::gp_llt_lower_recursive(chol_slot.mat);
       if (!chol_ok) {
             throw std::domain_error("cholesky_decompose: Matrix m is not positive definite");
       }
@@ -5364,7 +5375,7 @@ inline stan::math::var gp_mn_taken(const Y& y,
             ac::gp_matrix_slot& cov_slot = st.slots[static_cast<std::size_t>(cov_idx)];
             //// (cut CV1 (e): a reader is counted only; the covariance's node sums every reader's adds, CV1)
             cov_slot.readers_of_the_covariance += 1;
-            gp_fill_the_lower_of_a_covariance(cov_slot, ac::gp_offdiag_owner(st, cov_slot), ldlt_ptr, N);
+            gp_fill_the_lower_of_a_covariance(cov_slot, ac::gp_offdiag_owner(st, cov_slot), ldlt_ptr, N, false);
       } else {
             const stan::math::var* const raw = m.data();
             Sigma_varis = reinterpret_cast<stan::math::vari**>(ac::numbers_of_the_evaluation(N * N));
