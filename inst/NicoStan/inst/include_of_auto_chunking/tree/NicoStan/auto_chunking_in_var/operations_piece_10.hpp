@@ -6011,19 +6011,21 @@ inline stan::math::var gp_bernoulli_glm_direct(const Y& y,
       //// (nico_bernoulli_logit_glm_lpmf: on the predictor L z + alpha, the call's own NicoSIMD pass,
       ////  d log p / d f in the derivative's column; an outcome out of range or a predictor not finite: Stan's
       ////  formulas below, whose checks throw)
+#ifdef NICOSTAN_A4_FUSED
       if constexpr (nico && std::is_same<std::decay_t<Y>, std::vector<int>>::value) {
             if (static_cast<long>(y.size()) == N) {
                   bool bad = false;
                   const double logp = ::nico::chunked_var::kernel_nico_log_glm_of_a_chunk::bernoulli_logit(
                       y.data(), static_cast<int>(N), 0, nullptr, 0, nullptr, work_arena, 0.0, deriv_ptr, nullptr,
                       nullptr, bad);
-                  if (!bad && std::isfinite(logp)) {
+                  if ((bad == false) && std::isfinite(logp)) {
                         return stan::math::var(new gp_bernoulli_glm_vari(
                             logp, chol_idx, N, z_ptr, deriv_ptr, nuis_grad, z_varis,
                             alpha_scalar_vari, alpha_vec_varis));
                   }
             }
       }
+#endif
       if constexpr (std::is_integral<std::decay_t<Y>>::value) {
             signs.setConstant(static_cast<double>(2 * static_cast<int>(y) - 1));
       } else {
@@ -6061,7 +6063,6 @@ inline stan::math::var gp_bernoulli_glm_direct(const Y& y,
           alpha_scalar_vari, alpha_vec_varis));
 
 }
-#ifdef NICOSTAN_A4_FUSED
 template <::nico::chunked_var::call name, bool propto, typename Y, typename M, typename A, typename B>
 inline stan::math::var gp_glm_taken(const Y& y,
                                     const M& m,
@@ -6155,8 +6156,6 @@ inline stan::math::var gp_glm_taken(const Y& y,
       }
 
 }
-#endif
-#ifdef NICOSTAN_A4_FUSED
 template <::nico::chunked_var::call name, bool propto, typename Y, typename M, typename A, typename B, typename S>
 inline stan::math::var gp_glm_taken(const Y& y,
                                     const M& m,
@@ -6178,7 +6177,6 @@ inline stan::math::var gp_glm_taken(const Y& y,
       return stan::math::normal_lpdf<propto>(y, stan::math::add(alpha, f), sigma);
 
 }
-#endif
 template <typename T>
 struct is_plain_var_eigen : std::false_type {};
 template <int Rows, int Cols, int Options>
