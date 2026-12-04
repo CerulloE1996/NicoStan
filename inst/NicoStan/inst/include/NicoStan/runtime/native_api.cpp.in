@@ -2626,11 +2626,12 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     const Model_fn_args_struct Model_args_as_cpp_struct  = convert_R_List_to_Model_fn_args_struct(Model_args_as_Rcpp_List); //// read-only
     const EHMC_fn_args_struct  EHMC_args_as_cpp_struct   = convert_R_List_EHMC_fn_args_struct(EHMC_args_as_Rcpp_List);
     const EHMC_Metric_struct   EHMC_Metric_as_cpp_struct = convert_R_List_EHMC_Metric_struct(EHMC_Metric_as_Rcpp_List); //// read-only
-    //// replicate these structs for thread-safety as we will be modifying them for burnin:
-    std::vector<Model_fn_args_struct> Model_args_as_cpp_struct_copies_R  = replicate_Model_fn_args_struct( Model_args_as_cpp_struct, n_threads_R); // read-only
+    //// ONE read-only copy of Model_args and of the metric, read by every sampling chain ([0]), in place of one copy a chain:
+    //// n_threads_R copies of a dense metric fill the L3 cache and RAM with the same numbers
+    std::vector<Model_fn_args_struct> Model_args_as_cpp_struct_copies_R  = replicate_Model_fn_args_struct( Model_args_as_cpp_struct, 1); // shared read-only [0]
     std::vector<EHMC_fn_args_struct>  EHMC_args_as_cpp_struct_copies_R   = replicate_EHMC_fn_args_struct( EHMC_args_as_cpp_struct, n_threads_R); // need to edit these !!
-    std::vector<EHMC_Metric_struct>   EHMC_Metric_as_cpp_struct_copies_R = replicate_EHMC_Metric_struct( EHMC_Metric_as_cpp_struct, n_threads_R); // read-only
-  
+    std::vector<EHMC_Metric_struct>   EHMC_Metric_as_cpp_struct_copies_R = replicate_EHMC_Metric_struct( EHMC_Metric_as_cpp_struct, 1); // shared read-only [0]
+
     ///// Traces:
     const int N = Model_args_as_cpp_struct.N;
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output; // = vec_of_mats<double>(n_params_main, n_iter_R, n_threads_R);
@@ -2638,13 +2639,9 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output_nuisance; // = vec_of_mats<double>(n_nuisance_to_track, n_iter_R, n_threads_R);
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output_log_lik; // = vec_of_mats<double>(N, n_iter_R, n_threads_R);  //// possibly dummy
   
-    //// data copies:
-    std::vector<Eigen::Matrix<int, -1, -1>> y_copies_R = vec_of_mats<int>(y_Eigen_R.rows(),
-                                                                          y_Eigen_R.cols(),
-                                                                          n_threads_R);
-    for (int kk = 0; kk < n_threads_R; kk++) {
-       y_copies_R[kk] = y_Eigen_R;
-    }
+    //// ONE read-only copy of the data, read by every sampling chain ([0]):
+    std::vector<Eigen::Matrix<int, -1, -1>> y_copies_R(1);
+    y_copies_R[0] = y_Eigen_R;
     // const Eigen::Matrix<int, -1, -1> y_copy = y_Eigen_R;
 
     // warmUpThreads(n_threads_R);

@@ -162,14 +162,15 @@ inline  void leapfrog_integrator_dense_M_standard_HMC_main_InPlace(    Eigen::Ma
 
       const auto grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);   //// a view of lp_and_grad_outs, filled in place by fn_lp_grad_InPlace (no copy)
 
+      //// opening half kick, once before the first step (the interior kicks are fused below: L+1 dense products a trajectory, not 2L)
+      if (L_ii > 0) {
+            velocity_main_vec_proposed_ref.noalias() += (0.5 * eps) * (M_inv_dense_main * grad_main);
+      }
+
       for (int l = 0; l < L_ii; l++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
                 ++(*Model_args_as_cpp_struct.burnin_leapfrog_steps);
             }
-
-            // Update velocity (first half step)
-            //Eigen::Matrix<double, -1, 1> temp_1 = M_inv_dense_main * grad_main;
-            velocity_main_vec_proposed_ref.noalias() += (0.5 * eps) * (M_inv_dense_main * grad_main);   //// one GEMV into the velocity, no product temporary
 
             //// updae params by full step
             theta_main_vec_proposed_ref.array()  +=  eps *     velocity_main_vec_proposed_ref.array() ;
@@ -191,9 +192,8 @@ inline  void leapfrog_integrator_dense_M_standard_HMC_main_InPlace(    Eigen::Ma
             if (!std::isfinite(lp_and_grad_outs(0))) return; 
             //// grad_main =   lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);   (grad_main is a view of lp_and_grad_outs)
 
-            // Update velocity (second half step)
-            //Eigen::Matrix<double, -1, 1> temp_2 = M_inv_dense_main * grad_main;
-            velocity_main_vec_proposed_ref.noalias() += (0.5 * eps) * (M_inv_dense_main * grad_main);   //// one GEMV into the velocity, no product temporary
+            //// closing half kick fused with the next step's opening half kick: a full kick, and a half kick after the last step
+            velocity_main_vec_proposed_ref.noalias() += ((l + 1 < L_ii) ? eps : (0.5 * eps)) * (M_inv_dense_main * grad_main);
 
       } // End of leapfrog steps
 

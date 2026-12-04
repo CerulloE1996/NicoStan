@@ -654,9 +654,9 @@ public:
                                  rng_nuisance_i.seed(seed_nuisance_int_i); // set / re-set the seed
                            #endif
                           
-                           const int N = Model_args_as_cpp_struct_copies[i].N;
-                           const int n_nuisance =  Model_args_as_cpp_struct_copies[i].n_nuisance;
-                           const int n_params_main = Model_args_as_cpp_struct_copies[i].n_params_main;
+                           const int N = Model_args_as_cpp_struct_copies[0].N;
+                           const int n_nuisance =  Model_args_as_cpp_struct_copies[0].n_nuisance;
+                           const int n_params_main = Model_args_as_cpp_struct_copies[0].n_params_main;
                           
                            // thread_local stan::math::ChainableStack ad_tape; // bookmark - thread_local works on Linux but not sure about WIndows (also is it needed on Linux?)
                            stan::math::ChainableStack ad_tape;     // bookmark - thread_local works on Linux but not sure about WIndows (also is it needed on Linux?)
@@ -696,8 +696,8 @@ public:
                              
                                            auto t_load_0 = std::chrono::steady_clock::now();
                                            //// (each chain's own model, before the model shared by the chains:)
-                                           // Stan_model_struct  Stan_model_as_cpp_struct = fn_load_Stan_model_and_data(  Model_args_as_cpp_struct_copies[i].model_so_file,
-                                           //                                                                             Model_args_as_cpp_struct_copies[i].json_file_path,
+                                           // Stan_model_struct  Stan_model_as_cpp_struct = fn_load_Stan_model_and_data(  Model_args_as_cpp_struct_copies[0].model_so_file,
+                                           //                                                                             Model_args_as_cpp_struct_copies[0].json_file_path,
                                            //                                                                             seed_main_int_i);
                                            //// (the model shared by the chains: a copy of its handle and
                                            ////  pointers, never destroyed by the chain)
@@ -708,8 +708,8 @@ public:
                                            g_n_load += 1;
                                                                           
                                                                           
-                                           // Stan_model_struct  Stan_model_as_cpp_struct = fn_load_Stan_model_and_data( Model_args_as_cpp_struct_copies[i].model_so_file,
-                                           //                                                                            Model_args_as_cpp_struct_copies[i].json_file_path,
+                                           // Stan_model_struct  Stan_model_as_cpp_struct = fn_load_Stan_model_and_data( Model_args_as_cpp_struct_copies[0].model_so_file,
+                                           //                                                                            Model_args_as_cpp_struct_copies[0].json_file_path,
                                            //                                                                            seed_main_int_i);
                                       
                                            //////////////////////////////// perform iterations for chain i:
@@ -743,9 +743,9 @@ public:
                                                                                      Model_type,  sample_nuisance,
                                                                                      force_autodiff, force_PartialLog,  multi_attempts,  
                                                                                      n_nuisance_to_track, 
-                                                                                     y_copies[i],
+                                                                                     y_copies[0],
                                                                                      // y_copy,
-                                                                                     Model_args_as_cpp_struct_copies[i],
+                                                                                     Model_args_as_cpp_struct_copies[0],
                                                                                      EHMC_args_as_cpp_struct_copies[i],
                                                                                      metric_of_every_chain,
                                                                                      Stan_model_as_cpp_struct, 
@@ -766,9 +766,9 @@ public:
                                                                     multi_attempts,
                                                                     HMC_inputs[i].main_theta_vec(),
                                                                     HMC_inputs[i].us_theta_vec(),
-                                                                    y_copies[i],
+                                                                    y_copies[0],
                                                                     "all",
-                                                                    Model_args_as_cpp_struct_copies[i],
+                                                                    Model_args_as_cpp_struct_copies[0],
                                                                     Stan_model_as_cpp_struct,
                                                                     LC_MVP_ws_structs_double_vec[i],
                                                                     n_threads_WCP);
@@ -783,7 +783,7 @@ public:
                                            ////  before the first iteration, as LC_MVP_workspace_struct: two sizing
                                            ////  gradients at the starting state, the workspace allocated, two
                                            ////  gradients that fill it, then sealed)
-                                           if (Model_args_as_cpp_struct_copies[i].auto_chunking
+                                           if (Model_args_as_cpp_struct_copies[0].auto_chunking
                                                && (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain == nullptr)) {
                                                  throw std::runtime_error("auto-chunking: the model library has no nicostan_bs_allocate_the_workspace_of_the_chain, nicostan_bs_seal_the_workspace_of_the_chain, nicostan_bs_recover_the_memory_of_the_chain or nicostan_bs_the_workspace_of_the_chain_is_sealed; rebuild it with the current NicoStan headers");
                                            }
@@ -845,9 +845,9 @@ public:
                                                                           multi_attempts,
                                                                           HMC_inputs[i].main_theta_vec(),
                                                                           HMC_inputs[i].us_theta_vec(),
-                                                                          y_copies[i],
+                                                                          y_copies[0],
                                                                           "all",
-                                                                          Model_args_as_cpp_struct_copies[i],
+                                                                          Model_args_as_cpp_struct_copies[0],
                                                                           Stan_model_as_cpp_struct,
                                                                           LC_MVP_ws_structs_double_vec[i],
                                                                           n_threads_WCP);
@@ -946,9 +946,9 @@ public:
                                                                                      Model_type,  sample_nuisance, 
                                                                                      force_autodiff, force_PartialLog,  multi_attempts,  
                                                                                      n_nuisance_to_track, 
-                                                                                     y_copies[i],
+                                                                                     y_copies[0],
                                                                                      // y_copy,
-                                                                                     Model_args_as_cpp_struct_copies[i],
+                                                                                     Model_args_as_cpp_struct_copies[0],
                                                                                      EHMC_args_as_cpp_struct_copies[i], 
                                                                                      metric_of_every_chain,
                                                                                      Stan_model_as_cpp_struct, 
@@ -969,9 +969,9 @@ public:
                                                                      multi_attempts,
                                                                      HMC_inputs[i].main_theta_vec(),
                                                                      HMC_inputs[i].us_theta_vec(),
-                                                                     y_copies[i],
+                                                                     y_copies[0],
                                                                      "all",
-                                                                     Model_args_as_cpp_struct_copies[i],
+                                                                     Model_args_as_cpp_struct_copies[0],
                                                                      Stan_model_as_cpp_struct,
                                                                      LC_MVP_ws_structs_double_vec[i],
                                                                      n_threads_WCP);

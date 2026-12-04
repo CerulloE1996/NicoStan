@@ -67,13 +67,19 @@ inline  void leapfrog_integrator_dense_M_standard_HMC_dual_InPlace(           Ei
                
                const auto grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);   //// a view of lp_and_grad_outs, filled in place (no copy)
                
+               //// opening half kick of the main params, once before the first step (the interior main kicks are fused below:
+               //// L+1 dense products a trajectory, not 2L)
+               if (L_ii > 0) {
+                         Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;   //// (the product into the chain runtime workspace's vector, made before sampling)
+                         M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main;
+                         velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main;
+               }
+
                for (int l = 0; l < L_ii; l++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
                 ++(*Model_args_as_cpp_struct.burnin_leapfrog_steps);
             }
-                 
-                         // Update velocity (first half step) - main params
-                         { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
+
                          // Update velocity (first half step) - nuisance params
                          velocity_us_vec_proposed_ref.array() += (0.5 * eps * lp_and_grad_outs.segment(1, n_nuisance).array()  * M_inv_us_vec.array());
                          
@@ -96,8 +102,8 @@ inline  void leapfrog_integrator_dense_M_standard_HMC_dual_InPlace(           Ei
                          if (!std::isfinite(lp_and_grad_outs(0))) return; 
                          //// grad_main =  ( lp_and_grad_outs.segment(1 + n_nuisance, n_params_main).array()).matrix();   (grad_main is a view now)
                          
-                         // Update velocity (second half step)
-                         { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
+                         //// closing half kick of the main params fused with the next step's opening half kick: a full kick, and a half kick after the last step
+                         { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += ((l + 1 < L_ii) ? eps : (0.5 * eps)) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
                          // Update velocity (first half step) - nuisance params
                          velocity_us_vec_proposed_ref.array() += (0.5 * eps * lp_and_grad_outs.segment(1, n_nuisance).array()  * M_inv_us_vec.array());
                  
@@ -957,13 +963,19 @@ inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eigen::Mat
         //// (true once the gradient call of a step has made the nuisance step that follows it)
         bool nuisance_step_made_with_the_gradient = false;
         
+        //// opening half kick of the main params, once before the first step (the interior main kicks are fused below:
+        //// L+1 dense products a trajectory, not 2L)
+        if (L_ii > 0) {
+               Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;   //// (the product into the chain runtime workspace's vector, made before sampling)
+               M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main;
+               velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main;
+        }
+
         for (int l = 0; l < L_ii; l++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
                 ++(*Model_args_as_cpp_struct.burnin_leapfrog_steps);
             }
-          
-               { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
-               
+
                theta_main_vec_proposed_ref.array() += eps * velocity_main_vec_proposed_ref.array();
                
                //// the nuisance (closing half kick of the previous step,) half kick and rotation, in one pass
@@ -1037,8 +1049,9 @@ inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_InPlace(   Eigen::Mat
                if (!std::isfinite(lp_and_grad_outs(0))) return;
                //// grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);   (grad_main is a view now)
                
-               { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
-               
+               //// closing half kick of the main params fused with the next step's opening half kick: a full kick, and a half kick after the last step
+               { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += ((l + 1 < L_ii) ? eps : (0.5 * eps)) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
+
                //// (the nuisance closing half kick: in the next step's pass, or below after the last step)
         }
         
@@ -1185,15 +1198,20 @@ inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us
         //// (true once the gradient call of a step has made the nuisance step that follows it)
         bool nuisance_step_made_with_the_gradient = false;
         
+        //// ---- Half kick: main, once before the first step (the interior main kicks are fused below: L+1 dense products
+        ////      a trajectory, not 2L) ----
+        if (L_ii > 0) {
+                Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector;   //// (the product into the chain runtime workspace's vector, made before sampling)
+                M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main;
+                velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main;
+        }
+
         for (int l = 0; l < L_ii; l++) {
             if (Model_args_as_cpp_struct.burnin_leapfrog_steps != nullptr) {
                 ++(*Model_args_as_cpp_struct.burnin_leapfrog_steps);
             }
-          
-                // ---- Half kick: main (UNCHANGED; from the second step on, the previous step's closing half kick
-                //      of the main parameters was already applied at the end of that step) ----
-                { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
-                
+
+
                 // ---- Position update: main (UNCHANGED) ----
                 theta_main_vec_proposed_ref.array() += eps * velocity_main_vec_proposed_ref.array();
                 
@@ -1301,8 +1319,8 @@ inline void leapfrog_integrator_dense_M_diffusion_HMC_dual_Id_M_us_zero_theta_us
                 if (!std::isfinite(lp_and_grad_outs(0))) return;
                 //// grad_main = lp_and_grad_outs.segment(1 + n_nuisance, n_params_main);   (grad_main is a view now)
                 
-                // ---- Half kick: main (UNCHANGED) ----
-                { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += (0.5 * eps) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
+                // ---- Half kick: main, fused with the next step's opening half kick: a full kick, and a half kick after the last step ----
+                { Eigen::Matrix<double, -1, 1>& M_inv_times_grad_main = fn_chain_runtime_workspace(LC_MVP_ws_structs).dense_metric_times_a_main_vector; M_inv_times_grad_main.noalias() = M_inv_dense_main * grad_main; velocity_main_vec_proposed_ref += ((l + 1 < L_ii) ? eps : (0.5 * eps)) * M_inv_times_grad_main; }   //// (the product into the chain runtime workspace's vector, made before sampling)
                 
                 // ---- Half kick: nuisance (with new theta): applied in the next step's pass, or below after the
                 //      last step ----
