@@ -46,6 +46,65 @@ struct ub_constrain_run_by_chunks {
             }
 
       }
+      template <bool Jacobian>
+      inline void forward_chunk(const double* const y_ptr,
+                                double* const x_vals,
+                                double* const x_adjs,
+                                const long n,
+                                double& jacobian_sum) const {
+
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
+            x_arr = ub - y_arr.exp();
+            a_arr.setZero();
+            if constexpr (Jacobian) jacobian_sum += y_arr.sum();
+
+      }
+      inline void reverse_chunk(const double* const y_ptr,
+                                const double* const x_vals,
+                                const double* const x_adjs,
+                                const double lp_adj,
+                                const bool with_jacobian,
+                                double* const g_out,
+                                const bool overwrite,
+                                const long n) const {
+
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(g_out, n);
+            if (ub == 0.0) {
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
+                  if (with_jacobian) {
+                        if (overwrite) {
+                              g_arr = a_arr * x_arr + lp_adj;
+                        } else {
+                              g_arr += a_arr * x_arr + lp_adj;
+                        }
+                  } else {
+                        if (overwrite) {
+                              g_arr = a_arr * x_arr;
+                        } else {
+                              g_arr += a_arr * x_arr;
+                        }
+                  }
+            } else {
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr, n);
+                  if (with_jacobian) {
+                        if (overwrite) {
+                              g_arr = a_arr * (-y_arr.exp()) + lp_adj;
+                        } else {
+                              g_arr += a_arr * (-y_arr.exp()) + lp_adj;
+                        }
+                  } else {
+                        if (overwrite) {
+                              g_arr = a_arr * (-y_arr.exp());
+                        } else {
+                              g_arr += a_arr * (-y_arr.exp());
+                        }
+                  }
+            }
+
+      }
 
 };
 
@@ -151,29 +210,37 @@ public:
             stan::math::internal::nicostan_nuisance_block_t* const block =
                   into_the_block ? stan::math::internal::nicostan_nuisance_block_of_this_chain() : nullptr;
             double ub_adj_sum = 0.0;
-            for (long s = 0; s < rows_; s += rows_of_a_chunk_) {
+            for (long s = 0L; s < rows_; s += rows_of_a_chunk_) {
                   const long e = std::min(rows_, s + rows_of_a_chunk_);
+                  const long n = e - s;
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjoints_ + s, n);
                   if (into_the_block) {
                         double* const g = y_.block_gradient + s;
-                        if (stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, g, e - s)) {
-                              for (long i = s; i < e; i++) {
-                                    g[i - s] = Jacobian ? (x_adjoints_[i] * neg_exp_y_[i] + lp_adj) : (x_adjoints_[i] * neg_exp_y_[i]);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> neg_ex_arr(neg_exp_y_ + s, n);
+                        Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(g, n);
+                        if (stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, g, n)) {
+                              if constexpr (Jacobian) {
+                                    g_arr = a_arr * neg_ex_arr + lp_adj;
+                              } else {
+                                    g_arr = a_arr * neg_ex_arr;
                               }
                         } else {
-                              for (long i = s; i < e; i++) {
-                                    g[i - s] += Jacobian ? (x_adjoints_[i] * neg_exp_y_[i] + lp_adj) : (x_adjoints_[i] * neg_exp_y_[i]);
+                              if constexpr (Jacobian) {
+                                    g_arr += a_arr * neg_ex_arr + lp_adj;
+                              } else {
+                                    g_arr += a_arr * neg_ex_arr;
                               }
                         }
                   } else if (y_vars != nullptr) {
-                        for (long i = s; i < e; i++) {
+                        for (long i = s; i < e; i += 1L) {
                               y_vars[i].vi_->adj_ += Jacobian ? (x_adjoints_[i] * neg_exp_y_[i] + lp_adj) : (x_adjoints_[i] * neg_exp_y_[i]);
                         }
                   } else {
-                        for (long i = s; i < e; i++) {
+                        for (long i = s; i < e; i += 1L) {
                               y_.add_to_the_adjoint(i, Jacobian ? (x_adjoints_[i] * neg_exp_y_[i] + lp_adj) : (x_adjoints_[i] * neg_exp_y_[i]));
                         }
                   }
-                  for (long i = s; i < e; i++) ub_adj_sum += x_adjoints_[i];
+                  ub_adj_sum += a_arr.sum();
             }
             if (into_the_block) y_.gradient_zeroed_where_first_written = true;
             if (ub_node_ != nullptr) ub_node_->adj_ += ub_adj_sum;
@@ -196,19 +263,18 @@ auto ub_constrain_with_var_ub_by_chunks(const stan::math::var& ub,
       double* const x_adjoints = ac::numbers_of_the_evaluation(R);
       double* const neg_exp_y = ac::numbers_of_the_evaluation(R);
       double lp_sum = 0.0;
-      for (long s = 0; s < R; s += rows_of_a_chunk) {
+      for (long s = 0L; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
             const long n = e - s;
             fill_the_rows_of(y_o, y, s, n);
             const auto y_of_the_chunk = values_of_the_chunk(y_o, y, s, n);
-            for (long i = s; i < e; i++) {
-                  const double v = y_of_the_chunk[i - s];
-                  const double neg_ex = -std::exp(v);
-                  x_values[i] = ub_val + neg_ex;
-                  x_adjoints[i] = 0.0;
-                  neg_exp_y[i] = neg_ex;
-                  if constexpr (Jacobian) lp_sum += v;
-            }
+            Eigen::Map<Eigen::Array<double, -1, 1>> neg_ex_arr(neg_exp_y + s, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> x_arr(x_values + s, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjoints + s, n);
+            neg_ex_arr = -y_of_the_chunk.exp();
+            x_arr = ub_val + neg_ex_arr;
+            a_arr.setZero();
+            if constexpr (Jacobian) lp_sum += y_of_the_chunk.sum();
       }
       auto* const node = new node_of_ub_constrain_with_var_ub<Jacobian>(lp_sum, y_o, neg_exp_y, x_adjoints, ub.vi_, R,
                                                                         rows_of_a_chunk);

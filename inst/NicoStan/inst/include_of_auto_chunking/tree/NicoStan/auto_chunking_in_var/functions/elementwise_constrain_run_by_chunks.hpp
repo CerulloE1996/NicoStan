@@ -60,17 +60,31 @@ public:
                   y_gradient = y_.block_gradient;
             }
             const double* const partials = y_.partials;
-            for (long s = 0; s < rows_; s += rows_of_a_chunk_) {
+            for (long s = 0L; s < rows_; s += rows_of_a_chunk_) {
                   const long e = std::min(rows_, s + rows_of_a_chunk_);
-                  for (long i = s; i < e; i++) {
-                        const double d = jacobian_partials_ != nullptr
-                                             ? x_adjoints_[i] * partials[i] + lp_adj * jacobian_partials_[i]
-                                             : x_adjoints_[i] * partials[i];
-                        if (y_vars != nullptr) {
+                  const long n = e - s;
+                  if (y_vars != nullptr) {
+                        for (long i = s; i < e; i += 1L) {
+                              const double d = jacobian_partials_ != nullptr
+                                                   ? x_adjoints_[i] * partials[i] + lp_adj * jacobian_partials_[i]
+                                                   : x_adjoints_[i] * partials[i];
                               y_vars[i].vi_->adj_ += d;
-                        } else if (y_gradient != nullptr) {
-                              y_gradient[i] += d;
+                        }
+                  } else if (y_gradient != nullptr) {
+                        Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(y_gradient + s, n);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjoints_ + s, n);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> p_arr(partials + s, n);
+                        if (jacobian_partials_ != nullptr) {
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> jp_arr(jacobian_partials_ + s, n);
+                              g_arr += a_arr * p_arr + lp_adj * jp_arr;
                         } else {
+                              g_arr += a_arr * p_arr;
+                        }
+                  } else {
+                        for (long i = s; i < e; i += 1L) {
+                              const double d = jacobian_partials_ != nullptr
+                                                   ? x_adjoints_[i] * partials[i] + lp_adj * jacobian_partials_[i]
+                                                   : x_adjoints_[i] * partials[i];
                               y_.add_to_the_adjoint(i, d);
                         }
                   }
@@ -94,6 +108,24 @@ template <typename Of>
 struct constrain_has_the_maths_of_a_row<
     Of, std::void_t<decltype(std::declval<const Of&>().template row<true>(
             0.0, std::declval<double&>(), std::declval<double&>(), std::declval<double&>(), std::declval<double&>()))>>
+    : std::true_type {};
+template <typename Of, typename = void>
+struct constrain_has_chunk_vector : std::false_type {};
+template <typename Of>
+struct constrain_has_chunk_vector<Of,
+    std::void_t<decltype(std::declval<const Of&>().template forward_chunk<true>(static_cast<const double*>(nullptr),
+                                                                                static_cast<double*>(nullptr),
+                                                                                static_cast<double*>(nullptr),
+                                                                                0L,
+                                                                                std::declval<double&>())),
+                decltype(std::declval<const Of&>().reverse_chunk(static_cast<const double*>(nullptr),
+                                                                 static_cast<const double*>(nullptr),
+                                                                 static_cast<const double*>(nullptr),
+                                                                 0.0,
+                                                                 true,
+                                                                 static_cast<double*>(nullptr),
+                                                                 true,
+                                                                 0L))>>
     : std::true_type {};
 
 //// (cut EC1: the node of a constrain whose bounds are the same for every row. It keeps the name's maths Of (its
@@ -150,19 +182,29 @@ public:
                                         && y_.replayed_operation < 0;
             stan::math::internal::nicostan_nuisance_block_t* const block =
                   into_the_block ? stan::math::internal::nicostan_nuisance_block_of_this_chain() : nullptr;
-            for (long s = 0; s < rows_; s += rows_of_a_chunk_) {
+            for (long s = 0L; s < rows_; s += rows_of_a_chunk_) {
                   const long e = std::min(rows_, s + rows_of_a_chunk_);
+                  const long n = e - s;
                   if (into_the_block) {
                         double* const g = y_.block_gradient + s;
-                        if (stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, g, e - s)) {
-                              for (long i = s; i < e; i++) g[i - s] = d_of_the_row(i);
+                        const bool overwrite = stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, g, n);
+                        if constexpr (constrain_has_chunk_vector<Of>::value) {
+                              if (y_.block_values != nullptr) {
+                                    of_.reverse_chunk(y_.block_values + s, x_values_ + s, x_adjoints_ + s, lp_adj, with_the_jacobian_, g, overwrite, n);
+                              } else if (overwrite) {
+                                    for (long i = s; i < e; i += 1L) g[i - s] = d_of_the_row(i);
+                              } else {
+                                    for (long i = s; i < e; i += 1L) g[i - s] += d_of_the_row(i);
+                              }
+                        } else if (overwrite) {
+                              for (long i = s; i < e; i += 1L) g[i - s] = d_of_the_row(i);
                         } else {
-                              for (long i = s; i < e; i++) g[i - s] += d_of_the_row(i);
+                              for (long i = s; i < e; i += 1L) g[i - s] += d_of_the_row(i);
                         }
                   } else if (y_vars != nullptr) {
-                        for (long i = s; i < e; i++) y_vars[i].vi_->adj_ += d_of_the_row(i);
+                        for (long i = s; i < e; i += 1L) y_vars[i].vi_->adj_ += d_of_the_row(i);
                   } else {
-                        for (long i = s; i < e; i++) y_.add_to_the_adjoint(i, d_of_the_row(i));
+                        for (long i = s; i < e; i += 1L) y_.add_to_the_adjoint(i, d_of_the_row(i));
                   }
             }
             //// (its rows are recorded now: a later add_to_the_adjoint on this copy never zeroes them again)
@@ -237,11 +279,16 @@ stan::plain_type_t<T> elementwise_constrain_by_chunks(const Of& of,
             //// (the chunk's free values as Stan's own body reads them: one Map in place for an arena column at stride 1,
             ////  else the operand's piece of the one workspace of the chunks, taken once a chunk)
             const auto y_of_the_chunk = values_of_the_chunk(y_o, y, s, n);
-            for (long i = s; i < e; i++) {
-                  if constexpr (bounds_of_the_constrain_differ_by_row<Of>::value) {
-                        one_row(of.at(i), i, y_of_the_chunk[i - s]);
-                  } else {
-                        one_row(of, i, y_of_the_chunk[i - s]);
+            if constexpr (partials_made_again && constrain_has_chunk_vector<Of>::value
+                          && (stan::is_stan_scalar<std::decay_t<T>>::value == false)) {
+                  of.template forward_chunk<Jacobian>(y_of_the_chunk.data(), x_values + s, x_adjoints + s, n, jacobian);
+            } else {
+                  for (long i = s; i < e; i += 1L) {
+                        if constexpr (bounds_of_the_constrain_differ_by_row<Of>::value) {
+                              one_row(of.at(i), i, y_of_the_chunk[i - s]);
+                        } else {
+                              one_row(of, i, y_of_the_chunk[i - s]);
+                        }
                   }
             }
       }
