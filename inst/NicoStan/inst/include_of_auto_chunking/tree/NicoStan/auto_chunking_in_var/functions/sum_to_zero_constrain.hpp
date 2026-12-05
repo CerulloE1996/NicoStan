@@ -49,19 +49,34 @@ public:
                   the_chunks_decide = y_.gradient_zeroed_where_first_written == false;
             }
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
-            for (long s = 0; s < N_; s += rows_of_a_chunk_) {
+            for (long s = 0L; s < N_; s += rows_of_a_chunk_) {
                   const long e = std::min(N_, s + rows_of_a_chunk_);
                   const bool assigned = the_chunks_decide
                                         && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  for (long i = s; i < e; i++) {
-                        const double n = static_cast<double>(i + 1);
-                        sum_u_adj += z_adjoints_[i];
-                        const double v_adj = -z_adjoints_[i + 1] * n;
-                        const double w_adj = v_adj + sum_u_adj;
-                        if (y_adds != nullptr) {
-                              if (assigned) y_adds[i] = w_adj / std::sqrt(n * (n + 1)); else y_adds[i] += w_adj / std::sqrt(n * (n + 1));
+                  if (y_adds != nullptr) {
+                        if (assigned) {
+                              for (long i = s; i < e; i += 1L) {
+                                    sum_u_adj += z_adjoints_[i];
+                                    y_adds[i] = sum_u_adj - z_adjoints_[i + 1L] * static_cast<double>(i + 1L);
+                              }
+                              for (long i = s; i < e; i += 1L) {
+                                    const double n = static_cast<double>(i + 1L);
+                                    y_adds[i] /= std::sqrt(n * (n + 1.0));
+                              }
                         } else {
-                              y_.add_to_the_adjoint(i, w_adj / std::sqrt(n * (n + 1)));
+                              for (long i = s; i < e; i += 1L) {
+                                    const double n = static_cast<double>(i + 1L);
+                                    sum_u_adj += z_adjoints_[i];
+                                    const double w_adj = sum_u_adj - z_adjoints_[i + 1L] * n;
+                                    y_adds[i] += w_adj / std::sqrt(n * (n + 1.0));
+                              }
+                        }
+                  } else {
+                        for (long i = s; i < e; i += 1L) {
+                              const double n = static_cast<double>(i + 1L);
+                              sum_u_adj += z_adjoints_[i];
+                              const double w_adj = sum_u_adj - z_adjoints_[i + 1L] * n;
+                              y_.add_to_the_adjoint(i, w_adj / std::sqrt(n * (n + 1.0)));
                         }
                   }
             }
@@ -94,17 +109,35 @@ stan::plain_type_t<T> sum_to_zero_constrain_by_chunks(const T& y) {
       //// (Stan's forward loop, i = N down to 1, chunk by chunk from the last chunk of y's rows; sum_w carried; before
       ////  step i, sum_w is stock's sum of steps N to i + 1, the term stock's step i + 1 added into z[i])
       double sum_w = 0.0;
-      const long last_start = ((N - 1) / rows_of_a_chunk) * rows_of_a_chunk;
-      for (long s = last_start; s >= 0; s -= rows_of_a_chunk) {
+      const long last_start = ((N - 1L) / rows_of_a_chunk) * rows_of_a_chunk;
+      for (long s = last_start; s >= 0L; s -= rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
-            fill_the_rows_of(y_o, y, s, e - s);
-            for (long k = e - 1; k >= s; k--) {
-                  const long i = k + 1;
-                  const double n = static_cast<double>(i);
-                  const double w = y_o.value(k) * stan::math::inv_sqrt(n * (n + 1));
-                  z_values[i] = (0.0 + sum_w) - w * n;
-                  z_adjoints[i] = 0.0;
-                  sum_w += w;
+            const long c = e - s;
+            fill_the_rows_of(y_o, y, s, c);
+            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
+                  const auto y_arr = values_of_the_chunk(y_o, y, s, c);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> w_arr(z_adjoints + s + 1L, c);
+                  for (long j = 0L; j < c; j += 1L) {
+                        const long i = s + j + 1L;
+                        z_adjoints[i] = static_cast<double>(i) * static_cast<double>(i + 1L);
+                  }
+                  w_arr = y_arr / w_arr.sqrt();
+                  for (long k = e - 1L; k >= s; k -= 1L) {
+                        const long i = k + 1L;
+                        const double w = z_adjoints[i];
+                        z_values[i] = (0.0 + sum_w) - w * static_cast<double>(i);
+                        sum_w += w;
+                  }
+                  w_arr.setZero();
+            } else {
+                  for (long k = e - 1L; k >= s; k -= 1L) {
+                        const long i = k + 1L;
+                        const double n = static_cast<double>(i);
+                        const double w = y_o.value(k) * stan::math::inv_sqrt(n * (n + 1.0));
+                        z_values[i] = (0.0 + sum_w) - w * n;
+                        z_adjoints[i] = 0.0;
+                        sum_w += w;
+                  }
             }
       }
       z_values[0] = 0.0 + sum_w;

@@ -57,21 +57,37 @@ public:
             }
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             const long last_start = ((N_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
+            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
                   const long e = std::min(N_, s + rows_of_a_chunk_);
                   const bool assigned = the_chunks_decide
                                         && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  for (long n = e - 1; n >= s; n--) {
-                        rolling_adjoint_sum += x_adjoints_[n];
-                        //// (cut EX1: exp(y_n) from the forward, not taken again)
-                        // double y_adj_n = std::exp(y_.value(n)) * rolling_adjoint_sum;
-                        double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
-                        if constexpr (Jacobian) {
-                              y_adj_n += lp_adj;
-                        }
-                        if (y_adds != nullptr) {
-                              if (assigned) y_adds[n] = y_adj_n; else y_adds[n] += y_adj_n;
+                  if (y_adds != nullptr) {
+                        if (assigned) {
+                              for (long n = e - 1L; n >= s; n -= 1L) {
+                                    rolling_adjoint_sum += x_adjoints_[n];
+                                    double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
+                                    if constexpr (Jacobian) {
+                                          y_adj_n += lp_adj;
+                                    }
+                                    y_adds[n] = y_adj_n;
+                              }
                         } else {
+                              for (long n = e - 1L; n >= s; n -= 1L) {
+                                    rolling_adjoint_sum += x_adjoints_[n];
+                                    double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
+                                    if constexpr (Jacobian) {
+                                          y_adj_n += lp_adj;
+                                    }
+                                    y_adds[n] += y_adj_n;
+                              }
+                        }
+                  } else {
+                        for (long n = e - 1L; n >= s; n -= 1L) {
+                              rolling_adjoint_sum += x_adjoints_[n];
+                              double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
+                              if constexpr (Jacobian) {
+                                    y_adj_n += lp_adj;
+                              }
                               y_.add_to_the_adjoint(n, y_adj_n);
                         }
                   }
@@ -107,17 +123,31 @@ stan::plain_type_t<T> positive_ordered_constrain_by_chunks(const T& y,
       ////  the sum of y, summed into one number)
       double jacobian = 0.0;
       double running_x = 0.0;
-      for (long s = 0; s < N; s += rows_of_a_chunk) {
+      for (long s = 0L; s < N; s += rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
-            fill_the_rows_of(y_o, y, s, e - s);
-            for (long n = s; n < e; n++) {
-                  const double exp_y_n = std::exp(y_o.value(n));
-                  exp_y[n] = exp_y_n;
-                  running_x = (n == 0) ? exp_y_n : running_x + exp_y_n;
-                  x_values[n] = running_x;
-                  x_adjoints[n] = 0.0;
+            const long c = e - s;
+            fill_the_rows_of(y_o, y, s, c);
+            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
+                  const auto y_arr = values_of_the_chunk(y_o, y, s, c);
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(exp_y + s, c) = y_arr.exp();
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, c).setZero();
                   if constexpr (Jacobian) {
-                        jacobian += y_o.value(n);
+                        jacobian += y_arr.sum();
+                  }
+                  for (long n = s; n < e; n += 1L) {
+                        running_x = (n == 0L) ? exp_y[0] : (running_x + exp_y[n]);
+                        x_values[n] = running_x;
+                  }
+            } else {
+                  for (long n = s; n < e; n += 1L) {
+                        const double exp_y_n = std::exp(y_o.value(n));
+                        exp_y[n] = exp_y_n;
+                        running_x = (n == 0L) ? exp_y_n : running_x + exp_y_n;
+                        x_values[n] = running_x;
+                        x_adjoints[n] = 0.0;
+                        if constexpr (Jacobian) {
+                              jacobian += y_o.value(n);
+                        }
                   }
             }
       }

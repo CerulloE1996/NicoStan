@@ -72,43 +72,56 @@ public:
                   }
             }
             double dot = 0.0;
-            for (long s = 0; s < K_; s += rows_of_a_chunk_) {
-                  const long e = std::min(K_, s + rows_of_a_chunk_);
-                  for (long i = s; i < e; i++) {
-                        dot += (y_values != nullptr ? y_values[i] : y_.value(i)) * x_adjoints_[i];
+            if (y_values != nullptr) {
+                  for (long s = 0L; s < K_; s += rows_of_a_chunk_) {
+                        const long c = std::min(K_ - s, rows_of_a_chunk_);
+                        Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_values + s, c);
+                        Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjoints_ + s, c);
+                        dot += (y_arr * a_arr).sum();
+                  }
+            } else {
+                  for (long s = 0L; s < K_; s += rows_of_a_chunk_) {
+                        const long e = std::min(K_, s + rows_of_a_chunk_);
+                        for (long i = s; i < e; i += 1L) {
+                              dot += y_.value(i) * x_adjoints_[i];
+                        }
                   }
             }
+            const double inv_r = 1.0 / r_;
             const double dot_over_r_cubed = dot / (r_ * r_ * r_);
             const double dot_self_adj = -0.5 * lp_adj;
+            const double y_coeff = (Jacobian ? (2.0 * dot_self_adj) : 0.0) - dot_over_r_cubed;
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             for (long s = 0; s < K_; s += rows_of_a_chunk_) {
                   const long e = std::min(K_, s + rows_of_a_chunk_);
                   //// (cut UV1: rows first written are assigned by the first write of each row, then added into as before;
                   ////  0 + A is A, so (0 + A) + B is the same double)
+                  const long c = e - s;
                   const bool assigned = the_chunks_decide
-                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  for (long i = s; i < e; i++) {
-                        const double y_i = y_values != nullptr ? y_values[i] : y_.value(i);
-                        if (y_adds != nullptr) {
-                              if constexpr (Jacobian) {
-                                    if (assigned) {
-                                          y_adds[i] = (2.0 * dot_self_adj) * y_i;
-                                    } else {
-                                          y_adds[i] += (2.0 * dot_self_adj) * y_i;
-                                    }
-                                    y_adds[i] += x_adjoints_[i] / r_ - y_i * dot_over_r_cubed;
-                              } else {
-                                    if (assigned) {
-                                          y_adds[i] = x_adjoints_[i] / r_ - y_i * dot_over_r_cubed;
-                                    } else {
-                                          y_adds[i] += x_adjoints_[i] / r_ - y_i * dot_over_r_cubed;
-                                    }
+                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, c);
+                  if (y_values != nullptr && y_adds != nullptr) {
+                        Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_values + s, c);
+                        Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjoints_ + s, c);
+                        Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(y_adds + s, c);
+                        if (assigned) {
+                              g_arr = a_arr * inv_r + y_arr * y_coeff;
+                        } else {
+                              g_arr += a_arr * inv_r + y_arr * y_coeff;
+                        }
+                  } else if (y_adds != nullptr) {
+                        if (assigned) {
+                              for (long i = s; i < e; i += 1L) {
+                                    y_adds[i] = x_adjoints_[i] * inv_r + y_.value(i) * y_coeff;
                               }
                         } else {
-                              if constexpr (Jacobian) {
-                                    y_.add_to_the_adjoint(i, (2.0 * dot_self_adj) * y_i);
+                              for (long i = s; i < e; i += 1L) {
+                                    y_adds[i] += x_adjoints_[i] * inv_r + y_.value(i) * y_coeff;
                               }
-                              y_.add_to_the_adjoint(i, x_adjoints_[i] / r_ - y_i * dot_over_r_cubed);
+                        }
+                  } else {
+                        for (long i = s; i < e; i += 1L) {
+                              const double y_i = y_values != nullptr ? y_values[i] : y_.value(i);
+                              y_.add_to_the_adjoint(i, x_adjoints_[i] * inv_r + y_i * y_coeff);
                         }
                   }
             }
@@ -172,12 +185,20 @@ stan::plain_type_t<T> unit_vector_constrain_by_chunks(const T& y,
       }
       const double r = std::sqrt(sum_of_squares);
       //// (the second pass, chunk by chunk: stock's res = arena_y_val / r, row by row)
-      for (long s = 0; s < K; s += rows_of_a_chunk) {
+      const double inv_r = 1.0 / r;
+      for (long s = 0L; s < K; s += rows_of_a_chunk) {
             const long e = std::min(K, s + rows_of_a_chunk);
-            fill_the_rows_of(y_o, y, s, e - s);
-            for (long i = s; i < e; i++) {
-                  x_values[i] = y_o.value(i) / r;
-                  x_adjoints[i] = 0.0;
+            const long c = e - s;
+            fill_the_rows_of(y_o, y, s, c);
+            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
+                  const auto y_arr = values_of_the_chunk(y_o, y, s, c);
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(x_values + s, c) = y_arr * inv_r;
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, c).setZero();
+            } else {
+                  for (long i = s; i < e; i += 1L) {
+                        x_values[i] = y_o.value(i) * inv_r;
+                        x_adjoints[i] = 0.0;
+                  }
             }
       }
       const double jacobian = Jacobian ? -0.5 * sum_of_squares : 0.0;
