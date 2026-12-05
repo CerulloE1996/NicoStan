@@ -109,10 +109,10 @@ public:
                                                                } else if (scaled_y > -20.0) {
                                                                      lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
                                                                } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
-                                                                     const double x4 = std::pow(scaled_y, 4);
-                                                                     const double x6 = std::pow(scaled_y, 6);
-                                                                     const double x8 = std::pow(scaled_y, 8);
-                                                                     const double x10 = std::pow(scaled_y, 10);
+                                                                     const double x4 = x2 * x2;
+                                                                     const double x6 = x4 * x2;
+                                                                     const double x8 = x4 * x4;
+                                                                     const double x10 = x8 * x2;
                                                                      const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
                                                                                            + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
                                                                                            + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
@@ -128,49 +128,49 @@ public:
                                                                if (scaled_y > 2.9) {
                                                                      const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = stan::math::INV_SQRT_PI
                                                                               / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
                                                                                  + 1.453152027 * t2 * t - 1.061405429 * t4);
                                                                } else if (scaled_y > 2.5) {
                                                                      const double t = scaled_y - 2.7;
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
                                                                               - 0.008029540137 * t2 * t + 0.008232190507 * t4
-                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * (t4 * t2);
                                                                } else if (scaled_y > 2.1) {
                                                                      const double t = scaled_y - 2.3;
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
                                                                               - 0.03326906904 * t2 * t + 0.02482478940 * t4
-                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * (t4 * t2);
                                                                } else if (scaled_y > 1.5) {
                                                                      const double t = scaled_y - 1.85;
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
                                                                               - 0.09274533184 * t2 * t + 0.03543327418 * t4
-                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * (t4 * t2);
                                                                } else if (scaled_y > 0.8) {
                                                                      const double t = scaled_y - 1.15;
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
                                                                               - 0.09748053605 * t2 * t - 0.04347986191 * t4
-                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * (t4 * t2);
                                                                } else if (scaled_y > 0.1) {
                                                                      const double t = scaled_y - 0.45;
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
                                                                               + 0.04700850676 * t2 * t - 0.03478651979 * t4
-                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * (t4 * t2);
                                                                } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
                                                                      const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
                                                                      const double t2 = t * t;
-                                                                     const double t4 = std::pow(t, 4);
+                                                                     const double t4 = t2 * t2;
                                                                      dnlcdf = 2.0 * stan::math::INV_SQRT_PI
                                                                               / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
                                                                                  - 1.453152027 * t4 + 1.061405429 * t4 * t);
@@ -381,10 +381,10 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                                                                          } else if (scaled_y > -20.0) {
                                                                                lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
                                                                          } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
-                                                                               const double x4 = std::pow(scaled_y, 4);
-                                                                               const double x6 = std::pow(scaled_y, 6);
-                                                                               const double x8 = std::pow(scaled_y, 8);
-                                                                               const double x10 = std::pow(scaled_y, 10);
+                                                                               const double x4 = x2 * x2;
+                                                                               const double x6 = x4 * x2;
+                                                                               const double x8 = x4 * x4;
+                                                                               const double x10 = x8 * x2;
                                                                                const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
                                                                                                      + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
                                                                                                      + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
@@ -402,49 +402,49 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                                                                                if (scaled_y > 2.9) {
                                                                                      const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = stan::math::INV_SQRT_PI
                                                                                               / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
                                                                                                  + 1.453152027 * t2 * t - 1.061405429 * t4);
                                                                                } else if (scaled_y > 2.5) {
                                                                                      const double t = scaled_y - 2.7;
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
                                                                                               - 0.008029540137 * t2 * t + 0.008232190507 * t4
-                                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                                                                                              - 0.005692364250 * t4 * t + 0.002399496363 * (t4 * t2);
                                                                                } else if (scaled_y > 2.1) {
                                                                                      const double t = scaled_y - 2.3;
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
                                                                                               - 0.03326906904 * t2 * t + 0.02482478940 * t4
-                                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                                                                                              - 0.009883071924 * t4 * t - 0.0002771362254 * (t4 * t2);
                                                                                } else if (scaled_y > 1.5) {
                                                                                      const double t = scaled_y - 1.85;
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
                                                                                               - 0.09274533184 * t2 * t + 0.03543327418 * t4
-                                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                                                                                              + 0.005644855518 * t4 * t - 0.01111434424 * (t4 * t2);
                                                                                } else if (scaled_y > 0.8) {
                                                                                      const double t = scaled_y - 1.15;
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
                                                                                               - 0.09748053605 * t2 * t - 0.04347986191 * t4
-                                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                                                                                              + 0.02182506378 * t4 * t + 0.01074751427 * (t4 * t2);
                                                                                } else if (scaled_y > 0.1) {
                                                                                      const double t = scaled_y - 0.45;
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
                                                                                               + 0.04700850676 * t2 * t - 0.03478651979 * t4
-                                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                                                                                              - 0.01772675404 * t4 * t + 0.0006577254811 * (t4 * t2);
                                                                                } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
                                                                                      const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
                                                                                      const double t2 = t * t;
-                                                                                     const double t4 = std::pow(t, 4);
+                                                                                     const double t4 = t2 * t2;
                                                                                      dnlcdf = 2.0 * stan::math::INV_SQRT_PI
                                                                                               / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
                                                                                                  - 1.453152027 * t4 + 1.061405429 * t4 * t);
@@ -550,10 +550,10 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                         } else if (scaled_y > -20.0) {
                               lcdf_cur = std::log(stan::math::erfc(-scaled_y)) + stan::math::LOG_HALF;
                         } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
-                              const double x4 = std::pow(scaled_y, 4);
-                              const double x6 = std::pow(scaled_y, 6);
-                              const double x8 = std::pow(scaled_y, 8);
-                              const double x10 = std::pow(scaled_y, 10);
+                              const double x4 = x2 * x2;
+                              const double x6 = x4 * x2;
+                              const double x8 = x4 * x4;
+                              const double x10 = x8 * x2;
                               const double temp_p = 0.000658749161529837803157 + 0.0160837851487422766278 / x2
                                                     + 0.125781726111229246204 / x4 + 0.360344899949804439429 / x6
                                                     + 0.305326634961232344035 / x8 + 0.0163153871373020978498 / x10;
@@ -571,49 +571,49 @@ stan::return_type_t<T_loc, T_cut> ordered_probit_lpmf_by_chunks(const T_y& y,
                               if (scaled_y > 2.9) {
                                     const double t = 1.0 / (1.0 + 0.3275911 * scaled_y);
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = stan::math::INV_SQRT_PI
                                              / (std::exp(x2) - 0.254829592 + 0.284496736 * t - 1.421413741 * t2
                                                 + 1.453152027 * t2 * t - 1.061405429 * t4);
                               } else if (scaled_y > 2.5) {
                                     const double t = scaled_y - 2.7;
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 0.0003849882382 - 0.002079084702 * t + 0.005229340880 * t2
                                              - 0.008029540137 * t2 * t + 0.008232190507 * t4
-                                             - 0.005692364250 * t4 * t + 0.002399496363 * std::pow(t, 6);
+                                             - 0.005692364250 * t4 * t + 0.002399496363 * (t4 * t2);
                               } else if (scaled_y > 2.1) {
                                     const double t = scaled_y - 2.3;
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 0.002846135439 - 0.01310032351 * t + 0.02732189391 * t2
                                              - 0.03326906904 * t2 * t + 0.02482478940 * t4
-                                             - 0.009883071924 * t4 * t - 0.0002771362254 * std::pow(t, 6);
+                                             - 0.009883071924 * t4 * t - 0.0002771362254 * (t4 * t2);
                               } else if (scaled_y > 1.5) {
                                     const double t = scaled_y - 1.85;
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 0.01849212058 - 0.06876280470 * t + 0.1099906382 * t2
                                              - 0.09274533184 * t2 * t + 0.03543327418 * t4
-                                             + 0.005644855518 * t4 * t - 0.01111434424 * std::pow(t, 6);
+                                             + 0.005644855518 * t4 * t - 0.01111434424 * (t4 * t2);
                               } else if (scaled_y > 0.8) {
                                     const double t = scaled_y - 1.15;
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 0.1585747034 - 0.3898677543 * t + 0.3515963775 * t2
                                              - 0.09748053605 * t2 * t - 0.04347986191 * t4
-                                             + 0.02182506378 * t4 * t + 0.01074751427 * std::pow(t, 6);
+                                             + 0.02182506378 * t4 * t + 0.01074751427 * (t4 * t2);
                               } else if (scaled_y > 0.1) {
                                     const double t = scaled_y - 0.45;
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 0.6245634904 - 0.9521866949 * t + 0.3986215682 * t2
                                              + 0.04700850676 * t2 * t - 0.03478651979 * t4
-                                             - 0.01772675404 * t4 * t + 0.0006577254811 * std::pow(t, 6);
+                                             - 0.01772675404 * t4 * t + 0.0006577254811 * (t4 * t2);
                               } else if (10.0 * std::log(std::fabs(scaled_y)) < log_max_dbl) {
                                     const double t = 1.0 / (1.0 - 0.3275911 * scaled_y);
                                     const double t2 = t * t;
-                                    const double t4 = std::pow(t, 4);
+                                    const double t4 = t2 * t2;
                                     dnlcdf = 2.0 * stan::math::INV_SQRT_PI
                                              / (0.254829592 * t - 0.284496736 * t2 + 1.421413741 * t2 * t
                                                 - 1.453152027 * t4 + 1.061405429 * t4 * t);

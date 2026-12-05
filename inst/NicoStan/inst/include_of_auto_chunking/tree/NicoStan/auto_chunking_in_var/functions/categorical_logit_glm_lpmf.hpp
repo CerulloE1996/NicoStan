@@ -139,8 +139,7 @@ stan::return_type_t<T_x, T_alpha, T_beta> categorical_logit_glm_lpmf_by_chunks(c
             if constexpr (alpha_has_vars || beta_has_vars) {
                   //// (neg_softmax_lin = exp_lin.colwise() * -inv_sum_exp_lin, in exp_lin's place: times inv_sum_exp_lin,
                   ////  then its sign changed, the same numbers)
-                  exp_lin.colwise() *= inv_sum_exp_lin;
-                  exp_lin = -exp_lin;
+                  exp_lin.colwise() *= (-inv_sum_exp_lin);
                   if constexpr (alpha_has_vars) {
                         alpha_partials_of_neg_softmax += exp_lin.colwise().sum();
                   }
