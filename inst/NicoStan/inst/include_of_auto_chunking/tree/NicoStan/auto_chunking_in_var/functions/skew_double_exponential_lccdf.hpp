@@ -56,15 +56,16 @@ public:
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   for (long k = 0; k < m; k++) {
-                                                         const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
-                                                         const double mu_dbl = vals[k];
-                                                         const double y_m_mu = y_dbl - mu_dbl;
-                                                         const double inv_exp_2_expo_tau
-                                                             = stan::math::inv(std::exp(2.0 * (tau_dbl - 1.0) * y_m_mu * inv_sigma) - tau_dbl);
-                                                         const double rep_deriv
-                                                             = y_dbl < mu_dbl ? 2.0 * tau_m1_tau * inv_sigma * inv_exp_2_expo_tau : -2.0 * inv_sigma * tau_dbl;
-                                                         adjs[k] = seed * (-rep_deriv);
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_arr(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> adjs_arr(adjs, m);
+                                                   const double c_exp = 2.0 * (tau_dbl - 1.0) * inv_sigma;
+                                                   const double c_lt = 2.0 * tau_m1_tau * inv_sigma;
+                                                   const double c_ge = -2.0 * inv_sigma * tau_dbl;
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr_ + b, m);
+                                                         adjs_arr = (-seed) * (y_arr < mu_arr).select(c_lt / ((c_exp * (y_arr - mu_arr).min(0.0)).exp() - tau_dbl), c_ge);
+                                                   } else {
+                                                         adjs_arr = (-seed) * (mu_arr > y_scalar_).select(c_lt / ((c_exp * (-(mu_arr - y_scalar_)).min(0.0)).exp() - tau_dbl), c_ge);
                                                    }
                                              });
 
@@ -148,21 +149,15 @@ stan::return_type_t<T_y, T_loc, T_scale, T_skewness> skew_double_exponential_lcc
                                                              }
                                                              if (a_y_of_nan || has_bad_mu) return;
                                                              //// (stock's loop, row after row in its order)
-                                                             for (long k = 0; k < c; k++) {
-                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
-                                                                   const double mu_dbl = vals[k];
-                                                                   const double y_m_mu = y_dbl - mu_dbl;
-                                                                   //// (stock's sign(y_m_mu) and step(-diff_sign), as the path below writes them at :240-241)
-                                                                   const double diff_sign = (y_m_mu == 0) ? 0.0 : (y_m_mu < 0 ? -1.0 : 1.0);
-                                                                   const double diff_sign_smaller_0 = (-diff_sign < 0.0) ? 0.0 : 1.0;
-                                                                   const double abs_diff_y_mu = std::fabs(y_m_mu);
-                                                                   const double abs_diff_y_mu_over_sigma = abs_diff_y_mu * inv_sigma;
-                                                                   const double expo = (diff_sign_smaller_0 + diff_sign * tau_dbl) * abs_diff_y_mu_over_sigma;
-                                                                   if (y_dbl <= mu_dbl) {
-                                                                         cdf_log += stan::math::log1m(tau_dbl * std::exp(-2.0 * expo));
-                                                                   } else {
-                                                                         cdf_log += stan::math::log1m(tau_dbl) - 2.0 * expo;
-                                                                   }
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_arr(vals, c);
+                                                             const double log1m_tau = std::log1p(-tau_dbl);
+                                                             const double c_le = -2.0 * (1.0 - tau_dbl) * inv_sigma;
+                                                             const double c_gt = 2.0 * tau_dbl * inv_sigma;
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr + b, c);
+                                                                   cdf_log += (y_arr <= mu_arr).select((-tau_dbl * (c_le * (mu_arr - y_arr).max(0.0)).exp()).log1p(), log1m_tau - c_gt * (y_arr - mu_arr).max(0.0)).sum();
+                                                             } else {
+                                                                   cdf_log += (mu_arr >= y_sc).select((-tau_dbl * (c_le * (mu_arr - y_sc).max(0.0)).exp()).log1p(), log1m_tau - c_gt * (-(mu_arr - y_sc)).max(0.0)).sum();
                                                              }
                                                        })) {
                         //// (guard 3: Stan's checks in stock's order: y, then mu, then sigma and tau (already in bounds here))

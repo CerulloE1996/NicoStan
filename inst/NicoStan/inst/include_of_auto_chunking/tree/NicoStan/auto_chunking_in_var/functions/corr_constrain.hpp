@@ -56,6 +56,51 @@ struct corr_constrain_run_by_chunks {
             }
 
       }
+      template <bool Jacobian>
+      inline void forward_chunk(const double* y_ptr,
+                                double* x_vals,
+                                double* x_adjs,
+                                const long n,
+                                double& jacobian_out) const {
+
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
+            x_arr = y_arr.tanh();
+            a_arr.setZero();
+            if constexpr (Jacobian) {
+                  jacobian_out += (-x_arr.square()).log1p().sum();
+            }
+
+      }
+      inline void reverse_chunk(const double* y_ptr,
+                                const double* x_vals,
+                                const double* x_adjs,
+                                const double lp_adj,
+                                const bool with_the_jacobian,
+                                double* g_ptr,
+                                const bool overwrite,
+                                const long n) const {
+
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(g_ptr, n);
+            if (overwrite) {
+                  if (with_the_jacobian) {
+                        g_arr = a_arr / y_arr.cosh().square() - (2.0 * lp_adj) * x_arr;
+                  } else {
+                        g_arr = a_arr / y_arr.cosh().square();
+                  }
+            } else {
+                  if (with_the_jacobian) {
+                        g_arr += a_arr / y_arr.cosh().square() - (2.0 * lp_adj) * x_arr;
+                  } else {
+                        g_arr += a_arr / y_arr.cosh().square();
+                  }
+            }
+
+      }
 
 };
 

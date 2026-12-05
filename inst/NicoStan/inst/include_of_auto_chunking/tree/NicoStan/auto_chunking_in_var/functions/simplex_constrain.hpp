@@ -128,16 +128,39 @@ stan::plain_type_t<T> simplex_constrain_by_chunks(const T& y,
       ////  lp increments summed into one number)
       double stick_len = 1.0;
       double jacobian = 0.0;
-      for (long s = 0; s < N; s += rows_of_a_chunk) {
+      for (long s = 0L; s < N; s += rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
-            fill_the_rows_of(y_o, y, s, e - s);
-            for (long k = s; k < e; k++) {
-                  const double log_N_minus_k = std::log(static_cast<double>(N - k));
-                  const double adj_y_k = y_o.value(k) - log_N_minus_k;
-                  //// (cut SX1: share single e = exp(-fabs(adj_y_k)) and log1p(e) across exact Stan inv_logit and
-                  ////  log1p_exp(-a) + log1p_exp(a); original calls kept in else)
-                  constexpr bool sx1_share_exp = true;
-                  if constexpr (sx1_share_exp) {
+            const long n = e - s;
+            fill_the_rows_of(y_o, y, s, n);
+            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
+                  const auto y_of_the_chunk = values_of_the_chunk(y_o, y, s, n);
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_of_the_chunk.data(), n);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> z_arr(z + s, n);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjoints + s, n);
+                  for (long j = 0L; j < n; j += 1L) {
+                        x_adjoints[s + j] = static_cast<double>(N - (s + j));
+                  }
+                  a_arr = y_arr - a_arr.log();
+                  z_arr = (-a_arr.abs()).exp();
+                  if constexpr (Jacobian) {
+                        jacobian -= (a_arr.abs() + 2.0 * z_arr.log1p()).sum();
+                  }
+                  z_arr = ((a_arr >= 0.0).select(1.0, z_arr)) / (1.0 + z_arr);
+                  for (long k = s; k < e; k += 1L) {
+                        if constexpr (Jacobian) {
+                              x_adjoints[k] = stick_len;
+                        }
+                        x_values[k] = stick_len * z[k];
+                        stick_len -= x_values[k];
+                  }
+                  if constexpr (Jacobian) {
+                        jacobian += a_arr.log().sum();
+                  }
+                  a_arr.setZero();
+            } else {
+                  for (long k = s; k < e; k += 1L) {
+                        const double log_N_minus_k = std::log(static_cast<double>(N - k));
+                        const double adj_y_k = y_o.value(k) - log_N_minus_k;
                         const double e_neg_abs = std::exp(-std::fabs(adj_y_k));
                         const double inv_1pe = 1.0 / (1.0 + e_neg_abs);
                         z[k] = (adj_y_k >= 0.0) ? inv_1pe : (e_neg_abs * inv_1pe);
@@ -146,20 +169,10 @@ stan::plain_type_t<T> simplex_constrain_by_chunks(const T& y,
                         if constexpr (Jacobian) {
                               const double l1p = std::log1p(e_neg_abs);
                               jacobian += std::log(stick_len);
-                              jacobian -= (adj_y_k >= 0.0) ? l1p : (-adj_y_k + l1p);
-                              jacobian -= (adj_y_k >= 0.0) ? (adj_y_k + l1p) : l1p;
+                              jacobian -= std::fabs(adj_y_k) + 2.0 * l1p;
                         }
-                  } else {
-                        z[k] = inv_logit(adj_y_k);
-                        x_values[k] = stick_len * z[k];
-                        x_adjoints[k] = 0.0;
-                        if constexpr (Jacobian) {
-                              jacobian += std::log(stick_len);
-                              jacobian -= log1p_exp(-adj_y_k);
-                              jacobian -= log1p_exp(adj_y_k);
-                        }
+                        stick_len -= x_values[k];
                   }
-                  stick_len -= x_values[k];
             }
       }
       x_values[N] = stick_len;
