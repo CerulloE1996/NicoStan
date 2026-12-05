@@ -461,7 +461,7 @@ inline void cap_the_blocking_by_one_chunk(const long kc,
                                           long& nc,
                                           const long nr) {
 
-      if (!the_bytes_of_one_chunk_are_set() || kc <= 0 || nr <= 0) return;
+      if ((the_bytes_of_one_chunk_are_set() == false) || kc <= 0 || nr <= 0) return;
       const long numbers = numbers_of_one_chunk();
       const long nc_cap = std::max(nr, ((numbers / 4L) / kc) / nr * nr);
       const long mc_cap = std::max(24L, (numbers / kc) / 24L * 24L);

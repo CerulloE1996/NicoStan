@@ -1246,7 +1246,6 @@ inline long gp_tile_max_storage_elems(const long N) {
       const long b48 = (N < 48L) ? N : 48L;
       const long b64 = (N < 64L) ? N : 64L;
       const long b128 = (N < 128L) ? N : 128L;
-      const long b256 = (N < 256L) ? N : 256L;
       long m = gp_tile_storage_elems(N, b32);
       const long m48 = gp_tile_storage_elems(N, b48);
       if (m48 > m) m = m48;
@@ -1254,8 +1253,6 @@ inline long gp_tile_max_storage_elems(const long N) {
       if (m64 > m) m = m64;
       const long m128 = gp_tile_storage_elems(N, b128);
       if (m128 > m) m = m128;
-      const long m256 = gp_tile_storage_elems(N, b256);
-      if (m256 > m) m = m256;
       return m;
 
 }
@@ -1281,7 +1278,7 @@ inline void gp_ensure_tile_work(gp_matrix_slot& chol,
                                 const long N) {
 
       if (N <= 0L) return;
-      const long max_B = (N < 256L) ? N : 256L;
+      const long max_B = (N < 128L) ? N : 128L;
       const long need = max_B * max_B;
       if (chol.work.size() >= need) return;
       if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
@@ -2046,13 +2043,12 @@ inline long gp_matrix_tile_leaf_size() {
       return 32L;
 
 }
-//// (GEN-8: outer 2D tile grid dimension B in {32, 48, 64, 128, 256} for tiled Cholesky forward/reverse,
-////  fitting one B x B tile in numbers_of_one_chunk while keeping recursive diagonal/TRSM/SYRK leaves <= 64)
+//// (GEN-9: outer 2D tile grid dimension B in {32, 48, 64, 128} for tiled Cholesky forward/reverse,
+////  L2-resident fitting 3-4 tiles in private L2 while keeping recursive diagonal/TRSM/SYRK leaves <= 64)
 inline long gp_tiled_chol_block_size() {
 
-      if (the_bytes_of_one_chunk_are_set() == false) return 256L;
+      if (the_bytes_of_one_chunk_are_set() == false) return 128L;
       const long elems = numbers_of_one_chunk();
-      if (elems >= 65536L) return 256L;
       if (elems >= 16384L) return 128L;
       if (elems >= 4096L) return 64L;
       if (elems >= 2304L) return 48L;
@@ -2607,23 +2603,22 @@ inline void gp_fill_cov_tile(const gp_matrix_slot& cov_slot,
                         double* const col_p = dst + c * bi;
                         const double xj0 = wc[j * 2L];
                         const double xj1 = wc[j * 2L + 1L];
+                        long r_start = 0L;
                         if (is_diag_tile) {
                               for (long r = 0; r < c; r++) col_p[r] = 0.0;
                               col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
-                              for (long r = c + 1; r < bi; r++) {
-                                    const long i = i0 + r;
-                                    const double d0 = wc[i * 2L] - xj0;
-                                    const double d1 = wc[i * 2L + 1L] - xj1;
-                                    col_p[r] = sigma_sq * std::exp((d0 * d0 + d1 * d1) * neg_half_inv_l2);
-                              }
-                        } else {
-                              for (long r = 0; r < bi; r++) {
-                                    const long i = i0 + r;
-                                    const double d0 = wc[i * 2L] - xj0;
-                                    const double d1 = wc[i * 2L + 1L] - xj1;
-                                    col_p[r] = sigma_sq * std::exp((d0 * d0 + d1 * d1) * neg_half_inv_l2);
-                              }
+                              r_start = c + 1L;
                         }
+                        const long len = bi - r_start;
+                        if (len <= 0L) continue;
+                        for (long r = r_start; r < bi; r++) {
+                              const long i = i0 + r;
+                              const double d0 = wc[i * 2L] - xj0;
+                              const double d1 = wc[i * 2L + 1L] - xj1;
+                              col_p[r] = (d0 * d0 + d1 * d1) * neg_half_inv_l2;
+                        }
+                        ::Eigen::Map<::Eigen::Array<double, -1, 1>> arr(col_p + r_start, len);
+                        arr = sigma_sq * arr.exp();
                   }
                   return;
             }
@@ -2633,38 +2628,39 @@ inline void gp_fill_cov_tile(const gp_matrix_slot& cov_slot,
                         const long j = k0 + c;
                         double* const col_p = dst + c * bi;
                         const double xj0 = wc[j];
+                        long r_start = 0L;
                         if (is_diag_tile) {
                               for (long r = 0; r < c; r++) col_p[r] = 0.0;
                               col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
-                              for (long r = c + 1; r < bi; r++) {
-                                    const double d0 = wc[i0 + r] - xj0;
-                                    col_p[r] = sigma_sq * std::exp((d0 * d0) * neg_half_inv_l2);
-                              }
-                        } else {
-                              for (long r = 0; r < bi; r++) {
-                                    const double d0 = wc[i0 + r] - xj0;
-                                    col_p[r] = sigma_sq * std::exp((d0 * d0) * neg_half_inv_l2);
-                              }
+                              r_start = c + 1L;
                         }
+                        const long len = bi - r_start;
+                        if (len <= 0L) continue;
+                        for (long r = r_start; r < bi; r++) {
+                              const double d0 = wc[i0 + r] - xj0;
+                              col_p[r] = (d0 * d0) * neg_half_inv_l2;
+                        }
+                        ::Eigen::Map<::Eigen::Array<double, -1, 1>> arr(col_p + r_start, len);
+                        arr = sigma_sq * arr.exp();
                   }
                   return;
             }
             for (long c = 0; c < bk; c++) {
                   const long j = k0 + c;
                   double* const col_p = dst + c * bi;
+                  long r_start = 0L;
                   if (is_diag_tile) {
                         for (long r = 0; r < c; r++) col_p[r] = 0.0;
                         col_p[c] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
-                        for (long r = c + 1; r < bi; r++) {
-                              const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
-                              col_p[r] = sigma_sq * std::exp(sq_d * neg_half_inv_l2);
-                        }
-                  } else {
-                        for (long r = 0; r < bi; r++) {
-                              const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
-                              col_p[r] = sigma_sq * std::exp(sq_d * neg_half_inv_l2);
-                        }
+                        r_start = c + 1L;
                   }
+                  const long len = bi - r_start;
+                  if (len <= 0L) continue;
+                  for (long r = r_start; r < bi; r++) {
+                        col_p[r] = gp_sq_dist_of_pair(owner, i0 + r, j) * neg_half_inv_l2;
+                  }
+                  ::Eigen::Map<::Eigen::Array<double, -1, 1>> arr(col_p + r_start, len);
+                  arr = sigma_sq * arr.exp();
             }
             return;
       }
@@ -2898,6 +2894,7 @@ inline void gp_accumulate_hot_tile_cov_sens(const gp_matrix_slot& owner,
                                             const double neg_half_inv_l2,
                                             const bool need_sigma,
                                             const bool need_ls_scalar,
+                                            double* const work,
                                             double& adjsigma_exp,
                                             double& adjl_exp) {
 
@@ -2910,15 +2907,22 @@ inline void gp_accumulate_hot_tile_cov_sens(const gp_matrix_slot& owner,
                   const double xj0 = wc[j * 2L];
                   const double xj1 = wc[j * 2L + 1L];
                   const long r_start = is_diag_tile ? (c + 1L) : 0L;
+                  const long len = bi - r_start;
+                  if (len <= 0L) continue;
+                  double* const sq_buf = work;
+                  double* const exp_buf = work + len;
                   for (long r = r_start; r < bi; r++) {
                         const long i = i0 + r;
                         const double d0 = wc[i * 2L] - xj0;
                         const double d1 = wc[i * 2L + 1L] - xj1;
-                        const double sq_d = d0 * d0 + d1 * d1;
-                        const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
-                        if (need_sigma) adjsigma_exp += g_exp;
-                        if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+                        sq_buf[r - r_start] = d0 * d0 + d1 * d1;
                   }
+                  const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> sq_arr(sq_buf, len);
+                  const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> g_arr(col_p + r_start, len);
+                  ::Eigen::Map<::Eigen::Array<double, -1, 1>> exp_arr(exp_buf, len);
+                  exp_arr = (sq_arr * neg_half_inv_l2).exp() * g_arr;
+                  if (need_sigma) adjsigma_exp += exp_arr.sum();
+                  if (need_ls_scalar) adjl_exp += (exp_arr * sq_arr).sum();
             }
             return;
       }
@@ -2929,13 +2933,20 @@ inline void gp_accumulate_hot_tile_cov_sens(const gp_matrix_slot& owner,
                   const double* const col_p = g_tile + c * bi;
                   const double xj0 = wc[j];
                   const long r_start = is_diag_tile ? (c + 1L) : 0L;
+                  const long len = bi - r_start;
+                  if (len <= 0L) continue;
+                  double* const sq_buf = work;
+                  double* const exp_buf = work + len;
                   for (long r = r_start; r < bi; r++) {
                         const double d0 = wc[i0 + r] - xj0;
-                        const double sq_d = d0 * d0;
-                        const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
-                        if (need_sigma) adjsigma_exp += g_exp;
-                        if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+                        sq_buf[r - r_start] = d0 * d0;
                   }
+                  const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> sq_arr(sq_buf, len);
+                  const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> g_arr(col_p + r_start, len);
+                  ::Eigen::Map<::Eigen::Array<double, -1, 1>> exp_arr(exp_buf, len);
+                  exp_arr = (sq_arr * neg_half_inv_l2).exp() * g_arr;
+                  if (need_sigma) adjsigma_exp += exp_arr.sum();
+                  if (need_ls_scalar) adjl_exp += (exp_arr * sq_arr).sum();
             }
             return;
       }
@@ -2943,12 +2954,19 @@ inline void gp_accumulate_hot_tile_cov_sens(const gp_matrix_slot& owner,
             const long j = k0 + c;
             const double* const col_p = g_tile + c * bi;
             const long r_start = is_diag_tile ? (c + 1L) : 0L;
+            const long len = bi - r_start;
+            if (len <= 0L) continue;
+            double* const sq_buf = work;
+            double* const exp_buf = work + len;
             for (long r = r_start; r < bi; r++) {
-                  const double sq_d = gp_sq_dist_of_pair(owner, i0 + r, j);
-                  const double g_exp = col_p[r] * std::exp(sq_d * neg_half_inv_l2);
-                  if (need_sigma) adjsigma_exp += g_exp;
-                  if (need_ls_scalar) adjl_exp += g_exp * sq_d;
+                  sq_buf[r - r_start] = gp_sq_dist_of_pair(owner, i0 + r, j);
             }
+            const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> sq_arr(sq_buf, len);
+            const ::Eigen::Map<const ::Eigen::Array<double, -1, 1>> g_arr(col_p + r_start, len);
+            ::Eigen::Map<::Eigen::Array<double, -1, 1>> exp_arr(exp_buf, len);
+            exp_arr = (sq_arr * neg_half_inv_l2).exp() * g_arr;
+            if (need_sigma) adjsigma_exp += exp_arr.sum();
+            if (need_ls_scalar) adjl_exp += (exp_arr * sq_arr).sum();
       }
 
 }
@@ -3080,11 +3098,9 @@ inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
                   ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ik(ptr_gik, bi, bk);
                   gp_trsm_right_lower_rec(G_ik, L_kk);
                   const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ik(lbase + gp_tile_index(ti, tk) * B2, bi, bk);
-                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> D_tmp(sbuf, bk, bk);
-                  D_tmp.noalias() = G_ik.transpose() * L_ik;
-                  G_kk.triangularView<::Eigen::Lower>() -= D_tmp;
+                  gp_atb_lower_rec_buf(G_kk, G_ik, L_ik, sbuf);
                   if (fuse_cov_sens) {
-                        gp_accumulate_hot_tile_cov_sens(*owner, ptr_gik, i0, k0, bi, bk, false, neg_half_inv_l2, need_sigma, need_ls_scalar, adjsigma_exp, adjl_exp);
+                        gp_accumulate_hot_tile_cov_sens(*owner, ptr_gik, i0, k0, bi, bk, false, neg_half_inv_l2, need_sigma, need_ls_scalar, sbuf, adjsigma_exp, adjl_exp);
                   }
             }
             gp_chol_reverse_recursive_buf(L_kk, G_kk, sbuf);
@@ -3092,7 +3108,7 @@ inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
                   for (long r = 0; r < c; r++) G_kk.coeffRef(r, c) = 0.0;
             }
             if (fuse_cov_sens) {
-                  gp_accumulate_hot_tile_cov_sens(*owner, ptr_gkk, k0, k0, bk, bk, true, neg_half_inv_l2, need_sigma, need_ls_scalar, adjsigma_exp, adjl_exp);
+                  gp_accumulate_hot_tile_cov_sens(*owner, ptr_gkk, k0, k0, bk, bk, true, neg_half_inv_l2, need_sigma, need_ls_scalar, sbuf, adjsigma_exp, adjl_exp);
                   for (long c = 0; c < bk; c++) {
                         const long idx = k0 + c;
                         const double gi = G_kk.coeff(c, c);

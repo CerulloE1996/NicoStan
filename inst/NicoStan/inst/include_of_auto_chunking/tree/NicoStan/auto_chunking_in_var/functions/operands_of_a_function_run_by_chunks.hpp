@@ -1223,7 +1223,9 @@ inline bool stream_pure_numbers_held_reverse(const long place,
                         dop.source_rows_of(dop, b, n);
                   }
                   dop.forward(dop, b, n);
-                  std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  if (di != dag_n - 1) {
+                        std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  }
                   dop.written = true;
             }
             on_chunk(b, n, static_cast<const double*>(root.values.data()), root.adjoints.data());
