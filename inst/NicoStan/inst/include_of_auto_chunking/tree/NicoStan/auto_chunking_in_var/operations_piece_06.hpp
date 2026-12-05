@@ -3072,37 +3072,67 @@ inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
                         G_panel_k.noalias() += mnc_a * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_g + i_start, m_col)
                                                         * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_u + k0, bk).transpose());
                   }
-                  for (long a = tk + 1L; a < T; a += 1L) {
-                        const long a0 = a * B;
-                        const long ba = (B < (N - a0)) ? B : (N - a0);
-                        const long m_prev = a0 - i_start;
-                        auto G_ak = G_panel_k.middleRows(m_prev, ba);
-                        const auto L_ak = L_panel_k.middleRows(m_prev, ba);
-                        if (m_prev > 0L) {
-                              if (ba == B) {
-                                    const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_row_a(gbase + gp_tile_index(a, tk + 1L) * B2, B, m_prev);
-                                    G_ak.noalias() -= G_row_a * L_panel_k.topRows(m_prev);
-                                    G_panel_k.topRows(m_prev).noalias() -= G_row_a.transpose() * L_ak;
-                              } else {
-                                    for (long b = tk + 1L; b < a; b += 1L) {
-                                          const long b_off = (b - (tk + 1L)) * B;
-                                          const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ab(gbase + gp_tile_index(a, b) * B2, ba, B);
-                                          G_ak.noalias() -= G_ab * L_panel_k.middleRows(b_off, B);
-                                          G_panel_k.middleRows(b_off, B).noalias() -= G_ab.transpose() * L_ak;
+                  const long n_slab = (B >= 128L) ? 2L : std::max(1L, 256L / B);
+                  for (long b_start = tk + 1L; b_start < T; b_start += n_slab) {
+                        const long b_end = ((b_start + n_slab) < T) ? (b_start + n_slab) : T;
+                        const long b0_off = (b_start - (tk + 1L)) * B;
+                        for (long a = b_start; a < b_end; a += 1L) {
+                              const long a0 = a * B;
+                              const long ba = (B < (N - a0)) ? B : (N - a0);
+                              const long a_off = a0 - i_start;
+                              auto G_ak = G_panel_k.middleRows(a_off, ba);
+                              const auto L_ak = L_panel_k.middleRows(a_off, ba);
+                              const long m_intra = (a - b_start) * B;
+                              if (m_intra > 0L) {
+                                    if (ba == B) {
+                                          const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_row_intra(gbase + gp_tile_index(a, b_start) * B2, B, m_intra);
+                                          G_ak.noalias() -= G_row_intra * L_panel_k.middleRows(b0_off, m_intra);
+                                          G_panel_k.middleRows(b0_off, m_intra).noalias() -= G_row_intra.transpose() * L_ak;
+                                    } else {
+                                          for (long b = b_start; b < a; b += 1L) {
+                                                const long b_off = (b - (tk + 1L)) * B;
+                                                const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ab(gbase + gp_tile_index(a, b) * B2, ba, B);
+                                                G_ak.noalias() -= G_ab * L_panel_k.middleRows(b_off, B);
+                                                G_panel_k.middleRows(b_off, B).noalias() -= G_ab.transpose() * L_ak;
+                                          }
+                                    }
+                              }
+                              const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_aa(gbase + gp_tile_index(a, a) * B2, ba, ba);
+                              ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> S_aa(sbuf, ba, ba);
+                              for (long c = 0L; c < ba; c += 1L) {
+                                    S_aa.coeffRef(c, c) = 2.0 * G_aa.coeff(c, c);
+                                    for (long r = c + 1L; r < ba; r += 1L) {
+                                          const double v = G_aa.coeff(r, c);
+                                          S_aa.coeffRef(r, c) = v;
+                                          S_aa.coeffRef(c, r) = v;
+                                    }
+                              }
+                              G_ak.noalias() -= S_aa * L_ak;
+                        }
+                        if (b_end < T) {
+                              const long m_b = (b_end - b_start) * B;
+                              const auto L_b = L_panel_k.middleRows(b0_off, m_b);
+                              auto G_b = G_panel_k.middleRows(b0_off, m_b);
+                              for (long a = b_end; a < T; a += 1L) {
+                                    const long a0 = a * B;
+                                    const long ba = (B < (N - a0)) ? B : (N - a0);
+                                    const long a_off = a0 - i_start;
+                                    auto G_ak = G_panel_k.middleRows(a_off, ba);
+                                    const auto L_ak = L_panel_k.middleRows(a_off, ba);
+                                    if (ba == B) {
+                                          const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_slab(gbase + gp_tile_index(a, b_start) * B2, B, m_b);
+                                          G_ak.noalias() -= G_slab * L_b;
+                                          G_b.noalias() -= G_slab.transpose() * L_ak;
+                                    } else {
+                                          for (long b = b_start; b < b_end; b += 1L) {
+                                                const long b_off = (b - (tk + 1L)) * B;
+                                                const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ab(gbase + gp_tile_index(a, b) * B2, ba, B);
+                                                G_ak.noalias() -= G_ab * L_panel_k.middleRows(b_off, B);
+                                                G_panel_k.middleRows(b_off, B).noalias() -= G_ab.transpose() * L_ak;
+                                          }
                                     }
                               }
                         }
-                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_aa(gbase + gp_tile_index(a, a) * B2, ba, ba);
-                        ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> S_aa(sbuf, ba, ba);
-                        for (long c = 0L; c < ba; c += 1L) {
-                              S_aa.coeffRef(c, c) = 2.0 * G_aa.coeff(c, c);
-                              for (long r = c + 1L; r < ba; r += 1L) {
-                                    const double v = G_aa.coeff(r, c);
-                                    S_aa.coeffRef(r, c) = v;
-                                    S_aa.coeffRef(c, r) = v;
-                              }
-                        }
-                        G_ak.noalias() -= S_aa * L_ak;
                   }
                   gp_trsm_right_lower_rec(G_panel_k, L_kk);
                   gp_atb_lower_rec_buf(G_kk, G_panel_k, L_panel_k, sbuf);
