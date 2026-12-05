@@ -44,9 +44,15 @@ public:
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   for (long k = 0; k < m; k++) {
-                                                         const int n_i = n_ptr_ != nullptr ? n_ptr_[b + k] : n_scalar_;
-                                                         adjs[k] = seed * (n_i == 1 ? stan::math::inv(vals[k]) : stan::math::inv(vals[k] - 1.0));
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_v(vals, m);
+                                                   if (n_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<int, -1, 1>> n_v(n_ptr_ + b, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * ((n_v == 1).select(theta_v, theta_v - 1.0)).inverse();
+                                                   } else if (n_scalar_ == 1) {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * theta_v.inverse();
+                                                   } else {
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (theta_v - 1.0).inverse();
                                                    }
                                              });
 
@@ -101,21 +107,38 @@ stan::return_type_t<T_prob> bernoulli_lpmf_by_chunks(const T_n& n,
                                                        R,
                                                        stream_chunk,
                                                        [&](const long b, const long m, const double* const vals) {
-                                                             for (long k = 0; k < m; k++) {
-                                                                   const int n_int = sd5_n_is_scalar ? n_sc : n_ptr[b + k];
-                                                                   const double theta_dbl = vals[k];
-                                                                   if (!(theta_dbl >= 0.0 && theta_dbl <= 1.0) && !has_bad_theta) {
-                                                                         has_bad_theta = true;
-                                                                         first_bad_theta = theta_dbl;
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_v(vals, m);
+                                                             const bool theta_ok = ((theta_v >= 0.0) && (theta_v <= 1.0)).all();
+                                                             if ((theta_ok == false) && (has_bad_theta == false)) {
+                                                                   for (long k = 0L; k < m; k += 1L) {
+                                                                         if ((vals[k] >= 0.0 && vals[k] <= 1.0) == false) {
+                                                                               has_bad_theta = true;
+                                                                               first_bad_theta = vals[k];
+                                                                               break;
+                                                                         }
                                                                    }
-                                                                   if (!(n_int >= 0 && n_int <= 1 && theta_dbl >= 0.0 && theta_dbl <= 1.0)) {
-                                                                         every_row_checks = false;
-                                                                         continue;
-                                                                   }
-                                                                   if (n_int == 1) {
-                                                                         logp += log(theta_dbl);
+                                                             }
+                                                             bool n_ok = true;
+                                                             if constexpr (sd5_n_is_scalar) {
+                                                                   n_ok = (n_sc >= 0) && (n_sc <= 1);
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<int, -1, 1>> n_v(n_ptr + b, m);
+                                                                   n_ok = ((n_v >= 0) && (n_v <= 1)).all();
+                                                             }
+                                                             if ((theta_ok == false) || (n_ok == false)) {
+                                                                   every_row_checks = false;
+                                                                   return;
+                                                             }
+                                                             if (every_row_checks == false) return;
+                                                             if constexpr (sd5_n_is_scalar) {
+                                                                   if (n_sc == 1) {
+                                                                         logp += theta_v.log().sum();
                                                                    } else {
-                                                                         logp += log1m(theta_dbl);
+                                                                         logp += log1p_of(-theta_v).sum();
+                                                                   }
+                                                             } else {
+                                                                   for (long k = 0L; k < m; k += 1L) {
+                                                                         logp += (n_ptr[b + k] == 1) ? std::log(vals[k]) : stan::math::log1m(vals[k]);
                                                                    }
                                                              }
                                                        })) {
@@ -248,7 +271,23 @@ stan::return_type_t<T_prob> bernoulli_lpmf_by_chunks(const T_n& n,
 
                   (void)k;
                   const operand_run_by_chunks& theta_r = operands[0];
-                  for (long i = s; i < s + m; i++) {
+                  if (m > 0L && theta_r.is_a_column) {
+                        (void)theta_r.value(s);
+                        if (theta_r.plain_values != nullptr) {
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_v(theta_r.plain_values + s, m);
+                              if (n_data != nullptr) {
+                                    const Eigen::Map<const Eigen::Array<int, -1, 1>> n_v(n_data + s, m);
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m)
+                                        = ((n_v == 1).select(theta_v, theta_v - 1.0)).inverse();
+                              } else if (n_one == 1) {
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m) = theta_v.inverse();
+                              } else {
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m) = (theta_v - 1.0).inverse();
+                              }
+                              return;
+                        }
+                  }
+                  for (long i = s; i < s + m; i += 1L) {
                         const int n_int = n_data != nullptr ? n_data[i] : n_one;
                         const double theta_dbl = theta_r.value(i);
                         partials[i - s] = n_int == 1 ? stan::math::inv(theta_dbl) : stan::math::inv(theta_dbl - 1);

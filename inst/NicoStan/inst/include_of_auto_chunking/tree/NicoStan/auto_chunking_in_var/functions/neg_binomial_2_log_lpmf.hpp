@@ -66,7 +66,7 @@ public:
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> eta_v(vals, m);
-                                                   const auto ratio = (phi_v / eta_v.exp() + 1.0).inverse();
+                                                   const auto ratio = (1.0 + phi_v * (-eta_v).exp()).inverse();
                                                    if (n_ptr_ != nullptr) {
                                                          const auto n_v = Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>();
                                                          Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (n_v - (n_v + phi_v) * ratio);
@@ -283,11 +283,9 @@ stan::return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf_by_chun
                                                              }
                                                              every_row_checks = every_row_checks && chunk_ok;
                                                              if (!phi_ok || !chunk_ok) return;
-                                                             for (long k = 0; k < m; k++) {
+                                                             for (long k = 0L; k < m; k += 1L) {
                                                                    const int n_i = sd3_n_is_int ? n_sc : n_ptr[b + k];
                                                                    const double eta_v = vals[k];
-                                                                   const double exp_eta = std::exp(eta_v);
-                                                                   const double exp_eta_over_exp_eta_phi = stan::math::inv(phi_val / exp_eta + 1.0);
                                                                    const double log1p_exp_eta_m_logphi = stan::math::log1p_exp(eta_v - log_phi);
                                                                    const double n_plus_phi = n_i + phi_val;
                                                                    if constexpr (include_summand<propto, T_precision>::value) {
@@ -298,6 +296,8 @@ stan::return_type_t<T_log_location, T_precision> neg_binomial_2_log_lpmf_by_chun
                                                                    }
                                                                    logp += -phi_val * log1p_exp_eta_m_logphi - n_i * (log_phi + log1p_exp_eta_m_logphi);
                                                                    if constexpr (sd3_phi_has_vars) {
+                                                                         const double exp_eta = std::exp(eta_v);
+                                                                         const double exp_eta_over_exp_eta_phi = stan::math::inv(phi_val / exp_eta + 1.0);
                                                                          d_phi += exp_eta_over_exp_eta_phi - n_i / (exp_eta + phi_val)
                                                                                   - log1p_exp_eta_m_logphi
                                                                                   - (digamma_phi - stan::math::digamma(n_plus_phi));

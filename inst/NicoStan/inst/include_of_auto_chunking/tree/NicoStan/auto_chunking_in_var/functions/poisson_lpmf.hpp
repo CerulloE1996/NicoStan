@@ -139,14 +139,11 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
                                                              }
                                                              if (an_infinite_lambda || a_lambda_of_0_with_a_count) return;
                                                              if constexpr (sd5_n_is_column) {
-                                                                   add_the_sum_of_the_chunk(sum_of_multiply_log,
-                                                                                            n_val.binaryExpr(lam_v, [](const double x, const double y) { return stan::math::multiply_log(x, y); }),
-                                                                                            c);
+                                                                   sum_of_multiply_log += (n_val == 0.0).select(0.0, n_val * (n_val == 0.0).select(1.0, lam_v).log()).sum();
                                                              } else {
-                                                                   const double n_d = static_cast<double>(n_sc);
-                                                                   add_the_sum_of_the_chunk(sum_of_multiply_log,
-                                                                                            lam_v.unaryExpr([n_d](const double y) { return stan::math::multiply_log(n_d, y); }),
-                                                                                            c);
+                                                                   if (n_sc != 0) {
+                                                                         sum_of_multiply_log += static_cast<double>(n_sc) * lam_v.log().sum();
+                                                                   }
                                                              }
                                                              sum_of_lambda += sum_of_the_chunk(lam_v, c);
                                                              if constexpr (include_summand<propto>::value && sd5_n_is_column) {
@@ -243,12 +240,16 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
                   add_the_sum_of_the_chunk(sum_of_multiply_log, stan::math::multiply_log(static_cast<double>(n_val), static_cast<double>(lambda_val)), c);
             } else if constexpr (a_is_a_number) {
                   const double a_dbl = static_cast<double>(n_val);
-                  add_the_sum_of_the_chunk(sum_of_multiply_log, lambda_val.unaryExpr([a_dbl](const double x) { return stan::math::multiply_log(a_dbl, x); }), c);
+                  if (a_dbl != 0.0) {
+                        sum_of_multiply_log += a_dbl * lambda_val.log().sum();
+                  }
             } else if constexpr (b_is_a_number) {
                   const double b_dbl = static_cast<double>(lambda_val);
-                  add_the_sum_of_the_chunk(sum_of_multiply_log, n_val.unaryExpr([b_dbl](const double x) { return stan::math::multiply_log(x, b_dbl); }), c);
+                  if (b_dbl != 0.0) {
+                        sum_of_multiply_log += std::log(b_dbl) * n_val.sum();
+                  }
             } else {
-                  add_the_sum_of_the_chunk(sum_of_multiply_log, n_val.binaryExpr(lambda_val, [](const double x, const double y) { return stan::math::multiply_log(x, y); }), c);
+                  sum_of_multiply_log += (n_val == 0.0).select(0.0, n_val * (n_val == 0.0).select(1.0, lambda_val).log()).sum();
             }
             //// (a column's own elements; a scalar is added once below, as Stan's sum over size(lambda) is)
             if (lambda_o.is_a_column) sum_of_lambda += sum_of_the_chunk(lambda_val, c);
@@ -337,7 +338,21 @@ stan::return_type_t<T_rate> poisson_lpmf_by_chunks(const T_n& n,
 
                   (void)k;
                   const operand_run_by_chunks& lambda_r = operands[0];
-                  for (long i = s; i < s + m; i++) {
+                  if (m > 0L && lambda_r.is_a_column) {
+                        (void)lambda_r.value(s);
+                        if (lambda_r.plain_values != nullptr) {
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> lam_v(lambda_r.plain_values + s, m);
+                              if (n_data != nullptr) {
+                                    const auto n_v = Eigen::Map<const Eigen::Array<int, -1, 1>>(n_data + s, m).template cast<double>();
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m) = n_v / lam_v - 1.0;
+                              } else {
+                                    const double n_dbl = static_cast<double>(n_one);
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m) = n_dbl / lam_v - 1.0;
+                              }
+                              return;
+                        }
+                  }
+                  for (long i = s; i < s + m; i += 1L) {
                         const double n_dbl = static_cast<double>(n_data != nullptr ? n_data[i] : n_one);
                         partials[i - s] = n_dbl / lambda_r.value(i) - 1.0;
                   }
