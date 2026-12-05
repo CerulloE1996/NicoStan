@@ -43,10 +43,7 @@ public:
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             if (adj_ == 0.0) return;
             const long chunk_cap = std::min(R_, rows_of_a_chunk_);
-            double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(3 * chunk_cap).data();
-            double* const signs_buf = work;
-            double* const ntheta_buf = work + chunk_cap;
-            double* const exp_m_ntheta_buf = work + 2 * chunk_cap;
+            double* const exp_m_ntheta_buf = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(chunk_cap).data();
             const double seed = adj_;
             static constexpr double cutoff = 20.0;
             stream_pure_numbers_held_reverse(theta_place_,
@@ -54,19 +51,22 @@ public:
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(vals, m);
-                                                   Eigen::Map<Eigen::Array<double, -1, 1>> signs(signs_buf, m);
-                                                   Eigen::Map<Eigen::Array<double, -1, 1>> ntheta(ntheta_buf, m);
                                                    Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(exp_m_ntheta_buf, m);
                                                    if (n_ptr_ != nullptr) {
-                                                         signs = 2.0 * Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>() - 1.0;
+                                                         const auto signs = 2.0 * Eigen::Map<const Eigen::Array<int, -1, 1>>(n_ptr_ + b, m).template cast<double>() - 1.0;
+                                                         const auto ntheta = signs * theta_val;
+                                                         exp_m_ntheta = (-ntheta).exp();
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                                               (ntheta >= -cutoff).select(signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs));
                                                    } else {
-                                                         signs.setConstant(2.0 * static_cast<double>(n_scalar_) - 1.0);
+                                                         const double sign_sc = 2.0 * static_cast<double>(n_scalar_) - 1.0;
+                                                         const auto ntheta = sign_sc * theta_val;
+                                                         exp_m_ntheta = (-ntheta).exp();
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                                               (ntheta >= -cutoff).select(sign_sc * exp_m_ntheta / (exp_m_ntheta + 1.0), sign_sc));
                                                    }
-                                                   ntheta = signs * theta_val;
-                                                   exp_m_ntheta = (-ntheta).exp();
-                                                   Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
-                                                       = seed * (ntheta > cutoff).select(-exp_m_ntheta,
-                                                                                         (ntheta >= -cutoff).select(signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs));
                                              });
 
       }
@@ -98,10 +98,7 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
             if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(theta, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
                   const long chunk_cap = std::min(R, stream_chunk);
-                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(3 * chunk_cap).data();
-                  double* const signs_buf = work;
-                  double* const ntheta_buf = work + chunk_cap;
-                  double* const exp_m_ntheta_buf = work + 2 * chunk_cap;
+                  double* const exp_m_ntheta_buf = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(chunk_cap).data();
                   const int* const n_ptr = [&]() -> const int* {
                         if constexpr (sd1_n_is_scalar) {
                               return nullptr;
@@ -126,12 +123,9 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
                                                        stream_chunk,
                                                        [&](const long b, const long m, const double* const vals) {
                                                              const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(vals, m);
-                                                             Eigen::Map<Eigen::Array<double, -1, 1>> signs(signs_buf, m);
-                                                             Eigen::Map<Eigen::Array<double, -1, 1>> ntheta(ntheta_buf, m);
-                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(exp_m_ntheta_buf, m);
                                                              const bool theta_ok = (theta_val == theta_val).all();
-                                                             if (!theta_ok && !has_bad_theta) {
-                                                                   for (long k = 0; k < m; k++) {
+                                                             if ((theta_ok == false) && (has_bad_theta == false)) {
+                                                                   for (long k = 0L; k < m; k = k + 1L) {
                                                                          if (std::isnan(vals[k])) {
                                                                                has_bad_theta = true;
                                                                                first_bad_theta = vals[k];
@@ -140,19 +134,31 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
                                                                    }
                                                              }
                                                              if constexpr (sd1_n_is_scalar) {
-                                                                   every_row_checks = every_row_checks && (n_sc >= 0 && n_sc <= 1) && theta_ok;
-                                                                   signs.setConstant(2.0 * static_cast<double>(n_sc) - 1.0);
+                                                                   const bool n_ok = (n_sc >= 0 && n_sc <= 1);
+                                                                   every_row_checks = every_row_checks && n_ok && theta_ok;
+                                                                   if ((n_ok == false) || (theta_ok == false)) return;
+                                                                   const double sign_sc = 2.0 * static_cast<double>(n_sc) - 1.0;
+                                                                   const auto ntheta = sign_sc * theta_val;
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(exp_m_ntheta_buf, m);
+                                                                   exp_m_ntheta = (-ntheta).exp();
+                                                                   add_the_sum_of_the_chunk(logp,
+                                                                                            (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                                                                     (ntheta < -cutoff).select(ntheta, -log1p_of(exp_m_ntheta))),
+                                                                                            m);
                                                              } else {
                                                                    const Eigen::Map<const Eigen::Array<int, -1, 1>> n_c(n_ptr + b, m);
-                                                                   every_row_checks = every_row_checks && ((n_c >= 0) && (n_c <= 1)).all() && theta_ok;
-                                                                   signs = 2.0 * n_c.template cast<double>() - 1.0;
+                                                                   const bool n_ok = ((n_c >= 0) && (n_c <= 1)).all();
+                                                                   every_row_checks = every_row_checks && n_ok && theta_ok;
+                                                                   if ((n_ok == false) || (theta_ok == false)) return;
+                                                                   const auto signs = 2.0 * n_c.template cast<double>() - 1.0;
+                                                                   const auto ntheta = signs * theta_val;
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(exp_m_ntheta_buf, m);
+                                                                   exp_m_ntheta = (-ntheta).exp();
+                                                                   add_the_sum_of_the_chunk(logp,
+                                                                                            (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                                                                     (ntheta < -cutoff).select(ntheta, -log1p_of(exp_m_ntheta))),
+                                                                                            m);
                                                              }
-                                                             ntheta = signs * theta_val;
-                                                             exp_m_ntheta = (-ntheta).exp();
-                                                             add_the_sum_of_the_chunk(logp,
-                                                                                      (ntheta > cutoff).select(-exp_m_ntheta,
-                                                                                                               (ntheta < -cutoff).select(ntheta, -log1p_of(exp_m_ntheta))),
-                                                                                      m);
                                                        })) {
                         if (!every_row_checks) {
                               stan::math::check_bounded(function, "n", n, 0, 1);
@@ -314,20 +320,24 @@ stan::return_type_t<T_prob> bernoulli_logit_lpmf_by_chunks(const T_n& n,
                   if (m > 0 && theta_r.is_a_column) {
                         (void)theta_r.value(s);
                         if (theta_r.plain_values != nullptr) {
-                              double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(3 * m).data();
-                              Eigen::Map<Eigen::Array<double, -1, 1>> signs(work, m);
-                              Eigen::Map<Eigen::Array<double, -1, 1>> ntheta(work + m, m);
-                              Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(work + 2 * m, m);
+                              double* const exp_m_ntheta_buf = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281627L>>(m).data();
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> theta_val(theta_r.plain_values + s, m);
+                              Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_ntheta(exp_m_ntheta_buf, m);
                               if (n_data != nullptr) {
-                                    signs = 2.0 * Eigen::Map<const Eigen::Array<int, -1, 1>>(n_data + s, m).template cast<double>() - 1.0;
+                                    const auto signs = 2.0 * Eigen::Map<const Eigen::Array<int, -1, 1>>(n_data + s, m).template cast<double>() - 1.0;
+                                    const auto ntheta = signs * theta_val;
+                                    exp_m_ntheta = (-ntheta).exp();
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m)
+                                        = (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                   (ntheta >= -cutoff).select(signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs));
                               } else {
-                                    signs.setConstant(2.0 * static_cast<double>(n_one) - 1.0);
+                                    const double sign_sc = 2.0 * static_cast<double>(n_one) - 1.0;
+                                    const auto ntheta = sign_sc * theta_val;
+                                    exp_m_ntheta = (-ntheta).exp();
+                                    Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m)
+                                        = (ntheta > cutoff).select(-exp_m_ntheta,
+                                                                   (ntheta >= -cutoff).select(sign_sc * exp_m_ntheta / (exp_m_ntheta + 1.0), sign_sc));
                               }
-                              ntheta = signs * Eigen::Map<const Eigen::Array<double, -1, 1>>(theta_r.plain_values + s, m);
-                              exp_m_ntheta = (-ntheta).exp();
-                              Eigen::Map<Eigen::Array<double, -1, 1>>(partials, m)
-                                  = (ntheta > cutoff).select(-exp_m_ntheta,
-                                                             (ntheta >= -cutoff).select(signs * exp_m_ntheta / (exp_m_ntheta + 1.0), signs));
                               return;
                         }
                   }

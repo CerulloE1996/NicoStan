@@ -1006,8 +1006,10 @@ inline bool run_pure_numbers_held_reverse(const long place,
                         dop.rows_of_the_source = dop.list_of_the_source;
                         dop.source_rows_of(dop, b, n);
                   }
-                  if (!single_index_gather) dop.forward(dop, b, n);
-                  std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  if (single_index_gather == false) dop.forward(dop, b, n);
+                  if (di != dag_n - 1) {
+                        std::fill(dop.adjoints.data(), dop.adjoints.data() + n, 0.0);
+                  }
                   dop.written = true;
             }
             std::memcpy(root.adjoints.data(), adjoints + b, static_cast<std::size_t>(n) * sizeof(double));

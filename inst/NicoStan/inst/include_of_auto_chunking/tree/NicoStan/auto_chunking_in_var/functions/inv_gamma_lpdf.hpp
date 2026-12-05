@@ -225,10 +225,6 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
             long held_place = -1;
             if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(beta, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
-                  const long chunk_cap = std::min(R, stream_chunk);
-                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281639L>>(2 * chunk_cap).data();
-                  double* const log_y_buf = work;
-                  double* const log_beta_buf = work + chunk_cap;
                   const double* const y_ptr = [&]() -> const double* {
                         if constexpr (sd7_y_is_scalar) {
                               return nullptr;
@@ -267,10 +263,9 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                   constexpr bool sd7_y_alpha_summand = include_summand<propto, T_y, T_shape>::value;
                   constexpr bool sd7_y_beta_summand = include_summand<propto, T_y, T_scale>::value;
                   constexpr double inf = std::numeric_limits<double>::infinity();
-                  double sum_alpha_log_beta = 0.0;
-                  double sum_alpha_plus_one_log_y = 0.0;
+                  double sum_log_beta = 0.0;
+                  double sum_log_y = 0.0;
                   double sum_beta_inv_y = 0.0;
-                  double d_alpha = 0.0;
                   bool every_row_checks = true;
                   bool a_y_is_not_positive = false;
                   bool has_bad_y = false;
@@ -283,9 +278,9 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                                                        [&](const long b, const long m, const double* const vals) {
                                                              const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
                                                              const bool beta_ok = ((beta_v > 0.0) && (beta_v < inf)).all();
-                                                             if (!beta_ok && !has_bad_beta) {
-                                                                   for (long k = 0; k < m; k++) {
-                                                                         if (!(vals[k] > 0.0 && std::isfinite(vals[k]))) {
+                                                             if ((beta_ok == false) && (has_bad_beta == false)) {
+                                                                   for (long k = 0L; k < m; k = k + 1L) {
+                                                                         if ((vals[k] > 0.0 && std::isfinite(vals[k])) == false) {
                                                                                has_bad_beta = true;
                                                                                first_bad_beta = vals[k];
                                                                                break;
@@ -297,7 +292,7 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                                                              if constexpr (sd7_y_is_scalar) {
                                                                    y_ok = (y_sc == y_sc);
                                                                    chunk_y_le0 = (y_sc <= 0.0);
-                                                                   if (!y_ok && !has_bad_y) {
+                                                                   if ((y_ok == false) && (has_bad_y == false)) {
                                                                          has_bad_y = true;
                                                                          first_bad_y = y_sc;
                                                                    }
@@ -305,8 +300,8 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
                                                                    y_ok = (y_v == y_v).all();
                                                                    chunk_y_le0 = (y_v <= 0.0).any();
-                                                                   if (!y_ok && !has_bad_y) {
-                                                                         for (long k = 0; k < m; k++) {
+                                                                   if ((y_ok == false) && (has_bad_y == false)) {
+                                                                         for (long k = 0L; k < m; k = k + 1L) {
                                                                                if (std::isnan(y_ptr[b + k])) {
                                                                                      has_bad_y = true;
                                                                                      first_bad_y = y_ptr[b + k];
@@ -317,42 +312,25 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                                                              }
                                                              every_row_checks = every_row_checks && y_ok && beta_ok;
                                                              a_y_is_not_positive = a_y_is_not_positive || chunk_y_le0;
-                                                             if (!alpha_ok || !y_ok || !beta_ok || chunk_y_le0) return;
+                                                             if ((alpha_ok == false) || (y_ok == false) || (beta_ok == false) || chunk_y_le0) return;
+                                                             if constexpr (sd7_alpha_beta_summand) {
+                                                                   sum_log_beta += beta_v.log().sum();
+                                                             }
                                                              if constexpr (sd7_y_is_scalar) {
-                                                                   if constexpr (sd7_alpha_beta_summand) {
-                                                                         Eigen::Map<Eigen::Array<double, -1, 1>> log_beta(log_beta_buf, m);
-                                                                         log_beta = beta_v.log();
-                                                                         sum_alpha_log_beta += sum_of_the_chunk(alpha_val * log_beta, m);
-                                                                         if constexpr (sd7_alpha_has_vars) {
-                                                                               d_alpha += sum_of_the_chunk(log_beta - digamma_alpha - log_y_scalar, m);
-                                                                         }
-                                                                   }
                                                                    if constexpr (sd7_y_beta_summand) {
-                                                                         sum_beta_inv_y += sum_of_the_chunk(beta_v * inv_y_scalar, m);
+                                                                         sum_beta_inv_y += beta_v.sum() * inv_y_scalar;
                                                                    }
                                                              } else {
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
-                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_y(log_y_buf, m);
                                                                    if constexpr (sd7_y_alpha_summand || (sd7_alpha_beta_summand && sd7_alpha_has_vars)) {
-                                                                         log_y = y_v.log();
-                                                                   }
-                                                                   if constexpr (sd7_alpha_beta_summand) {
-                                                                         Eigen::Map<Eigen::Array<double, -1, 1>> log_beta(log_beta_buf, m);
-                                                                         log_beta = beta_v.log();
-                                                                         sum_alpha_log_beta += sum_of_the_chunk(alpha_val * log_beta, m);
-                                                                         if constexpr (sd7_alpha_has_vars) {
-                                                                               d_alpha += sum_of_the_chunk(log_beta - digamma_alpha - log_y, m);
-                                                                         }
-                                                                   }
-                                                                   if constexpr (sd7_y_alpha_summand) {
-                                                                         sum_alpha_plus_one_log_y += sum_of_the_chunk((alpha_val + 1.0) * log_y, m);
+                                                                         sum_log_y += y_v.log().sum();
                                                                    }
                                                                    if constexpr (sd7_y_beta_summand) {
-                                                                         sum_beta_inv_y += sum_of_the_chunk(beta_v * y_v.inverse(), m);
+                                                                         sum_beta_inv_y += (beta_v / y_v).sum();
                                                                    }
                                                              }
                                                        })) {
-                        if (!every_row_checks || !alpha_ok) {
+                        if ((every_row_checks == false) || (alpha_ok == false)) {
                               if (has_bad_y) {
                                     stan::math::check_not_nan(function, "Random variable", first_bad_y);
                               }
@@ -361,25 +339,33 @@ stan::return_type_t<T_y, T_shape, T_scale> inv_gamma_lpdf_by_chunks(const T_y& y
                                     stan::math::check_positive_finite(function, "Scale parameter", first_bad_beta);
                               }
                         }
-                        if constexpr (!include_summand<propto, T_y, T_shape, T_scale>::value) {
+                        if constexpr (include_summand<propto, T_y, T_shape, T_scale>::value == false) {
                               return 0.0;
                         }
                         if (a_y_is_not_positive) {
                               return stan::math::var(stan::math::LOG_ZERO);
                         }
                         const double N = static_cast<double>(R);
+                        double d_alpha = 0.0;
+                        if constexpr (sd7_alpha_beta_summand && sd7_alpha_has_vars) {
+                              if constexpr (sd7_y_is_scalar) {
+                                    d_alpha = sum_log_beta - (digamma_alpha + log_y_scalar) * N;
+                              } else {
+                                    d_alpha = sum_log_beta - sum_log_y - digamma_alpha * N;
+                              }
+                        }
                         double logp = 0.0;
                         if constexpr (sd7_alpha_summand) {
                               logp -= lgamma(alpha_val) * N;
                         }
                         if constexpr (sd7_alpha_beta_summand) {
-                              logp += sum_alpha_log_beta * N / static_cast<double>(stan::math::max_size(alpha, beta));
+                              logp += (alpha_val * sum_log_beta) * N / static_cast<double>(stan::math::max_size(alpha, beta));
                         }
                         if constexpr (sd7_y_alpha_summand) {
                               if constexpr (sd7_y_is_scalar) {
                                     logp -= (alpha_val + 1.0) * log_y_scalar * N;
                               } else {
-                                    logp -= sum_alpha_plus_one_log_y * N / static_cast<double>(stan::math::max_size(y, alpha));
+                                    logp -= ((alpha_val + 1.0) * sum_log_y) * N / static_cast<double>(stan::math::max_size(y, alpha));
                               }
                         }
                         if constexpr (sd7_y_beta_summand) {

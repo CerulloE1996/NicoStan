@@ -56,19 +56,32 @@ public:
             namespace ac = ::nico::auto_chunking;
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
-            const double sigma_sq = sigma_val_ * sigma_val_;
+            const double inv_s = 1.0 / sigma_val_;
+            const double two_seed_inv_s = 2.0 * seed * inv_s;
+            const bool use_scale = std::isfinite(two_seed_inv_s) && (two_seed_inv_s != 0.0);
             stream_pure_numbers_held_reverse(mu_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
                                                    if (y_ptr_ != nullptr) {
-                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
-                                                         const auto diff = y_v - mu_v;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (2.0 * diff / (sigma_sq + diff.square()));
+                                                         const double* const y_b = y_ptr_ + b;
+                                                         for (long k = 0L; k < m; k = k + 1L) {
+                                                               const double z = (y_b[k] - vals[k]) * inv_s;
+                                                               const double z2 = z * z;
+                                                               adjs[k] = std::isfinite(z2)
+                                                                             ? (use_scale ? (two_seed_inv_s * z / (1.0 + z2))
+                                                                                          : (seed * (2.0 * inv_s * z / (1.0 + z2))))
+                                                                             : 0.0;
+                                                         }
                                                    } else {
-                                                         const auto diff = y_scalar_ - mu_v;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (2.0 * diff / (sigma_sq + diff.square()));
+                                                         for (long k = 0L; k < m; k = k + 1L) {
+                                                               const double z = (y_scalar_ - vals[k]) * inv_s;
+                                                               const double z2 = z * z;
+                                                               adjs[k] = std::isfinite(z2)
+                                                                             ? (use_scale ? (two_seed_inv_s * z / (1.0 + z2))
+                                                                                          : (seed * (2.0 * inv_s * z / (1.0 + z2))))
+                                                                             : 0.0;
+                                                         }
                                                    }
                                              });
 
@@ -125,15 +138,22 @@ public:
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_v(vals, m);
-                                                   const auto sigma_sq = sigma_v.square();
                                                    if (y_ptr_ != nullptr) {
-                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
-                                                         const auto diff_sq = (y_v - mu_v).square();
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * ((diff_sq - sigma_sq) * sigma_v.inverse() / (sigma_sq + diff_sq));
+                                                         const double* const y_b = y_ptr_ + b;
+                                                         for (long k = 0L; k < m; k = k + 1L) {
+                                                               const double inv_s = 1.0 / vals[k];
+                                                               const double z = (y_b[k] - mu_v) * inv_s;
+                                                               const double z2 = z * z;
+                                                               adjs[k] = seed * ((1.0 - 2.0 / (1.0 + z2)) * inv_s);
+                                                         }
                                                    } else {
-                                                         const double diff_sq = (y_sc - mu_v) * (y_sc - mu_v);
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * ((diff_sq - sigma_sq) * sigma_v.inverse() / (sigma_sq + diff_sq));
+                                                         const double diff_sc = y_sc - mu_v;
+                                                         for (long k = 0L; k < m; k = k + 1L) {
+                                                               const double inv_s = 1.0 / vals[k];
+                                                               const double z = diff_sc * inv_s;
+                                                               const double z2 = z * z;
+                                                               adjs[k] = seed * ((1.0 - 2.0 / (1.0 + z2)) * inv_s);
+                                                         }
                                                    }
                                              });
 
@@ -236,8 +256,6 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
             long held_place = -1;
             if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
-                  const long chunk_cap = std::min(R, stream_chunk);
-                  double* const y_minus_mu_buf = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281636L>>(chunk_cap).data();
                   const double* const y_ptr = [&]() -> const double* {
                         if constexpr (sd5_y_is_scalar) {
                               return nullptr;
@@ -269,7 +287,6 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
                   }
                   const bool sigma_ok = sigma_val > 0.0 && std::isfinite(sigma_val);
                   const double inv_sigma = sigma_ok ? (1.0 / sigma_val) : 0.0;
-                  const double sigma_sq = sigma_val * sigma_val;
                   constexpr bool sd5_sigma_summand = include_summand<propto, T_scale>::value;
                   constexpr double inf = std::numeric_limits<double>::infinity();
                   double sum_log1p = 0.0;
@@ -285,9 +302,9 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
                                                        [&](const long b, const long m, const double* const vals) {
                                                              const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
                                                              const bool mu_ok = ((mu_v > -inf) && (mu_v < inf)).all();
-                                                             if (!mu_ok && !has_bad_mu) {
-                                                                   for (long k = 0; k < m; k++) {
-                                                                         if (!std::isfinite(vals[k])) {
+                                                             if ((mu_ok == false) && (has_bad_mu == false)) {
+                                                                   for (long k = 0L; k < m; k = k + 1L) {
+                                                                         if (std::isfinite(vals[k]) == false) {
                                                                                has_bad_mu = true;
                                                                                first_bad_mu = vals[k];
                                                                                break;
@@ -297,15 +314,15 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
                                                              bool y_ok = true;
                                                              if constexpr (sd5_y_is_scalar) {
                                                                    y_ok = (y_sc == y_sc);
-                                                                   if (!y_ok && !has_bad_y) {
+                                                                   if ((y_ok == false) && (has_bad_y == false)) {
                                                                          has_bad_y = true;
                                                                          first_bad_y = y_sc;
                                                                    }
                                                              } else {
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
                                                                    y_ok = (y_v == y_v).all();
-                                                                   if (!y_ok && !has_bad_y) {
-                                                                         for (long k = 0; k < m; k++) {
+                                                                   if ((y_ok == false) && (has_bad_y == false)) {
+                                                                         for (long k = 0L; k < m; k = k + 1L) {
                                                                                if (std::isnan(y_ptr[b + k])) {
                                                                                      has_bad_y = true;
                                                                                      first_bad_y = y_ptr[b + k];
@@ -315,21 +332,35 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
                                                                    }
                                                              }
                                                              every_row_checks = every_row_checks && y_ok && mu_ok;
-                                                             if (!sigma_ok || !y_ok || !mu_ok) return;
-                                                             Eigen::Map<Eigen::Array<double, -1, 1>> y_minus_mu(y_minus_mu_buf, m);
+                                                             if ((sigma_ok == false) || (y_ok == false) || (mu_ok == false)) return;
+                                                             double chunk_log1p = 0.0;
+                                                             double chunk_d_sigma = 0.0;
                                                              if constexpr (sd5_y_is_scalar) {
-                                                                   y_minus_mu = y_sc - mu_v;
+                                                                   for (long k = 0L; k < m; k = k + 1L) {
+                                                                         const double z = (y_sc - vals[k]) * inv_sigma;
+                                                                         const double z2 = z * z;
+                                                                         chunk_log1p += std::log1p(z2);
+                                                                         if constexpr (sd5_sigma_has_vars) {
+                                                                               chunk_d_sigma += 1.0 - 2.0 / (1.0 + z2);
+                                                                         }
+                                                                   }
                                                              } else {
-                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
-                                                                   y_minus_mu = y_v - mu_v;
+                                                                   const double* const y_b = y_ptr + b;
+                                                                   for (long k = 0L; k < m; k = k + 1L) {
+                                                                         const double z = (y_b[k] - vals[k]) * inv_sigma;
+                                                                         const double z2 = z * z;
+                                                                         chunk_log1p += std::log1p(z2);
+                                                                         if constexpr (sd5_sigma_has_vars) {
+                                                                               chunk_d_sigma += 1.0 - 2.0 / (1.0 + z2);
+                                                                         }
+                                                                   }
                                                              }
-                                                             add_the_sum_of_the_chunk(sum_log1p, log1p_of((y_minus_mu * inv_sigma).square()), m);
+                                                             sum_log1p += chunk_log1p;
                                                              if constexpr (sd5_sigma_has_vars) {
-                                                                   const auto y_m_mu_sq = y_minus_mu.square();
-                                                                   d_sigma += sum_of_the_chunk((y_m_mu_sq - sigma_sq) * inv_sigma / (sigma_sq + y_m_mu_sq), m);
+                                                                   d_sigma += chunk_d_sigma;
                                                              }
                                                        })) {
-                        if (!every_row_checks || !sigma_ok) {
+                        if ((every_row_checks == false) || (sigma_ok == false)) {
                               if (has_bad_y) {
                                     stan::math::check_not_nan(function, "Random variable", first_bad_y);
                               }
@@ -338,8 +369,11 @@ stan::return_type_t<T_y, T_loc, T_scale> cauchy_lpdf_by_chunks(const T_y& y,
                               }
                               stan::math::check_positive_finite(function, "Scale parameter", sigma_val);
                         }
-                        if constexpr (!include_summand<propto, T_y, T_loc, T_scale>::value) {
+                        if constexpr (include_summand<propto, T_y, T_loc, T_scale>::value == false) {
                               return 0.0;
+                        }
+                        if constexpr (sd5_sigma_has_vars) {
+                              d_sigma *= inv_sigma;
                         }
                         const size_t N = static_cast<size_t>(R);
                         double logp = -sum_log1p;
