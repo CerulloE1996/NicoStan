@@ -1279,7 +1279,7 @@ inline void gp_ensure_tile_work(gp_matrix_slot& chol,
 
       if (N <= 0L) return;
       const long max_B = (N < 128L) ? N : 128L;
-      const long need = max_B * max_B;
+      const long need = max_B * max_B + 2L * N * max_B;
       if (chol.work.size() >= need) return;
       if (::nico::made_once_per_chain::state_of_this_chain().is_sealed) {
             throw std::runtime_error("auto-chunking: a GP tile scratch buffer asked for "
@@ -2985,7 +2985,10 @@ inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
       gp_ensure_tile_work(chol, N);
       const double* const lbase = chol.L_tiles.data();
       double* const gbase = chol.G_tiles.data();
+      const long max_B = (N < 128L) ? N : 128L;
       double* const sbuf = chol.work.data();
+      double* const lpanel_buf = sbuf + max_B * max_B;
+      double* const gpanel_buf = lpanel_buf + N * max_B;
       const bool seed_from_dense_L_adj = chol.L_adj_initialized;
       const double* const held_diag = chol.held_diagonal_of_L_adj;
       const double mnc_a = chol.mnc_adj;
@@ -2999,108 +3002,119 @@ inline void gp_chol_reverse_tiled(gp_matrix_slot& chol,
       double adjsigma_exp = 0.0;
       double adjl_exp = 0.0;
       double untouched_diag_sum = 0.0;
-      for (long tk = T - 1; tk >= 0; tk--) {
+      for (long tk = T - 1L; tk >= 0L; tk -= 1L) {
             const long k0 = tk * B;
             const long bk = (B < (N - k0)) ? B : (N - k0);
             const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_kk(lbase + gp_tile_index(tk, tk) * B2, bk, bk);
             double* const ptr_gkk = gbase + gp_tile_index(tk, tk) * B2;
             ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_kk(ptr_gkk, bk, bk);
-            for (long ti = tk; ti < T; ti++) {
-                  const long i0 = ti * B;
-                  const long bi = (B < (N - i0)) ? B : (N - i0);
-                  double* const ptr_gik = gbase + gp_tile_index(ti, tk) * B2;
-                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ik(ptr_gik, bi, bk);
-                  if (ti == tk) {
-                        if (seed_from_dense_L_adj) {
-                              for (long c = 0; c < bk; c++) {
-                                    for (long r = 0; r < c; r++) G_ik.coeffRef(r, c) = 0.0;
-                                    for (long r = c; r < bk; r++) G_ik.coeffRef(r, c) = chol.L_adj.coeff(k0 + r, k0 + c);
-                              }
-                        } else {
-                              G_ik.setZero();
-                        }
-                        for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
-                              if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
-                                    for (long c = 0; c < bk; c++) {
-                                          const double a_uj = rn->scale * rn->u[k0 + c];
-                                          if (a_uj != 0.0) {
-                                                double* const col_p = ptr_gik + c * bk;
-                                                for (long r = c; r < bk; r++) col_p[r] += a_uj * rn->g[k0 + r];
-                                          }
-                                    }
-                              }
-                              if (rn->inv_d_scale != 0.0) {
-                                    for (long c = 0; c < bk; c++) G_ik.coeffRef(c, c) += rn->inv_d_scale / L_kk.coeff(c, c);
-                              }
-                              if (rn->diag != nullptr) {
-                                    for (long c = 0; c < bk; c++) G_ik.coeffRef(c, c) += rn->diag[k0 + c];
+            if (seed_from_dense_L_adj) {
+                  for (long c = 0L; c < bk; c += 1L) {
+                        for (long r = 0L; r < c; r += 1L) G_kk.coeffRef(r, c) = 0.0;
+                        for (long r = c; r < bk; r += 1L) G_kk.coeffRef(r, c) = chol.L_adj.coeff(k0 + r, k0 + c);
+                  }
+            } else {
+                  G_kk.setZero();
+            }
+            for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
+                  if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
+                        for (long c = 0L; c < bk; c += 1L) {
+                              const double a_uj = rn->scale * rn->u[k0 + c];
+                              if (a_uj != 0.0) {
+                                    double* const col_p = ptr_gkk + c * bk;
+                                    for (long r = c; r < bk; r += 1L) col_p[r] += a_uj * rn->g[k0 + r];
                               }
                         }
-                        if (held_diag != nullptr) {
-                              for (long c = 0; c < bk; c++) G_ik.coeffRef(c, c) += held_diag[k0 + c];
+                  }
+                  if (rn->inv_d_scale != 0.0) {
+                        for (long c = 0L; c < bk; c += 1L) G_kk.coeffRef(c, c) += rn->inv_d_scale / L_kk.coeff(c, c);
+                  }
+                  if (rn->diag != nullptr) {
+                        for (long c = 0L; c < bk; c += 1L) G_kk.coeffRef(c, c) += rn->diag[k0 + c];
+                  }
+            }
+            if (held_diag != nullptr) {
+                  for (long c = 0L; c < bk; c += 1L) G_kk.coeffRef(c, c) += held_diag[k0 + c];
+            }
+            if (mnc_a != 0.0) {
+                  if (mnc_g != nullptr && mnc_u != nullptr) {
+                        for (long c = 0L; c < bk; c += 1L) {
+                              const double a_uj = mnc_a * mnc_u[k0 + c];
+                              double* const col_p = ptr_gkk + c * bk;
+                              for (long r = c; r < bk; r += 1L) col_p[r] += a_uj * mnc_g[k0 + r];
                         }
-                        if (mnc_a != 0.0) {
-                              if (mnc_g != nullptr && mnc_u != nullptr) {
-                                    for (long c = 0; c < bk; c++) {
-                                          const double a_uj = mnc_a * mnc_u[k0 + c];
-                                          double* const col_p = ptr_gik + c * bk;
-                                          for (long r = c; r < bk; r++) col_p[r] += a_uj * mnc_g[k0 + r];
-                                    }
-                              }
-                              for (long c = 0; c < bk; c++) G_ik.coeffRef(c, c) += (-mnc_a) / L_kk.coeff(c, c);
-                        }
+                  }
+                  for (long c = 0L; c < bk; c += 1L) G_kk.coeffRef(c, c) += (-mnc_a) / L_kk.coeff(c, c);
+            }
+            const long i_start = k0 + bk;
+            const long m_col = N - i_start;
+            if (m_col > 0L) {
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> L_panel_k(lpanel_buf, m_col, bk);
+                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_panel_k(gpanel_buf, m_col, bk);
+                  for (long ti = tk + 1L; ti < T; ti += 1L) {
+                        const long i0 = ti * B;
+                        const long bi = (B < (N - i0)) ? B : (N - i0);
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ik(lbase + gp_tile_index(ti, tk) * B2, bi, bk);
+                        L_panel_k.middleRows(i0 - i_start, bi) = L_ik;
+                  }
+                  if (seed_from_dense_L_adj) {
+                        G_panel_k = chol.L_adj.block(i_start, k0, m_col, bk);
                   } else {
-                        if (seed_from_dense_L_adj) {
-                              G_ik = chol.L_adj.block(i0, k0, bi, bk);
-                        } else {
-                              G_ik.setZero();
+                        G_panel_k.setZero();
+                  }
+                  for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
+                        if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
+                              G_panel_k.noalias() += rn->scale * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->g + i_start, m_col)
+                                                                  * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->u + k0, bk).transpose());
                         }
-                        for (const gp_lr_rank1_node* rn = r1_head; rn != nullptr; rn = rn->next) {
-                              if (rn->scale != 0.0 && rn->g != nullptr && rn->u != nullptr) {
-                                    G_ik.noalias() += rn->scale * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->g + i0, bi)
-                                                                   * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(rn->u + k0, bk).transpose());
+                  }
+                  if (mnc_a != 0.0 && mnc_g != nullptr && mnc_u != nullptr) {
+                        G_panel_k.noalias() += mnc_a * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_g + i_start, m_col)
+                                                        * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_u + k0, bk).transpose());
+                  }
+                  for (long a = tk + 1L; a < T; a += 1L) {
+                        const long a0 = a * B;
+                        const long ba = (B < (N - a0)) ? B : (N - a0);
+                        const long m_prev = a0 - i_start;
+                        auto G_ak = G_panel_k.middleRows(m_prev, ba);
+                        const auto L_ak = L_panel_k.middleRows(m_prev, ba);
+                        if (m_prev > 0L) {
+                              if (ba == B) {
+                                    const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_row_a(gbase + gp_tile_index(a, tk + 1L) * B2, B, m_prev);
+                                    G_ak.noalias() -= G_row_a * L_panel_k.topRows(m_prev);
+                                    G_panel_k.topRows(m_prev).noalias() -= G_row_a.transpose() * L_ak;
+                              } else {
+                                    for (long b = tk + 1L; b < a; b += 1L) {
+                                          const long b_off = (b - (tk + 1L)) * B;
+                                          const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ab(gbase + gp_tile_index(a, b) * B2, ba, B);
+                                          G_ak.noalias() -= G_ab * L_panel_k.middleRows(b_off, B);
+                                          G_panel_k.middleRows(b_off, B).noalias() -= G_ab.transpose() * L_ak;
+                                    }
                               }
                         }
-                        if (mnc_a != 0.0 && mnc_g != nullptr && mnc_u != nullptr) {
-                              G_ik.noalias() += mnc_a * (::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_g + i0, bi)
-                                                         * ::Eigen::Map<const ::Eigen::Matrix<double, -1, 1>>(mnc_u + k0, bk).transpose());
+                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_aa(gbase + gp_tile_index(a, a) * B2, ba, ba);
+                        ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> S_aa(sbuf, ba, ba);
+                        for (long c = 0L; c < ba; c += 1L) {
+                              S_aa.coeffRef(c, c) = 2.0 * G_aa.coeff(c, c);
+                              for (long r = c + 1L; r < ba; r += 1L) {
+                                    const double v = G_aa.coeff(r, c);
+                                    S_aa.coeffRef(r, c) = v;
+                                    S_aa.coeffRef(c, r) = v;
+                              }
                         }
+                        G_ak.noalias() -= S_aa * L_ak;
                   }
-            }
-            for (long a = tk + 1; a < T; a++) {
-                  const long a0 = a * B;
-                  const long ba = (B < (N - a0)) ? B : (N - a0);
-                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ak(gbase + gp_tile_index(a, tk) * B2, ba, bk);
-                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ak(lbase + gp_tile_index(a, tk) * B2, ba, bk);
-                  for (long b = tk + 1; b < a; b++) {
-                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_ab(gbase + gp_tile_index(a, b) * B2, ba, B);
-                        ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_bk(gbase + gp_tile_index(b, tk) * B2, B, bk);
-                        const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_bk(lbase + gp_tile_index(b, tk) * B2, B, bk);
-                        G_ak.noalias() -= G_ab * L_bk;
-                        G_bk.noalias() -= G_ab.transpose() * L_ak;
-                  }
-                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> G_aa(gbase + gp_tile_index(a, a) * B2, ba, ba);
-                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> S_aa(sbuf, ba, ba);
-                  for (long c = 0; c < ba; c++) {
-                        S_aa.coeffRef(c, c) = 2.0 * G_aa.coeff(c, c);
-                        for (long r = c + 1; r < ba; r++) {
-                              const double v = G_aa.coeff(r, c);
-                              S_aa.coeffRef(r, c) = v;
-                              S_aa.coeffRef(c, r) = v;
+                  gp_trsm_right_lower_rec(G_panel_k, L_kk);
+                  gp_atb_lower_rec_buf(G_kk, G_panel_k, L_panel_k, sbuf);
+                  for (long ti = tk + 1L; ti < T; ti += 1L) {
+                        const long i0 = ti * B;
+                        const long bi = (B < (N - i0)) ? B : (N - i0);
+                        double* const ptr_gik = gbase + gp_tile_index(ti, tk) * B2;
+                        ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ik(ptr_gik, bi, bk);
+                        G_ik = G_panel_k.middleRows(i0 - i_start, bi);
+                        if (fuse_cov_sens) {
+                              gp_accumulate_hot_tile_cov_sens(*owner, ptr_gik, i0, k0, bi, bk, false, neg_half_inv_l2, need_sigma, need_ls_scalar, sbuf, adjsigma_exp, adjl_exp);
                         }
-                  }
-                  G_ak.noalias() -= S_aa * L_ak;
-            }
-            for (long ti = tk + 1; ti < T; ti++) {
-                  const long i0 = ti * B;
-                  const long bi = (B < (N - i0)) ? B : (N - i0);
-                  double* const ptr_gik = gbase + gp_tile_index(ti, tk) * B2;
-                  ::Eigen::Map<::Eigen::Matrix<double, -1, -1>> G_ik(ptr_gik, bi, bk);
-                  gp_trsm_right_lower_rec(G_ik, L_kk);
-                  const ::Eigen::Map<const ::Eigen::Matrix<double, -1, -1>> L_ik(lbase + gp_tile_index(ti, tk) * B2, bi, bk);
-                  gp_atb_lower_rec_buf(G_kk, G_ik, L_ik, sbuf);
-                  if (fuse_cov_sens) {
-                        gp_accumulate_hot_tile_cov_sens(*owner, ptr_gik, i0, k0, bi, bk, false, neg_half_inv_l2, need_sigma, need_ls_scalar, sbuf, adjsigma_exp, adjl_exp);
                   }
             }
             gp_chol_reverse_recursive_buf(L_kk, G_kk, sbuf);
