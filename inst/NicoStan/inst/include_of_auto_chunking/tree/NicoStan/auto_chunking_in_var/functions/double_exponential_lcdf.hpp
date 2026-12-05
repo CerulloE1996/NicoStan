@@ -55,17 +55,27 @@ public:
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double seed = adj_;
             const double inv_sigma = stan::math::inv(sigma_value_);
+            const double neg_seed_inv = -seed * inv_sigma;
             stream_pure_numbers_held_reverse(mu_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   for (long k = 0; k < m; k++) {
-                                                         const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
-                                                         const double mu_dbl = vals[k];
-                                                         const double scaled_diff = (y_dbl - mu_dbl) * inv_sigma;
-                                                         const double rep_deriv
-                                                             = y_dbl < mu_dbl ? inv_sigma : inv_sigma * stan::math::inv(2 * std::exp(scaled_diff) - 1);
-                                                         adjs[k] = seed * (-rep_deriv);
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
+                                                   Eigen::Map<Eigen::Array<double, -1, 1>> out(adjs, m);
+                                                   if (y_ptr_ != nullptr) {
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         const auto is_pos_inf = (y_v == stan::math::INFTY);
+                                                         const auto z_safe = is_pos_inf.select(0.0, (y_v - mu_v) * inv_sigma);
+                                                         out = (-z_safe.abs()).exp();
+                                                         out = is_pos_inf.select(0.0, neg_seed_inv * (z_safe < 0.0).select(1.0, out / (2.0 - out)));
+                                                   } else {
+                                                         if (y_scalar_ == stan::math::INFTY) {
+                                                               out.setZero();
+                                                               return;
+                                                         }
+                                                         const auto z = (y_scalar_ - mu_v) * inv_sigma;
+                                                         out = (-z.abs()).exp();
+                                                         out = neg_seed_inv * (z < 0.0).select(1.0, out / (2.0 - out));
                                                    }
                                              });
 
@@ -133,8 +143,9 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lcdf_by_chunks(const
                               note_outer_ptr_if_chunk_open(::nico::made_once_per_chain::state_of_this_chain(), sigma.vi_);
                         }
                   }
-                  //// (stock's inv_sigma[i] = inv(sigma_vec.val(i)), the one sigma)
                   const double inv_sigma = stan::math::inv(sigma_dbl);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const e_buf = ::nico::auto_chunking::numbers_of_the_evaluation(chunk_cap);
                   double cdf_log = 0.0;
                   double d_sigma = 0.0;
                   bool a_y_of_nan = false;
@@ -144,10 +155,9 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lcdf_by_chunks(const
                                                        R,
                                                        stream_chunk,
                                                        [&](const long b, const long c, const double* const vals) {
-                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
-                                                             if (!has_bad_mu) {
-                                                                   for (long k = 0; k < c; k++) {
-                                                                         if (!std::isfinite(vals[k])) {
+                                                             if (has_bad_mu == false) {
+                                                                   for (long k = 0L; k < c; k += 1L) {
+                                                                         if (std::isfinite(vals[k]) == false) {
                                                                                has_bad_mu = true;
                                                                                first_bad_mu = vals[k];
                                                                                break;
@@ -155,27 +165,33 @@ stan::return_type_t<T_y, T_loc, T_scale> double_exponential_lcdf_by_chunks(const
                                                                    }
                                                              }
                                                              if (y_ptr != nullptr) {
-                                                                   for (long k = 0; k < c; k++) {
+                                                                   for (long k = 0L; k < c; k += 1L) {
                                                                          if (std::isnan(y_ptr[b + k])) a_y_of_nan = true;
                                                                    }
                                                              } else if (std::isnan(y_sc)) {
                                                                    a_y_of_nan = true;
                                                              }
                                                              if (a_y_of_nan || has_bad_mu) return;
-                                                             //// (stock's loop, row after row in its order)
-                                                             for (long k = 0; k < c; k++) {
-                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
-                                                                   const double mu_dbl = vals[k];
-                                                                   const double scaled_diff = (y_dbl - mu_dbl) * inv_sigma;
-                                                                   if (y_dbl < mu_dbl) {
-                                                                         cdf_log += stan::math::LOG_HALF + scaled_diff;
-                                                                   } else {
-                                                                         cdf_log += stan::math::log1m(0.5 * std::exp(-scaled_diff));
-                                                                   }
+                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, c);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> e_arr(e_buf, c);
+                                                             if (y_ptr != nullptr) {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, c);
+                                                                   const auto is_pos_inf = (y_v == stan::math::INFTY);
+                                                                   const auto z_safe = is_pos_inf.select(0.0, (y_v - mu_v) * inv_sigma);
+                                                                   e_arr = (-z_safe.abs()).exp();
+                                                                   cdf_log += is_pos_inf.select(0.0, (z_safe < 0.0).select(stan::math::LOG_HALF + z_safe, (-0.5 * e_arr).log1p())).sum();
                                                                    if constexpr (ex33_sigma_has_vars) {
-                                                                         const double rep_deriv
-                                                                             = y_dbl < mu_dbl ? inv_sigma : inv_sigma * stan::math::inv(2 * std::exp(scaled_diff) - 1);
-                                                                         d_sigma -= rep_deriv * scaled_diff;
+                                                                         const auto rep_deriv = is_pos_inf.select(0.0, inv_sigma * (z_safe < 0.0).select(1.0, e_arr / (2.0 - e_arr)));
+                                                                         d_sigma -= (rep_deriv * z_safe).sum();
+                                                                   }
+                                                             } else {
+                                                                   if (y_sc == stan::math::INFTY) return;
+                                                                   const auto z = (y_sc - mu_v) * inv_sigma;
+                                                                   e_arr = (-z.abs()).exp();
+                                                                   cdf_log += (z < 0.0).select(stan::math::LOG_HALF + z, (-0.5 * e_arr).log1p()).sum();
+                                                                   if constexpr (ex33_sigma_has_vars) {
+                                                                         const auto rep_deriv = inv_sigma * (z < 0.0).select(1.0, e_arr / (2.0 - e_arr));
+                                                                         d_sigma -= (rep_deriv * z).sum();
                                                                    }
                                                              }
                                                        })) {
