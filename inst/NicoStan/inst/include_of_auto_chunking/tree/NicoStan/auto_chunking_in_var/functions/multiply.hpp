@@ -364,27 +364,33 @@ inline operand_of_a_product_of_plain_matrices operand_of_a_product_of_plain_matr
       if constexpr (is_a_plain_matrix_of_vars_of_a_product<X>()) {
             bool read = false;
             const operand_of_a_rearrangement r = operand_of_a_rearrangement_of(x, read);
-            double* const values = ac::numbers_of_the_evaluation(o.n);
-            //// (cut RA2: a read of the nuisance block keeps its adjoints' place and stride, no places)
-            if (!r.is_a_scalar && r.vars == nullptr && r.adjoints != nullptr && r.has_vars) {
-                  ac::for_each_chunk(o.n, [&](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) values[k] = r.value(k);
-                  });
+            if (r.is_a_scalar == false && r.vars == nullptr && r.adjoints != nullptr && r.has_vars) {
                   o.block_adds = r.adjoints;
                   o.stride = r.stride;
+                  if (r.stride == 1 && r.values != nullptr) {
+                        o.values = const_cast<double*>(r.values);
+                        o.adjoints = nullptr;
+                  } else {
+                        double* const values = ac::numbers_of_the_evaluation(o.n);
+                        ac::for_each_chunk(o.n, [&](const long s, const long len) {
+                              for (long k = s; k < s + len; k += 1L) values[k] = r.value(k);
+                        });
+                        o.values = values;
+                        o.adjoints = ac::numbers_of_the_evaluation(elements_of_the_adjoints);
+                  }
             } else {
+                  double* const values = ac::numbers_of_the_evaluation(o.n);
                   double** const places = reinterpret_cast<double**>(ac::numbers_of_the_evaluation(o.n));
                   ac::for_each_chunk(o.n, [&](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) {
+                        for (long k = s; k < s + len; k += 1L) {
                               values[k] = r.value(k);
                               places[k] = r.place_of_the_adjoint(k);
                         }
                   });
                   o.places = places;
+                  o.values = values;
+                  o.adjoints = ac::numbers_of_the_evaluation(elements_of_the_adjoints);
             }
-            o.values = values;
-            //// (cut MU2: the caller's size, n, or one chunk's room for the operand a chunk gives in full)
-            o.adjoints = ac::numbers_of_the_evaluation(elements_of_the_adjoints);
       } else {
             double* no_adjoints = nullptr;
             o.values = values_of_an_operand_of_a_product(x, no_adjoints);
@@ -445,46 +451,80 @@ product_of_plain_matrices_of_vars_by_chunks(const A& a,
       double* const result_values = ac::numbers_of_the_evaluation(R * C);
       double* const result_adjoints = ac::numbers_of_the_evaluation(R * C);
       ac::for_each_chunk(R * C, [result_adjoints](const long s, const long len) {
-            for (long k = s; k < s + len; k++) result_adjoints[k] = 0.0;
+            if (len > 0) {
+                  std::memset(result_adjoints + s, 0, static_cast<std::size_t>(len) * sizeof(double));
+            }
       });
       const map_t va(a_o.values, R, K);
       const map_t vb(b_o.values, K, C);
       map_t vr(result_values, R, C);
-      if (by_rows) {
-            ac::for_each_chunk(R, [&](const long s, const long len) {
-                  vr.middleRows(s, len).noalias() = va.middleRows(s, len) * vb;
+      const bool k_chunk_direct = by_rows && R > 0 && K > 0 && C > 0 && (R * C <= 32768)
+                                  && a_o.values != nullptr && b_o.values != nullptr
+                                  && (a_o.places == nullptr && (a_o.block_adds == nullptr || a_o.stride == 1))
+                                  && (b_o.places == nullptr && (b_o.block_adds == nullptr || b_o.stride == 1));
+      if (k_chunk_direct) {
+            std::memset(result_values, 0, static_cast<std::size_t>(R * C) * sizeof(double));
+            ac::for_each_chunk(K, [&](const long s, const long len) {
+                  if (len > 0) {
+                        vr.noalias() += va.middleCols(s, len) * vb.middleRows(s, len);
+                  }
             });
-      } else {
-            ac::for_each_chunk(C, [&](const long s, const long len) {
-                  vr.middleCols(s, len).noalias() = va * vb.middleCols(s, len);
-            });
+      } else if (R > 0 && K > 0 && C > 0) {
+            if (by_rows) {
+                  ac::for_each_chunk(R, [&](const long s, const long len) {
+                        if (len > 0) {
+                              vr.middleRows(s, len).noalias() = va.middleRows(s, len) * vb;
+                        }
+                  });
+            } else {
+                  ac::for_each_chunk(C, [&](const long s, const long len) {
+                        if (len > 0) {
+                              vr.middleCols(s, len).noalias() = va * vb.middleCols(s, len);
+                        }
+                  });
+            }
+      } else if (R > 0 && C > 0) {
+            std::memset(result_values, 0, static_cast<std::size_t>(R * C) * sizeof(double));
       }
-      stan::math::reverse_pass_callback([a_o, b_o, result_adjoints, R, K, C, by_rows]() mutable {
+      stan::math::reverse_pass_callback([a_o, b_o, result_adjoints, R, K, C, by_rows, k_chunk_direct]() mutable {
+            if (R <= 0 || K <= 0 || C <= 0) return;
             const map_t va_r(a_o.values, R, K);
             const map_t vb_r(b_o.values, K, C);
             const map_t g(result_adjoints, R, C);
-            //// (cut MU1: the operand whose rows (by_rows: A) or columns (else: B) one chunk of the result gives in full
-            ////  takes that chunk's block of its sums with =, Stan's own product, so its sums are never first set to 0;
-            ////  the block goes to its places (or block_adds[k stride], cut RA2) right after, while it is in cache. The
-            ////  other operand's sums start at 0, take += over the chunks, and go to their places after the last chunk,
-            ////  as before; a place A and B share takes A's sums first by rows, B's first by columns, a roundoff
-            ////  difference in the order of the adds only)
+            if (k_chunk_direct) {
+                  ac::for_each_chunk(K, [&](const long s, const long len) {
+                        if (len <= 0) return;
+                        if (a_o.block_adds != nullptr) {
+                              map_t(a_o.block_adds, R, K).middleCols(s, len).noalias()
+                                  += g * vb_r.middleRows(s, len).transpose();
+                        }
+                        if (b_o.block_adds != nullptr) {
+                              map_t(b_o.block_adds, K, C).middleRows(s, len).noalias()
+                                  += va_r.middleCols(s, len).transpose() * g;
+                        }
+                  });
+                  return;
+            }
             const operand_of_a_product_of_plain_matrices* const summed_over_the_chunks = by_rows ? &b_o : &a_o;
-            if (summed_over_the_chunks->places != nullptr || summed_over_the_chunks->block_adds != nullptr) {
+            if (summed_over_the_chunks->adjoints != nullptr
+                && (summed_over_the_chunks->places != nullptr || summed_over_the_chunks->block_adds != nullptr)) {
                   double* const sums = summed_over_the_chunks->adjoints;
                   ac::for_each_chunk(summed_over_the_chunks->n, [sums](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) sums[k] = 0.0;
+                        if (len > 0) {
+                              std::memset(sums + s, 0, static_cast<std::size_t>(len) * sizeof(double));
+                        }
                   });
             }
             if (by_rows) {
                   ac::for_each_chunk(R, [&](const long s, const long len) {
-                        if (a_o.adjoints != nullptr) {
-                              //// (cut MU2: the chunk's rows of A's adjoints in A's room of one chunk, len x K
-                              ////  column-major, element i + j len for A's element k = s + i + j R)
+                        if (len <= 0) return;
+                        if (a_o.places == nullptr && a_o.block_adds != nullptr && a_o.stride == 1) {
+                              map_t(a_o.block_adds, R, K).middleRows(s, len).noalias()
+                                  += g.middleRows(s, len) * vb_r.transpose();
+                        } else if (a_o.adjoints != nullptr) {
                               map_t(a_o.adjoints, len, K).noalias() = g.middleRows(s, len) * vb_r.transpose();
-                              //// (rows [s, s + len) of each of A's K columns: elements r + j R)
-                              for (long j = 0; j < K; j++) {
-                                    for (long i = 0; i < len; i++) {
+                              for (long j = 0; j < K; j += 1L) {
+                                    for (long i = 0; i < len; i += 1L) {
                                           const long k = s + i + j * R;
                                           const double d = a_o.adjoints[i + j * len];
                                           if (a_o.places != nullptr) {
@@ -495,23 +535,30 @@ product_of_plain_matrices_of_vars_by_chunks(const A& a,
                                     }
                               }
                         }
-                        if (b_o.adjoints != nullptr) {
+                        if (b_o.places == nullptr && b_o.block_adds != nullptr && b_o.stride == 1) {
+                              map_t(b_o.block_adds, K, C).noalias()
+                                  += va_r.middleRows(s, len).transpose() * g.middleRows(s, len);
+                        } else if (b_o.adjoints != nullptr) {
                               map_t(b_o.adjoints, K, C).noalias()
                                   += va_r.middleRows(s, len).transpose() * g.middleRows(s, len);
                         }
                   });
             } else {
                   ac::for_each_chunk(C, [&](const long s, const long len) {
-                        if (a_o.adjoints != nullptr) {
+                        if (len <= 0) return;
+                        if (a_o.places == nullptr && a_o.block_adds != nullptr && a_o.stride == 1) {
+                              map_t(a_o.block_adds, R, K).noalias()
+                                  += g.middleCols(s, len) * vb_r.middleCols(s, len).transpose();
+                        } else if (a_o.adjoints != nullptr) {
                               map_t(a_o.adjoints, R, K).noalias()
                                   += g.middleCols(s, len) * vb_r.middleCols(s, len).transpose();
                         }
-                        if (b_o.adjoints != nullptr) {
-                              //// (cut MU2: the chunk's columns of B's adjoints in B's room of one chunk, K x len,
-                              ////  element m for B's element k = s K + m)
+                        if (b_o.places == nullptr && b_o.block_adds != nullptr && b_o.stride == 1) {
+                              map_t(b_o.block_adds, K, C).middleCols(s, len).noalias()
+                                  += va_r.transpose() * g.middleCols(s, len);
+                        } else if (b_o.adjoints != nullptr) {
                               map_t(b_o.adjoints, K, len).noalias() = va_r.transpose() * g.middleCols(s, len);
-                              //// (columns [s, s + len) of B: elements s K to (s + len) K - 1, in a row)
-                              for (long m = 0; m < len * K; m++) {
+                              for (long m = 0; m < len * K; m += 1L) {
                                     const long k = s * K + m;
                                     const double d = b_o.adjoints[m];
                                     if (b_o.places != nullptr) {
@@ -524,13 +571,13 @@ product_of_plain_matrices_of_vars_by_chunks(const A& a,
                   });
             }
             for (const operand_of_a_product_of_plain_matrices* o : {summed_over_the_chunks}) {
-                  //// (cut RA2: a block read's sums go to block_adds[k stride], k up, as its places would take them)
+                  if (o->adjoints == nullptr) continue;
                   if (o->places == nullptr && o->block_adds != nullptr) {
                         double* const sums_of_the_block = o->adjoints;
                         double* const block_adds = o->block_adds;
                         const long stride = o->stride;
                         ac::for_each_chunk(o->n, [sums_of_the_block, block_adds, stride](const long s, const long len) {
-                              for (long k = s; k < s + len; k++) block_adds[k * stride] += sums_of_the_block[k];
+                              for (long k = s; k < s + len; k += 1L) block_adds[k * stride] += sums_of_the_block[k];
                         });
                         continue;
                   }
@@ -538,7 +585,7 @@ product_of_plain_matrices_of_vars_by_chunks(const A& a,
                   double* const sums = o->adjoints;
                   double* const* const places = o->places;
                   ac::for_each_chunk(o->n, [sums, places](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) {
+                        for (long k = s; k < s + len; k += 1L) {
                               if (places[k] != nullptr) *places[k] += sums[k];
                         }
                   });

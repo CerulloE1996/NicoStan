@@ -21,6 +21,7 @@
 #include <stan/math/prim/fun/square.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -57,43 +58,59 @@ public:
 
       void chain() final {
 
-            //// (stock's reverse_pass_callback, rev/fun/gp_exp_quad_cov.hpp: the lower triangle, then the diagonal; the
-            ////  lower triangle in stock's blocked order, block_size 10, inside each chunk of columns)
             const std::size_t block_size = 10;
             const std::size_t K = static_cast<std::size_t>(K_);
             double adjl = 0;
             double adjsigma = 0;
-            //// (cut GQ2: the pairs' squared distances read in the forward's order, by a running index)
             long pos = 0;
-            for (long s = 0; s < K_; s += cols_of_a_chunk_) {
-                  const std::size_t c0 = static_cast<std::size_t>(s);
-                  const std::size_t c1 = static_cast<std::size_t>(std::min(K_, s + cols_of_a_chunk_));
-                  for (std::size_t jb = c0; jb < c1; jb += block_size) {
-                        const std::size_t j_end = std::min(c1, jb + block_size);
-                        for (std::size_t ib = jb; ib < K; ib += block_size) {
-                              const std::size_t i_end = std::min(K, ib + block_size);
-                              for (std::size_t j = jb; j < j_end; ++j) {
-                                    for (std::size_t i = std::max(ib, j + 1); i < i_end; ++i) {
-                                          const std::size_t k = i + j * K;
-                                          const double adj = result_adjoints_[k] + result_adjoints_[j + i * K];
-                                          const double prod_add = result_values_[k] * adj;
-                                          adjl += prod_add * sq_dists_[pos++];
-                                          if (sigma_ != nullptr) {
+            if (sigma_ != nullptr) {
+                  for (long s = 0; s < K_; s += cols_of_a_chunk_) {
+                        const std::size_t c0 = static_cast<std::size_t>(s);
+                        const std::size_t c1 = static_cast<std::size_t>(std::min(K_, s + cols_of_a_chunk_));
+                        for (std::size_t jb = c0; jb < c1; jb += block_size) {
+                              const std::size_t j_end = std::min(c1, jb + block_size);
+                              for (std::size_t ib = jb; ib < K; ib += block_size) {
+                                    const std::size_t i_end = std::min(K, ib + block_size);
+                                    for (std::size_t j = jb; j < j_end; j += 1) {
+                                          for (std::size_t i = std::max(ib, j + 1); i < i_end; i += 1) {
+                                                const std::size_t k = i + j * K;
+                                                const double adj = result_adjoints_[k] + result_adjoints_[j + i * K];
+                                                const double prod_add = result_values_[k] * adj;
+                                                adjl += prod_add * sq_dists_[pos];
+                                                pos += 1L;
                                                 adjsigma += prod_add;
                                           }
                                     }
                               }
                         }
                   }
-            }
-            if (sigma_ != nullptr) {
                   for (long s = 0; s < K_; s += cols_of_a_chunk_) {
                         const long e = std::min(K_, s + cols_of_a_chunk_);
-                        for (long j = s; j < e; j++) {
+                        for (long j = s; j < e; j += 1L) {
                               adjsigma += result_values_[j + j * K_] * result_adjoints_[j + j * K_];
                         }
                   }
                   sigma_->adj_ += adjsigma * 2 / sigma_value_;
+            } else {
+                  for (long s = 0; s < K_; s += cols_of_a_chunk_) {
+                        const std::size_t c0 = static_cast<std::size_t>(s);
+                        const std::size_t c1 = static_cast<std::size_t>(std::min(K_, s + cols_of_a_chunk_));
+                        for (std::size_t jb = c0; jb < c1; jb += block_size) {
+                              const std::size_t j_end = std::min(c1, jb + block_size);
+                              for (std::size_t ib = jb; ib < K; ib += block_size) {
+                                    const std::size_t i_end = std::min(K, ib + block_size);
+                                    for (std::size_t j = jb; j < j_end; j += 1) {
+                                          for (std::size_t i = std::max(ib, j + 1); i < i_end; i += 1) {
+                                                const std::size_t k = i + j * K;
+                                                const double adj = result_adjoints_[k] + result_adjoints_[j + i * K];
+                                                const double prod_add = result_values_[k] * adj;
+                                                adjl += prod_add * sq_dists_[pos];
+                                                pos += 1L;
+                                          }
+                                    }
+                              }
+                        }
+                  }
             }
             const double l_val = length_scale_->val_;
             length_scale_->adj_ += adjl / (l_val * l_val * l_val);
@@ -145,21 +162,23 @@ Cov gp_exp_quad_cov_by_chunks(const std::vector<T_x>& x,
       for (long s = 0; s < K; s += cols_of_a_chunk) {
             const std::size_t c0 = static_cast<std::size_t>(s);
             const std::size_t c1 = static_cast<std::size_t>(std::min(K, s + cols_of_a_chunk));
-            for (std::size_t k = c0 * x_size; k < c1 * x_size; ++k) {
-                  result_adjoints[k] = 0.0;
+            if (c1 > c0 && x_size > 0) {
+                  std::memset(result_adjoints + c0 * x_size, 0,
+                              (c1 - c0) * x_size * sizeof(double));
             }
             for (std::size_t jb = c0; jb < c1; jb += block_size) {
                   const std::size_t j_end = std::min(c1, jb + block_size);
-                  for (std::size_t j = jb; j < j_end; ++j) {
+                  for (std::size_t j = jb; j < j_end; j += 1) {
                         result_values[j + j * x_size] = sigma_sq;
                   }
                   for (std::size_t ib = jb; ib < x_size; ib += block_size) {
                         const std::size_t i_end = std::min(x_size, ib + block_size);
-                        for (std::size_t j = jb; j < j_end; ++j) {
-                              for (std::size_t i = std::max(ib, j + 1); i < i_end; ++i) {
+                        for (std::size_t j = jb; j < j_end; j += 1) {
+                              for (std::size_t i = std::max(ib, j + 1); i < i_end; i += 1) {
                                     const double sq = stan::math::squared_distance(x[i], x[j]);
                                     const double v = sigma_sq * std::exp(sq * neg_half_inv_l_sq);
-                                    sq_dists[pos++] = sq;
+                                    sq_dists[pos] = sq;
+                                    pos += 1L;
                                     result_values[i + j * x_size] = v;
                                     result_values[j + i * x_size] = v;
                               }

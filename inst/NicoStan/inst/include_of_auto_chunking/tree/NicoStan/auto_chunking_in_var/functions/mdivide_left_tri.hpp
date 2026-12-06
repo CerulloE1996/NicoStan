@@ -12,6 +12,7 @@
 #include <NicoStan/auto_chunking_in_var/functions/solve_of_a_column_through_a_factor_held_once.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/rearrangement_run_by_chunks.hpp>
 #include <algorithm>
+#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -65,45 +66,69 @@ public:
             //// (cut MLT6: BLAS3 TRSM + lower-triangle panel GEMM when columns_ > 1, replacing column-by-column
             ////  TRSV and the triple scalar loop. Original loops preserved below for columns_ == 1)
             if (columns_ > 1) {
-                  if (adj_b_ != x_adjoints_) {
-                        for (long i = 0; i < K * columns_; i++) adj_b_[i] = x_adjoints_[i];
+                  const long elements_of_b = K * columns_;
+                  if (adj_b_ != x_adjoints_ && elements_of_b > 0) {
+                        std::memcpy(adj_b_, x_adjoints_, static_cast<std::size_t>(elements_of_b) * sizeof(double));
                   }
                   const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_map(a_values_, K, K);
                   Eigen::Map<Eigen::Matrix<double, -1, -1>> AdjB(adj_b_, K, columns_);
                   A_map.transpose().triangularView<Eigen::Upper>().solveInPlace(AdjB);
-                  const long elements_of_b = K * columns_;
-                  for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
-                        const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
-                        for (long i = s; i < e; i++) b_.add_to_the_adjoint(i, adj_b_[i]);
+                  if (b_.has_vars) {
+                        if (b_.nodes == nullptr) {
+                              if (b_.adjoints != nullptr) {
+                                    for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                                          const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
+                                          if (e > s) {
+                                                Eigen::Map<Eigen::Array<double, -1, 1>>(b_.adjoints + s, e - s)
+                                                    += Eigen::Map<const Eigen::Array<double, -1, 1>>(adj_b_ + s, e - s);
+                                          }
+                                    }
+                              }
+                        } else {
+                              for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                                    const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
+                                    for (long i = s; i < e; i += 1L) b_.add_to_the_adjoint(i, adj_b_[i]);
+                              }
+                        }
                   }
                   if (a_.has_vars && g_panel_ != nullptr) {
                         const Eigen::Map<const Eigen::Matrix<double, -1, -1>> X_map(x_values_, K, columns_);
+                        const bool a_direct_adj = (a_.nodes == nullptr && a_.adjoints != nullptr);
                         for (long j0 = 0; j0 < K; j0 += g_panel_cols_) {
                               const long m = std::min(K - j0, g_panel_cols_);
                               const long n_tail = K - j0;
                               Eigen::Map<Eigen::Matrix<double, -1, -1>> G_blk(g_panel_, n_tail, m);
                               G_blk.noalias() = AdjB.bottomRows(n_tail) * X_map.middleRows(j0, m).transpose();
-                              for (long jj = 0; jj < m; jj++) {
-                                    const long j = j0 + jj;
-                                    for (long i = j; i < K; i++) a_.add_to_the_adjoint(i + j * K, -G_blk(i - j0, jj));
+                              if (a_direct_adj) {
+                                    for (long jj = 0; jj < m; jj += 1L) {
+                                          const long j = j0 + jj;
+                                          if (K > j) {
+                                                Eigen::Map<Eigen::Array<double, -1, 1>>(a_.adjoints + j + j * K, K - j)
+                                                    -= Eigen::Map<const Eigen::Array<double, -1, 1>>(g_panel_ + jj * n_tail + (j - j0), K - j);
+                                          }
+                                    }
+                              } else {
+                                    for (long jj = 0; jj < m; jj += 1L) {
+                                          const long j = j0 + jj;
+                                          for (long i = j; i < K; i += 1L) a_.add_to_the_adjoint(i + j * K, -G_blk(i - j0, jj));
+                                    }
                               }
                         }
                   }
                   return;
             }
-            //// (adjB = A^T^{-1} adjX: blocks from the last; block [s, e): y = adjX[s:e] - A[e:K, s:e]^T adjB[e:K],
-            ////  then Eigen's own solve of the block's transposed lower triangle; cut MLT4: each column c of B on its own
-            ////  piece, adjB(:, c) at adj_b_ + c K)
             const long n_blocks = (K + rows_of_a_chunk_ - 1) / rows_of_a_chunk_;
-            for (long c = 0; c < columns_; c++) {
+            for (long c = 0; c < columns_; c += 1L) {
                   double* const adj_b_of_c = adj_b_ + c * K;
                   const double* const x_adjoints_of_c = x_adjoints_ + c * K;
-                  for (long q = n_blocks - 1; q >= 0; q--) {
+                  for (long q = n_blocks - 1; q >= 0; q -= 1L) {
                         const long s = q * rows_of_a_chunk_;
                         const long m = std::min(K - s, rows_of_a_chunk_);
                         const long e = s + m;
                         col_t y(adj_b_of_c + s, m);
-                        for (long i = 0; i < m; i++) y(i) = x_adjoints_of_c[s + i];
+                        if (adj_b_of_c != x_adjoints_of_c && m > 0) {
+                              std::memcpy(adj_b_of_c + s, x_adjoints_of_c + s, static_cast<std::size_t>(m) * sizeof(double));
+                        }
                         if (e < K) {
                               map_t below(a_values_ + e + s * K, K - e, m, Eigen::OuterStride<>(K));
                               y.noalias() -= below.transpose() * const_col_t(adj_b_of_c + e, K - e);
@@ -112,20 +137,38 @@ public:
                         diag.transpose().triangularView<Eigen::Upper>().solveInPlace(y);
                   }
             }
-            //// (b's adjoints += adjB, by chunks; A's adjoints -= adjB x^T on the lower triangle, column by column)
             const long elements_of_b = K * columns_;
-            for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
-                  const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
-                  for (long i = s; i < e; i++) b_.add_to_the_adjoint(i, adj_b_[i]);
+            if (b_.has_vars) {
+                  if (b_.nodes == nullptr) {
+                        if (b_.adjoints != nullptr) {
+                              for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                                    const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
+                                    if (e > s) {
+                                          Eigen::Map<Eigen::Array<double, -1, 1>>(b_.adjoints + s, e - s)
+                                              += Eigen::Map<const Eigen::Array<double, -1, 1>>(adj_b_ + s, e - s);
+                                    }
+                              }
+                        }
+                  } else {
+                        for (long s = 0; s < elements_of_b; s += rows_of_a_chunk_) {
+                              const long e = std::min(elements_of_b, s + rows_of_a_chunk_);
+                              for (long i = s; i < e; i += 1L) b_.add_to_the_adjoint(i, adj_b_[i]);
+                        }
+                  }
             }
-            //// (cut MLT3 b: only when A has vars; stock's dv vari has no adjoint of A. Cut MLT4: element (i, q) of
-            ////  adjB x^T is the sum over B's columns c of adjB(i, c) x(q, c); one column gives the line of before,
-            ////  kept: a_.add_to_the_adjoint(i + j K, -adj_b_[i] x_j))
-            if (a_.has_vars) {
-                  for (long j = 0; j < K; j++) {
-                        for (long i = j; i < K; i++) {
+            if (columns_ == 1 && a_.has_vars && a_.nodes == nullptr && a_.adjoints != nullptr) {
+                  for (long j = 0; j < K; j += 1L) {
+                        if (K > j) {
+                              const double x_j = x_values_[j];
+                              Eigen::Map<Eigen::Array<double, -1, 1>>(a_.adjoints + j + j * K, K - j)
+                                  -= Eigen::Map<const Eigen::Array<double, -1, 1>>(adj_b_ + j, K - j) * x_j;
+                        }
+                  }
+            } else if (a_.has_vars) {
+                  for (long j = 0; j < K; j += 1L) {
+                        for (long i = j; i < K; i += 1L) {
                               double product = 0.0;
-                              for (long c = 0; c < columns_; c++) product += adj_b_[i + c * K] * x_values_[j + c * K];
+                              for (long c = 0; c < columns_; c += 1L) product += adj_b_[i + c * K] * x_values_[j + c * K];
                               a_.add_to_the_adjoint(i + j * K, -product);
                         }
                   }
@@ -155,17 +198,29 @@ inline Result mdivide_left_tri_low_by_chunks(const TA& A,
       //// (cut ML1: adjB is solved in place in x's adjoint store, which nothing reads after this node starts: the node is
       ////  made before the result is handed back)
       double* const adj_b = x_adjoints;
+      const bool a_direct_vals = (a_o.nodes == nullptr && a_o.values != nullptr);
       for (long s = 0; s < K * K; s += rows_of_a_chunk) {
             const long n = std::min(K * K - s, rows_of_a_chunk);
             fill_the_elements_of(a_o, A, s, n);
-            for (long k = s; k < s + n; k++) a_values[k] = a_o.value(k);
+            if (n > 0) {
+                  if (a_direct_vals) {
+                        std::memcpy(a_values + s, a_o.values + s, static_cast<std::size_t>(n) * sizeof(double));
+                  } else {
+                        for (long k = s; k < s + n; k += 1L) a_values[k] = a_o.value(k);
+                  }
+            }
       }
+      const bool b_direct_vals = (b_o.nodes == nullptr && b_o.values != nullptr);
       for (long s = 0; s < K * columns; s += rows_of_a_chunk) {
             const long n = std::min(K * columns - s, rows_of_a_chunk);
             fill_the_elements_of(b_o, b, s, n);
-            for (long k = s; k < s + n; k++) {
-                  x_values[k] = b_o.value(k);
-                  x_adjoints[k] = 0.0;
+            if (n > 0) {
+                  std::memset(x_adjoints + s, 0, static_cast<std::size_t>(n) * sizeof(double));
+                  if (b_direct_vals) {
+                        std::memcpy(x_values + s, b_o.values + s, static_cast<std::size_t>(n) * sizeof(double));
+                  } else {
+                        for (long k = s; k < s + n; k += 1L) x_values[k] = b_o.value(k);
+                  }
             }
       }
       //// (cut MLT6: BLAS3 TRSM when columns > 1; original column-by-column loop preserved in else)

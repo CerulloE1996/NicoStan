@@ -13,6 +13,7 @@
 #include <NicoStan/auto_chunking_in_var/functions/multiply.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/rearrangement_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/draws_of_an_rng_in_storage_made_once.hpp>
+#include <cstring>
 #include <type_traits>
 
 namespace nico {
@@ -114,47 +115,58 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
                   }
             }();
             const operand_of_a_rearrangement o = operand_of_a_rearrangement_of(x_read, read);
-            x_values = ac::numbers_of_the_evaluation(K * J);
-            x_adjoints = ac::numbers_of_the_evaluation(K * J);
-            if (!o.is_a_scalar && o.vars == nullptr && o.adjoints != nullptr && o.has_vars) {
-                  ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
-                        long place = place_in_the_read(s);
-                        long i_of_k = s % K;
-                        for (long k = s; k < s + len; k++) {
-                              x_values[k] = o.value(place);
-                              if constexpr (x_is_a_transpose) {
-                                    if (++i_of_k == K) {
+            if (o.is_a_scalar == false && o.vars == nullptr && o.adjoints != nullptr && o.has_vars) {
+                  block_adds = o.adjoints;
+                  stride = o.stride;
+                  if constexpr (x_is_a_transpose == false) {
+                        if (o.stride == 1 && o.values != nullptr) {
+                              x_values = const_cast<double*>(o.values);
+                              x_adjoints = nullptr;
+                        } else {
+                              x_values = ac::numbers_of_the_evaluation(K * J);
+                              x_adjoints = ac::numbers_of_the_evaluation(K * J);
+                              ac::for_each_chunk(K * J, [&](const long s, const long len) {
+                                    for (long k = s; k < s + len; k += 1L) x_values[k] = o.value(k);
+                              });
+                        }
+                  } else {
+                        x_values = ac::numbers_of_the_evaluation(K * J);
+                        x_adjoints = ac::numbers_of_the_evaluation(K * J);
+                        ac::for_each_chunk(K * J, [&](const long s, const long len) {
+                              long place = place_in_the_read(s);
+                              long i_of_k = s % K;
+                              for (long k = s; k < s + len; k += 1L) {
+                                    x_values[k] = o.value(place);
+                                    i_of_k += 1L;
+                                    if (i_of_k == K) {
                                           i_of_k = 0;
                                           place = place - (K - 1) * J + 1;
                                     } else {
                                           place += J;
                                     }
-                              } else {
-                                    ++place;
                               }
-                        }
-                  });
-                  block_adds = o.adjoints;
-                  stride = o.stride;
+                        });
+                  }
             } else {
+                  x_values = ac::numbers_of_the_evaluation(K * J);
+                  x_adjoints = ac::numbers_of_the_evaluation(K * J);
                   places = reinterpret_cast<double**>(ac::numbers_of_the_evaluation(K * J));
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
                         long place = place_in_the_read(s);
                         long i_of_k = s % K;
-                        for (long k = s; k < s + len; k++) {
+                        for (long k = s; k < s + len; k += 1L) {
                               x_values[k] = o.value(place);
                               places[k] = o.place_of_the_adjoint(place);
                               if constexpr (x_is_a_transpose) {
-                                    if (++i_of_k == K) {
+                                    i_of_k += 1L;
+                                    if (i_of_k == K) {
                                           i_of_k = 0;
                                           place = place - (K - 1) * J + 1;
                                     } else {
                                           place += J;
                                     }
                               } else {
-                                    ++place;
+                                    place += 1L;
                               }
                         }
                   });
@@ -170,58 +182,75 @@ auto tcrossprod_of_vars_by_chunks(const T& x) {
             result_values = ac::numbers_of_the_evaluation(K * K);
             result_adjoints = ac::numbers_of_the_evaluation(K * K);
             ac::for_each_chunk(K * K, [&](const long s, const long len) {
-                  for (long k = s; k < s + len; k++) result_adjoints[k] = 0.0;
+                  if (len > 0) {
+                        std::memset(result_adjoints + s, 0, static_cast<std::size_t>(len) * sizeof(double));
+                  }
             });
       }
       const map_t va(x_values, K, J);
       map_t vr(result_values, K, K);
-      //// (cut TC2: stock's res = val * val^T, one Eigen GEMM over the Maps; the upper-then-copy before, kept)
-      // upper_then_lower_of_tcrossprod_by_chunks(va, vr);
-      vr.noalias() = va * va.transpose();
-      //// (stock's reverse forms S = res.adj + res.adj^T in place in result_adjoints, then ONE GEMM S * val directly
-      ////  into x_adjoints, avoiding K x K and K x J temporary stores)
+      if (K > 0 && J > 0) {
+            vr.noalias() = va * va.transpose();
+      } else if (K > 0) {
+            std::memset(result_values, 0, static_cast<std::size_t>(K * K) * sizeof(double));
+      }
       stan::math::reverse_pass_callback([x_values, x_adjoints, places, block_adds, stride, result_adjoints, K, J,
                                          place_in_the_read]() mutable {
+            if (K <= 0 || J <= 0) return;
             const map_t va_r(x_values, K, J);
             map_t S(result_adjoints, K, K);
-            for (long j = 0; j < K; j++) {
+            for (long j = 0; j < K; j += 1L) {
                   S.coeffRef(j, j) += S.coeff(j, j);
-                  for (long i = j + 1; i < K; i++) {
-                        const double s = S.coeff(i, j) + S.coeff(j, i);
-                        S.coeffRef(i, j) = s;
-                        S.coeffRef(j, i) = s;
+            }
+            for (long j0 = 0; j0 < K; j0 += 16) {
+                  const long j1 = std::min(K, j0 + 16);
+                  for (long i0 = j0; i0 < K; i0 += 16) {
+                        const long i1 = std::min(K, i0 + 16);
+                        for (long j = j0; j < j1; j += 1L) {
+                              const long i_start = std::max(i0, j + 1);
+                              for (long i = i_start; i < i1; i += 1L) {
+                                    const double s = S.coeff(i, j) + S.coeff(j, i);
+                                    S.coeffRef(i, j) = s;
+                                    S.coeffRef(j, i) = s;
+                              }
+                        }
                   }
             }
-            map_t x_adj(x_adjoints, K, J);
-            if (places != nullptr || block_adds != nullptr) {
-                  x_adj.noalias() = S * va_r;
-            } else {
-                  x_adj.noalias() += S * va_r;
+            if constexpr (x_is_a_transpose == false) {
+                  if (places == nullptr && block_adds != nullptr && stride == 1) {
+                        map_t(block_adds, K, J).noalias() += S * va_r;
+                        return;
+                  }
             }
+            if (places == nullptr && block_adds == nullptr && x_adjoints != nullptr) {
+                  map_t(x_adjoints, K, J).noalias() += S * va_r;
+                  return;
+            }
+            if (x_adjoints == nullptr) return;
+            map_t x_adj(x_adjoints, K, J);
+            x_adj.noalias() = S * va_r;
             if (places != nullptr) {
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        for (long k = s; k < s + len; k++) {
+                        for (long k = s; k < s + len; k += 1L) {
                               if (places[k] != nullptr) *places[k] += x_adjoints[k];
                         }
                   });
             } else if (block_adds != nullptr) {
-                  //// (cut RA2: a block read's sums into block_adds[k stride], k up, as its places would take them)
                   ac::for_each_chunk(K * J, [&](const long s, const long len) {
-                        //// (cut CR1, cdb946f3's remap: a Transpose's element k adds at M's element place_in_the_read(k))
-                        //// (cut TCP1: the place once a chunk, then stepped with k, never two divisions an element)
                         long place = place_in_the_read(s);
                         long i_of_k = s % K;
-                        for (long k = s; k < s + len; k++) {
+                        for (long k = s; k < s + len; k += 1L) {
                               block_adds[place * stride] += x_adjoints[k];
                               if constexpr (x_is_a_transpose) {
-                                    if (++i_of_k == K) {
+                                    i_of_k += 1L;
+                                    if (i_of_k == K) {
                                           i_of_k = 0;
                                           place = place - (K - 1) * J + 1;
                                     } else {
                                           place += J;
                                     }
                               } else {
-                                    ++place;
+                                    place += 1L;
                               }
                         }
                   });
