@@ -62,6 +62,21 @@ __attribute__((always_inline)) inline double adjoint_of_a_var_value_element(cons
       }
 
 }
+template <typename Of, typename = void>
+struct of_has_value_chunk : std::false_type {};
+template <typename Of>
+struct of_has_value_chunk<Of, std::void_t<decltype(Of::value_chunk(static_cast<const double*>(nullptr),
+                                                                   static_cast<double*>(nullptr),
+                                                                   0L))>> : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_adjoint_chunk : std::false_type {};
+template <typename Of>
+struct of_has_adjoint_chunk<Of, std::void_t<decltype(Of::adjoint_chunk(static_cast<const double*>(nullptr),
+                                                                       static_cast<const double*>(nullptr),
+                                                                       static_cast<const double*>(nullptr),
+                                                                       static_cast<double*>(nullptr),
+                                                                       0L,
+                                                                       false))>> : std::true_type {};
 
 //// (the partial is taken in the reverse, from the row's own x and its value, Stan's own partial of that name: one
 ////  number a row fewer written and read than a stored partial, the same maths, computed once)
@@ -133,14 +148,26 @@ public:
                   auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
                   for (long s = 0; s < rows_; s += rows_of_a_chunk_) {
                         const long e = std::min(rows_, s + rows_of_a_chunk_);
+                        const long chunk_len = e - s;
                         const bool assigned = the_chunks_zero_where_first_written
-                                              && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, x_gradient + s, e - s);
+                                              && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, x_gradient + s, chunk_len);
+                        if constexpr (of_has_adjoint_chunk<Of>::value) {
+                              if (x_values != nullptr) {
+                                    Of::adjoint_chunk(result_adjoints_ + s,
+                                                      x_values + s,
+                                                      result_values_ + s,
+                                                      x_gradient + s,
+                                                      chunk_len,
+                                                      assigned);
+                                    continue;
+                              }
+                        }
                         if (assigned) {
-                              for (long i = s; i < e; i++) {
+                              for (long i = s; i < e; i += 1L) {
                                     x_gradient[i] = adjoint_of_an_element<Of>(result_adjoints_[i], x_values[i], result_values_[i]);
                               }
                         } else {
-                              for (long i = s; i < e; i++) {
+                              for (long i = s; i < e; i += 1L) {
                                     x_gradient[i] += adjoint_of_an_element<Of>(result_adjoints_[i], x_values[i], result_values_[i]);
                               }
                         }
@@ -243,9 +270,14 @@ stan::plain_type_t<T> elementwise_by_chunks(const T& x) {
                   ////  column at stride 1) or the operand's piece of the one workspace, taken once a chunk, so no element
                   ////  pays value()'s tests)
                   const auto x_of_the_chunk = values_of_the_chunk(x_at_full_N, x, s, n);
-                  for (long i = 0; i < n; i++) {
-                        result_values[s + i] = Of::value(x_of_the_chunk[i]);
-                        result_adjoints[s + i] = 0.0;
+                  Eigen::Map<Eigen::Array<double, -1, 1>>(result_adjoints + s, n).setZero();
+                  if constexpr (of_has_value_chunk<Of>::value
+                                && (stan::is_stan_scalar<std::decay_t<T>>::value == false)) {
+                        Of::value_chunk(x_of_the_chunk.data(), result_values + s, n);
+                  } else {
+                        for (long i = 0; i < n; i += 1L) {
+                              result_values[s + i] = Of::value(x_of_the_chunk[i]);
+                        }
                   }
             }
             if constexpr (!of_has_no_partial<Of>::value) {
@@ -369,23 +401,39 @@ stan::math::var_value<stan::plain_type_t<T>> var_matrix_elementwise_by_chunks(co
       const double* const x = a.val().data();
       for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long e = std::min(R, s + rows_of_a_chunk);
-            for (long i = s; i < e; i++) {
-                  result_values[i] = Of::value(x[i]);
-                  result_adjoints[i] = 0.0;
+            const long chunk_len = e - s;
+            Eigen::Map<Eigen::Array<double, -1, 1>>(result_adjoints + s, chunk_len).setZero();
+            if constexpr (of_has_value_chunk<Of>::value) {
+                  Of::value_chunk(x + s, result_values + s, chunk_len);
+            } else {
+                  for (long i = s; i < e; i += 1L) {
+                        result_values[i] = Of::value(x[i]);
+                  }
             }
       }
       stan::math::var_value<M> result
           = var_matrix_over_two_stores_of_the_evaluation<M>(result_values, result_adjoints, a.rows(), a.cols());
-      if constexpr (!of_has_no_partial<Of>::value) {
+      if constexpr (of_has_no_partial<Of>::value == false) {
             stan::math::reverse_pass_callback([a, result_values, result_adjoints, R, rows_of_a_chunk]() mutable {
                   const double* const x_of_the_reverse = a.val().data();
                   double* const d = a.adj().data();
                   for (long s = 0; s < R; s += rows_of_a_chunk) {
                         const long e = std::min(R, s + rows_of_a_chunk);
-                        for (long i = s; i < e; i++) {
-                              //// (cut EW4: stock's var_value arm's own line where the name gives one)
-                              // d[i] += adjoint_of_an_element<Of>(result_adjoints[i], x_of_the_reverse[i], result_values[i]);
-                              d[i] += adjoint_of_a_var_value_element<Of>(result_adjoints[i], x_of_the_reverse[i], result_values[i]);
+                        const long chunk_len = e - s;
+                        if constexpr (of_has_adjoint_chunk<Of>::value
+                                      && (of_has_its_own_var_value_adjoint<Of>::value == false)) {
+                              Of::adjoint_chunk(result_adjoints + s,
+                                                x_of_the_reverse + s,
+                                                result_values + s,
+                                                d + s,
+                                                chunk_len,
+                                                false);
+                        } else {
+                              for (long i = s; i < e; i += 1L) {
+                                    //// (cut EW4: stock's var_value arm's own line where the name gives one)
+                                    // d[i] += adjoint_of_an_element<Of>(result_adjoints[i], x_of_the_reverse[i], result_values[i]);
+                                    d[i] += adjoint_of_a_var_value_element<Of>(result_adjoints[i], x_of_the_reverse[i], result_values[i]);
+                              }
                         }
                   }
             });
