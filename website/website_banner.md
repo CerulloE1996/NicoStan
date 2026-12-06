@@ -36,7 +36,9 @@ Stan maths C++ library
   i.e. data-centre-class GPUs, are very expensive); NicoStan instead makes them fast on ordinary CPUs.
 ## ---------------------------------------------------------------------------------
 - NicoStan also uses between-chain adaptation to achieve more efficient burnin/warmup,
-  as well as recent burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC).
+  as well as recent burnin algorithms (e.g., ChEES-R-HMC, SNAPER-HMC, ESJD-R, 
+  and our proposed blended criterions). Together, these state-of-the-art burnin algorithms
+   also make sampling much more efficient (in terms of ESS/gradient).
 ## ---------------------------------------------------------------------------------
 - **NicoSIMD:** The NicoSIMD extension package to NicoStan includes fused functions with partially manual gradients,
   all of which are chunked, as well as hard-coded/manual SIMD maths functions, 
