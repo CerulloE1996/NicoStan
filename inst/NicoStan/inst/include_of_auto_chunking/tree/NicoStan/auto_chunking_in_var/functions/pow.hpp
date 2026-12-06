@@ -168,6 +168,32 @@ struct pow_run_by_chunks {
             }
 
       }
+      static inline double adjoint_scalar_a_chunk_sv(const double* const r,
+                                                     const double a,
+                                                     const double* const b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            if (a == 0.0) return 0.0;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
+            return ((r_arr * v_arr) * b_arr / a).sum();
+
+      }
+      static inline double adjoint_scalar_b_chunk_vs(const double* const r,
+                                                     const double* const a,
+                                                     const double b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)b;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(a, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
+            return ((a_arr == 0.0).select(0.0, (r_arr * v_arr) * a_arr.log())).sum();
+
+      }
 
 };
 

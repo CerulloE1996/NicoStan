@@ -92,6 +92,24 @@ struct of_has_pair_adjoint_b_chunk<Of, std::void_t<decltype(Of::adjoint_b_chunk_
                                                                                    0L,
                                                                                    false))>>
     : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_pair_adjoint_scalar_a_chunk : std::false_type {};
+template <typename Of>
+struct of_has_pair_adjoint_scalar_a_chunk<Of, std::void_t<decltype(Of::adjoint_scalar_a_chunk_sv(static_cast<const double*>(nullptr),
+                                                                                                 0.0,
+                                                                                                 static_cast<const double*>(nullptr),
+                                                                                                 static_cast<const double*>(nullptr),
+                                                                                                 0L))>>
+    : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_pair_adjoint_scalar_b_chunk : std::false_type {};
+template <typename Of>
+struct of_has_pair_adjoint_scalar_b_chunk<Of, std::void_t<decltype(Of::adjoint_scalar_b_chunk_vs(static_cast<const double*>(nullptr),
+                                                                                                 static_cast<const double*>(nullptr),
+                                                                                                 0.0,
+                                                                                                 static_cast<const double*>(nullptr),
+                                                                                                 0L))>>
+    : std::true_type {};
 
 //// (each partial is taken in the reverse, from the row's a, b and value, Stan's own partials of that name: no stored
 ////  partials, the same maths computed once)
@@ -326,6 +344,66 @@ public:
                               }
                         }
                         continue;
+                  }
+                  if (a_gradient != nullptr && b_.has_vars && b_.is_a_column == false) {
+                        if constexpr (of_has_pair_adjoint_a_chunk<Of>::value && of_has_pair_adjoint_scalar_b_chunk<Of>::value) {
+                              if (a_values != nullptr) {
+                                    const long chunk_len = e - s;
+                                    Of::adjoint_a_chunk_vs(result_adjoints_ + s,
+                                                           a_values + s,
+                                                           b_.number,
+                                                           result_values_ + s,
+                                                           a_gradient + s,
+                                                           chunk_len,
+                                                           a_assigns);
+                                    sum_of_b += Of::adjoint_scalar_b_chunk_vs(result_adjoints_ + s,
+                                                                              a_values + s,
+                                                                              b_.number,
+                                                                              result_values_ + s,
+                                                                              chunk_len);
+                                    continue;
+                              }
+                        }
+                  }
+                  if (b_gradient != nullptr && a_.has_vars && a_.is_a_column == false) {
+                        if constexpr (of_has_pair_adjoint_b_chunk<Of>::value && of_has_pair_adjoint_scalar_a_chunk<Of>::value) {
+                              if (b_values != nullptr) {
+                                    const long chunk_len = e - s;
+                                    Of::adjoint_b_chunk_sv(result_adjoints_ + s,
+                                                           a_.number,
+                                                           b_values + s,
+                                                           result_values_ + s,
+                                                           b_gradient + s,
+                                                           chunk_len,
+                                                           b_assigns);
+                                    sum_of_a += Of::adjoint_scalar_a_chunk_sv(result_adjoints_ + s,
+                                                                              a_.number,
+                                                                              b_values + s,
+                                                                              result_values_ + s,
+                                                                              chunk_len);
+                                    continue;
+                              }
+                        }
+                  }
+                  if (a_.has_vars == false && a_values != nullptr && b_.has_vars && b_.is_a_column == false) {
+                        if constexpr (of_has_pair_adjoint_scalar_b_chunk<Of>::value) {
+                              sum_of_b += Of::adjoint_scalar_b_chunk_vs(result_adjoints_ + s,
+                                                                        a_values + s,
+                                                                        b_.number,
+                                                                        result_values_ + s,
+                                                                        e - s);
+                              continue;
+                        }
+                  }
+                  if (b_.has_vars == false && b_values != nullptr && a_.has_vars && a_.is_a_column == false) {
+                        if constexpr (of_has_pair_adjoint_scalar_a_chunk<Of>::value) {
+                              sum_of_a += Of::adjoint_scalar_a_chunk_sv(result_adjoints_ + s,
+                                                                        a_.number,
+                                                                        b_values + s,
+                                                                        result_values_ + s,
+                                                                        e - s);
+                              continue;
+                        }
                   }
                   //// (cut PR2: both operands plain columns of nodes, read and added through their node pointers; av and
                   ////  bv read first, then a's add and b's, the generic loop's order, so x + x adds as before)

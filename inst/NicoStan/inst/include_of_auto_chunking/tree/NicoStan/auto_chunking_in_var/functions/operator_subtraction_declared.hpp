@@ -148,6 +148,30 @@ struct operator_subtraction_run_by_chunks {
             }
 
       }
+      static inline double adjoint_scalar_a_chunk_sv(const double* const r,
+                                                     const double a,
+                                                     const double* const b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)a;
+            (void)b;
+            (void)val;
+            return Eigen::Map<const Eigen::Array<double, -1, 1>>(r, n).sum();
+
+      }
+      static inline double adjoint_scalar_b_chunk_vs(const double* const r,
+                                                     const double* const a,
+                                                     const double b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)a;
+            (void)b;
+            (void)val;
+            return -Eigen::Map<const Eigen::Array<double, -1, 1>>(r, n).sum();
+
+      }
 
 };
 

@@ -38,6 +38,139 @@ struct elt_divide_run_by_chunks {
             return -value / b;
 
       }
+      static inline void value_chunk_vv(const double* const a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n)
+                  / Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+
+      }
+      static inline void value_chunk_vs(const double* const a,
+                                        const double b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n) / b;
+
+      }
+      static inline void value_chunk_sv(const double a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = a / Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+
+      }
+      static inline void adjoint_a_chunk_vv(const double* const r,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr / b_arr;
+            } else {
+                  g_arr += r_arr / b_arr;
+            }
+
+      }
+      static inline void adjoint_a_chunk_vs(const double* const r,
+                                            const double* const a,
+                                            const double b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            (void)val;
+            const double inv_b = 1.0 / b;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * inv_b;
+            } else {
+                  g_arr += r_arr * inv_b;
+            }
+
+      }
+      static inline void adjoint_b_chunk_vv(const double* const r,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * (-v_arr / b_arr);
+            } else {
+                  g_arr += r_arr * (-v_arr / b_arr);
+            }
+
+      }
+      static inline void adjoint_b_chunk_sv(const double* const r,
+                                            const double a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * (-v_arr / b_arr);
+            } else {
+                  g_arr += r_arr * (-v_arr / b_arr);
+            }
+
+      }
+      static inline double adjoint_scalar_a_chunk_sv(const double* const r,
+                                                     const double a,
+                                                     const double* const b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)a;
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            return (r_arr / b_arr).sum();
+
+      }
+      static inline double adjoint_scalar_b_chunk_vs(const double* const r,
+                                                     const double* const a,
+                                                     const double b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)a;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
+            return (r_arr * (-v_arr / b)).sum();
+
+      }
 
 };
 
@@ -71,6 +204,138 @@ struct elt_divide_of_a_number_over_a_column_run_by_chunks {
 
             (void)value;
             return -a / (b * b);
+
+      }
+      static inline void value_chunk_vv(const double* const a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n)
+                  / Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+
+      }
+      static inline void value_chunk_vs(const double* const a,
+                                        const double b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n) / b;
+
+      }
+      static inline void value_chunk_sv(const double a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = a / Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+
+      }
+      static inline void adjoint_a_chunk_vv(const double* const r,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr / b_arr;
+            } else {
+                  g_arr += r_arr / b_arr;
+            }
+
+      }
+      static inline void adjoint_a_chunk_vs(const double* const r,
+                                            const double* const a,
+                                            const double b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)a;
+            (void)val;
+            const double inv_b = 1.0 / b;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * inv_b;
+            } else {
+                  g_arr += r_arr * inv_b;
+            }
+
+      }
+      static inline void adjoint_b_chunk_vv(const double* const r,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(a, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * (-a_arr / (b_arr * b_arr));
+            } else {
+                  g_arr += r_arr * (-a_arr / (b_arr * b_arr));
+            }
+
+      }
+      static inline void adjoint_b_chunk_sv(const double* const r,
+                                            const double a,
+                                            const double* const b,
+                                            const double* const val,
+                                            double* const dst,
+                                            const long n,
+                                            const bool assigned) {
+
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
+            if (assigned) {
+                  g_arr = r_arr * (-a / (b_arr * b_arr));
+            } else {
+                  g_arr += r_arr * (-a / (b_arr * b_arr));
+            }
+
+      }
+      static inline double adjoint_scalar_a_chunk_sv(const double* const r,
+                                                     const double a,
+                                                     const double* const b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)a;
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            return (r_arr / b_arr).sum();
+
+      }
+      static inline double adjoint_scalar_b_chunk_vs(const double* const r,
+                                                     const double* const a,
+                                                     const double b,
+                                                     const double* const val,
+                                                     const long n) {
+
+            (void)val;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> r_arr(r, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(a, n);
+            return (r_arr * (-a_arr / (b * b))).sum();
 
       }
 
