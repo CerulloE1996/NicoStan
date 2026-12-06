@@ -13,7 +13,6 @@
 #include <NicoStan/auto_chunking_in_var/functions/gaussian_dlm_obs_lpdf_declared.hpp>
 #include <stan/math/prim/err.hpp>
 #include <algorithm>
-#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -85,72 +84,55 @@ public:
             } else {
                   A_adds = adds_of(A_);
             }
-            auto* const block = the_chunks_decide ? stan::math::internal::nicostan_nuisance_block_of_this_chain() : nullptr;
-            if (A_.has_vars) {
-                  if (A_adds != nullptr) {
-                        for (long s = 0; s < n; s += rows_of_a_chunk_) {
-                              const long e = std::min(n, s + rows_of_a_chunk_);
-                              const bool assigned = the_chunks_decide && (e > s)
-                                                    && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, A_adds + s, e - s);
-                              long k = s;
-                              long i = s % K_;
-                              long j = s / K_;
-                              while (k < e) {
-                                    const long col_end = std::min(e, (j + 1) * K_);
-                                    const long run_len = col_end - k;
-                                    if (run_len > 0) {
-                                          const double scale = a * B_values_[j];
-                                          if (assigned) {
-                                                Eigen::Map<Eigen::Array<double, -1, 1>>(A_adds + k, run_len)
-                                                    = scale * Eigen::Map<const Eigen::Array<double, -1, 1>>(B_values_ + i, run_len);
-                                          } else {
-                                                Eigen::Map<Eigen::Array<double, -1, 1>>(A_adds + k, run_len)
-                                                    += scale * Eigen::Map<const Eigen::Array<double, -1, 1>>(B_values_ + i, run_len);
-                                          }
-                                    }
-                                    k = col_end;
-                                    i = 0;
-                                    j += 1L;
-                              }
+            auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+            //// (cut DIV5: i = k % K_ and j = k / K_ stepped with k instead of two integer divisions an element)
+            long i_next = 0;
+            long j_next = 0;
+            for (long s = 0; s < n; s += rows_of_a_chunk_) {
+                  const long e = std::min(n, s + rows_of_a_chunk_);
+                  const bool assigned = the_chunks_decide
+                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, A_adds + s, e - s);
+                  for (long k = s; k < e; k++) {
+                        const long i = i_next;
+                        const long j = j_next;
+                        if (++i_next == K_) {
+                              i_next = 0;
+                              j_next++;
                         }
-                        if (the_chunks_decide) A_.gradient_zeroed_where_first_written = true;
-                  } else {
-                        long i_next = 0;
-                        long j_next = 0;
-                        for (long s = 0; s < n; s += rows_of_a_chunk_) {
-                              const long e = std::min(n, s + rows_of_a_chunk_);
-                              for (long k = s; k < e; k += 1L) {
-                                    const long i = i_next;
-                                    const long j = j_next;
-                                    i_next += 1L;
-                                    if (i_next == K_) {
-                                          i_next = 0;
-                                          j_next += 1L;
-                                    }
-                                    A_.add_to_the_adjoint(k, a * B_values_[i] * B_values_[j]);
-                              }
+                        const double B_i = B_.value(i);
+                        const double B_j = B_.value(j);
+                        if (A_adds != nullptr) {
+                              if (assigned) A_adds[k] = a * B_i * B_j; else A_adds[k] += a * B_i * B_j;
+                        } else if (A_.has_vars) {
+                              A_.add_to_the_adjoint(k, a * B_i * B_j);
                         }
+                        //// (cut QF3: B's adds no longer element by element here; stock's chainB below. Before, kept)
+                        // if (B_adds != nullptr) {
+                        //       B_adds[i] += a * A_ij * B_j;
+                        //       B_adds[j] += a * B_i * A_ij;
+                        // } else if (B_.has_vars) {
+                        //       B_.add_to_the_adjoint(i, a * A_ij * B_j);
+                        //       B_.add_to_the_adjoint(j, a * B_i * A_ij);
+                        // }
                   }
             }
+            //// (cut QF2: every chunk's rows of the matrix now zeroed where first written or assigned, so its flag once here)
+            if (the_chunks_decide) A_.gradient_zeroed_where_first_written = true;
+            //// (cut QF3: stock's chainB, B.adj += (A B) a + (A^T B) a: u = A B one Eigen GEMV over the Maps of the store,
+            ////  A^T B the forward's t (Eigen runs B^T A as that transposed GEMV), then each B_i's one add)
             if (B_.has_vars) {
                   const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_map(A_values_, K_, K_);
                   const Eigen::Map<const Eigen::Matrix<double, -1, 1>> B_map(B_values_, K_);
                   Eigen::Map<Eigen::Matrix<double, -1, 1>> u(u_values_, K_);
                   u.noalias() = A_map * B_map;
-                  if (B_adds != nullptr) {
-                        for (long s = 0; s < K_; s += rows_of_a_chunk_) {
-                              const long e = std::min(K_, s + rows_of_a_chunk_);
-                              if (e > s) {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(B_adds + s, e - s)
-                                        += a * Eigen::Map<const Eigen::Array<double, -1, 1>>(u_values_ + s, e - s)
-                                           + a * Eigen::Map<const Eigen::Array<double, -1, 1>>(t_values_ + s, e - s);
-                              }
-                        }
-                  } else {
-                        for (long s = 0; s < K_; s += rows_of_a_chunk_) {
-                              const long e = std::min(K_, s + rows_of_a_chunk_);
-                              for (long i = s; i < e; i += 1L) {
-                                    B_.add_to_the_adjoint(i, a * u_values_[i] + a * t_values_[i]);
+                  for (long s = 0; s < K_; s += rows_of_a_chunk_) {
+                        const long e = std::min(K_, s + rows_of_a_chunk_);
+                        for (long i = s; i < e; i++) {
+                              const double add_of_B_i = a * u_values_[i] + a * t_values_[i];
+                              if (B_adds != nullptr) {
+                                    B_adds[i] += add_of_B_i;
+                              } else {
+                                    B_.add_to_the_adjoint(i, add_of_B_i);
                               }
                         }
                   }
@@ -215,41 +197,13 @@ inline stan::math::var quad_form_of_a_column_by_chunks(const M& A,
       double* const t_values = ::nico::auto_chunking::numbers_of_the_evaluation(K);
       double* const u_values = ::nico::auto_chunking::numbers_of_the_evaluation(K);
       double* const Cd_value = ::nico::auto_chunking::numbers_of_the_evaluation(1);
-      const auto contig_vals = [](const operand_run_by_chunks& o) -> const double* {
-            if (o.plain_values != nullptr) return o.plain_values;
-            if (o.is_a_column == false || o.of_operand != nullptr) return nullptr;
-            if (o.replayed_operation >= 0) return o.replay_values;
-            if (o.reads_the_block) return o.stride == 1 ? o.block_values : nullptr;
-            if (o.vars != nullptr || o.has_vars) return nullptr;
-            return o.numbers;
-      };
-      const double* const A_src = contig_vals(A_o);
-      if (A_src != nullptr) {
-            for (long s = 0; s < n; s += rows_of_a_chunk) {
-                  const long e = std::min(n, s + rows_of_a_chunk);
-                  if (e > s) {
-                        std::memcpy(A_values + s, A_src + s, static_cast<std::size_t>(e - s) * sizeof(double));
-                  }
-            }
-      } else {
-            for (long s = 0; s < n; s += rows_of_a_chunk) {
-                  const long e = std::min(n, s + rows_of_a_chunk);
-                  for (long k = s; k < e; k += 1L) A_values[k] = A_o.value(k);
-            }
+      for (long s = 0; s < n; s += rows_of_a_chunk) {
+            const long e = std::min(n, s + rows_of_a_chunk);
+            for (long k = s; k < e; k++) A_values[k] = A_o.value(k);
       }
-      const double* const B_src = contig_vals(B_o);
-      if (B_src != nullptr) {
-            for (long s = 0; s < K; s += rows_of_a_chunk) {
-                  const long e = std::min(K, s + rows_of_a_chunk);
-                  if (e > s) {
-                        std::memcpy(B_values + s, B_src + s, static_cast<std::size_t>(e - s) * sizeof(double));
-                  }
-            }
-      } else {
-            for (long s = 0; s < K; s += rows_of_a_chunk) {
-                  const long e = std::min(K, s + rows_of_a_chunk);
-                  for (long i = s; i < e; i += 1L) B_values[i] = B_o.value(i);
-            }
+      for (long s = 0; s < K; s += rows_of_a_chunk) {
+            const long e = std::min(K, s + rows_of_a_chunk);
+            for (long i = s; i < e; i++) B_values[i] = B_o.value(i);
       }
       const Eigen::Map<const Eigen::Matrix<double, -1, -1>> A_map(A_values, K, K);
       const Eigen::Map<const Eigen::Matrix<double, -1, 1>> B_map(B_values, K);
@@ -324,40 +278,21 @@ public:
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Ad(A_values_, K, K);
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> Bd(B_values_, K, m);
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> adjC(C_adjoints_, m, m);
-            const auto adds_of = [](operand_run_by_chunks& o) -> double* {
-                  if (o.has_vars == false || o.is_a_column == false || o.of_operand != nullptr) return nullptr;
-                  if (o.replayed_operation >= 0) return o.replay_adjoints;
-                  if (o.reads_the_block && o.stride == 1) {
-                        if (o.gradient_zeroed_where_first_written == false) {
-                              o.zero_the_gradient_of_the_rows_where_first_written(0, o.rows_of_the_read);
-                              o.gradient_zeroed_where_first_written = true;
-                        }
-                        return o.block_gradient;
-                  }
-                  return nullptr;
-            };
-            double* const A_adds = adds_of(A_);
-            double* const B_adds = adds_of(B_);
             if (A_.has_vars) {
+                  //// (stock: A.adj() += Bd * adjC * Bd.transpose(), grouped (Bd adjC) Bd')
                   Eigen::Map<Eigen::Matrix<double, -1, -1>> W(W_, K, m);
                   W.noalias() = Bd * adjC;
                   for (long c0 = 0; c0 < K; c0 += c) {
                         const long n = std::min(c, K - c0);
                         Eigen::Map<Eigen::Matrix<double, -1, -1>> T(T_, K, n);
                         T.noalias() = W * Bd.middleRows(c0, n).transpose();
-                        if (A_adds != nullptr) {
-                              if (n * K > 0) {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(A_adds + c0 * K, n * K)
-                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(T_, n * K);
-                              }
-                        } else {
-                              for (long jj = 0; jj < n; jj += 1L) {
-                                    for (long i = 0; i < K; i += 1L) A_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj));
-                              }
+                        for (long jj = 0; jj < n; jj++) {
+                              for (long i = 0; i < K; i++) A_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj));
                         }
                   }
             }
             if (B_.has_vars) {
+                  //// (stock: B.adj() += Ad * Bd * adjC.transpose() + Ad.transpose() * Bd * adjC, each grouped from the left)
                   Eigen::Map<Eigen::Matrix<double, -1, -1>> AB(AB_, K, m);
                   Eigen::Map<Eigen::Matrix<double, -1, -1>> AtB(AtB_, K, m);
                   AB.noalias() = Ad * Bd;
@@ -368,17 +303,9 @@ public:
                         Eigen::Map<Eigen::Matrix<double, -1, -1>> T2(T2_, K, n);
                         T.noalias() = AB * adjC.middleRows(c0, n).transpose();
                         T2.noalias() = AtB * adjC.middleCols(c0, n);
-                        if (B_adds != nullptr) {
-                              if (n * K > 0) {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(B_adds + c0 * K, n * K)
-                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(T_, n * K)
-                                           + Eigen::Map<const Eigen::Array<double, -1, 1>>(T2_, n * K);
-                              }
-                        } else {
-                              for (long jj = 0; jj < n; jj += 1L) {
-                                    for (long i = 0; i < K; i += 1L) {
-                                          B_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj) + T2.coeff(i, jj));
-                                    }
+                        for (long jj = 0; jj < n; jj++) {
+                              for (long i = 0; i < K; i++) {
+                                    B_.add_to_the_adjoint(i + (c0 + jj) * K, T.coeff(i, jj) + T2.coeff(i, jj));
                               }
                         }
                   }

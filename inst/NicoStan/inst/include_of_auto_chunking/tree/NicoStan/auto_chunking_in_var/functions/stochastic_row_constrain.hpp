@@ -76,88 +76,40 @@ public:
             }
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             const long last_start = ((total - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
+            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
                   const long e = std::min(total, s + rows_of_a_chunk_);
                   const bool assigned = the_chunks_decide
                                         && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  long k = (e - 1L) / N_;
-                  long i = (e - 1L) - k * N_;
-                  if (y_adds != nullptr) {
-                        if (assigned) {
-                              for (long f = e - 1L; f >= s; f -= 1L) {
-                                    if (k == M_ - 1L) {
-                                          stick_len_val_[i] = last_values[i];
-                                          stick_len_adj_[i] = last_adjoints[i];
-                                    }
-                                    const double x_adj_k = x_adjoints_[f] - stick_len_adj_[i];
-                                    stick_len_val_[i] += x_values_[f];
-                                    const double z_f = z_[f];
-                                    double y_adj_k = 0.0;
-                                    if constexpr (Jacobian) {
-                                          stick_len_adj_[i] += lp_adj / stick_len_val_[i] + x_adj_k * z_f;
-                                          y_adj_k = lp_adj * (1.0 - 2.0 * z_f);
-                                    } else {
-                                          stick_len_adj_[i] += x_adj_k * z_f;
-                                    }
-                                    y_adj_k += x_adj_k * stick_len_val_[i] * z_f * (1.0 - z_f);
-                                    y_adds[f] = y_adj_k;
-                                    if (i == 0L) {
-                                          i = N_ - 1L;
-                                          k -= 1L;
-                                    } else {
-                                          i -= 1L;
-                                    }
-                              }
-                        } else {
-                              for (long f = e - 1L; f >= s; f -= 1L) {
-                                    if (k == M_ - 1L) {
-                                          stick_len_val_[i] = last_values[i];
-                                          stick_len_adj_[i] = last_adjoints[i];
-                                    }
-                                    const double x_adj_k = x_adjoints_[f] - stick_len_adj_[i];
-                                    stick_len_val_[i] += x_values_[f];
-                                    const double z_f = z_[f];
-                                    double y_adj_k = 0.0;
-                                    if constexpr (Jacobian) {
-                                          stick_len_adj_[i] += lp_adj / stick_len_val_[i] + x_adj_k * z_f;
-                                          y_adj_k = lp_adj * (1.0 - 2.0 * z_f);
-                                    } else {
-                                          stick_len_adj_[i] += x_adj_k * z_f;
-                                    }
-                                    y_adj_k += x_adj_k * stick_len_val_[i] * z_f * (1.0 - z_f);
-                                    y_adds[f] += y_adj_k;
-                                    if (i == 0L) {
-                                          i = N_ - 1L;
-                                          k -= 1L;
-                                    } else {
-                                          i -= 1L;
-                                    }
-                              }
+                  long k = (e - 1) / N_;
+                  long i = (e - 1) - k * N_;
+                  for (long f = e - 1; f >= s; f--) {
+                        if (k == M_ - 1) {
+                              stick_len_val_[i] = last_values[i];
+                              stick_len_adj_[i] = last_adjoints[i];
                         }
-                  } else {
-                        for (long f = e - 1L; f >= s; f -= 1L) {
-                              if (k == M_ - 1L) {
-                                    stick_len_val_[i] = last_values[i];
-                                    stick_len_adj_[i] = last_adjoints[i];
-                              }
-                              const double x_adj_k = x_adjoints_[f] - stick_len_adj_[i];
-                              stick_len_val_[i] += x_values_[f];
-                              const double z_f = z_[f];
-                              double y_adj_k = 0.0;
-                              if constexpr (Jacobian) {
-                                    stick_len_adj_[i] += lp_adj / stick_len_val_[i] + x_adj_k * z_f;
-                                    y_adj_k = lp_adj * (1.0 - 2.0 * z_f);
-                              } else {
-                                    stick_len_adj_[i] += x_adj_k * z_f;
-                              }
-                              y_adj_k += x_adj_k * stick_len_val_[i] * z_f * (1.0 - z_f);
+                        const double x_adj_k = x_adjoints_[f] - stick_len_adj_[i];
+                        stick_len_val_[i] += x_values_[f];
+                        double y_adj_k = 0.0;
+                        if constexpr (Jacobian) {
+                              const double log_N_minus_k = std::log(static_cast<double>(M_ - k));
+                              stick_len_adj_[i] += lp_adj / stick_len_val_[i] + x_adj_k * z_[f];
+                              const double adj_y_k = y_.value(f) - log_N_minus_k;
+                              y_adj_k -= lp_adj * stan::math::inv_logit(adj_y_k);
+                              y_adj_k += lp_adj * stan::math::inv_logit(-adj_y_k);
+                        } else {
+                              stick_len_adj_[i] += x_adj_k * z_[f];
+                        }
+                        y_adj_k += x_adj_k * stick_len_val_[i] * z_[f] * (1.0 - z_[f]);
+                        if (y_adds != nullptr) {
+                              if (assigned) y_adds[f] = y_adj_k; else y_adds[f] += y_adj_k;
+                        } else {
                               y_.add_to_the_adjoint(f, y_adj_k);
-                              if (i == 0L) {
-                                    i = N_ - 1L;
-                                    k -= 1L;
-                              } else {
-                                    i -= 1L;
-                              }
+                        }
+                        if (i == 0) {
+                              i = N_ - 1;
+                              k--;
+                        } else {
+                              i--;
                         }
                   }
             }
@@ -204,80 +156,34 @@ void stochastic_row_constrain_by_chunks(const T& y,
       //// (Stan's forward loop, j = 0 to M - 1, each column's N elements, chunk by chunk over y's column-major order;
       ////  row i's stick, x(i, M), is 1 before column 0; the Jacobian's lp increments summed into one number)
       double jacobian = 0.0;
-      for (long s = 0L; s < total; s += rows_of_a_chunk) {
+      for (long s = 0; s < total; s += rows_of_a_chunk) {
             const long e = std::min(total, s + rows_of_a_chunk);
-            const long len = e - s;
-            fill_the_rows_of(y_o, y, s, len);
+            fill_the_rows_of(y_o, y, s, e - s);
             long j = s / N;
             long i = s - j * N;
-            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
-                  const auto y_arr = values_of_the_chunk(y_o, y, s, len);
-                  Eigen::Map<Eigen::Array<double, -1, 1>> z_arr(z + s, len);
-                  Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjoints + s, len);
-                  long j_fill = j;
-                  long i_fill = i;
-                  for (long f = s; f < e; f += 1L) {
-                        x_adjoints[f] = static_cast<double>(M - j_fill);
-                        if (i_fill == N - 1L) {
-                              i_fill = 0L;
-                              j_fill += 1L;
-                        } else {
-                              i_fill += 1L;
-                        }
+            for (long f = s; f < e; f++) {
+                  if (j == 0) {
+                        stick_len[i] = 1.0;
+                        x_adjoints[M * N + i] = 0.0;
                   }
-                  a_arr = y_arr - a_arr.log();
-                  z_arr = (-a_arr.abs()).exp();
+                  const double log_N_minus_k = std::log(static_cast<double>(M - j));
+                  const double adj_y_k = y_o.value(f) - log_N_minus_k;
+                  z[f] = inv_logit(adj_y_k);
+                  x_values[f] = stick_len[i] * z[f];
+                  x_adjoints[f] = 0.0;
                   if constexpr (Jacobian) {
-                        jacobian -= (a_arr.abs() + 2.0 * z_arr.log1p()).sum();
+                        jacobian += std::log(stick_len[i]);
+                        jacobian -= log1p_exp(-adj_y_k);
+                        jacobian -= log1p_exp(adj_y_k);
                   }
-                  z_arr = ((a_arr >= 0.0).select(1.0, z_arr)) / (1.0 + z_arr);
-                  for (long f = s; f < e; f += 1L) {
-                        if (j == 0L) {
-                              stick_len[i] = 1.0;
-                        }
-                        if constexpr (Jacobian) {
-                              x_adjoints[f] = stick_len[i];
-                        }
-                        x_values[f] = stick_len[i] * z[f];
-                        stick_len[i] -= x_values[f];
-                        if (i == N - 1L) {
-                              i = 0L;
-                              j += 1L;
-                        } else {
-                              i += 1L;
-                        }
-                  }
-                  if constexpr (Jacobian) {
-                        jacobian += a_arr.log().sum();
-                  }
-            } else {
-                  for (long f = s; f < e; f += 1L) {
-                        if (j == 0L) {
-                              stick_len[i] = 1.0;
-                        }
-                        const double log_N_minus_k = std::log(static_cast<double>(M - j));
-                        const double adj_y_k = y_o.value(f) - log_N_minus_k;
-                        z[f] = inv_logit(adj_y_k);
-                        x_values[f] = stick_len[i] * z[f];
-                        if constexpr (Jacobian) {
-                              jacobian += std::log(stick_len[i]);
-                              jacobian -= log1p_exp(-adj_y_k);
-                              jacobian -= log1p_exp(adj_y_k);
-                        }
-                        stick_len[i] -= x_values[f];
-                        if (i == N - 1L) {
-                              i = 0L;
-                              j += 1L;
-                        } else {
-                              i += 1L;
-                        }
+                  stick_len[i] -= x_values[f];
+                  if (i == N - 1) {
+                        i = 0;
+                        j++;
+                  } else {
+                        i++;
                   }
             }
-      }
-      const long elements_of_x = N * (M + 1L);
-      for (long s = 0L; s < elements_of_x; s += rows_of_a_chunk) {
-            const long len = std::min(elements_of_x - s, rows_of_a_chunk);
-            Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, len).setZero();
       }
       stan::math::var term(new node_of_a_stochastic_row_run_by_chunks<Jacobian>(
           jacobian, y_o, x_values, x_adjoints, z, stick_len_val, stick_len_adj, N, M, rows_of_a_chunk));

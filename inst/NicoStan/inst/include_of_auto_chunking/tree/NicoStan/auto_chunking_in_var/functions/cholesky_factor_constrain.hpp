@@ -66,68 +66,34 @@ public:
             long m = M_ - 1;
             long j = N_ - 1;
             const long last_start = ((free_values_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
+            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
                   const long e = std::min(free_values_, s + rows_of_a_chunk_);
                   const bool assigned = the_chunks_decide
                                         && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  if (y_adds != nullptr) {
-                        if (assigned) {
-                              for (long p = e - 1L; p >= s; p -= 1L) {
-                                    const long at = j * M_ + m;
-                                    if (m < N_ && j == m) {
-                                          double y_adj = x_adjoints_[at] * x_values_[at];
-                                          if constexpr (Jacobian) {
-                                                y_adj += lp_adj;
-                                          }
-                                          y_adds[p] = y_adj;
-                                    } else {
-                                          y_adds[p] = x_adjoints_[at];
-                                    }
-                                    if (j > 0L) {
-                                          j -= 1L;
-                                    } else {
-                                          m -= 1L;
-                                          j = std::min(m, N_ - 1L);
-                                    }
+                  for (long p = e - 1; p >= s; p--) {
+                        const long at = j * M_ + m;
+                        if (m < N_ && j == m) {
+                              double y_adj = x_adjoints_[at] * x_values_[at];
+                              if constexpr (Jacobian) {
+                                    y_adj += lp_adj;
+                              }
+                              if (y_adds != nullptr) {
+                                    if (assigned) y_adds[p] = y_adj; else y_adds[p] += y_adj;
+                              } else {
+                                    y_.add_to_the_adjoint(p, y_adj);
                               }
                         } else {
-                              for (long p = e - 1L; p >= s; p -= 1L) {
-                                    const long at = j * M_ + m;
-                                    if (m < N_ && j == m) {
-                                          double y_adj = x_adjoints_[at] * x_values_[at];
-                                          if constexpr (Jacobian) {
-                                                y_adj += lp_adj;
-                                          }
-                                          y_adds[p] += y_adj;
-                                    } else {
-                                          y_adds[p] += x_adjoints_[at];
-                                    }
-                                    if (j > 0L) {
-                                          j -= 1L;
-                                    } else {
-                                          m -= 1L;
-                                          j = std::min(m, N_ - 1L);
-                                    }
-                              }
-                        }
-                  } else {
-                        for (long p = e - 1L; p >= s; p -= 1L) {
-                              const long at = j * M_ + m;
-                              if (m < N_ && j == m) {
-                                    double y_adj = x_adjoints_[at] * x_values_[at];
-                                    if constexpr (Jacobian) {
-                                          y_adj += lp_adj;
-                                    }
-                                    y_.add_to_the_adjoint(p, y_adj);
+                              if (y_adds != nullptr) {
+                                    if (assigned) y_adds[p] = x_adjoints_[at]; else y_adds[p] += x_adjoints_[at];
                               } else {
                                     y_.add_to_the_adjoint(p, x_adjoints_[at]);
                               }
-                              if (j > 0L) {
-                                    j -= 1L;
-                              } else {
-                                    m -= 1L;
-                                    j = std::min(m, N_ - 1L);
-                              }
+                        }
+                        if (j > 0) {
+                              j--;
+                        } else {
+                              m--;
+                              j = std::min(m, N_ - 1);
                         }
                   }
             }
@@ -188,56 +154,37 @@ void cholesky_factor_constrain_by_chunks(const T& y,
       double* const x_values = ac::numbers_of_the_evaluation(elements_of_x);
       double* const x_adjoints = ac::numbers_of_the_evaluation(elements_of_x);
       //// (x's zeros above the diagonal, and every adjoint zero, chunk by chunk over x's M N elements)
-      for (long s = 0L; s < elements_of_x; s += elements_of_a_chunk) {
-            const long c = std::min(elements_of_x - s, elements_of_a_chunk);
-            Eigen::Map<Eigen::Array<double, -1, 1>>(x_values + s, c).setZero();
-            Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, c).setZero();
+      for (long s = 0; s < elements_of_x; s += elements_of_a_chunk) {
+            const long e = std::min(elements_of_x, s + elements_of_a_chunk);
+            for (long q = s; q < e; q++) {
+                  x_values[q] = 0.0;
+                  x_adjoints[q] = 0.0;
+            }
       }
+      //// (Stan's forward loop, row m by row, column j = 0 to min(m, N - 1) in each, chunk by chunk over the free
+      ////  values; the Jacobian, the free values on the diagonal, summed into one number)
       double jacobian = 0.0;
-      long m = 0L;
-      long j = 0L;
-      for (long s = 0L; s < free_values; s += rows_of_a_chunk) {
+      long m = 0;
+      long j = 0;
+      for (long s = 0; s < free_values; s += rows_of_a_chunk) {
             const long e = std::min(free_values, s + rows_of_a_chunk);
-            const long c = e - s;
-            fill_the_rows_of(y_o, y, s, c);
-            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
-                  const auto y_of_the_chunk = values_of_the_chunk(y_o, y, s, c);
-                  for (long p = s; p < e; p += 1L) {
-                        const double v = y_of_the_chunk[p - s];
-                        const long at = j * M + m;
-                        if (m < N && j == m) {
-                              x_values[at] = std::exp(v);
-                              if constexpr (Jacobian) {
-                                    jacobian += v;
-                              }
-                        } else {
-                              x_values[at] = v;
+            fill_the_rows_of(y_o, y, s, e - s);
+            for (long p = s; p < e; p++) {
+                  const double v = y_o.value(p);
+                  const long at = j * M + m;
+                  if (m < N && j == m) {
+                        x_values[at] = std::exp(v);
+                        if constexpr (Jacobian) {
+                              jacobian += v;
                         }
-                        if (j < std::min(m, N - 1L)) {
-                              j += 1L;
-                        } else {
-                              m += 1L;
-                              j = 0L;
-                        }
+                  } else {
+                        x_values[at] = v;
                   }
-            } else {
-                  for (long p = s; p < e; p += 1L) {
-                        const double v = y_o.value(p);
-                        const long at = j * M + m;
-                        if (m < N && j == m) {
-                              x_values[at] = std::exp(v);
-                              if constexpr (Jacobian) {
-                                    jacobian += v;
-                              }
-                        } else {
-                              x_values[at] = v;
-                        }
-                        if (j < std::min(m, N - 1L)) {
-                              j += 1L;
-                        } else {
-                              m += 1L;
-                              j = 0L;
-                        }
+                  if (j < std::min(m, N - 1)) {
+                        j++;
+                  } else {
+                        m++;
+                        j = 0;
                   }
             }
       }

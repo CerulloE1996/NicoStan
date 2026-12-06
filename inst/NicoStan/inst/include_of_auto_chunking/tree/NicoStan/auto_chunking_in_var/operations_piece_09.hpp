@@ -1289,8 +1289,7 @@ inline bool diagonal_product_is_taken(const M& x,
             x_in_rows = st.nico_in_rows();
             if (ac::element_is_the_engines(x) && ac::vector_has_a_connection(diagonal)) return true;
       }
-      return ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C)
-             || ac::rows_are_cut(R) || (ac::rows_are_cut(C) && (C > R || x_in_rows));
+      return ac::rows_are_cut(R) || (ac::rows_are_cut(C) && (C > R || x_in_rows));
 
 }
 template <typename M, typename V>
@@ -1410,8 +1409,7 @@ inline bool diag_pre_multiply_is_taken(const V& v, const M& m) {
             if (ac::is_gp_tagged_storage(st)) return false;
             m_in_rows = st.nico_in_rows();
       }
-      return ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C)
-             || ac::rows_are_cut(R) || (ac::rows_are_cut(C) && (C > R || m_in_rows));
+      return ac::rows_are_cut(R) || (ac::rows_are_cut(C) && (C > R || m_in_rows));
 
 }
 

@@ -85,6 +85,8 @@ stan::return_type_t<T_log_rate> poisson_log_lpmf_by_chunks(const T_n& n,
             long held_place = -1;
             if (R > 0 && n_persists && can_stream_pure_numbers_held_operand(alpha, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const exp_alpha_buf = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281628L>>(chunk_cap).data();
                   const int* const n_ptr = [&]() -> const int* {
                         if constexpr (!sd1_n_is_column) {
                               return nullptr;
@@ -140,9 +142,12 @@ stan::return_type_t<T_log_rate> poisson_log_lpmf_by_chunks(const T_n& n,
                                                                        = an_alpha_of_minus_infinity_with_a_count
                                                                          || ((alpha_val == stan::math::NEGATIVE_INFTY).any() && (n_sc != 0));
                                                              }
-                                                             if ((every_row_checks == false) || an_alpha_of_infinity || an_alpha_of_minus_infinity_with_a_count) return;
-                                                             sum_of_n_alpha += (n_val * alpha_val).sum();
-                                                             sum_of_exp_alpha += alpha_val.exp().sum();
+                                                             if (!every_row_checks || an_alpha_of_infinity || an_alpha_of_minus_infinity_with_a_count) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> exp_alpha(exp_alpha_buf, c);
+                                                             exp_alpha = alpha_val.exp();
+                                                             const auto the_n_alpha_terms = n_val * alpha_val;
+                                                             for (long i = 0; i < c; i++) sum_of_n_alpha += the_n_alpha_terms.coeff(i);
+                                                             sum_of_exp_alpha += sum_of_the_chunk(exp_alpha, c);
                                                              if constexpr (include_summand<propto>::value && sd1_n_is_column) {
                                                                    add_the_sum_of_the_chunk(sum_of_lgamma, (n_val + 1.0).unaryExpr([](const double x) { return stan::math::lgamma(x); }), c);
                                                              }

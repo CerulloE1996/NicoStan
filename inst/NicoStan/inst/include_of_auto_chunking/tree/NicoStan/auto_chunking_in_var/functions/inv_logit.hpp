@@ -25,34 +25,6 @@ struct inv_logit_run_by_chunks {
             return value * (1.0 - value);
 
       }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> out_arr(out, n);
-            out_arr = (-x_arr.abs()).exp();
-            out_arr = (x_arr >= 0.0).select(1.0, out_arr) / (1.0 + out_arr);
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)x;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            if (assigned) {
-                  g_arr = a_arr * v_arr * (1.0 - v_arr);
-            } else {
-                  g_arr += a_arr * v_arr * (1.0 - v_arr);
-            }
-
-      }
 
 };
 

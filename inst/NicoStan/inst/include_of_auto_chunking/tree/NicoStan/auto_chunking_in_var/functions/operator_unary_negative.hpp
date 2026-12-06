@@ -19,32 +19,6 @@ struct operator_unary_negative_run_by_chunks {
             return -1.0;
 
       }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
-                = -Eigen::Map<const Eigen::Array<double, -1, 1>>(x, n);
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)x;
-            (void)val;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            if (assigned) {
-                  g_arr = -a_arr;
-            } else {
-                  g_arr -= a_arr;
-            }
-
-      }
 
 };
 

@@ -144,22 +144,8 @@ stan::return_type_t<T_covar, T_shape> lkj_corr_cholesky_lpdf_by_chunks(const T_c
             double d_eta = 0.0;
             //// (cut LCC1: evaluate scalar do_lkj_constant(eta, K) once, then replace the per-chunk nested tape & d room
             ////  over the K - 1 diagonals with exact Stock rev/fun/log.hpp + multiply callbacks on doubles; old loop under #if 0)
-            //// (cut LCC2: Stan's rev/fun/lgamma.hpp digamma callback on doubles for do_lkj_constant, zero
-            ////  nested_rev_autodiff. Original nested_rev_autodiff preserved in else)
             if constexpr (include_summand<propto, T_shape>::value) {
-                  constexpr bool lcc2_on_numbers = true;
-                  if constexpr (lcc2_on_numbers) {
-                        lp += stan::math::do_lkj_constant(eta_val, static_cast<unsigned int>(K));
-                        if constexpr (eta_has_vars) {
-                              if (eta_val != 1.0) {
-                                    double d_c = static_cast<double>(Km1) * stan::math::digamma(eta_val + 0.5 * static_cast<double>(Km1));
-                                    for (long k_i = 1; k_i <= Km1; k_i++) {
-                                          d_c -= stan::math::digamma(eta_val + 0.5 * static_cast<double>(Km1 - k_i));
-                                    }
-                                    d_eta += d_c;
-                              }
-                        }
-                  } else if constexpr (eta_has_vars) {
+                  if constexpr (eta_has_vars) {
                         ::nico::auto_chunking::inside_the_engine in_a_chunk;
                         const stan::math::nested_rev_autodiff nested;
                         stan::math::var eta_v = eta_val;

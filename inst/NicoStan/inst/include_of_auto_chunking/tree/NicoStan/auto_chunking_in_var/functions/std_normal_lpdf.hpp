@@ -66,20 +66,17 @@ stan::return_type_t<T_y> std_normal_lpdf_by_chunks(const T_y& y) {
                                                        R,
                                                        stream_chunk,
                                                        [&](const long, const long m, const double* const vals) {
-                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(vals, m);
-                                                             if (y_v.isNaN().any()) {
-                                                                   every_row_checks = false;
-                                                                   if (has_bad_y == false) {
-                                                                         for (long k = 0L; k < m; k += 1L) {
-                                                                               if (std::isnan(vals[k])) {
-                                                                                     has_bad_y = true;
-                                                                                     first_bad_y = vals[k];
-                                                                                     break;
-                                                                               }
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double y_val = vals[k];
+                                                                   if (std::isnan(y_val)) {
+                                                                         every_row_checks = false;
+                                                                         if (!has_bad_y) {
+                                                                               has_bad_y = true;
+                                                                               first_bad_y = y_val;
                                                                          }
                                                                    }
+                                                                   logp += y_val * y_val;
                                                              }
-                                                             logp += y_v.square().sum();
                                                        })) {
                         if (!every_row_checks && has_bad_y) {
                               stan::math::check_not_nan(function, "Random variable", first_bad_y);
@@ -131,11 +128,16 @@ stan::return_type_t<T_y> std_normal_lpdf_by_chunks(const T_y& y) {
             const long m = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(y_o, y, s, m);
             if constexpr (y_is_a_column) {
-                  const auto y_v = values_of_the_chunk(y_o, y, s, m);
-                  if (y_v.isNaN().any()) every_row_checks = false;
-                  logp += y_v.square().sum();
+                  //// (cut SN1: stock's own loop, logp += y_val * y_val, with Stan's not-nan test; the partial is kind 3,
+                  ////  nothing stored)
+                  for (long n = s; n < s + m; n++) {
+                        const double y_val = y_o.value(n);
+                        every_row_checks = every_row_checks && !std::isnan(y_val);
+                        logp += y_val * y_val;
+                  }
+                  //// (cut SN1-FW: the chunk's own partials, Stan's -y_val (:56), into the block's gradient)
                   if (column_added_in_the_forward != nullptr) {
-                        y_o.add_the_partials_of_the_rows(s, m, -y_v);
+                        y_o.add_the_partials_of_the_rows(s, m, -values_of_the_chunk(y_o, y, s, m));
                   }
             } else {
                   for (long n = s; n < s + m; n++) {
@@ -165,17 +167,8 @@ stan::return_type_t<T_y> std_normal_lpdf_by_chunks(const T_y& y) {
 
                   const operand_run_by_chunks& y_r = operands[0];
                   double* const y_room = rooms[0];
-                  if (y_room == nullptr || m <= 0L) return;
-                  if (y_r.is_a_column) {
-                        (void)y_r.value(s);
-                        if (y_r.plain_values != nullptr) {
-                              Eigen::Map<Eigen::Array<double, -1, 1>>(y_room, m)
-                                  = -Eigen::Map<const Eigen::Array<double, -1, 1>>(y_r.plain_values + s, m);
-                              return;
-                        }
-                  }
-                  for (long n = s; n < s + m; n += 1L) {
-                        y_room[n - s] = -y_r.value(n);
+                  for (long n = s; n < s + m; n++) {
+                        if (y_room != nullptr) y_room[n - s] = -y_r.value(n);
                   }
 
             };

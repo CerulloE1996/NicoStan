@@ -75,42 +75,23 @@ public:
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double nu_v = nu_val_;
             const double sigma_v = sigma_val_;
-            const double inv_sigma = 1.0 / sigma_v;
-            const double inv_nu = 1.0 / nu_v;
-            const double nu_p1 = nu_v + 1.0;
-            const double seed_scale = seed * nu_p1 * (inv_sigma * inv_sigma * inv_nu);
-            const bool use_seed_scale = std::isfinite(seed_scale) && (seed_scale != 0.0);
+            const double sq_sigma_nu = (sigma_v * sigma_v) * nu_v;
             stream_pure_numbers_held_reverse(mu_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
                                                    if (y_ptr_ != nullptr) {
-                                                         const double* const y_b = y_ptr_ + b;
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double diff = y_b[k] - vals[k];
-                                                               const double scaled = diff * inv_sigma;
-                                                               const double sq_over_nu = (scaled * scaled) * inv_nu;
-                                                               if (std::isfinite(sq_over_nu)) {
-                                                                     adjs[k] = use_seed_scale
-                                                                                   ? ((seed_scale * diff) / (1.0 + sq_over_nu))
-                                                                                   : (seed * nu_p1 * ((scaled * inv_sigma) * inv_nu) / (1.0 + sq_over_nu));
-                                                               } else {
-                                                                     adjs[k] = 0.0;
-                                                               }
-                                                         }
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         const auto diff = y_v - mu_v;
+                                                         const auto sq_over_nu = (diff / sigma_v).square() / nu_v;
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * ((nu_v + 1.0) * diff / ((1.0 + sq_over_nu) * sq_sigma_nu));
                                                    } else {
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double diff = y_scalar_ - vals[k];
-                                                               const double scaled = diff * inv_sigma;
-                                                               const double sq_over_nu = (scaled * scaled) * inv_nu;
-                                                               if (std::isfinite(sq_over_nu)) {
-                                                                     adjs[k] = use_seed_scale
-                                                                                   ? ((seed_scale * diff) / (1.0 + sq_over_nu))
-                                                                                   : (seed * nu_p1 * ((scaled * inv_sigma) * inv_nu) / (1.0 + sq_over_nu));
-                                                               } else {
-                                                                     adjs[k] = 0.0;
-                                                               }
-                                                         }
+                                                         const auto diff = y_scalar_ - mu_v;
+                                                         const auto sq_over_nu = (diff / sigma_v).square() / nu_v;
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * ((nu_v + 1.0) * diff / ((1.0 + sq_over_nu) * sq_sigma_nu));
                                                    }
                                              });
 
@@ -174,20 +155,18 @@ public:
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double nu_v = nu_val_;
-            const double inv_nu = 1.0 / nu_v;
-            const double nu_p1 = nu_v + 1.0;
             const double mu_v = mu_val_;
             stream_pure_numbers_held_reverse(sigma_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                         const double inv_s = 1.0 / vals[k];
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double sigma_k = vals[k];
                                                          const double diff = (y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_) - mu_v;
-                                                         const double scaled = diff * inv_s;
-                                                         const double sq_over_nu = (scaled * scaled) * inv_nu;
-                                                         const double rep_deriv = nu_p1 * (1.0 - 1.0 / (1.0 + sq_over_nu)) - 1.0;
-                                                         adjs[k] = seed * (rep_deriv * inv_s);
+                                                         const double scaled = diff / sigma_k;
+                                                         const double sq_over_nu = (scaled * scaled) / nu_v;
+                                                         const double rep_deriv = (nu_v + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                         adjs[k] = seed * (rep_deriv / sigma_k);
                                                    }
                                              });
 
@@ -318,26 +297,21 @@ public:
             const double* const y_ptr = y_ptr_;
             const double y_sc = y_scalar_;
             const double nu_v = nu_val_;
-            const double inv_nu = 1.0 / nu_v;
-            const double nu_p1 = nu_v + 1.0;
-            const auto on_chunk = [seed, y_ptr, y_sc, inv_nu, nu_p1](const long b,
-                                                                     const long m,
-                                                                     const double* const mu_vals,
-                                                                     double* const mu_adjs,
-                                                                     const double* const sigma_vals,
-                                                                     double* const sigma_adjs) {
-                  for (long k = 0L; k < m; k = k + 1L) {
+            const auto on_chunk = [seed, y_ptr, y_sc, nu_v](const long b,
+                                                            const long m,
+                                                            const double* const mu_vals,
+                                                            double* const mu_adjs,
+                                                            const double* const sigma_vals,
+                                                            double* const sigma_adjs) {
+                  for (long k = 0; k < m; k++) {
                         const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
                         const double diff = y_k - mu_vals[k];
-                        const double inv_s = 1.0 / sigma_vals[k];
-                        const double scaled = diff * inv_s;
-                        const double sq_over_nu = (scaled * scaled) * inv_nu;
-                        const double inv_denom = 1.0 / (1.0 + sq_over_nu);
-                        const double frac = 1.0 - inv_denom;
-                        mu_adjs[k] = std::isfinite(sq_over_nu)
-                                         ? (seed * (nu_p1 * (scaled * inv_s * inv_nu) * inv_denom))
-                                         : 0.0;
-                        sigma_adjs[k] = seed * ((nu_p1 * frac - 1.0) * inv_s);
+                        const double s_k = sigma_vals[k];
+                        const double scaled = diff / s_k;
+                        const double sq_over_nu = (scaled * scaled) / nu_v;
+                        const double denom = 1.0 + sq_over_nu;
+                        mu_adjs[k] = seed * ((nu_v + 1.0) * diff / (denom * (s_k * s_k) * nu_v));
+                        sigma_adjs[k] = seed * (((nu_v + 1.0) * sq_over_nu / denom - 1.0) / s_k);
                   }
             };
             stream_pure_numbers_two_held_reverse(mu_place_, sigma_place_, R_, rows_of_a_chunk_, on_chunk);
@@ -535,6 +509,10 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
             long held_place = -1;
             if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(mu, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
+                  const long chunk_cap = std::min(R, stream_chunk);
+                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281632L>>(2 * chunk_cap).data();
+                  double* const sq_over_nu_buf = work;
+                  double* const log1p_buf = work + chunk_cap;
                   const double* const y_ptr = [&]() -> const double* {
                         if constexpr (sd3_y_is_scalar) {
                               return nullptr;
@@ -577,8 +555,6 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                   }
                   const bool nu_ok = nu_val > 0.0 && std::isfinite(nu_val);
                   const bool sigma_ok = sigma_val > 0.0 && std::isfinite(sigma_val);
-                  const double inv_nu = nu_ok ? (1.0 / nu_val) : 0.0;
-                  const double inv_sigma = sigma_ok ? (1.0 / sigma_val) : 0.0;
                   const double half_nu = 0.5 * nu_val;
                   const double digamma_diff = (sd3_nu_has_vars && nu_ok) ? (digamma(half_nu + 0.5) - digamma(half_nu)) : 0.0;
                   constexpr double inf = std::numeric_limits<double>::infinity();
@@ -596,9 +572,9 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                                                        [&](const long b, const long m, const double* const vals) {
                                                              const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
                                                              const bool mu_ok = ((mu_v > -inf) && (mu_v < inf)).all();
-                                                             if ((mu_ok == false) && (has_bad_mu == false)) {
-                                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                                         if (std::isfinite(vals[k]) == false) {
+                                                             if (!mu_ok && !has_bad_mu) {
+                                                                   for (long k = 0; k < m; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
                                                                                has_bad_mu = true;
                                                                                first_bad_mu = vals[k];
                                                                                break;
@@ -608,15 +584,15 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                                                              bool y_ok = true;
                                                              if constexpr (sd3_y_is_scalar) {
                                                                    y_ok = (y_sc == y_sc);
-                                                                   if ((y_ok == false) && (has_bad_y == false)) {
+                                                                   if (!y_ok && !has_bad_y) {
                                                                          has_bad_y = true;
                                                                          first_bad_y = y_sc;
                                                                    }
                                                              } else {
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
                                                                    y_ok = (y_v == y_v).all();
-                                                                   if ((y_ok == false) && (has_bad_y == false)) {
-                                                                         for (long k = 0L; k < m; k = k + 1L) {
+                                                                   if (!y_ok && !has_bad_y) {
+                                                                         for (long k = 0; k < m; k++) {
                                                                                if (std::isnan(y_ptr[b + k])) {
                                                                                      has_bad_y = true;
                                                                                      first_bad_y = y_ptr[b + k];
@@ -626,37 +602,28 @@ stan::return_type_t<T_y, T_dof, T_loc, T_scale> student_t_lpdf_by_chunks(const T
                                                                    }
                                                              }
                                                              every_row_checks = every_row_checks && y_ok && mu_ok;
-                                                             if ((nu_ok == false) || (sigma_ok == false) || (y_ok == false) || (mu_ok == false)) return;
-                                                             double sum_log1p = 0.0;
-                                                             double sum_frac = 0.0;
+                                                             if (!nu_ok || !sigma_ok || !y_ok || !mu_ok) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> sq_over_nu(sq_over_nu_buf, m);
                                                              if constexpr (sd3_y_is_scalar) {
-                                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                                         const double scaled = (y_sc - vals[k]) * inv_sigma;
-                                                                         const double sq_over_nu = (scaled * scaled) * inv_nu;
-                                                                         sum_log1p += std::log1p(sq_over_nu);
-                                                                         if constexpr (sd3_nu_has_vars || sd3_sigma_has_vars) {
-                                                                               sum_frac += 1.0 - 1.0 / (1.0 + sq_over_nu);
-                                                                         }
+                                                                   sq_over_nu = ((y_sc - mu_v) / sigma_val).square() / nu_val;
+                                                             } else {
+                                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
+                                                                   sq_over_nu = ((y_v - mu_v) / sigma_val).square() / nu_val;
+                                                             }
+                                                             if constexpr (sd3_nu_has_vars) {
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log1p_v(log1p_buf, m);
+                                                                   log1p_v = log1p_of(sq_over_nu);
+                                                                   sum_half_nu_log1p += sum_of_the_chunk((half_nu + 0.5) * log1p_v, m);
+                                                                   const auto rep_deriv = (nu_val + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                                   d_nu += sum_of_the_chunk(0.5 * (digamma_diff - log1p_v + rep_deriv / nu_val), m);
+                                                                   if constexpr (sd3_sigma_has_vars) {
+                                                                         d_sigma += sum_of_the_chunk(rep_deriv / sigma_val, m);
                                                                    }
                                                              } else {
-                                                                   const double* const y_b = y_ptr + b;
-                                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                                         const double scaled = (y_b[k] - vals[k]) * inv_sigma;
-                                                                         const double sq_over_nu = (scaled * scaled) * inv_nu;
-                                                                         sum_log1p += std::log1p(sq_over_nu);
-                                                                         if constexpr (sd3_nu_has_vars || sd3_sigma_has_vars) {
-                                                                               sum_frac += 1.0 - 1.0 / (1.0 + sq_over_nu);
-                                                                         }
-                                                                   }
-                                                             }
-                                                             sum_half_nu_log1p += (half_nu + 0.5) * sum_log1p;
-                                                             if constexpr (sd3_nu_has_vars || sd3_sigma_has_vars) {
-                                                                   const double sum_rep_deriv = (nu_val + 1.0) * sum_frac - static_cast<double>(m);
-                                                                   if constexpr (sd3_nu_has_vars) {
-                                                                         d_nu += 0.5 * (digamma_diff * static_cast<double>(m) - sum_log1p + sum_rep_deriv * inv_nu);
-                                                                   }
+                                                                   add_the_sum_of_the_chunk(sum_half_nu_log1p, (half_nu + 0.5) * log1p_of(sq_over_nu), m);
                                                                    if constexpr (sd3_sigma_has_vars) {
-                                                                         d_sigma += sum_rep_deriv * inv_sigma;
+                                                                         const auto rep_deriv = (nu_val + 1.0) * sq_over_nu / (1.0 + sq_over_nu) - 1.0;
+                                                                         d_sigma += sum_of_the_chunk(rep_deriv / sigma_val, m);
                                                                    }
                                                              }
                                                        })) {

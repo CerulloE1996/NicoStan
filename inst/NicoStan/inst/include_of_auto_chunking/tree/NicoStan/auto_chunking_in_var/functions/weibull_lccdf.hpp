@@ -57,27 +57,20 @@ public:
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double seed = adj_;
             const double alpha = alpha_value_;
-            const double seed_alpha = seed * alpha;
-            const bool use_seed_alpha = std::isfinite(seed_alpha) && (seed_alpha != 0.0);
             stream_pure_numbers_held_reverse(sigma_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_val(vals, m);
                                                    if (y_ptr_ != nullptr) {
-                                                         const double* const y_b = y_ptr_ + b;
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double inv_s = 1.0 / vals[k];
-                                                               const double pow_k = std::pow(y_b[k] * inv_s, alpha);
-                                                               adjs[k] = use_seed_alpha ? (seed_alpha * inv_s * pow_k)
-                                                                                        : (seed * (alpha * inv_s * pow_k));
-                                                         }
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr_ + b, m);
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (alpha / sigma_val
+                                                                       * (y_val / sigma_val).unaryExpr([alpha](const double x) { return std::pow(x, alpha); }));
                                                    } else {
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double inv_s = 1.0 / vals[k];
-                                                               const double pow_k = std::pow(y_scalar_ * inv_s, alpha);
-                                                               adjs[k] = use_seed_alpha ? (seed_alpha * inv_s * pow_k)
-                                                                                        : (seed * (alpha * inv_s * pow_k));
-                                                         }
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
+                                                             = seed * (alpha / sigma_val
+                                                                       * (y_scalar_ / sigma_val).unaryExpr([alpha](const double x) { return std::pow(x, alpha); }));
                                                    }
                                              });
 
@@ -127,13 +120,11 @@ public:
                                                  rows_of_a_chunk_,
                                                  [&](const long b, const long m, const double* const alpha_vals, double* const alpha_adjs,
                                                      const double* const sigma_vals, double* const sigma_adjs) {
-                                                       for (long k = 0L; k < m; k = k + 1L) {
+                                                       for (long k = 0; k < m; k++) {
                                                              const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
-                                                             const double inv_s = 1.0 / sigma_vals[k];
-                                                             const double ratio = y_dbl * inv_s;
-                                                             const double pow_n = std::pow(ratio, alpha_vals[k]);
-                                                             alpha_adjs[k] = seed * (-std::log(ratio) * pow_n);
-                                                             sigma_adjs[k] = seed * (alpha_vals[k] * inv_s * pow_n);
+                                                             const double pow_n = std::pow(y_dbl / sigma_vals[k], alpha_vals[k]);
+                                                             alpha_adjs[k] = seed * (-std::log(y_dbl / sigma_vals[k]) * pow_n);
+                                                             sigma_adjs[k] = seed * (alpha_vals[k] / sigma_vals[k] * pow_n);
                                                        }
                                                  });
 
@@ -299,34 +290,23 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lccdf_by_chunks(const T_y& y,
                                                              }
                                                              if (y_ptr != nullptr) {
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_val(y_ptr + b, c);
-                                                                   if ((y_val >= 0.0).all() == false) a_y_below_0 = true;
+                                                                   if (!(y_val >= 0.0).all()) a_y_below_0 = true;
                                                                    if (a_y_below_0 || has_bad_sigma) return;
-                                                                   //// (stock's pow_n = pow(y / sigma, alpha), std::pow of each element; fused sum_of_pow)
-                                                                   const double* const y_b = y_ptr + b;
-                                                                   double chunk_pow = 0.0;
-                                                                   for (long k = 0L; k < c; k = k + 1L) {
-                                                                         const double pow_k = std::pow(y_b[k] / vals[k], alpha_dbl);
-                                                                         if constexpr (wb1_alpha_has_vars) pow_buf[k] = pow_k;
-                                                                         chunk_pow += pow_k;
-                                                                   }
-                                                                   sum_of_pow += chunk_pow;
+                                                                   //// (stock's pow_n = pow(y / sigma, alpha), std::pow of each element)
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> pow_n(pow_buf, c);
+                                                                   pow_n = (y_val / sigma_val).unaryExpr([alpha_dbl](const double x) { return std::pow(x, alpha_dbl); });
+                                                                   add_the_sum_of_the_chunk(sum_of_pow, pow_n, c);
                                                                    if constexpr (wb1_alpha_has_vars) {
-                                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> pow_n(pow_buf, c);
-                                                                         d_alpha -= ((y_val / sigma_val).log() * pow_n).sum();
+                                                                         add_the_sum_of_the_chunk(d_alpha, -(y_val / sigma_val).log() * pow_n, c);
                                                                    }
                                                              } else {
-                                                                   if ((y_sc >= 0.0) == false) a_y_below_0 = true;
+                                                                   if (!(y_sc >= 0.0)) a_y_below_0 = true;
                                                                    if (a_y_below_0 || has_bad_sigma) return;
-                                                                   double chunk_pow = 0.0;
-                                                                   for (long k = 0L; k < c; k = k + 1L) {
-                                                                         const double pow_k = std::pow(y_sc / vals[k], alpha_dbl);
-                                                                         if constexpr (wb1_alpha_has_vars) pow_buf[k] = pow_k;
-                                                                         chunk_pow += pow_k;
-                                                                   }
-                                                                   sum_of_pow += chunk_pow;
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> pow_n(pow_buf, c);
+                                                                   pow_n = (y_sc / sigma_val).unaryExpr([alpha_dbl](const double x) { return std::pow(x, alpha_dbl); });
+                                                                   add_the_sum_of_the_chunk(sum_of_pow, pow_n, c);
                                                                    if constexpr (wb1_alpha_has_vars) {
-                                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> pow_n(pow_buf, c);
-                                                                         d_alpha -= ((y_sc / sigma_val).log() * pow_n).sum();
+                                                                         add_the_sum_of_the_chunk(d_alpha, -(y_sc / sigma_val).log() * pow_n, c);
                                                                    }
                                                              }
                                                        })) {

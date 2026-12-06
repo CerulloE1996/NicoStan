@@ -39,8 +39,9 @@ public:
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long, const long m, const double* const vals, double* const adjs) {
-                                                   Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
-                                                       = two_seed * Eigen::Map<const Eigen::Array<double, -1, 1>>(vals, m);
+                                                   for (long k = 0; k < m; k++) {
+                                                         adjs[k] = two_seed * vals[k];
+                                                   }
                                              });
 
       }
@@ -61,7 +62,9 @@ stan::math::var dot_self_by_chunks(const T_v& v) {
                                                        R,
                                                        stream_chunk,
                                                        [&](const long, const long m, const double* const vals) {
-                                                             value += Eigen::Map<const Eigen::Array<double, -1, 1>>(vals, m).square().sum();
+                                                             for (long k = 0; k < m; k++) {
+                                                                   value += vals[k] * vals[k];
+                                                             }
                                                        })) {
                         return stan::math::var(new node_of_streamed_dot_self(value, held_place, R, stream_chunk));
                   }

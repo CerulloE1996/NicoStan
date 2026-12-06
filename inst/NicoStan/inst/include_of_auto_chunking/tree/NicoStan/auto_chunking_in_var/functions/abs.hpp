@@ -39,34 +39,6 @@ struct abs_run_by_chunks {
             }
 
       }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> out_arr(out, n);
-            out_arr = x_arr.abs();
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)val;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            const auto contrib = (x_arr > 0.0).select(a_arr, (x_arr < 0.0).select(-a_arr, (x_arr == 0.0).select(a_arr * x_arr, stan::math::NOT_A_NUMBER)));
-            if (assigned) {
-                  g_arr = contrib;
-            } else {
-                  g_arr += contrib;
-            }
-
-      }
 
 };
 

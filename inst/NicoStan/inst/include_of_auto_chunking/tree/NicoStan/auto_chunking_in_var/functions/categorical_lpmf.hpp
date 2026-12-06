@@ -170,49 +170,6 @@ stan::return_type_t<T_prob> categorical_lpmf_by_chunks(const std::vector<int>& n
       ////  simplex (K no more than min(50, chunk_size), the wiring's gate), include_summand, no outcomes)
       stan::math::check_bounded(function, "element of outcome array", ns, 1, theta.size());
       const auto& theta_ref = stan::math::to_ref(theta);
-      //// (cut CT5: fuse simplex check + log on observed categories only + partials into ONE pass over K using
-      ////  theta_o.partials directly for category counts; eliminates log_theta, count_of_the_category, duplicate
-      ////  operand_of, and unobserved-category logs. Original CT4 path preserved below)
-      constexpr bool ct5_fused_counts = true;
-      if constexpr (ct5_fused_counts && include_summand<propto, T_prob>::value && stan::is_var<T_return>::value) {
-            if (ns.size() > 0) {
-                  const long R = static_cast<long>(ns.size());
-                  const long K = static_cast<long>(theta.size());
-                  const long chunk_k = rows_of_a_chunk_by_the_calculator(K, bytes_of_a_row_of<T_prob>());
-                  operand_run_by_chunks theta_o = operand_of(theta, K);
-                  for (long s = 0; s < K; s += chunk_k) {
-                        const long n = std::min(K - s, chunk_k);
-                        for (long k = s; k < s + n; k++) theta_o.partials[k] = 0.0;
-                  }
-                  const int* const ns_ptr = ns.data();
-                  for (long i = 0; i < R; i++) {
-                        theta_o.partials[static_cast<long>(ns_ptr[i] - 1)] += 1.0;
-                  }
-                  double sum_theta = 0.0;
-                  double value = 0.0;
-                  bool every_category_checks = true;
-                  for (long s = 0; s < K; s += chunk_k) {
-                        const long n = std::min(K - s, chunk_k);
-                        fill_the_rows_of(theta_o, theta, s, n);
-                        for (long k = s; k < s + n; k++) {
-                              const double th_k = theta_o.value(k);
-                              every_category_checks = every_category_checks && (th_k >= 0.0);
-                              sum_theta += th_k;
-                              const double cnt = theta_o.partials[k];
-                              if (cnt > 0.0) {
-                                    if (th_k >= 0.0) {
-                                          value += cnt * stan::math::log(th_k);
-                                          theta_o.partials[k] = cnt / th_k;
-                                    }
-                              }
-                        }
-                  }
-                  if (!every_category_checks || !(std::fabs(1.0 - sum_theta) <= stan::math::CONSTRAINT_TOLERANCE)) {
-                        stan::math::check_simplex(function, "Probabilities parameter", stan::math::value_of(theta_ref));
-                  }
-                  return stan::math::var(new node_of_categorical_counts(value, theta_o, K));
-            }
-      }
       if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(theta.size()))) {
             //// (K of min(49, chunk_size) or more: Stan's check_simplex on theta's values chunk by chunk, as
             ////  dirichlet_lpdf.hpp 56-91; out of bounds, Stan's own check on the whole operand throws Stan's message)

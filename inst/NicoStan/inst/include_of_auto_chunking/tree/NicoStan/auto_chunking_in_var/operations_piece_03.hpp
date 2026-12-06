@@ -839,26 +839,6 @@ inline double run_the_closing(const long k,
                   gs_guard.run_reverse = false;
                   return 0.0;
             }
-            if (seed != 0.0) {
-                  const auto check_seeded_array_operands = [&](const operation& op_chk) {
-                        for (int j = 0; j < op_chk.n_operands; j++) {
-                              const operand& oj = op_chk.operands[j];
-                              if (has_adjoints(oj)
-                                  && (oj.kind == cut_numbers_with_adjoints
-                                      || oj.kind == cut_soa_vars
-                                      || oj.kind == small_soa_vars)) {
-                                    gs_guard.run_reverse = false;
-                                    never_run_unchunked("a slot written in a loop chunk whose operation adds into an array of adjoints"
-                                                        " made before the chunk (no node of it for the slot's table)",
-                                                        static_cast<long>(oj.kind));
-                              }
-                        }
-                  };
-                  check_seeded_array_operands(c);
-                  for (const long j_conn : connected) {
-                        check_seeded_array_operands(pool[j_conn]);
-                  }
-            }
       }
       if (reports() && state_of_this_thread().evaluations == 2
           && (state_of_this_thread().given_kept_values.size() > kept_values_end.first_given
@@ -5301,7 +5281,6 @@ inline double run_the_closing(const long k,
 ////  loops take more makes none; the small heap blocks given spares)
 inline void room_after_the_first_evaluation() {
 
-      const inside_the_engine growing_room;
       state_of_the_thread& s = state_of_this_thread();
       const auto more = [](const std::size_t n) {
 
@@ -5393,7 +5372,6 @@ inline void reserve_workspace_headroom(
     shared_closing_temps_of_the_thread& ws,
     const bool with_param_copies) {
 
-      const inside_the_engine growing_headroom;
       reserve_the_workspaces_again();
       if (connected_blocks_of_the_thread != nullptr) {
             give_blocks_headroom(
@@ -5429,10 +5407,13 @@ inline void reserve_workspace_headroom(
       if (off_tls_aux().blocks_engine_num != nullptr) {
             add_as_many_blocks_again(*off_tls_aux().blocks_engine_num);
       }
-      if (the_workspace_is_sealed() == false && kept_blocks_of_the_thread != nullptr) {
+      if (kept_blocks_of_the_thread != nullptr) {
             blocks_of_the_thread& kb = *kept_blocks_of_the_thread;
             const int kc = std::max(kb.current, kb.peak_current);
-            if (kb.n > 0 && kb.n < max_blocks && kc == kb.n - 1) {
+            const long ku = kb.peak_current > kb.current ? kb.peak_used
+                : (kb.peak_current == kb.current ? std::max(kb.used, kb.peak_used) : kb.used);
+            if (kb.n > 0 && kb.n < max_blocks && kc == kb.n - 1
+                && ku * 4L > kb.capacity[kb.n - 1]) {
                   add_a_block(kb, kb.block_doubles);
             }
       }

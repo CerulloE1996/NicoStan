@@ -461,7 +461,7 @@ inline void cap_the_blocking_by_one_chunk(const long kc,
                                           long& nc,
                                           const long nr) {
 
-      if ((the_bytes_of_one_chunk_are_set() == false) || kc <= 0 || nr <= 0) return;
+      if (!the_bytes_of_one_chunk_are_set() || kc <= 0 || nr <= 0) return;
       const long numbers = numbers_of_one_chunk();
       const long nc_cap = std::max(nr, ((numbers / 4L) / kc) / nr * nr);
       const long mc_cap = std::max(24L, (numbers / kc) / 24L * 24L);
@@ -762,9 +762,6 @@ struct recurrence_of_an_operation {
       long patterned_last = -1;
       long patterned_rows = 0;
       bool patterned_contiguous = true;
-      //// (cut FIX-3c-a: bit j set when operand j reads lagged index (i - 1) of a source op; fits trailing padding)
-      std::uint16_t lagged_operand_mask = 0U;
-      std::uint16_t lagged_sliced_mask = 0U;
 
 };
 
@@ -2160,7 +2157,6 @@ struct off_tls_aux_tables {
       ////  chunk over them gives the chunk up, so no node is ever written into a buffer that is another's now)
       std::uintptr_t c09_element_lo = ~static_cast<std::uintptr_t>(0);
       std::uintptr_t c09_element_hi = 0;
-      bool c09_has_non_pool_element_slot = false;
       const void* scalar_vec_loop_target = nullptr;
       long scalar_vec_loop_last_row = -2;
       long scalar_vec_loop_rows = 0;
@@ -3147,7 +3143,6 @@ inline void start_of_an_evaluation_at(const void* const frame) {
 
             if (s.chunking_storage_prepared) return;
             s.chunking_storage_prepared = true;
-            const inside_the_engine growing_init;
             prepare_the_workspaces();
             if (kept_set_ups_of_this_thread == nullptr) {
                   kept_set_ups_of_this_thread = new kept_set_ups_of_the_thread;
@@ -3564,10 +3559,6 @@ inline stan::math::var_value<double>* vars_of_a_storage(const Eigen::Index n) {
       return out;
 
 }
-inline bool c09_note_pool_free_during_open_chunk(const void* base,
-                                                 const std::size_t bytes,
-                                                 const std::uint64_t epoch,
-                                                 const std::uint64_t idx) noexcept;
 inline void a_storage_lets_go_of_its_vars(
     stan::math::var_value<double>* p,
     const Eigen::Index n) noexcept {
@@ -3578,26 +3569,18 @@ inline void a_storage_lets_go_of_its_vars(
       if (p == nullptr || n <= 0) {
             return;
       }
-      const std::uint64_t* const pool_hdr = reinterpret_cast<const std::uint64_t*>(p) - 4;
-      const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(stan::math::var_value<double>);
-      bool withhold_pool_recycle = false;
-      //// (cut FIX-7g: when a loop chunk is open and a freed pool buffer overlaps [c09_element_lo, c09_element_hi],
-      ////  classify it before c09_note_heap_free mutates h.entries/h.pre_entries: in-chunk h.entries buffers and
-      ////  unrelated pre-chunk buffers with zero recorded slots in [lo, hi) never escape; genuine pre-chunk h.pre_entries
-      ////  buffers with recorded slots withhold free-list recycle while XE1 retires their dead slots at flush)
-      if (::nico::made_once_per_chain::this_thread_has_a_chain()
-          && pointer_to_the_state_of_this_chain() != nullptr
-          && (c09_chunk_active_of_this_chain() & 1) != 0) {
+      //// (a buffer given back while a chunk is open, over an element slot the chunk recorded: its address may be given
+      ////  to another buffer before the flush writes the slot's node, so the chunk is given up, as an escape, and the
+      ////  loop's end stops by name after the seal)
+      if (pointer_to_the_state_of_this_chain() != nullptr && c09_chunk_active_of_this_chain() != 0) {
             const off_tls_aux_tables& range = off_tls_aux();
             const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(p);
-            const std::uintptr_t hi = lo + static_cast<std::uintptr_t>(bytes);
+            const std::uintptr_t hi = lo + static_cast<std::uintptr_t>(n) * sizeof(stan::math::var_value<double>);
             if (range.c09_element_lo <= range.c09_element_hi && lo <= range.c09_element_hi && hi > range.c09_element_lo) {
-                  withhold_pool_recycle = c09_note_pool_free_during_open_chunk(static_cast<const void*>(p),
-                                                                               bytes,
-                                                                               pool_hdr[0],
-                                                                               pool_hdr[1]);
+                  c09_chunk_escaped_of_this_chain() = 2;
             }
       }
+      const std::uint64_t* const pool_hdr = reinterpret_cast<const std::uint64_t*>(p) - 4;
       c09_note_heap_free(static_cast<const void*>(p), pool_hdr[0], pool_hdr[1]);
       if (pool_of_buffers_of_this_thread == nullptr) {
             return;
@@ -3614,11 +3597,7 @@ inline void a_storage_lets_go_of_its_vars(
                   break;
             }
       }
-      if (in_the_pool == false || buffer[-2] != pool.evaluation || (buffer[-1] & 1) == 0) return;
-      if (withhold_pool_recycle) {
-            buffer[-1] &= ~static_cast<std::uintptr_t>(1);
-            return;
-      }
+      if (!in_the_pool || buffer[-2] != pool.evaluation || (buffer[-1] & 1) == 0) return;
       const std::uintptr_t made = buffer[-1] >> 1;
       if (pool.binds - made > static_cast<std::uintptr_t>(pool_of_buffers_of_vars::recent)) return;
       const std::uintptr_t first = reinterpret_cast<std::uintptr_t>(buffer);
@@ -4438,7 +4417,6 @@ inline void mark_to_keep_its_values(const long place) {
       operation& h = state_of_this_thread().pool[place];
       if (h.kept_for_later_closings || is_open_recurrence(h)) return;
       h.kept_for_later_closings = true;
-      const inside_the_engine growing_marked;
       if (marks_of_this_thread != nullptr) {
             the_vector_of_the_engine_may_grow(marks_of_this_thread->marked, marks_of_this_thread->marked.size() + 1, "the marked operations of the thread");
       }
@@ -4622,7 +4600,6 @@ inline long next_operation(const long number_to_make_fresh) {
                   the_vector_of_the_engine_may_grow(st.pool, st.pool.size() + 1, "the pool of operations");
                   st.pool.emplace_back();
                   if (st.marked.size() < st.pool.size()) {
-                        const inside_the_engine growing_pool;
                         const std::size_t room = std::max<std::size_t>(256, 2 * st.pool.size());
                         the_vector_of_the_engine_may_grow(st.connected, room, "the connected operations");
                         the_vector_of_the_engine_may_grow(st.marked, room, "the marks of the operations");
@@ -4925,11 +4902,14 @@ inline blocks_of_the_thread& kept_index_blocks() {
 ////  evaluation made, none of them touched, so a later evaluation whose closings hold more at once makes none)
 inline void add_as_many_blocks_again(blocks_of_the_thread& storage) {
 
-      if (the_workspace_is_sealed() || storage.n <= 0 || storage.n >= max_blocks) return;
+      if (storage.n <= 0 || storage.n >= max_blocks) return;
+      const long last_cap = storage.capacity[storage.n - 1];
       const int chk_cur = std::max(storage.current, storage.peak_current);
-      while (storage.n <= chk_cur + 2 && storage.n < max_blocks) {
-            const long an_eighth_of_the_blocks = storage.grows_by_an_eighth ? (storage.reserved / 8 + 7) / 8 * 8 : 0L;
-            add_a_block(storage, std::max(storage.block_doubles, an_eighth_of_the_blocks));
+      const long chk_used = storage.peak_current > storage.current ? storage.peak_used
+          : (storage.peak_current == storage.current
+                 ? std::max(storage.used, storage.peak_used) : storage.used);
+      if (chk_cur == storage.n - 1 && chk_used * 2 > last_cap) {
+            add_a_block(storage, storage.block_doubles);
       }
 
 }
@@ -5117,38 +5097,6 @@ inline bool give_back_the_last_numbers_of_the_evaluation(const double* p,
       };
       if (!below_a_place_kept() && take_back_from(aux.blocks_eval_num, aux.eval_of_num_blocks)) return true;
       return take_back_from(aux.blocks_engine_num, aux.eval_of_engine_blocks);
-
-}
-//// (FIX-7d/7e: zero-header membership test for std::vector<int> buffers carved from blocks_eval_num or blocks_engine_num)
-inline bool pointer_is_in_numbers_of_the_evaluation(const void* const p) noexcept {
-
-      if (p == nullptr) return false;
-      if (::nico::made_once_per_chain::this_thread_has_a_chain() == false) return false;
-      if (pointer_to_the_state_of_this_chain() == nullptr) return false;
-      const off_tls_aux_tables& aux = off_tls_aux();
-      const blocks_of_the_thread* const ev = aux.blocks_eval_num;
-      const blocks_of_the_thread* const eng = aux.blocks_engine_num;
-      if (ev == nullptr && eng == nullptr) return false;
-      const std::uintptr_t addr = reinterpret_cast<std::uintptr_t>(p);
-      const auto in_store = [](const blocks_of_the_thread& st_blk,
-                               const std::uintptr_t target) noexcept -> bool {
-            if (target < st_blk.min_addr || target >= st_blk.max_addr) return false;
-            for (int b = 0; b < st_blk.n; b++) {
-                  const std::uintptr_t lo = reinterpret_cast<std::uintptr_t>(st_blk.block[b]);
-                  const std::uintptr_t hi = reinterpret_cast<std::uintptr_t>(st_blk.block[b] + st_blk.capacity[b]);
-                  if (target >= lo && target < hi) return true;
-            }
-            return false;
-      };
-      if (ev != nullptr) {
-            if (in_store(*ev, addr)) return true;
-            if (ev->big_requests != nullptr && in_store(*ev->big_requests, addr)) return true;
-      }
-      if (eng != nullptr) {
-            if (in_store(*eng, addr)) return true;
-            if (eng->big_requests != nullptr && in_store(*eng->big_requests, addr)) return true;
-      }
-      return false;
 
 }
 //// (the place of the numbers of the evaluation, kept before a carve whose numbers are dead once a chunk's reverse has
@@ -5348,54 +5296,10 @@ inline void back_to_the_place(const place_of_the_store& place) {
       }
 
 }
-//// (FIX-7m (B1): snapshot and rewind the engine storage pool blocks_engine_num across per-chunk nested
-////  replay scopes once nested_rev_autodiff has unwound and neither the ring nor the op pool grew)
-inline place_of_the_store place_of_the_engine_store() {
-
-      place_of_the_store place;
-      if (::nico::made_once_per_chain::this_thread_has_a_chain() == false) return place;
-      const off_tls_aux_tables& aux = off_tls_aux();
-      if (aux.blocks_engine_num == nullptr) return place;
-      if (aux.eval_of_engine_blocks != state_of_this_thread().evaluations) return place;
-      const blocks_of_the_thread& storage = *aux.blocks_engine_num;
-      place.evaluation = aux.eval_of_engine_blocks;
-      place.current = storage.current;
-      place.used = storage.used;
-      place.n_given_back = storage.n_given_back;
-      place.big_current = storage.big_requests != nullptr ? storage.big_requests->current : 0;
-      return place;
-
-}
-inline void back_to_the_engine_place(const place_of_the_store& place) {
-
-      if (::nico::made_once_per_chain::this_thread_has_a_chain() == false) return;
-      off_tls_aux_tables& aux = off_tls_aux();
-      if (aux.blocks_engine_num == nullptr) return;
-      const long eval_now = state_of_this_thread().evaluations;
-      if (aux.eval_of_engine_blocks != eval_now) return;
-      if (place.evaluation >= 0 && place.evaluation != eval_now) return;
-      blocks_of_the_thread& storage = *aux.blocks_engine_num;
-      const int current = place.evaluation == eval_now ? place.current : 0;
-      const long used = place.evaluation == eval_now ? place.used : 0;
-      const int n_given_back = place.evaluation == eval_now ? place.n_given_back : 0;
-      if (storage.current < current || (storage.current == current && storage.used < used)) return;
-      storage.current = current;
-      storage.used = used;
-      if (storage.n_given_back > n_given_back) storage.n_given_back = n_given_back;
-      if (storage.big_requests != nullptr) {
-            const int big_current = place.evaluation == eval_now ? place.big_current : 0;
-            if (storage.big_requests->current >= big_current) {
-                  storage.big_requests->current = big_current;
-                  storage.big_current_cached = big_current;
-            }
-      }
-
-}
 inline double* numbers_of_the_evaluation(const long n) {
 
-      //// (outside a top-level evaluation, including nested autodiff scopes whose arena recover_memory_nested
-      ////  rewinds while blocks_eval_num is not rewound, keep Stan's arena before and after allocation)
-      if (evaluation_runs() == false) {
+      //// (once the one workspace of the chain is allocated, never Stan's arena: its blocks, carved from it)
+      if (!evaluation_runs() && !::nico::made_once_per_chain::state_of_this_chain().is_allocated) {
             return numbers_on_the_arena(n);
       }
       return numbers_of_the_blocks_made_once(n, false);
@@ -5403,18 +5307,9 @@ inline double* numbers_of_the_evaluation(const long n) {
 }
 inline double* numbers_in_storage_made_once(const long n) {
 
-      //// (cut C2a part B: during an open evaluation, including nested scopes whose storage must outlive
-      ////  recover_memory_nested, carve from the engine storage blocks both before and after workspace
-      ////  allocation so sizing counts every byte; outside an evaluation keep Stan's arena consistently)
-      if (::nico::made_once_per_chain::this_thread_has_a_chain() == false) {
-            return numbers_on_the_arena(n);
-      }
-      stan::math::ChainableStack::AutodiffStackStorage* const tape = stan::math::ChainableStack::instance_;
-      const state_of_the_thread& st = state_of_this_thread();
-      if (st.open == false
-          || tape == nullptr
-          || st.tape != tape
-          || tape->var_stack_.size() < st.stack_at_the_start) {
+      //// (cut C2a part B: the engine storages carve their own blocks, never the numbers of the evaluation, so a loop
+      ////  chunk can give those back alone; before the workspace is made, the arena, as numbers_of_the_evaluation)
+      if (!evaluation_runs() && !::nico::made_once_per_chain::state_of_this_chain().is_allocated) {
             return numbers_on_the_arena(n);
       }
       return numbers_of_the_blocks_made_once(n, true);

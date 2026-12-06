@@ -1455,42 +1455,6 @@ inline bool op_has_scan_or_fold(const long root_k) {
       return found;
 
 }
-//// (FIX-7m (A1): check whether operation root_k or any ancestor in its held DAG is a scan, fold,
-////  or concatenation, so rows_are_read_by_chunks routes those DAGs to every_call_taken's native
-////  pure-numbers chunked closing driver instead of nested replay_at_rows)
-inline bool op_has_scan_fold_or_concat(const long root_k) {
-
-      state_of_the_thread& s = state_of_this_thread();
-      if (root_k < 0 || root_k >= s.taken) return false;
-      piece04_walk_workspace_of_the_chain& ws = piece04_walk_workspace();
-      const std::size_t n_pool = s.pool.capacity();
-      ws.scan_seen.ensure(n_pool, true, "piece04 scan_seen");
-      ws.scan_q.ensure(n_pool, false, "piece04 scan_q");
-      char* const mk = ws.scan_seen.data;
-      long* const q_buf = ws.scan_q.data;
-      std::size_t q_len = 0;
-      mk[root_k] = 1;
-      q_buf[q_len++] = root_k;
-      bool found = false;
-      for (std::size_t q_head = 0; q_head < q_len; q_head++) {
-            const operation& x = s.pool[q_buf[q_head]];
-            if (x.scans || x.folds || x.concatenates) {
-                  found = true;
-                  break;
-            }
-            for (int i = 0; i < x.n_operands; i++) {
-                  const operand& o = x.operands[i];
-                  if (o.kind != held_operation || o.operation < 0 || o.operation >= s.taken) continue;
-                  if (mk[o.operation] == 0) {
-                        mk[o.operation] = 1;
-                        q_buf[q_len++] = o.operation;
-                  }
-            }
-      }
-      for (std::size_t idx = 0; idx < q_len; idx++) mk[q_buf[idx]] = 0;
-      return found;
-
-}
 //// (the adjoints of every element read of an operation, given to its rows at once)
 inline void reverse_of_the_element_reads(operation& op,
                                          const long b,

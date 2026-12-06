@@ -16,7 +16,6 @@
 #include <NicoStan/auto_chunking_in_var/functions/cov_matrix_constrain.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/multiply_lower_tri_self_transpose_declared.hpp>
 #include <algorithm>
-#include <cstring>
 #include <type_traits>
 
 namespace nico {
@@ -51,10 +50,13 @@ public:
 
       void chain() final {
 
+            //// (stock: arena_L.adj() += ((res.adj().transpose() + res.adj()) * tril(arena_L_val)).triangularView<Lower>();
+            ////  form S = res.adj' + res.adj in place in x_adjoints_, then compute and scatter one K x m column chunk at a
+            ////  time into chunk_adj_, avoiding a K x K L_adjoints store)
             Eigen::Map<Eigen::Matrix<double, -1, -1>> S(x_adjoints_, K_, K_);
-            for (long j = 0; j < K_; j += 1L) {
+            for (long j = 0; j < K_; j++) {
                   S(j, j) += S(j, j);
-                  for (long i = j + 1; i < K_; i += 1L) {
+                  for (long i = j + 1; i < K_; i++) {
                         const double s = S(j, i) + S(i, j);
                         S(i, j) = s;
                         S(j, i) = s;
@@ -62,25 +64,14 @@ public:
             }
             const Eigen::Map<const Eigen::Matrix<double, -1, -1>> L_of_the_store(L_lower_, K_, K_);
             const long active_cols = std::min(K_, J_);
-            const bool l_direct_adj = (l_.has_vars && l_.nodes == nullptr && l_.adjoints != nullptr);
             for (long c = 0; c < active_cols; c += columns_of_a_chunk_) {
                   const long m = std::min(active_cols - c, columns_of_a_chunk_);
                   Eigen::Map<Eigen::Matrix<double, -1, -1>> chunk_map(chunk_adj_, K_, m);
                   chunk_map.noalias() = S.rightCols(K_ - c) * L_of_the_store.block(c, c, K_ - c, m);
-                  if (l_direct_adj) {
-                        for (long j = 0; j < m; j += 1L) {
-                              const long k = c + j;
-                              if (K_ > k) {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(l_.adjoints + k * K_ + k, K_ - k)
-                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(chunk_adj_ + j * K_ + k, K_ - k);
-                              }
-                        }
-                  } else {
-                        for (long j = 0; j < m; j += 1L) {
-                              const long k = c + j;
-                              for (long a = k; a < K_; a += 1L) {
-                                    l_.add_to_the_adjoint(k * K_ + a, chunk_map(a, j));
-                              }
+                  for (long j = 0; j < m; j++) {
+                        const long k = c + j;
+                        for (long a = k; a < K_; a++) {
+                              l_.add_to_the_adjoint(k * K_ + a, chunk_map(a, j));
                         }
                   }
             }
@@ -140,40 +131,19 @@ inline Result multiply_lower_tri_self_transpose_by_chunks(const T& L) {
       for (long s = 0; s < elements_of_L; s += elements_of_a_chunk) {
             fill_the_elements_of(l_o, L, s, std::min(elements_of_L, s + elements_of_a_chunk) - s);
       }
-      if (l_o.nodes == nullptr && l_o.values != nullptr) {
-            for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
-                  const long c1 = std::min(K, c0 + columns_of_a_chunk);
-                  for (long k = c0; k < c1; k += 1L) {
-                        if (k < J) {
-                              if (k > 0) {
-                                    std::memset(L_lower + k * K, 0, static_cast<std::size_t>(k) * sizeof(double));
-                              }
-                              if (K > k) {
-                                    std::memcpy(L_lower + k * K + k, l_o.values + k * K + k,
-                                                static_cast<std::size_t>(K - k) * sizeof(double));
-                              }
-                        } else {
-                              if (K > 0) {
-                                    std::memset(L_lower + k * K, 0, static_cast<std::size_t>(K) * sizeof(double));
-                              }
-                        }
+      long a_next = 0;
+      long k_next = 0;
+      for (long s = 0; s < elements_of_x; s += elements_of_a_chunk) {
+            const long e = std::min(elements_of_x, s + elements_of_a_chunk);
+            for (long q = s; q < e; q++) {
+                  const long a = a_next;
+                  const long k = k_next;
+                  a_next++;
+                  if (a_next == K) {
+                        a_next = 0;
+                        k_next++;
                   }
-            }
-      } else {
-            long a_next = 0;
-            long k_next = 0;
-            for (long s = 0; s < elements_of_x; s += elements_of_a_chunk) {
-                  const long e = std::min(elements_of_x, s + elements_of_a_chunk);
-                  for (long q = s; q < e; q += 1L) {
-                        const long a = a_next;
-                        const long k = k_next;
-                        a_next += 1L;
-                        if (a_next == K) {
-                              a_next = 0;
-                              k_next += 1L;
-                        }
-                        L_lower[q] = (k <= a && k < J) ? l_o.value(k * K + a) : 0.0;
-                  }
+                  L_lower[q] = (k <= a && k < J) ? l_o.value(k * K + a) : 0.0;
             }
       }
       if constexpr (stan::is_var_matrix<Result>::value) {

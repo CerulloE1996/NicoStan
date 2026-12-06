@@ -93,10 +93,14 @@ inline bool every_call_is_taken_by_its_route(const P&... p) {
             if constexpr (call_is_gp_mn<Plain, name, P...>::value) {
                   if (gp_mn_is_taken(p...)) return true;
             }
+      }
+#ifdef NICOSTAN_A4_FUSED
+      if (ac::is_nico_origin_call<name>() || !ac::stan_calls_chunking_only()) {
             if constexpr (call_is_gp_glm<Plain, name, P...>::value) {
                   if (gp_glm_is_taken(p...) && gp_glm_args_ok<name>(p...)) return true;
             }
       }
+#endif
       //// (with auto_chunking = FALSE no call is taken: Stan's own body runs on its own arguments)
       if (!ac::chunking_is_on()) return false;
       if constexpr (name != ::nico::chunked_var::call::of_append_row
@@ -2502,6 +2506,9 @@ inline result_of_every_call_taken<Plain, name> every_call_taken(const F& f,
             if constexpr (call_is_gp_mn<Plain, name, P...>::value) {
                   if (gp_mn_is_taken(p...)) { report_call_path(false, true); return gp_mn_taken<propto>(p...); }
             }
+      }
+#ifdef NICOSTAN_A4_FUSED
+      if (ac::is_nico_origin_call<name>() || !ac::stan_calls_chunking_only()) {
             if constexpr (call_is_gp_glm<Plain, name, P...>::value) {
                   if (gp_glm_is_taken(p...) && gp_glm_args_ok<name>(p...)) {
                         report_call_path(false, true);
@@ -2509,6 +2516,7 @@ inline result_of_every_call_taken<Plain, name> every_call_taken(const F& f,
                   }
             }
       }
+#endif
       if constexpr (call_is_array_of_vectors_density<Plain, name, P...>::value) {
             if (array_of_vectors_density_is_taken<name>(p...)) {
                   report_call_path(true, false);

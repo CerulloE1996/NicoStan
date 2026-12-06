@@ -18,32 +18,6 @@ struct expm1_run_by_chunks {
             return value + 1.0;
 
       }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
-                = Eigen::Map<const Eigen::Array<double, -1, 1>>(x, n).expm1();
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)x;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(val, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            if (assigned) {
-                  g_arr = a_arr * (v_arr + 1.0);
-            } else {
-                  g_arr += a_arr * (v_arr + 1.0);
-            }
-
-      }
 
 };
 

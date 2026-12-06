@@ -27,49 +27,6 @@ struct positive_constrain_run_by_chunks {
             return 1.0;
 
       }
-      template <bool Jacobian>
-      inline void forward_chunk(const double* const y_ptr,
-                                double* const x_vals,
-                                double* const x_adjs,
-                                const long n,
-                                double& jacobian_sum) const {
-
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
-            x_arr = y_arr.exp();
-            a_arr.setZero();
-            if constexpr (Jacobian) jacobian_sum += y_arr.sum();
-
-      }
-      inline void reverse_chunk(const double* const y_ptr,
-                                const double* const x_vals,
-                                const double* const x_adjs,
-                                const double lp_adj,
-                                const bool with_jacobian,
-                                double* const g_out,
-                                const bool overwrite,
-                                const long n) const {
-
-            (void)y_ptr;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x_vals, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(x_adjs, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(g_out, n);
-            if (with_jacobian) {
-                  if (overwrite) {
-                        g_arr = a_arr * x_arr + lp_adj;
-                  } else {
-                        g_arr += a_arr * x_arr + lp_adj;
-                  }
-            } else {
-                  if (overwrite) {
-                        g_arr = a_arr * x_arr;
-                  } else {
-                        g_arr += a_arr * x_arr;
-                  }
-            }
-
-      }
 
 };
 

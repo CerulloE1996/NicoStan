@@ -163,63 +163,37 @@ public:
             }
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             const long last_start = ((free_values_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
+            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
                   const long e = std::min(free_values_, s + rows_of_a_chunk_);
-                  const long len = e - s;
                   const bool assigned = the_chunks_decide
-                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, len);
-                  if (y_adds != nullptr && assigned && y_.block_values != nullptr) {
-                        for (long p = e - 1L; p >= s; p -= 1L) {
-                              const double z = z_[p];
-                              double z_adj = read_corr_L_reverse_of_a_CPC(z, r, c, p, K_, L_, L_adjoints_, acc_before_,
-                                                                          adjoint_of_each_row_);
-                              if constexpr (Jacobian) {
-                                    if (c <= K_ - 3L) {
-                                          const double log1m_adj = (lp_adj * 0.5) * static_cast<double>(K_ - c - 2L);
-                                          z_adj += (log1m_adj / (z * z - 1.0)) * 2.0 * z;
-                                    }
-                              }
-                              y_adds[p] = z_adj;
-                              if (r > c + 1L) {
-                                    r -= 1L;
-                              } else {
-                                    c -= 1L;
-                                    r = K_ - 1L;
-                              }
-                        }
-                        Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(y_adds + s, len);
-                        const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(y_.block_values + s, len);
+                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
+                  for (long p = e - 1; p >= s; p--) {
+                        const double v = y_.value(p);
+                        //// (cut EX2: tanh(v) from the forward, not taken again)
+                        // const double z = std::tanh(v);
+                        const double z = z_[p];
+                        double z_adj = read_corr_L_reverse_of_a_CPC(z, r, c, p, K_, L_, L_adjoints_, acc_before_,
+                                                                    adjoint_of_each_row_);
                         if constexpr (Jacobian) {
-                              const Eigen::Map<const Eigen::Array<double, -1, 1>> z_arr(z_ + s, len);
-                              g_arr = g_arr / v_arr.cosh().square() - (2.0 * lp_adj) * z_arr;
-                        } else {
-                              g_arr /= v_arr.cosh().square();
+                              if (c <= K_ - 3) {
+                                    //// (read_corr_L's acc += (K - c - 2) log1m(square(z)), log_prob += 0.5 acc)
+                                    const double log1m_adj = (lp_adj * 0.5) * static_cast<double>(K_ - c - 2);
+                                    z_adj += (log1m_adj / (z * z - 1.0)) * 2.0 * z;
+                              }
+                              //// (corr_constrain's lp += sum(log1m(square(z))))
+                              z_adj += (lp_adj / (z * z - 1.0)) * 2.0 * z;
                         }
-                  } else {
-                        for (long p = e - 1L; p >= s; p -= 1L) {
-                              const double v = y_.value(p);
-                              const double z = z_[p];
-                              double z_adj = read_corr_L_reverse_of_a_CPC(z, r, c, p, K_, L_, L_adjoints_, acc_before_,
-                                                                          adjoint_of_each_row_);
-                              if constexpr (Jacobian) {
-                                    if (c <= K_ - 3L) {
-                                          const double log1m_adj = (lp_adj * 0.5) * static_cast<double>(K_ - c - 2L);
-                                          z_adj += (log1m_adj / (z * z - 1.0)) * 2.0 * z;
-                                    }
-                                    z_adj += (lp_adj / (z * z - 1.0)) * 2.0 * z;
-                              }
-                              const double a_cosh = std::cosh(v);
-                              if (y_adds != nullptr) {
-                                    if (assigned) y_adds[p] = z_adj / (a_cosh * a_cosh); else y_adds[p] += z_adj / (a_cosh * a_cosh);
-                              } else {
-                                    y_.add_to_the_adjoint(p, z_adj / (a_cosh * a_cosh));
-                              }
-                              if (r > c + 1L) {
-                                    r -= 1L;
-                              } else {
-                                    c -= 1L;
-                                    r = K_ - 1L;
-                              }
+                        const double a_cosh = std::cosh(v);
+                        if (y_adds != nullptr) {
+                              if (assigned) y_adds[p] = z_adj / (a_cosh * a_cosh); else y_adds[p] += z_adj / (a_cosh * a_cosh);
+                        } else {
+                              y_.add_to_the_adjoint(p, z_adj / (a_cosh * a_cosh));
+                        }
+                        if (r > c + 1) {
+                              r--;
+                        } else {
+                              c--;
+                              r = K_ - 1;
                         }
                   }
             }
@@ -294,53 +268,25 @@ void corr_matrix_constrain_by_chunks(const T& y,
       double jacobian_of_read_corr_L = 0.0;
       long r = 1;
       long c = 0;
-      for (long s = 0L; s < free_values; s += rows_of_a_chunk) {
+      for (long s = 0; s < free_values; s += rows_of_a_chunk) {
             const long e = std::min(free_values, s + rows_of_a_chunk);
-            const long len = e - s;
-            fill_the_rows_of(y_o, y, s, len);
-            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
-                  const auto y_arr = values_of_the_chunk(y_o, y, s, len);
-                  Eigen::Map<Eigen::Array<double, -1, 1>> z_arr(z_of_the_forward + s, len);
-                  z_arr = y_arr.tanh();
+            fill_the_rows_of(y_o, y, s, e - s);
+            for (long p = s; p < e; p++) {
+                  const double z = std::tanh(y_o.value(p));
+                  z_of_the_forward[p] = z;
                   if constexpr (Jacobian) {
-                        Eigen::Map<Eigen::Array<double, -1, 1>> l1m_arr(acc_before + s, len);
-                        l1m_arr = (-z_arr.square()).log1p();
-                        jacobian_of_corr_constrain += l1m_arr.sum();
-                  }
-                  for (long p = s; p < e; p += 1L) {
-                        const double z = z_of_the_forward[p];
-                        if constexpr (Jacobian) {
-                              const double log1m_of_z_squared = acc_before[p];
-                              if (c <= K - 3L) {
-                                    jacobian_of_read_corr_L += static_cast<double>(K - c - 2L) * log1m_of_z_squared;
-                              }
-                        }
-                        read_corr_L_forward_of_a_CPC(z, r, c, p, K, L, acc_of_each_row, acc_before);
-                        if (r < K - 1L) {
-                              r += 1L;
-                        } else {
-                              c += 1L;
-                              r = c + 1L;
+                        const double log1m_of_z_squared = stan::math::log1m(z * z);
+                        jacobian_of_corr_constrain += log1m_of_z_squared;
+                        if (c <= K - 3) {
+                              jacobian_of_read_corr_L += static_cast<double>(K - c - 2) * log1m_of_z_squared;
                         }
                   }
-            } else {
-                  for (long p = s; p < e; p += 1L) {
-                        const double z = std::tanh(y_o.value(p));
-                        z_of_the_forward[p] = z;
-                        if constexpr (Jacobian) {
-                              const double log1m_of_z_squared = stan::math::log1m(z * z);
-                              jacobian_of_corr_constrain += log1m_of_z_squared;
-                              if (c <= K - 3L) {
-                                    jacobian_of_read_corr_L += static_cast<double>(K - c - 2L) * log1m_of_z_squared;
-                              }
-                        }
-                        read_corr_L_forward_of_a_CPC(z, r, c, p, K, L, acc_of_each_row, acc_before);
-                        if (r < K - 1L) {
-                              r += 1L;
-                        } else {
-                              c += 1L;
-                              r = c + 1L;
-                        }
+                  read_corr_L_forward_of_a_CPC(z, r, c, p, K, L, acc_of_each_row, acc_before);
+                  if (r < K - 1) {
+                        r++;
+                  } else {
+                        c++;
+                        r = c + 1;
                   }
             }
       }

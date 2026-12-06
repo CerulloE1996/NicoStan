@@ -55,22 +55,17 @@ public:
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double seed = adj_;
+            const double sigma_dbl = sigma_value_;
             const double sigma_inv_vec = 1.0 / sigma_value_;
-            const double pos_seed_inv = seed * sigma_inv_vec;
             stream_pure_numbers_held_reverse(mu_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
-                                                   Eigen::Map<Eigen::Array<double, -1, 1>> out(adjs, m);
-                                                   if (y_ptr_ != nullptr) {
-                                                         const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr_ + b, m) - mu_v) * sigma_inv_vec;
-                                                         out = (-z.abs()).exp();
-                                                         out = pos_seed_inv * ((z >= 0.0).select(1.0, out) / (1.0 + out));
-                                                   } else {
-                                                         const auto z = (y_scalar_ - mu_v) * sigma_inv_vec;
-                                                         out = (-z.abs()).exp();
-                                                         out = pos_seed_inv * ((z >= 0.0).select(1.0, out) / (1.0 + out));
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         const double mu_dbl = vals[k];
+                                                         const double Pn = 1.0 - stan::math::inv_logit((y_dbl - mu_dbl) * sigma_inv_vec);
+                                                         adjs[k] = seed * (-(-std::exp(stan::math::logistic_lpdf(y_dbl, mu_dbl, sigma_dbl)) / Pn));
                                                    }
                                              });
 
@@ -138,8 +133,6 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
                         }
                   }
                   const double sigma_inv_vec = 1.0 / sigma_dbl;
-                  const long chunk_cap = std::min(R, stream_chunk);
-                  double* const e_buf = ::nico::auto_chunking::numbers_of_the_evaluation(chunk_cap);
                   double P = 0.0;
                   double d_sigma = 0.0;
                   bool a_y_of_nan = false;
@@ -151,39 +144,31 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
                                                        R,
                                                        stream_chunk,
                                                        [&](const long b, const long c, const double* const vals) {
-                                                             if (has_bad_mu == false) {
-                                                                   for (long k = 0L; k < c; k += 1L) {
-                                                                         if (std::isfinite(vals[k]) == false) {
+                                                             //// (guard 3: Stan's checks on the chunk; a chunk out of bounds is not computed)
+                                                             if (!has_bad_mu) {
+                                                                   for (long k = 0; k < c; k++) {
+                                                                         if (!std::isfinite(vals[k])) {
                                                                                has_bad_mu = true;
                                                                                first_bad_mu = vals[k];
                                                                                break;
                                                                          }
                                                                    }
                                                              }
-                                                             for (long k = 0L; k < c; k += 1L) {
+                                                             for (long k = 0; k < c; k++) {
                                                                    const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
                                                                    if (std::isnan(y_dbl)) a_y_of_nan = true;
                                                                    if (y_dbl == stan::math::NEGATIVE_INFTY) a_y_of_minus_infinity = true;
                                                                    if (y_dbl == stan::math::INFTY) a_y_of_infinity = true;
                                                              }
                                                              if (a_y_of_nan || has_bad_mu || a_y_of_minus_infinity || a_y_of_infinity) return;
-                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, c);
-                                                             Eigen::Map<Eigen::Array<double, -1, 1>> e_arr(e_buf, c);
-                                                             if (y_ptr != nullptr) {
-                                                                   const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr + b, c) - mu_v) * sigma_inv_vec;
-                                                                   e_arr = (-z.abs()).exp();
-                                                                   P += (z <= 0.0).select(-e_arr.log1p(), -z - e_arr.log1p()).sum();
+                                                             //// (stock's loop, row after row in its order)
+                                                             for (long k = 0; k < c; k++) {
+                                                                   const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                   const double mu_dbl = vals[k];
+                                                                   const double Pn = 1.0 - stan::math::inv_logit((y_dbl - mu_dbl) * sigma_inv_vec);
+                                                                   P += std::log(Pn);
                                                                    if constexpr (ex6_sigma_has_vars) {
-                                                                         const auto pn_cdf = (z >= 0.0).select(1.0, e_arr) / (1.0 + e_arr);
-                                                                         d_sigma += (z * sigma_inv_vec * pn_cdf).sum();
-                                                                   }
-                                                             } else {
-                                                                   const auto z = (y_sc - mu_v) * sigma_inv_vec;
-                                                                   e_arr = (-z.abs()).exp();
-                                                                   P += (z <= 0.0).select(-e_arr.log1p(), -z - e_arr.log1p()).sum();
-                                                                   if constexpr (ex6_sigma_has_vars) {
-                                                                         const auto pn_cdf = (z >= 0.0).select(1.0, e_arr) / (1.0 + e_arr);
-                                                                         d_sigma += (z * sigma_inv_vec * pn_cdf).sum();
+                                                                         d_sigma -= -(y_dbl - mu_dbl) * sigma_inv_vec * std::exp(stan::math::logistic_lpdf(y_dbl, mu_dbl, sigma_dbl)) / Pn;
                                                                    }
                                                              }
                                                        })) {
@@ -268,20 +253,24 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
                         continue;
                   }
                   const double sigma_inv_vec = 1.0 / sigma_dbl;
-                  const double z = (y_dbl - mu_dbl) * sigma_inv_vec;
-                  const double e = std::exp(-std::abs(z));
-                  P += (z <= 0.0) ? -std::log1p(e) : (-z - std::log1p(e));
+                  const double Pn = 1.0 - inv_logit((y_dbl - mu_dbl) * sigma_inv_vec);
+                  P += log(Pn);
+                  //// (Stan's partials, only for an operand that takes its partial here: a column of kind 3 takes them in
+                  ////  the reverse, from the lines below)
                   if (y_takes_it_here || mu_takes_it_here || sigma_takes_it_here) {
-                        const double ratio = sigma_inv_vec * (((z >= 0.0) ? 1.0 : e) / (1.0 + e));
-                        if (y_takes_it_here) y_o.take_the_partial(i, -ratio);
-                        if (mu_takes_it_here) mu_o.take_the_partial(i, ratio);
+                        //// (Stan's exp(logistic_lpdf(y_dbl, mu_dbl, sigma_dbl)), the same value each time Stan
+                        ////  writes it; Stan's partials -= ...)
+                        const double density = exp(stan::math::logistic_lpdf(y_dbl, mu_dbl, sigma_dbl));
+                        if (y_takes_it_here) y_o.take_the_partial(i, -(density / Pn));
+                        if (mu_takes_it_here) mu_o.take_the_partial(i, -(-density / Pn));
                         if (sigma_takes_it_here) {
-                              sigma_o.take_the_partial(i, z * ratio);
+                              sigma_o.take_the_partial(i, -(-(y_dbl - mu_dbl) * sigma_inv_vec * density / Pn));
                         }
                   }
             }
       }
-      if (every_row_checks == false) {
+      if (!every_row_checks) {
+            //// (a row out of bounds: Stan's own checks on the whole operands, in Stan's order, throw Stan's message)
             stan::math::check_not_nan(function, "Random variable", stan::math::value_of(y));
             stan::math::check_finite(function, "Location parameter", stan::math::value_of(mu));
             stan::math::check_positive_finite(function, "Scale parameter", stan::math::value_of(sigma));
@@ -289,8 +278,13 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
       if (a_y_is_negative_infinity) {
             return stan::math::var(0.0);
       }
+      //// (Stan's value: negative infinity at the first y of INFTY, with the partials of the rows before it)
       const double value_of_the_call = stopped_at_an_infinite_y ? stan::math::negative_infinity() : P;
       if (kind_of_the_partials == 3) {
+            //// (Stan's partials of logistic_lccdf (prim/prob/logistic_lccdf.hpp :58-94), as the element loop above takes
+            ////  them: 0 from the first y of INFTY on (its row held, one number); else Pn = 1 - inv_logit((y - mu) / sigma),
+            ////  density = exp(logistic_lpdf(y, mu, sigma)): -density / Pn for y, density / Pn for mu, (y - mu) / sigma
+            ////  density / Pn for sigma; the operands' values from their own records)
             const auto lines = [first_row_of_an_infinite_y](const operand_run_by_chunks* operands,
                                                             const long s,
                                                             const long m,
@@ -302,7 +296,7 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
                   double* const y_room = rooms[0];
                   double* const mu_room = rooms[1];
                   double* const sigma_room = rooms[2];
-                  for (long i = s; i < s + m; i += 1L) {
+                  for (long i = s; i < s + m; i++) {
                         if (i >= first_row_of_an_infinite_y) {
                               if (y_room != nullptr) y_room[i - s] = 0.0;
                               if (mu_room != nullptr) mu_room[i - s] = 0.0;
@@ -313,12 +307,11 @@ stan::return_type_t<T_y, T_loc, T_scale> logistic_lccdf_by_chunks(const T_y& y,
                         const double mu_dbl = mu_r.value(i);
                         const double sigma_dbl = sigma_r.value(i);
                         const double sigma_inv_vec = 1.0 / sigma_dbl;
-                        const double z = (y_dbl - mu_dbl) * sigma_inv_vec;
-                        const double e = std::exp(-std::abs(z));
-                        const double ratio = sigma_inv_vec * (((z >= 0.0) ? 1.0 : e) / (1.0 + e));
-                        if (y_room != nullptr) y_room[i - s] = -ratio;
-                        if (mu_room != nullptr) mu_room[i - s] = ratio;
-                        if (sigma_room != nullptr) sigma_room[i - s] = z * ratio;
+                        const double Pn = 1.0 - stan::math::inv_logit((y_dbl - mu_dbl) * sigma_inv_vec);
+                        const double density = std::exp(stan::math::logistic_lpdf(y_dbl, mu_dbl, sigma_dbl));
+                        if (y_room != nullptr) y_room[i - s] = -(density / Pn);
+                        if (mu_room != nullptr) mu_room[i - s] = -(-density / Pn);
+                        if (sigma_room != nullptr) sigma_room[i - s] = -(-(y_dbl - mu_dbl) * sigma_inv_vec * density / Pn);
                   }
 
             };

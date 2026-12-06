@@ -15,7 +15,6 @@
 #include <NicoStan/auto_chunking_in_var/every_call.hpp>
 #include <stan/math/rev/core/nested_rev_autodiff.hpp>
 #include <algorithm>
-#include <cstring>
 #include <type_traits>
 
 namespace nico {
@@ -314,18 +313,11 @@ Result add_diag_by_chunks(const T_m& mat,
       double* const result_values = ac::numbers_of_the_evaluation(elements);
       double* const result_adjoints = ac::numbers_of_the_evaluation(elements);
       //// (forward, stock: out = mat, then out.diagonal().array() += to_add, on the numbers)
-      const bool m_direct_vals = (m_o.nodes == nullptr && m_o.values != nullptr);
       for (long s = 0; s < elements; s += elements_of_a_chunk) {
             const long e = std::min(elements, s + elements_of_a_chunk);
-            if (e > s) {
-                  std::memset(result_adjoints + s, 0, static_cast<std::size_t>(e - s) * sizeof(double));
-                  if (m_direct_vals) {
-                        std::memcpy(result_values + s, m_o.values + s, static_cast<std::size_t>(e - s) * sizeof(double));
-                  } else {
-                        for (long k = s; k < e; k += 1L) {
-                              result_values[k] = m_o.value(k);
-                        }
-                  }
+            for (long k = s; k < e; k++) {
+                  result_values[k] = m_o.value(k);
+                  result_adjoints[k] = 0.0;
             }
       }
       for (long s = 0; s < length_of_the_diagonal; s += elements_of_a_chunk) {

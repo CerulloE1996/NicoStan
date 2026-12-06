@@ -67,39 +67,38 @@ stan::return_type_t<T_x, T_alpha, T_beta> poisson_log_glm_lpmf_by_chunks(const T
       //// (Pure-A1 single-pass register-resident chunk fusion: x*beta into store_of_a_chunk, then one fused loop over
       ////  0..c-1 computing theta, exp(theta), lgamma(y+1), y*theta - exp(theta), and theta_derivative = y - exp(theta)
       ////  written in place into store_of_a_chunk; zero w_exp_theta buffer, exact Stock sequential reduction order)
-      workspace_of_a_chunk w_exp_theta;
+      constexpr bool alpha_is_scalar = stan::is_stan_scalar<std::decay_t<T_alpha>>::value;
       const double y_scalar = y_is_a_column ? 0.0 : static_cast<double>(y_vec[0]);
-      for (long s = 0L; s < N; s += rows_of_a_chunk) {
+      for (long s = 0; s < N; s += rows_of_a_chunk) {
             const long c = std::min(N - s, rows_of_a_chunk);
             fill_the_rows_of(alpha_o, alpha, s, c);
             Eigen::Map<Eigen::Matrix<double, -1, 1>> theta_of_the_chunk(store_of_a_chunk, c);
+            //// (Stan's theta = x beta, then += alpha)
             theta_of_the_chunk.noalias() = x.middleRows(s, c) * beta_vector;
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, c);
-            Eigen::Map<Eigen::Array<double, -1, 1>> theta_arr(store_of_a_chunk, c);
-            theta_arr += alpha_val;
-            if (w_exp_theta.room < c) {
-                  w_exp_theta.place = ::nico::auto_chunking::numbers_of_the_evaluation(c);
-                  w_exp_theta.room = c;
-            }
-            Eigen::Map<Eigen::Array<double, -1, 1>> exp_arr(w_exp_theta.place, c);
-            exp_arr = theta_arr.exp();
-            if constexpr (y_is_a_column) {
-                  const auto y_arr = Eigen::Map<const Eigen::Array<std::decay_t<decltype(*y.data())>, -1, 1>>(y.data() + s, c).template cast<double>();
-                  if constexpr (include_summand<propto>::value) {
-                        for (long i = 0L; i < c; i += 1L) {
-                              sum_of_lgamma += stan::math::lgamma(static_cast<double>(y.data()[s + i]) + 1.0);
-                        }
+            for (long i = 0; i < c; i++) {
+                  double alpha_i = alpha_o.number;
+                  if constexpr (!alpha_is_scalar) {
+                        alpha_i = alpha_val[i];
                   }
-                  sum_of_y_theta_less_exp_theta += (y_arr * theta_arr - exp_arr).sum();
-                  theta_arr = y_arr - exp_arr;
-            } else {
-                  sum_of_y_theta_less_exp_theta += (y_scalar * theta_arr - exp_arr).sum();
-                  theta_arr = y_scalar - exp_arr;
+                  double y_i = y_scalar;
+                  if constexpr (y_is_a_column) {
+                        y_i = static_cast<double>(y.data()[s + i]);
+                  }
+                  const double theta_i = store_of_a_chunk[i] + alpha_i;
+                  const double exp_theta_i = std::exp(theta_i);
+                  if constexpr (include_summand<propto>::value && y_is_a_column) {
+                        sum_of_lgamma += stan::math::lgamma(y_i + 1.0);
+                  }
+                  sum_of_y_theta_less_exp_theta += y_i * theta_i - exp_theta_i;
+                  const double theta_derivative_i = y_i - exp_theta_i;
+                  store_of_a_chunk[i] = theta_derivative_i;
+                  theta_derivative_sum += theta_derivative_i;
             }
-            theta_derivative_sum += theta_arr.sum();
             if constexpr (alpha_has_vars) {
                   take_the_partials_of_the_chunk(alpha_o, s, c, array_of_a_chunk(store_of_a_chunk, c));
             }
+            //// (Stan's partial of beta, x' theta_derivative, this chunk's rows)
             if constexpr (beta_has_vars) {
                   Eigen::Map<Eigen::Matrix<double, -1, 1>> partials_of_beta(beta_o.partials, K);
                   partials_of_beta.noalias() += x.middleRows(s, c).transpose() * theta_of_the_chunk;

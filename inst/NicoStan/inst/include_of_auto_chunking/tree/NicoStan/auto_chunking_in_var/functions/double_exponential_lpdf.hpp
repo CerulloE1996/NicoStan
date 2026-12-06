@@ -55,20 +55,16 @@ public:
             namespace ac = ::nico::auto_chunking;
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
-            const double seed_inv_sigma = seed / sigma_val_;
+            const double inv_sigma = 1.0 / sigma_val_;
             stream_pure_numbers_held_reverse(mu_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(vals, m);
-                                                   if (y_ptr_ != nullptr) {
-                                                         const auto diff = Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr_ + b, m) - mu_v;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
-                                                             = ((diff > 0.0).cast<double>() - (diff < 0.0).cast<double>()) * seed_inv_sigma;
-                                                   } else {
-                                                         const auto diff = y_scalar_ - mu_v;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m)
-                                                             = ((diff > 0.0).cast<double>() - (diff < 0.0).cast<double>()) * seed_inv_sigma;
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double y_i = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                         const double diff = y_i - vals[k];
+                                                         const double sgn = (diff == 0.0) ? 0.0 : (diff < 0.0 ? -1.0 : 1.0);
+                                                         adjs[k] = seed * (sgn * inv_sigma);
                                                    }
                                              });
 

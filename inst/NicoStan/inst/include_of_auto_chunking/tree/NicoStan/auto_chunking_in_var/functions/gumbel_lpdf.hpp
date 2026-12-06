@@ -120,16 +120,11 @@ public:
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
-                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
-                                                   const auto inv_b = beta_v.inverse();
-                                                   if (y_ptr_ != nullptr) {
-                                                         const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr_ + b, m) - mu_v) * inv_b;
-                                                         const auto scaled_diff = inv_b * (-z).exp() - inv_b;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (-z * scaled_diff - inv_b);
-                                                   } else {
-                                                         const auto z = (y_scalar_ - mu_v) * inv_b;
-                                                         const auto scaled_diff = inv_b * (-z).exp() - inv_b;
-                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (-z * scaled_diff - inv_b);
+                                                   for (long k = 0; k < m; k++) {
+                                                         const double inv_beta = 1.0 / vals[k];
+                                                         const double z = ((y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_) - mu_v) * inv_beta;
+                                                         const double scaled_diff = inv_beta * std::exp(-z) - inv_beta;
+                                                         adjs[k] = seed * (-z * scaled_diff - inv_beta);
                                                    }
                                              });
 
@@ -176,19 +171,13 @@ public:
                                                       double* const mu_adjs,
                                                       const double* const beta_vals,
                                                       double* const beta_adjs) {
-                  const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(mu_vals, m);
-                  const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(beta_vals, m);
-                  Eigen::Map<Eigen::Array<double, -1, 1>> mu_out(mu_adjs, m);
-                  Eigen::Map<Eigen::Array<double, -1, 1>> beta_out(beta_adjs, m);
-                  const auto inv_b = beta_v.inverse();
-                  if (y_ptr != nullptr) {
-                        const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr + b, m) - mu_v) * inv_b;
-                        mu_out = seed * (inv_b - inv_b * (-z).exp());
-                        beta_out = z * mu_out - seed * inv_b;
-                  } else {
-                        const auto z = (y_sc - mu_v) * inv_b;
-                        mu_out = seed * (inv_b - inv_b * (-z).exp());
-                        beta_out = z * mu_out - seed * inv_b;
+                  for (long k = 0; k < m; k++) {
+                        const double y_k = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                        const double inv_b = 1.0 / beta_vals[k];
+                        const double z = (y_k - mu_vals[k]) * inv_b;
+                        const double scaled_diff = inv_b * std::exp(-z) - inv_b;
+                        mu_adjs[k] = seed * (-scaled_diff);
+                        beta_adjs[k] = seed * (-z * scaled_diff - inv_b);
                   }
             };
             stream_pure_numbers_two_held_reverse(mu_place_, beta_place_, R_, rows_of_a_chunk_, on_chunk);
@@ -403,18 +392,16 @@ stan::return_type_t<T_y, T_loc, T_scale> gumbel_lpdf_by_chunks(const T_y& y,
                   double first_bad_y = 0.0;
                   bool has_bad_beta = false;
                   double first_bad_beta = 0.0;
-                  const long chunk_cap = std::min(R, stream_chunk);
-                  double* const exp_buf = sd14_mu_has_vars ? ::nico::auto_chunking::numbers_of_the_evaluation(chunk_cap) : nullptr;
                   if (stream_pure_numbers_held_forward(held_place,
                                                        R,
                                                        stream_chunk,
                                                        [&](const long b, const long m, const double* const vals) {
                                                              bool chunk_ok = true;
-                                                             for (long k = 0L; k < m; k += 1L) {
+                                                             for (long k = 0; k < m; k++) {
                                                                    const double beta_k = vals[k];
-                                                                   if ((beta_k > 0.0) == false) {
+                                                                   if (!(beta_k > 0.0)) {
                                                                          chunk_ok = false;
-                                                                         if (has_bad_beta == false) {
+                                                                         if (!has_bad_beta) {
                                                                                has_bad_beta = true;
                                                                                first_bad_beta = beta_k;
                                                                          }
@@ -422,39 +409,27 @@ stan::return_type_t<T_y, T_loc, T_scale> gumbel_lpdf_by_chunks(const T_y& y,
                                                                    const double y_k = sd7_y_is_scalar ? y_sc : y_ptr[b + k];
                                                                    if (std::isnan(y_k)) {
                                                                          chunk_ok = false;
-                                                                         if (has_bad_y == false) {
+                                                                         if (!has_bad_y) {
                                                                                has_bad_y = true;
                                                                                first_bad_y = y_k;
                                                                          }
                                                                    }
                                                              }
                                                              every_row_checks = every_row_checks && chunk_ok;
-                                                             if ((mu_ok == false) || (chunk_ok == false)) return;
-                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(vals, m);
-                                                             const auto inv_b = beta_v.inverse();
-                                                             if constexpr (sd7_y_is_scalar) {
-                                                                   const auto z = (y_sc - mu_val) * inv_b;
-                                                                   if constexpr (sd14_mu_has_vars) {
-                                                                         Eigen::Map<Eigen::Array<double, -1, 1>> exp_mz(exp_buf, m);
-                                                                         exp_mz = (-z).exp();
-                                                                         sum_of_the_rows += (z + exp_mz).sum();
-                                                                         d_mu += (inv_b - inv_b * exp_mz).sum();
-                                                                   } else {
-                                                                         sum_of_the_rows += (z + (-z).exp()).sum();
+                                                             if (!mu_ok || !chunk_ok) return;
+                                                             for (long k = 0; k < m; k++) {
+                                                                   const double beta_k = vals[k];
+                                                                   const double y_k = sd7_y_is_scalar ? y_sc : y_ptr[b + k];
+                                                                   const double inv_beta = 1.0 / beta_k;
+                                                                   const double z = (y_k - mu_val) * inv_beta;
+                                                                   const double exp_mz = std::exp(-z);
+                                                                   sum_of_the_rows += z + exp_mz;
+                                                                   if constexpr (sd14_beta_summand) {
+                                                                         sum_log_beta += std::log(beta_k);
                                                                    }
-                                                             } else {
-                                                                   const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr + b, m) - mu_val) * inv_b;
                                                                    if constexpr (sd14_mu_has_vars) {
-                                                                         Eigen::Map<Eigen::Array<double, -1, 1>> exp_mz(exp_buf, m);
-                                                                         exp_mz = (-z).exp();
-                                                                         sum_of_the_rows += (z + exp_mz).sum();
-                                                                         d_mu += (inv_b - inv_b * exp_mz).sum();
-                                                                   } else {
-                                                                         sum_of_the_rows += (z + (-z).exp()).sum();
+                                                                         d_mu += -(inv_beta * exp_mz - inv_beta);
                                                                    }
-                                                             }
-                                                             if constexpr (sd14_beta_summand) {
-                                                                   sum_log_beta += beta_v.log().sum();
                                                              }
                                                        })) {
                         if (!every_row_checks || !mu_ok) {
@@ -562,17 +537,13 @@ stan::return_type_t<T_y, T_loc, T_scale> gumbel_lpdf_by_chunks(const T_y& y,
                               if (has_bad_y || has_bad_mu || has_bad_beta) every_row_checks = false;
                               return;
                         }
-                        const Eigen::Map<const Eigen::Array<double, -1, 1>> mu_v(mu_vals, m);
-                        const Eigen::Map<const Eigen::Array<double, -1, 1>> beta_v(beta_vals, m);
-                        if constexpr (sd7_y_is_scalar) {
-                              const auto z = (y_sc - mu_v) / beta_v;
-                              sum_of_the_rows += (z + (-z).exp()).sum();
-                        } else {
-                              const auto z = (Eigen::Map<const Eigen::Array<double, -1, 1>>(y_ptr + b, m) - mu_v) / beta_v;
-                              sum_of_the_rows += (z + (-z).exp()).sum();
-                        }
-                        if constexpr (sd26_beta_summand) {
-                              sum_log_beta += beta_v.log().sum();
+                        for (long k = 0; k < m; k++) {
+                              const double y_k = sd7_y_is_scalar ? y_sc : y_ptr[b + k];
+                              const double z = (y_k - mu_vals[k]) / beta_vals[k];
+                              sum_of_the_rows += z + std::exp(-z);
+                              if constexpr (sd26_beta_summand) {
+                                    sum_log_beta += std::log(beta_vals[k]);
+                              }
                         }
                   };
                   if (stream_pure_numbers_two_held_forward(mu_place, beta_place, R, stream_chunk, on_chunk)) {

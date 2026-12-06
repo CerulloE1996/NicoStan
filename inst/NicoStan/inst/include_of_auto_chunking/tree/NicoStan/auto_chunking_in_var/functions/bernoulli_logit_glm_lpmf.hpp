@@ -61,10 +61,11 @@ stan::return_type_t<T_x, T_alpha, T_beta> bernoulli_logit_glm_lpmf_by_chunks(con
       ////  held in the one workspace of the chunks, taken once and reused for every chunk)
       const Eigen::Map<const Eigen::Matrix<double, -1, 1>> beta_vec(beta_values, K);
       Eigen::Map<Eigen::Matrix<double, -1, 1>> sums_of_beta_vec(sums_of_the_partials_of_beta, K);
-      workspace_of_a_chunk w_ytheta, w_theta_derivative, w_exp_m_ytheta;
+      workspace_of_a_chunk w_ytheta, w_theta_derivative;
       constexpr bool y_is_scalar = stan::is_stan_scalar<std::decay_t<T_y>>::value;
+      constexpr bool alpha_is_scalar = stan::is_stan_scalar<std::decay_t<T_alpha>>::value;
       const double sign_scalar = y_is_scalar ? (2.0 * static_cast<double>(y_seq[0]) - 1.0) : 0.0;
-      for (long s = 0L; s < R; s += rows_of_a_chunk) {
+      for (long s = 0; s < R; s += rows_of_a_chunk) {
             const long n = std::min(R - s, rows_of_a_chunk);
             fill_the_rows_of(alpha_o, alpha, s, n);
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, n);
@@ -81,70 +82,34 @@ stan::return_type_t<T_x, T_alpha, T_beta> bernoulli_logit_glm_lpmf_by_chunks(con
                         w_theta_derivative.room = n;
                   }
             }
-            if (w_exp_m_ytheta.room < n) {
-                  w_exp_m_ytheta.place = ::nico::auto_chunking::numbers_of_the_evaluation(n);
-                  w_exp_m_ytheta.room = n;
-            }
-            Eigen::Map<Eigen::Array<double, -1, 1>> ytheta_arr(w_ytheta.place, n);
-            if constexpr (y_is_scalar) {
-                  ytheta_arr = sign_scalar * (ytheta_arr + alpha_val);
-            } else {
-                  const auto signs = 2.0 * Eigen::Map<const Eigen::Array<std::decay_t<decltype(*y.data())>, -1, 1>>(y.data() + s, n).template cast<double>() - 1.0;
-                  ytheta_arr = signs * (ytheta_arr + alpha_val);
-            }
             const double* const ytheta_ptr = w_ytheta.place;
-            if (first_row_not_finite < 0L && (ytheta_arr.isFinite().all() == false)) {
-                  for (long i = 0L; i < n; i += 1L) {
-                        if (std::isfinite(ytheta_ptr[i]) == false) {
-                              first_row_not_finite = s + i;
-                              ytheta_not_finite = ytheta_ptr[i];
-                              break;
-                        }
-                  }
-            }
-            Eigen::Map<Eigen::Array<double, -1, 1>> em_arr(w_exp_m_ytheta.place, n);
-            em_arr = (-ytheta_arr).exp();
             double* const d_ptr = w_theta_derivative.place;
             double chunk_logp = 0.0;
-            if ((ytheta_arr.abs() <= cutoff).all()) {
-                  for (long i = 0L; i < n; i += 1L) {
-                        chunk_logp -= std::log1p(w_exp_m_ytheta.place[i]);
+            for (long i = 0; i < n; i++) {
+                  double sign_i = sign_scalar;
+                  if constexpr (!y_is_scalar) {
+                        sign_i = 2.0 * static_cast<double>(y.data()[s + i]) - 1.0;
                   }
-                  if constexpr (alpha_has_vars || beta_has_vars) {
-                        if constexpr (y_is_scalar) {
-                              Eigen::Map<Eigen::Array<double, -1, 1>>(d_ptr, n) = sign_scalar * em_arr / (em_arr + 1.0);
-                        } else {
-                              const auto signs = 2.0 * Eigen::Map<const Eigen::Array<std::decay_t<decltype(*y.data())>, -1, 1>>(y.data() + s, n).template cast<double>() - 1.0;
-                              Eigen::Map<Eigen::Array<double, -1, 1>>(d_ptr, n) = signs * em_arr / (em_arr + 1.0);
-                        }
+                  double alpha_i = alpha_o.number;
+                  if constexpr (!alpha_is_scalar) {
+                        alpha_i = alpha_val[i];
                   }
-            } else {
-                  for (long i = 0L; i < n; i += 1L) {
-                        const double ytheta_i = ytheta_ptr[i];
-                        if (ytheta_i > cutoff) {
-                              const double em = w_exp_m_ytheta.place[i];
-                              chunk_logp -= em;
-                              if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = -em;
-                        } else if (ytheta_i < -cutoff) {
-                              chunk_logp += ytheta_i;
-                              if constexpr (alpha_has_vars || beta_has_vars) {
-                                    double sign_i = sign_scalar;
-                                    if constexpr (y_is_scalar == false) {
-                                          sign_i = 2.0 * static_cast<double>(y.data()[s + i]) - 1.0;
-                                    }
-                                    d_ptr[i] = sign_i;
-                              }
-                        } else {
-                              const double em = w_exp_m_ytheta.place[i];
-                              chunk_logp -= std::log1p(em);
-                              if constexpr (alpha_has_vars || beta_has_vars) {
-                                    double sign_i = sign_scalar;
-                                    if constexpr (y_is_scalar == false) {
-                                          sign_i = 2.0 * static_cast<double>(y.data()[s + i]) - 1.0;
-                                    }
-                                    d_ptr[i] = sign_i * em / (em + 1.0);
-                              }
-                        }
+                  const double ytheta_i = sign_i * (ytheta_ptr[i] + alpha_i);
+                  if (first_row_not_finite < 0 && !std::isfinite(ytheta_i)) {
+                        first_row_not_finite = s + i;
+                        ytheta_not_finite = ytheta_i;
+                  }
+                  if (ytheta_i > cutoff) {
+                        const double em = std::exp(-ytheta_i);
+                        chunk_logp -= em;
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = -em;
+                  } else if (ytheta_i < -cutoff) {
+                        chunk_logp += ytheta_i;
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = sign_i;
+                  } else {
+                        const double em = std::exp(-ytheta_i);
+                        chunk_logp -= std::log1p(em);
+                        if constexpr (alpha_has_vars || beta_has_vars) d_ptr[i] = sign_i * em / (em + 1.0);
                   }
             }
             logp += chunk_logp;

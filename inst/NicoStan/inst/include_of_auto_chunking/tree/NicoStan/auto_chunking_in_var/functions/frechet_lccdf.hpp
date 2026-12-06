@@ -55,20 +55,16 @@ public:
                                                  rows_of_a_chunk_,
                                                  [&](const long b, const long m, const double* const alpha_vals, double* const alpha_adjs,
                                                      const double* const sigma_vals, double* const sigma_adjs) {
-                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(alpha_vals, m);
-                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> s_arr(sigma_vals, m);
-                                                       Eigen::Map<Eigen::Array<double, -1, 1>> a_adj_arr(alpha_adjs, m);
-                                                       Eigen::Map<Eigen::Array<double, -1, 1>> s_adj_arr(sigma_adjs, m);
-                                                       if (y_ptr_ != nullptr) {
-                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr_ + b, m);
-                                                             a_adj_arr = (s_arr / y_arr).log();
-                                                       } else {
-                                                             a_adj_arr = (s_arr / y_scalar_).log();
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             const double alpha_dbl = alpha_vals[k];
+                                                             const double sigma_dbl = sigma_vals[k];
+                                                             const double pow_n = std::pow(sigma_dbl / y_dbl, alpha_dbl);
+                                                             const double exp_n = std::exp(-pow_n);
+                                                             const double rep_deriv = pow_n / (1.0 / exp_n - 1);
+                                                             alpha_adjs[k] = seed * (-(std::log(y_dbl / sigma_dbl) * rep_deriv));
+                                                             sigma_adjs[k] = seed * (alpha_dbl / sigma_dbl * rep_deriv);
                                                        }
-                                                       s_adj_arr = (a_arr * a_adj_arr).exp();
-                                                       s_adj_arr = seed * (s_adj_arr == 0.0).select(1.0, (s_adj_arr.isInf()).select(0.0, s_adj_arr / s_adj_arr.expm1()));
-                                                       a_adj_arr *= s_adj_arr;
-                                                       s_adj_arr *= a_arr / s_arr;
                                                  });
 
       }
@@ -149,13 +145,9 @@ stan::return_type_t<T_y, T_shape, T_scale> frechet_lccdf_by_chunks(const T_y& y,
                                                                  }
                                                                  if (a_y_not_positive || has_bad_alpha || has_bad_sigma) return;
                                                                  //// (stock's loop, row after row in its order: ccdf_log += log1m(exp_n))
-                                                                 const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(alpha_vals, c);
-                                                                 const Eigen::Map<const Eigen::Array<double, -1, 1>> s_arr(sigma_vals, c);
-                                                                 if (y_ptr != nullptr) {
-                                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> y_arr(y_ptr + b, c);
-                                                                       ccdf_log += (-(-(a_arr * (s_arr / y_arr).log()).exp()).exp()).log1p().sum();
-                                                                 } else {
-                                                                       ccdf_log += (-(-(a_arr * (s_arr / y_sc).log()).exp()).exp()).log1p().sum();
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       ccdf_log += stan::math::log1m(std::exp(-std::pow(sigma_vals[k] / y_dbl, alpha_vals[k])));
                                                                  }
                                                            })) {
                         //// (guard 3: Stan's checks in stock's order: y positive, alpha, then sigma positive finite)

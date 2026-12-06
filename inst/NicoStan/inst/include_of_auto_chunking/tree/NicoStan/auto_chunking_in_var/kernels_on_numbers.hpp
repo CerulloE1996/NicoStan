@@ -5982,8 +5982,6 @@ struct closing_log_glm_lpmf {
             const operand& beta = op.operands[3];
             if (beta.vars != nullptr) {
                   for (long k = 0; k < x.cols; k++) op.small_values.coeffRef(k) = beta.vars[k].vi_->val_;
-            } else if (is_one(beta) == false && beta.numbers != nullptr) {
-                  for (long k = 0; k < x.cols; k++) op.small_values.coeffRef(k) = beta.numbers[k * beta.stride];
             } else {
                   for (long k = 0; k < x.cols; k++) op.small_values.coeffRef(k) = at(beta, k);
             }
@@ -6349,23 +6347,6 @@ struct closing_log_glm_lpmf {
                   // }
                   const Eigen::Map<const Eigen::Matrix<double, -1, 1>> a(derivative.data(), n);
                   op.small_adjoints.noalias() = X.transpose() * a;
-            } else if (x.adjoints != nullptr && x.vars == nullptr && x.leading != 0
-                       && x.numbers != nullptr && op.rows == nullptr) {
-                  const Eigen::Map<const Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>> X(x.numbers + b,
-                                                                                                   n,
-                                                                                                   x.cols,
-                                                                                                   Eigen::OuterStride<>(x.leading));
-                  const Eigen::Map<const Eigen::Matrix<double, -1, 1>> a(derivative.data(), n);
-                  if (has_adjoints(beta)) {
-                        op.small_adjoints.noalias() = X.transpose() * a;
-                  }
-                  Eigen::Map<Eigen::Matrix<double, -1, -1>, 0, Eigen::OuterStride<>> X_adj(x.adjoints + b,
-                                                                                           n,
-                                                                                           x.cols,
-                                                                                           Eigen::OuterStride<>(x.leading));
-                  for (long k = 0; k < x.cols; k++) {
-                        X_adj.col(k).noalias() += (seed * op.small_values.coeff(k)) * a;
-                  }
             } else if (x.kind == held_operation || x.kind == held_clone) {
                   if (has_adjoints(beta)) {
                         // op.small_adjoints.coeffRef(0)

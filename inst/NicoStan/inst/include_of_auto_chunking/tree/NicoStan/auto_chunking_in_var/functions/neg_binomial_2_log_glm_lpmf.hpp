@@ -122,65 +122,34 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
             ////  log_phi = log(phi_arr) (:194), Eigen's packet exp and log over the chunk)
             const auto alpha_val = values_of_the_chunk(alpha_o, alpha, s, c);
             theta_of_the_chunk.array() += alpha_val;
+            const auto theta_exp_of_the_chunk = w_theta_exp.hold(theta_of_the_chunk.array().exp(), c);
             const auto phi_val = values_of_the_chunk(phi_o, phi, s, c);
-            if (w_theta_exp.room < c) {
-                  w_theta_exp.place = ::nico::auto_chunking::numbers_of_the_evaluation(c);
-                  w_theta_exp.room = c;
-            }
-            Eigen::Map<Eigen::Array<double, -1, 1>> exp_abs_arr(w_theta_exp.place, c);
-            const double* log_phi_ptr = nullptr;
-            if (phi_is_one_value) {
-                  exp_abs_arr = (-(theta_of_the_chunk.array() - log_of_one_phi).abs()).exp();
-            } else {
-                  if constexpr (std::is_arithmetic<std::decay_t<decltype(phi_val)>>::value == false) {
-                        if (w_log_phi.room < c) {
-                              w_log_phi.place = ::nico::auto_chunking::numbers_of_the_evaluation(c);
-                              w_log_phi.room = c;
-                        }
-                        Eigen::Map<Eigen::Array<double, -1, 1>> log_phi_arr(w_log_phi.place, c);
-                        log_phi_arr = phi_val.log();
-                        log_phi_ptr = w_log_phi.place;
-                        exp_abs_arr = (-(theta_of_the_chunk.array() - log_phi_arr).abs()).exp();
-                  } else {
-                        exp_abs_arr = (-(theta_of_the_chunk.array() - log_of_one_phi).abs()).exp();
-                  }
-            }
-            const double* const exp_abs_buf = w_theta_exp.place;
-            for (long k = 0L; k < c; k += 1L) {
-                  const long i = s + k;
-                  double alpha_i = 0.0;
-                  if constexpr (std::is_arithmetic<std::decay_t<decltype(alpha_val)>>::value) {
-                        alpha_i = static_cast<double>(alpha_val);
-                  } else {
-                        alpha_i = alpha_val[k];
-                  }
+            const auto log_phi_of_the_chunk = w_log_phi.hold(log_of(phi_val), c);
+            for (long i = s; i < s + c; i++) {
+                  const double alpha_i = alpha_o.value(i);
                   const double y_i = static_cast<double>(y_vec[i]);
-                  double phi_i = 0.0;
-                  if constexpr (std::is_arithmetic<std::decay_t<decltype(phi_val)>>::value) {
-                        phi_i = static_cast<double>(phi_val);
-                  } else {
-                        phi_i = phi_val[k];
-                  }
+                  const double phi_i = phi_o.value(i);
+                  //// (Stan's checks: alpha finite, y nonnegative, phi positive finite, theta finite)
                   every_row_checks = every_row_checks && std::isfinite(alpha_i) && y_i >= 0 && std::isfinite(phi_i)
                                      && phi_i > 0;
-                  const double theta_i = theta_of_the_chunk[k];
-                  if ((std::isfinite(theta_i) == false) && first_row_whose_theta_is_not_finite < 0L) {
+                  //// (cut KL1nb: theta from the chunk's theta + alpha above, log_phi of a vector phi from its piece; before,
+                  ////  theta_of_the_chunk[i - s] + alpha_i and std::log(phi_i), kept)
+                  const double theta_i = theta_of_the_chunk[i - s];
+                  if (!std::isfinite(theta_i) && first_row_whose_theta_is_not_finite < 0) {
                         first_row_whose_theta_is_not_finite = i;
                   }
-                  const double log_phi = (log_phi_ptr != nullptr) ? log_phi_ptr[k] : log_of_one_phi;
-                  const double e_k = exp_abs_buf[k];
-                  const double inv_1pe = 1.0 / (1.0 + e_k);
-                  double logsumexp_theta_logphi = 0.0;
-                  double prob_mu = 0.0;
-                  if (theta_i >= log_phi) {
-                        logsumexp_theta_logphi = theta_i + std::log1p(e_k);
-                        prob_mu = inv_1pe;
-                  } else {
-                        logsumexp_theta_logphi = log_phi + std::log1p(e_k);
-                        prob_mu = e_k * inv_1pe;
+                  // const double log_phi = phi_is_one_value ? log_of_one_phi : std::log(phi_i);
+                  double log_phi = log_of_one_phi;
+                  if constexpr (!std::is_arithmetic<std::decay_t<decltype(log_phi_of_the_chunk)>>::value) {
+                        if (!phi_is_one_value) log_phi = log_phi_of_the_chunk[i - s];
                   }
+                  const double logsumexp_theta_logphi = theta_i > log_phi
+                                                            ? theta_i + stan::math::log1p_exp(log_phi - theta_i)
+                                                            : log_phi + stan::math::log1p_exp(theta_i - log_phi);
                   const double y_plus_phi = y_i + phi_i;
-                  if constexpr (include_summand<propto>::value && y_is_a_vector && (the_y_sum_goes_first == false)) {
+                  //// (cut NB4: each term into its own total, the sums added to logp after the chunks in stock's order;
+                  ////  before, each of the five terms straight into logp in turn)
+                  if constexpr (include_summand<propto>::value && y_is_a_vector && !the_y_sum_goes_first) {
                         sum_of_lgamma_of_y_plus_1 += stan::math::lgamma(y_i + 1.0);
                   }
                   if constexpr (include_summand<propto, T_precision>::value && phi_is_a_vector) {
@@ -193,22 +162,28 @@ stan::return_type_t<T_x, T_alpha, T_beta, T_precision> neg_binomial_2_log_glm_lp
                   if constexpr (include_summand<propto, T_precision>::value && (y_is_a_vector || phi_is_a_vector)) {
                         sum_of_lgamma_of_y_plus_phi += stan::math::lgamma(y_plus_phi);
                   }
-                  const double theta_derivative = y_i - y_plus_phi * prob_mu;
-                  theta_of_the_chunk[k] = theta_derivative;
+                  //// (cut KL1nb: stock's theta.exp() of the chunk; before, std::exp(theta_i), kept)
+                  // const double theta_exp = std::exp(theta_i);
+                  const double theta_exp = theta_exp_of_the_chunk[i - s];
+                  const double theta_derivative = y_i - theta_exp * y_plus_phi / (theta_exp + phi_i);
+                  theta_of_the_chunk[i - s] = theta_derivative;
+                  if constexpr (alpha_has_vars) {
+                        alpha_o.take_the_partial(i, theta_derivative);
+                  }
                   if constexpr (phi_has_vars) {
-                        const double inv_exp_plus_phi = (theta_i >= log_phi) ? ((e_k * inv_1pe) / phi_i) : (inv_1pe / phi_i);
+                        //// (cut NB3: a phi of one value takes stock's bracket without the 1 on each row, its N added once
+                        ////  after the chunks (prim/prob/neg_binomial_2_log_glm_lpmf.hpp :280-284); a column phi 1 - ... a row,
+                        ////  stock :276-278)
                         if (phi_is_one_value) {
-                              phi_o.take_the_partial(i, -y_plus_phi * inv_exp_plus_phi + log_phi - logsumexp_theta_logphi
+                              phi_o.take_the_partial(i, -y_plus_phi / (theta_exp + phi_i) + log_phi - logsumexp_theta_logphi
                                                             + stan::math::digamma(y_plus_phi) - digamma_of_one_phi);
                         } else {
-                              phi_o.take_the_partial(i, 1.0 - y_plus_phi * inv_exp_plus_phi + log_phi - logsumexp_theta_logphi
+                              phi_o.take_the_partial(i, 1 - y_plus_phi / (theta_exp + phi_i) + log_phi - logsumexp_theta_logphi
                                                             + stan::math::digamma(y_plus_phi) - stan::math::digamma(phi_i));
                         }
                   }
             }
-            if constexpr (alpha_has_vars) {
-                  take_the_partials_of_the_chunk(alpha_o, s, c, array_of_a_chunk(store_of_a_chunk, c));
-            }
+            //// (Stan's partial of beta, x' theta_derivative, this chunk's rows)
             if constexpr (beta_has_vars) {
                   Eigen::Map<Eigen::Matrix<double, -1, 1>> partials_of_beta(beta_o.partials, K);
                   partials_of_beta.noalias() += x.middleRows(s, c).transpose() * theta_of_the_chunk;

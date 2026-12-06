@@ -141,7 +141,6 @@ struct a_check_message_is_made {
 };
 //// (the store of the evaluation, carved from the workspace made once: Eigen's packing panels during an evaluation)
 inline double* numbers_of_the_evaluation(const long n);
-inline double* numbers_in_storage_made_once(const long n);
 //// (cut MW1: Eigen's packed blocks capped by the run's share from his calculator; defined in operations_piece_00)
 inline void cap_the_blocking_by_one_chunk(const long kc,
                                           long& mc,
@@ -3242,7 +3241,8 @@ class gemm_blocking_space<StorageOrder, double, double, MaxRows, MaxCols, MaxDep
                   //// (cut MW1: Eigen's own blocking of the product, then capped by the run's share of the cache from his
                   ////  calculator, the one form of the GP's too; no read of this machine's L2 / L3 or its hardware thread
                   ////  count)
-                  computeProductBlockingSizes<double, double, KcFactor>(this->m_kc, this->m_mc, this->m_nc, num_threads);
+                  computeProductBlockingSizes<double, double, KcFactor>(
+                      this->m_kc, this->m_mc, this->m_nc, num_threads);
                   ::nico::auto_chunking::cap_the_blocking_by_one_chunk(static_cast<long>(this->m_kc),
                                                                        this->m_mc,
                                                                        this->m_nc,
@@ -3251,8 +3251,10 @@ class gemm_blocking_space<StorageOrder, double, double, MaxRows, MaxCols, MaxDep
                   m_sizeB = this->m_kc * this->m_nc;
             } else {
                   Index n = this->m_nc;
-                  computeProductBlockingSizes<double, double, KcFactor>(this->m_kc, this->m_mc, n, num_threads);
-                  const Index max_n = numext::maxi(numext::maxi(this->m_nc, depth), numext::maxi(rows, cols));
+                  computeProductBlockingSizes<double, double, KcFactor>(
+                      this->m_kc, this->m_mc, n, num_threads);
+                  const Index max_n = numext::maxi(
+                      numext::maxi(this->m_nc, depth), numext::maxi(rows, cols));
                   m_sizeA = this->m_mc * this->m_kc;
                   m_sizeB = this->m_kc * max_n + EIGEN_MAX_ALIGN_BYTES / static_cast<Index>(sizeof(double));
             }
@@ -3292,7 +3294,8 @@ class gemm_blocking_space<StorageOrder, double, double, MaxRows, MaxCols, MaxDep
             this->m_nc = Transpose ? rows : cols;
             this->m_kc = depth;
             Index m = this->m_mc;
-            computeProductBlockingSizes<double, double, KcFactor>(this->m_kc, m, this->m_nc, num_threads);
+            computeProductBlockingSizes<double, double, KcFactor>(
+                this->m_kc, m, this->m_nc, num_threads);
             m_sizeA = this->m_mc * this->m_kc;
             m_sizeB = this->m_kc * this->m_nc;
 
@@ -3358,8 +3361,6 @@ inline bool this_thread_has_a_chain();
 namespace auto_chunking {
 //// (cut OA1: defined in stan/math/rev/core/var.hpp, read by buffer_of_vars below)
 inline std::uint8_t& c09_chunk_active_of_this_chain();
-//// (FIX-7d: defined in operations_piece_00.hpp, read by buffer_of_ints below)
-inline bool pointer_is_in_numbers_of_the_evaluation(const void* p) noexcept;
 }  // namespace auto_chunking
 }  // namespace nico
 
@@ -3381,22 +3382,6 @@ struct buffer_of_vars {
 
       T* allocate(const std::size_t n) {
 
-            if constexpr (std::is_same<T, int>::value) {
-                  if (n == 0) return nullptr;
-                  if (n > max_size()) throw std::bad_alloc();
-                  ::nico::auto_chunking::c09_maybe_fire_deferred_flush();
-                  if (::nico::auto_chunking::chunking_is_on()
-                      && ::nico::auto_chunking::evaluation_runs()
-                      && ::nico::auto_chunking::inside_a_chunk() == false
-                      && ::nico::made_once_per_chain::this_thread_has_a_chain()) {
-                        const long numbers = static_cast<long>((n * sizeof(int) + sizeof(double) - 1) / sizeof(double));
-                        double* const base = (::nico::auto_chunking::c09_chunk_active_of_this_chain() == 0)
-                                                 ? ::nico::auto_chunking::numbers_of_the_evaluation(numbers)
-                                                 : ::nico::auto_chunking::numbers_in_storage_made_once(numbers);
-                        return reinterpret_cast<int*>(base);
-                  }
-                  return static_cast<int*>(::operator new(n * sizeof(int)));
-            }
             ::nico::auto_chunking::c09_maybe_fire_deferred_flush();
             const std::size_t payload_bytes = n * sizeof(T);
             const std::size_t bytes = header + payload_bytes;
@@ -3456,19 +3441,8 @@ struct buffer_of_vars {
 
       }
       void deallocate(T* p,
-                      const std::size_t n) noexcept {
+                      const std::size_t) noexcept {
 
-            if constexpr (std::is_same<T, int>::value) {
-                  if (p == nullptr) return;
-                  if (::nico::auto_chunking::pointer_is_in_numbers_of_the_evaluation(static_cast<const void*>(p))) {
-                        const long numbers = static_cast<long>((n * sizeof(int) + sizeof(double) - 1) / sizeof(double));
-                        ::nico::auto_chunking::give_back_the_last_numbers_of_the_evaluation(reinterpret_cast<const double*>(p),
-                                                                                            numbers);
-                        return;
-                  }
-                  ::operator delete(p);
-                  return;
-            }
             //// (an array that holds an operation: no buffer)
             if ((reinterpret_cast<std::uintptr_t>(p) & 1) != 0) {
                   return;
@@ -3542,7 +3516,6 @@ struct buffer_of_vars {
 
 namespace std {
 
-NICO_BUFFER_OF_VARS_IS_THE_ALLOCATOR_OF(int)
 NICO_BUFFER_OF_VARS_IS_THE_ALLOCATOR_OF(stan::math::var_value<double>)
 NICO_BUFFER_OF_VARS_IS_THE_ALLOCATOR_OF(stan::math::vari_value<double, void>*)
 NICO_BUFFER_OF_VARS_IS_THE_ALLOCATOR_OF(Eigen::Matrix<stan::math::var_value<double>, -1, 1>)

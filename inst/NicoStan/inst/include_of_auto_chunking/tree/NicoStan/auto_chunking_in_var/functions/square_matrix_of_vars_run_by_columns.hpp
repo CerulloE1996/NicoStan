@@ -16,7 +16,6 @@
 #include <NicoStan/auto_chunking_in_var/functions/declarations_of_fixed_width_part_1.hpp>
 #include <stan/math/prim/err/check_symmetric.hpp>
 #include <algorithm>
-#include <cstring>
 #include <type_traits>
 
 namespace nico {
@@ -101,16 +100,16 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
             o.adjoints = m.vi_->adj_.data();
             for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                   const long c1 = std::min(K, c0 + columns_of_a_chunk);
-                  if (c1 > c0 && K > 0) {
-                        std::memcpy(store + c0 * K, values + c0 * K,
-                                    static_cast<std::size_t>((c1 - c0) * K) * sizeof(double));
-                  }
+                  for (long k = c0 * K; k < c1 * K; k++) store[k] = values[k];
             }
             return store;
       } else {
+            //// (a matrix the engine holds in columns or rows: read a line at a time by matrix_operand_of; if
+            ////  read_a_matrix_held_in_columns_or_rows allocated a fresh values store of its own (values_in_the_store),
+            ////  reuse it in place instead of allocating and copying a second K x K store)
             if constexpr (std::is_same<std::decay_t<T>, ac::var_matrix>::value) {
                   const auto& st = reinterpret_cast<const ac::var_matrix_storage&>(m);
-                  if ((st.nico_in_columns() || st.nico_in_rows()) && ac::is_gp_tagged_storage(st) == false) {
+                  if ((st.nico_in_columns() || st.nico_in_rows()) && !ac::is_gp_tagged_storage(st)) {
                         const matrix_operand_run_by_chunks held = matrix_operand_of(m);
                         if (held.held_in_columns_or_rows) {
                               o.adjoints = held.adjoints;
@@ -121,10 +120,7 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
                               double* const store = ac::numbers_of_the_evaluation(K * K);
                               for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                                     const long c1 = std::min(K, c0 + columns_of_a_chunk);
-                                    if (c1 > c0 && K > 0) {
-                                          std::memcpy(store + c0 * K, held.values + c0 * K,
-                                                      static_cast<std::size_t>((c1 - c0) * K) * sizeof(double));
-                                    }
+                                    for (long k = c0 * K; k < c1 * K; k++) store[k] = held.values[k];
                               }
                               return store;
                         }
@@ -136,7 +132,7 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
             const stan::math::var* const vars = m.data();
             for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
                   const long c1 = std::min(K, c0 + columns_of_a_chunk);
-                  for (long k = c0 * K; k < c1 * K; k += 1L) {
+                  for (long k = c0 * K; k < c1 * K; k++) {
                         o.nodes[k] = vars[k].vi_;
                         store[k] = vars[k].vi_->val_;
                   }
@@ -145,6 +141,8 @@ inline double* values_of_a_square_matrix_in_the_store(const T& m,
       }
 
 }
+//// (a result of K x C numbers over two stores of the evaluation: a column (C = 1) or a matrix of vars the engine holds,
+////  or a var_value, as the input is a plain matrix of vars or a var_value)
 template <typename Result>
 inline Result result_over_two_stores(double* values,
                                      double* adjoints,
@@ -171,9 +169,7 @@ inline double* zeros_in_the_store(const long n,
       double* const store = ::nico::auto_chunking::numbers_of_the_evaluation(n);
       for (long s = 0; s < n; s += chunk) {
             const long e = std::min(n, s + chunk);
-            if (e > s) {
-                  std::memset(store + s, 0, static_cast<std::size_t>(e - s) * sizeof(double));
-            }
+            for (long i = s; i < e; i++) store[i] = 0.0;
       }
       return store;
 

@@ -26,44 +26,6 @@ Result divide_by_chunks(const T1& dividend,
                         const T2& divisor) {
 
       namespace ac = ::nico::auto_chunking;
-      //// (cut FIX-6c: inside an open c09 loop chunk or when either operand holds a non-leaf engine operation, delegate
-      ////  to every_call_taken<of_divide> as EF_HELD1b / EFP_HELD1 / SU_HELD1 do, avoiding 5*R store materializations)
-      if constexpr (::nico::chunked_var::every_call_may_be_taken<Result, const T1&, const T2&>::value) {
-            const bool open_chunk = ::nico::made_once_per_chain::this_thread_has_a_chain()
-                                    && (ac::c09_chunk_active_of_this_chain() & 1) != 0;
-            const auto is_non_leaf_held = [](const auto& x) -> bool {
-                  if constexpr (stan::is_eigen_col_vector<std::decay_t<decltype(x)>>::value
-                                && stan::is_var<stan::value_type_t<std::decay_t<decltype(x)>>>::value
-                                && std::is_same<std::decay_t<decltype(x)>, stan::plain_type_t<std::decay_t<decltype(x)>>>::value) {
-                        const auto& storage_of_x = ac::storage_of(const_cast<std::decay_t<decltype(x)>&>(x));
-                        if (storage_of_x.nico_holds_an_operation()) {
-                              const ac::operation& op
-                                  = ac::state_of_this_thread().pool[static_cast<long>(storage_of_x.nico_operation()) - 1];
-                              const auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
-                              const bool reads_the_real_block
-                                  = op.reads_the_nuisance_block && op.nuisance_values != nullptr
-                                    && op.nuisance_gradient != nullptr && block != nullptr
-                                    && block->values != nullptr && block->size > 0
-                                    && op.nuisance_values >= block->values
-                                    && op.nuisance_values < block->values + block->size;
-                              const bool a_leaf = reads_the_real_block || is_a_read_of_the_parameters(op)
-                                                  || op.forward == &forward_of_an_elementwise_of_an_operand;
-                              if (a_leaf == false) return true;
-                        }
-                  }
-                  return false;
-            };
-            if ((open_chunk || is_non_leaf_held(dividend) || is_non_leaf_held(divisor))
-                && ::nico::chunked_var::every_call_is_taken<
-                    ::nico::chunked_var::plain_result_of_every_call_t<Result>,
-                    ::nico::chunked_var::call::of_divide>(dividend, divisor)) {
-                  return ::nico::chunked_var::every_call_taken<
-                      ::nico::chunked_var::plain_result_of_every_call_t<Result>,
-                      ::nico::chunked_var::call::of_divide, false>([](const auto&... nico_a) { return stan::math::divide(nico_a...); },
-                                                                   dividend,
-                                                                   divisor);
-            }
-      }
       constexpr bool first_is_a_column = is_a_column_of_the_division_by_chunks<T1>::value;
       constexpr bool second_is_a_column = is_a_column_of_the_division_by_chunks<T2>::value;
       long R = 0;

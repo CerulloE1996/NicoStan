@@ -380,43 +380,6 @@ inline bool sum_of_a_held_matrix_by_chunks(const T& x,
                   }
             }
       }
-      //// (cut FIX-6b: a held matrix whose lines are not one contiguous arena store and whose line count stays below
-      ////  min(50, chunk_size) sums each held line through sum_by_chunks, avoiding the 2 * R * C store materialization
-      ////  of matrix_operand_of; contiguous one-store matrices keep the zero-copy single-node path below)
-      if constexpr (std::is_same<std::decay_t<T>, ::nico::auto_chunking::var_matrix>::value) {
-            namespace ac = ::nico::auto_chunking;
-            const double* values_of_the_store = nullptr;
-            double* adjoints_of_the_store = nullptr;
-            if (a_held_matrix_as_one_store_of_arena_columns(x, values_of_the_store, adjoints_of_the_store) == false) {
-                  const auto& st = reinterpret_cast<const ac::var_matrix_storage&>(x);
-                  if ((st.nico_in_columns() || st.nico_in_rows()) && ac::is_gp_tagged_storage(st) == false) {
-                        const bool in_columns = st.nico_in_columns();
-                        const long lines = in_columns ? static_cast<long>(x.cols()) : static_cast<long>(x.rows());
-                        const long length = in_columns ? static_cast<long>(x.rows()) : static_cast<long>(x.cols());
-                        if (lines > 0 && length > 0 && ac::rows_are_cut(lines) == false) {
-                              bool all_lines_have_handles = true;
-                              for (long l = 0; l < lines && all_lines_have_handles; l++) {
-                                    const std::uintptr_t h
-                                        = in_columns ? st.nico_operation_of_the_column(l) : st.nico_operation_of_the_row(l);
-                                    if (h == 0) all_lines_have_handles = false;
-                              }
-                              if (all_lines_have_handles) {
-                                    stan::math::var total(0.0);
-                                    for (long l = 0; l < lines; l++) {
-                                          const std::uintptr_t h
-                                              = in_columns ? st.nico_operation_of_the_column(l) : st.nico_operation_of_the_row(l);
-                                          ac::operation_is_shared(h);
-                                          ac::var_vector line;
-                                          ac::storage_of(line).nico_hold(h, length);
-                                          total += stan::math::sum(line);
-                                    }
-                                    result = total;
-                                    return true;
-                              }
-                        }
-                  }
-            }
-      }
       const matrix_operand_run_by_chunks held = matrix_operand_of(x);
       if (!held.held_in_columns_or_rows) {
             if constexpr (std::is_same<std::decay_t<T>, ::nico::auto_chunking::var_matrix>::value) {

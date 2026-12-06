@@ -3547,13 +3547,12 @@ inline stan::math::var_value<double> held_trace_taken(const M& m) {
                 m.rows(),
                 m.cols());
             if (slot_idx >= 0) {
-                  ::nico::auto_chunking::gp_matrix_slot& slot
+                  const ::nico::auto_chunking::gp_matrix_slot& slot
                       = ::nico::auto_chunking::gp_chol_state()
                             .slots[static_cast<std::size_t>(slot_idx)];
                   const long N = slot.N;
                   double sum_diag = 0.0;
                   if (slot.kind == ::nico::auto_chunking::gp_slot_cov) {
-                        slot.readers_of_the_covariance += 1;
                         if (slot.has_diag_vec) {
                               for (long j = 0; j < N; j++) {
                                     sum_diag += slot.diag_vec.coeff(j);
@@ -3570,20 +3569,11 @@ inline stan::math::var_value<double> held_trace_taken(const M& m) {
                               for (long j = 0; j < N; j++) {
                                     sum_diag += slot.lr_d[j];
                               }
-                        } else if (slot.tiled_L_ready) {
-                              const long B = slot.tile_B;
-                              const long T = slot.tile_T;
-                              const long B2 = B * B;
-                              const double* const lbase = slot.L_tiles.data();
-                              for (long tk = 0; tk < T; tk++) {
-                                    const long k0 = tk * B;
-                                    const long bk = (B < (N - k0)) ? B : (N - k0);
-                                    const double* const tptr = lbase + ::nico::auto_chunking::gp_tile_index(tk, tk) * B2;
-                                    for (long c = 0; c < bk; c++) sum_diag += tptr[c + c * bk];
-                              }
                         } else {
                               for (long j = 0; j < N; j++) {
-                                    sum_diag += slot.mat.coeff(j, j);
+                                    sum_diag += slot.mat.coeff(
+                                        j,
+                                        j);
                               }
                         }
                         return stan::math::var_value<double>(
@@ -4249,104 +4239,76 @@ inline ::nico::auto_chunking::var_matrix gp_cov_call_taken(const X& x,
             slot.ard_length_scale = false;
             slot.ls_scalar_val = ls_v;
             slot.ls_scalar_vari = gp_scalar_vari(length_scale);
-            const double* dsq = nullptr;
-            if constexpr (keeps_the_distances == false) {
+            const double* dsq = keeps_the_distances ? find_or_make_gp_dist_sq_low(x, N, D) : nullptr;
+            if (dsq == nullptr) {
                   const long nd = N * static_cast<long>(D);
-                  ac::gp_resize_persistent_vec(slot.work_low_coords, nd);
-                  double* const wc = slot.work_low_coords.data();
-                  if constexpr (std::is_same<std::decay_t<X>, std::vector<double>>::value) {
-                        for (long i = 0; i < N; i++) {
-                              wc[i] = x[static_cast<std::size_t>(i)];
-                        }
-                  } else {
-                        for (long i = 0; i < N; i++) {
-                              for (int d = 0; d < D; d++) {
-                                    wc[i * D + d] = x[static_cast<std::size_t>(i)].coeff(d);
+                  bool same_coords = keeps_the_distances && slot.work_low_N == N && slot.work_low_D == D
+                      && slot.work_low.size() == M && slot.work_low_coords.size() == nd;
+                  if (same_coords) {
+                        const double* const wc = slot.work_low_coords.data();
+                        if constexpr (
+                            std::is_same<std::decay_t<X>, std::vector<double>>::value) {
+                              for (long i = 0; i < N; i++) {
+                                    if (wc[i] != x[static_cast<std::size_t>(i)]) {
+                                          same_coords = false;
+                                          break;
+                                    }
                               }
-                        }
-                  }
-                  slot.work_low_N = N;
-                  slot.work_low_D = D;
-                  dsq = nullptr;
-            } else {
-                  dsq = find_or_make_gp_dist_sq_low(x, N, D);
-                  if (dsq == nullptr) {
-                        const long nd = N * static_cast<long>(D);
-                        bool same_coords = slot.work_low_N == N && slot.work_low_D == D
-                            && slot.work_low.size() == M && slot.work_low_coords.size() == nd;
-                        if (same_coords) {
-                              const double* const wc = slot.work_low_coords.data();
-                              if constexpr (std::is_same<std::decay_t<X>, std::vector<double>>::value) {
-                                    for (long i = 0; i < N; i++) {
-                                          if (wc[i] != x[static_cast<std::size_t>(i)]) {
+                        } else {
+                              for (long i = 0; i < N && same_coords; i++) {
+                                    for (int d = 0; d < D; d++) {
+                                          if (wc[i * D + d]
+                                              != x[static_cast<std::size_t>(i)].coeff(d)) {
                                                 same_coords = false;
                                                 break;
                                           }
                                     }
-                              } else {
-                                    for (long i = 0; i < N && same_coords; i++) {
-                                          for (int d = 0; d < D; d++) {
-                                                if (wc[i * D + d] != x[static_cast<std::size_t>(i)].coeff(d)) {
-                                                      same_coords = false;
-                                                      break;
-                                                }
-                                          }
-                                    }
                               }
                         }
-                        if (same_coords == false) {
-                              ac::gp_resize_persistent_vec(slot.work_low_coords, nd);
-                              double* const wc = slot.work_low_coords.data();
-                              if constexpr (std::is_same<std::decay_t<X>, std::vector<double>>::value) {
-                                    for (long i = 0; i < N; i++) {
-                                          wc[i] = x[static_cast<std::size_t>(i)];
-                                    }
-                              } else {
-                                    for (long i = 0; i < N; i++) {
-                                          for (int d = 0; d < D; d++) {
-                                                wc[i * D + d] = x[static_cast<std::size_t>(i)].coeff(d);
-                                          }
-                                    }
-                              }
-                              ac::gp_resize_persistent_vec(slot.work_low, M);
-                              double* const wl = slot.work_low.data();
-                              long pos = 0;
-                              for (long j = 0; j < N - 1; j++) {
-                                    for (long i = j + 1; i < N; i++) {
-                                          double s = 0.0;
-                                          for (int d = 0; d < D; d++) {
-                                                const double diff = wc[i * D + d] - wc[j * D + d];
-                                                s += diff * diff;
-                                          }
-                                          wl[pos] = s;
-                                          pos += 1;
-                                    }
-                              }
-                              slot.work_low_N = N;
-                              slot.work_low_D = D;
-                        }
-                        dsq = slot.work_low.data();
                   }
+                  if (!same_coords) {
+                        ac::gp_resize_persistent_vec(slot.work_low_coords, nd);
+                        double* const wc = slot.work_low_coords.data();
+                        if constexpr (
+                            std::is_same<std::decay_t<X>, std::vector<double>>::value) {
+                              for (long i = 0; i < N; i++) {
+                                    wc[i] = x[static_cast<std::size_t>(i)];
+                              }
+                        } else {
+                              for (long i = 0; i < N; i++) {
+                                    for (int d = 0; d < D; d++) {
+                                          wc[i * D + d]
+                                              = x[static_cast<std::size_t>(i)].coeff(d);
+                                    }
+                              }
+                        }
+                        ac::gp_resize_persistent_vec(slot.work_low, M);
+                        double* const wl = slot.work_low.data();
+                        long pos = 0;
+                        for (long j = 0; j < N - 1; j++) {
+                              for (long i = j + 1; i < N; i++) {
+                                    double s = 0.0;
+                                    for (int d = 0; d < D; d++) {
+                                          const double diff = wc[i * D + d] - wc[j * D + d];
+                                          s += diff * diff;
+                                    }
+                                    wl[pos++] = s;
+                              }
+                        }
+                        slot.work_low_N = N;
+                        slot.work_low_D = D;
+                  }
+                  dsq = slot.work_low.data();
             }
             slot.cached_dist_sq_low = dsq;
-            if (ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(N)) == false) {
+            if (!ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(N))) {
                   if (slot.offdiag_k.size() != M) {
                         ac::gp_resize_persistent_vec(slot.offdiag_k, M);
                   }
                   if (M > 0) {
                         const double neg_half_inv_l2 = -0.5 / (ls_v * ls_v);
-                        if (dsq != nullptr) {
-                              ac::gp_scaled_exp_0ulp(slot.offdiag_k.data(), dsq, M, neg_half_inv_l2, sigma_sq);
-                        } else {
-                              double* const dst = slot.offdiag_k.data();
-                              long pos = 0;
-                              for (long j = 0; j < N - 1; j++) {
-                                    for (long i = j + 1; i < N; i++) {
-                                          dst[pos] = sigma_sq * std::exp(ac::gp_sq_dist_of_pair(slot, i, j) * neg_half_inv_l2);
-                                          pos += 1;
-                                    }
-                              }
-                        }
+                        ac::gp_scaled_exp_0ulp(
+                            slot.offdiag_k.data(), dsq, M, neg_half_inv_l2, sigma_sq);
                   }
                   slot.offdiag_ready = true;
             } else {
@@ -4606,46 +4568,20 @@ inline bool gp_chol_call_is_taken(const M& m) {
 inline void gp_fill_the_lower_of_a_covariance(const ::nico::auto_chunking::gp_matrix_slot& cov_slot,
                                               const ::nico::auto_chunking::gp_matrix_slot& owner,
                                               double* const dst_base,
-                                              const long N,
-                                              const bool save_upper_k) {
+                                              const long N) {
 
       namespace ac = ::nico::auto_chunking;
-      if ((owner.offdiag_ready == false) && (cov_slot.ard_length_scale == false) && ac::gp_has_sq_dist_source(owner)) {
+      if (!owner.offdiag_ready && !cov_slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
             const double* const dsq = owner.cached_dist_sq_low;
             const double sigma_sq = cov_slot.sigma_val * cov_slot.sigma_val;
             const double neg_half_inv_l2 = -0.5 / (cov_slot.ls_scalar_val * cov_slot.ls_scalar_val);
-            if (dsq != nullptr) {
-                  long pos = 0;
-                  for (long j = 0; j < N; j++) {
-                        dst_base[j + j * N] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
-                        const long len = N - 1 - j;
-                        if (len > 0) {
-                              ac::gp_scaled_exp_0ulp(dst_base + (j + 1) + j * N, dsq + pos, len, neg_half_inv_l2, sigma_sq);
-                              pos += len;
-                        }
-                  }
-            } else {
-                  for (long j = 0; j < N; j++) {
-                        dst_base[j + j * N] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
-                        for (long i = j + 1; i < N; i++) {
-                              dst_base[i + j * N] = sigma_sq * std::exp(ac::gp_sq_dist_of_pair(owner, i, j) * neg_half_inv_l2);
-                        }
-                  }
-            }
-            if (save_upper_k) {
-                  constexpr long tile = 32L;
-                  for (long jb = 0; jb < N; jb += tile) {
-                        const long j_end = std::min(N, jb + tile);
-                        for (long ib = jb; ib < N; ib += tile) {
-                              const long i_end = std::min(N, ib + tile);
-                              for (long i = ib; i < i_end; i++) {
-                                    const long j_lim = std::min(j_end, i);
-                                    double* const dst_col = dst_base + i * N;
-                                    for (long j = jb; j < j_lim; j++) {
-                                          dst_col[j] = dst_base[i + j * N];
-                                    }
-                              }
-                        }
+            long pos = 0;
+            for (long j = 0; j < N; j++) {
+                  dst_base[j + j * N] = cov_slot.has_diag_vec ? cov_slot.diag_vec.coeff(j) : cov_slot.diag_val;
+                  const long len = N - 1 - j;
+                  if (len > 0) {
+                        ac::gp_scaled_exp_0ulp(dst_base + (j + 1) + j * N, dsq + pos, len, neg_half_inv_l2, sigma_sq);
+                        pos += len;
                   }
             }
       } else {
@@ -4674,6 +4610,9 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
       ac::gp_chol_thread_state& st = ac::gp_chol_state();
       ac::gp_matrix_slot& chol_slot = st.slots[static_cast<std::size_t>(chol_idx)];
       chol_slot.kind = ac::gp_slot_chol;
+      if (!ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(N)) && (chol_slot.L_adj.rows() != N || chol_slot.L_adj.cols() != N)) {
+            chol_slot.L_adj.resize(N, N);
+      }
       chol_slot.L_adj_initialized = false;
       chol_slot.held_diagonal_of_L_adj = nullptr;
       chol_slot.mnc_adj = 0.0;
@@ -4682,7 +4621,6 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
       chol_slot.rank1_head = nullptr;
       chol_slot.lr_mat_initialized = false;
       bool made_from_the_expansion = false;
-      bool chol_ok = false;
       if (cov_idx >= 0) {
             const ac::gp_matrix_slot& cov_slot = st.slots[static_cast<std::size_t>(cov_idx)];
             chol_slot.source_cov_slot = cov_idx;
@@ -4692,7 +4630,8 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
             const ac::gp_matrix_slot& owner = ac::gp_offdiag_owner(st, cov_slot);
             if (cov_slot.has_diag_vec) {
                   for (long j = 0; j < N; j++) {
-                        stan::math::check_not_nan("cholesky_decompose", "m", cov_slot.diag_vec.coeff(j));
+                        stan::math::check_not_nan(
+                            "cholesky_decompose", "m", cov_slot.diag_vec.coeff(j));
                   }
             } else {
                   stan::math::check_not_nan("cholesky_decompose", "m", cov_slot.diag_val);
@@ -4702,18 +4641,25 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
                   made_from_the_expansion = ac::gp_factor_from_the_expansion(st, cov_slot, chol_slot, N);
             }
 #endif
-            if (made_from_the_expansion) {
-                  chol_ok = true;
-            } else {
-                  chol_slot.upper_holds_cov_k = false;
-                  chol_ok = ac::gp_chol_forward_tiled(chol_slot, &cov_slot, &owner, nullptr, N);
+            if (!made_from_the_expansion) {
+                  if (chol_slot.mat.rows() != N || chol_slot.mat.cols() != N) {
+                        chol_slot.mat.setZero(N, N);
+                  }
+                  //// (cut MN1: the one fill of a covariance's lower, shared with multi_normal_lpdf's LDLT)
+                  gp_fill_the_lower_of_a_covariance(cov_slot, owner, chol_slot.mat.data(), N);
             }
       } else {
+            if (chol_slot.mat.rows() != N || chol_slot.mat.cols() != N) {
+                  chol_slot.mat.setZero(N, N);
+            }
             const stan::math::var* const raw = m.data();
-            chol_slot.plain_A_varis = static_cast<stan::math::vari**>(ac::bytes_on_the_arena(static_cast<std::size_t>(N * N) * sizeof(stan::math::vari*)));
+            chol_slot.plain_A_varis = static_cast<stan::math::vari**>(
+                ac::bytes_on_the_arena(
+                    static_cast<std::size_t>(N * N) * sizeof(stan::math::vari*)));
             for (long j = 0; j < N; j++) {
                   const double d_v = raw[j + j * N].val();
                   stan::math::check_not_nan("cholesky_decompose", "m", d_v);
+                  chol_slot.mat.coeffRef(j, j) = d_v;
                   chol_slot.plain_A_varis[j + j * N] = raw[j + j * N].vi_;
                   for (long i = j + 1; i < N; i++) {
                         const double lo_v = raw[i + j * N].val();
@@ -4723,15 +4669,38 @@ inline ::nico::auto_chunking::var_matrix gp_chol_call_taken(const M& m) {
                         if (std::fabs(lo_v - up_v) > stan::math::CONSTRAINT_TOLERANCE) {
                               throw std::domain_error("cholesky_decompose: m is not symmetric");
                         }
+                        chol_slot.mat.coeffRef(i, j) = 0.5 * (lo_v + up_v);
                         chol_slot.plain_A_varis[i + j * N] = raw[i + j * N].vi_;
                         chol_slot.plain_A_varis[j + i * N] = raw[j + i * N].vi_;
                   }
             }
-            chol_slot.upper_holds_cov_k = false;
-            chol_ok = ac::gp_chol_forward_tiled(chol_slot, nullptr, nullptr, raw, N);
       }
-      if (chol_ok == false) {
+#ifdef NICOSTAN_A4_FUSED
+      const bool chol_ok = made_from_the_expansion ? true
+          : ac::bigger_than_min_of_50_and_chunk_size(static_cast<long>(N))
+          ? ac::gp_llt_lower_recursive(chol_slot.mat)
+          : (Eigen::LLT<Eigen::Ref<Eigen::Matrix<double, -1, -1>>, Eigen::Lower>(
+                 chol_slot.mat)
+                 .info()
+             == Eigen::Success);
+#else
+      //// (Stan's own forward of cholesky_decompose: Eigen's LLT in place, at every N)
+      const bool chol_ok = made_from_the_expansion ? true
+          : (Eigen::LLT<Eigen::Ref<Eigen::Matrix<double, -1, -1>>, Eigen::Lower>(
+                 chol_slot.mat)
+                 .info()
+             == Eigen::Success);
+#endif
+      if (!chol_ok) {
             throw std::domain_error("cholesky_decompose: Matrix m is not positive definite");
+      }
+      if (!made_from_the_expansion) {
+            for (long j = 0; j < N; j++) {
+                  const double d = chol_slot.mat.coeff(j, j);
+                  if (!(d > 0.0) || !std::isfinite(d)) {
+                        throw std::domain_error("cholesky_decompose: Matrix m is not positive definite");
+                  }
+            }
       }
       (void)(new ac::gp_cholesky_vari(chol_idx));
       ac::var_matrix out;
@@ -4827,9 +4796,7 @@ inline ::nico::auto_chunking::var_vector gp_multiply_vec_taken(const M& m,
       } else if (!got_nuisance) {
             for (long i = 0; i < N; i++) mv.z_val.coeffRef(i) = v.coeff(i);
       }
-      if (chol.tiled_L_ready) {
-            ac::gp_tiled_tril_mul_vec(chol, mv.z_val.data(), mv.f_vals.data());
-      } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
+      if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
             ac::gp_lr_tril_mul_vec(chol, mv.z_val.data(), mv.f_vals.data());
       } else {
             mv.f_vals.noalias() = chol.mat.triangularView<Eigen::Lower>() * mv.z_val;
@@ -5397,7 +5364,7 @@ inline stan::math::var gp_mn_taken(const Y& y,
             ac::gp_matrix_slot& cov_slot = st.slots[static_cast<std::size_t>(cov_idx)];
             //// (cut CV1 (e): a reader is counted only; the covariance's node sums every reader's adds, CV1)
             cov_slot.readers_of_the_covariance += 1;
-            gp_fill_the_lower_of_a_covariance(cov_slot, ac::gp_offdiag_owner(st, cov_slot), ldlt_ptr, N, false);
+            gp_fill_the_lower_of_a_covariance(cov_slot, ac::gp_offdiag_owner(st, cov_slot), ldlt_ptr, N);
       } else {
             const stan::math::var* const raw = m.data();
             Sigma_varis = reinterpret_cast<stan::math::vari**>(ac::numbers_of_the_evaluation(N * N));
@@ -5564,12 +5531,8 @@ inline ::nico::auto_chunking::var_vector gp_mdivide_vec_taken(const M& m,
             for (long i = 0; i < N; i++) mv.z_val.coeffRef(i) = v.coeff(i);
       }
       mv.f_vals = mv.z_val;
-      if (chol.tiled_L_ready) {
-            ac::gp_tiled_tril_solve_vec(chol, mv.f_vals.data());
-      } else {
-            ac::ensure_gp_chol_mat(const_cast<ac::gp_matrix_slot&>(chol));
-            chol.mat.triangularView<Eigen::Lower>().solveInPlace(mv.f_vals);
-      }
+      ac::ensure_gp_chol_mat(const_cast<ac::gp_matrix_slot&>(chol));
+      chol.mat.triangularView<Eigen::Lower>().solveInPlace(mv.f_vals);
       (void)(new ac::gp_lt_mv_vari(mv_idx));
       ac::var_vector out;
       if (ac::rows_are_cut(N) && ac::chunking_is_on()) {
@@ -5691,18 +5654,7 @@ inline ::nico::auto_chunking::var_vector gp_diagonal_taken(const M& m) {
       mv.mode = 2;
       const ac::gp_matrix_slot& slot = st.slots[static_cast<std::size_t>(slot_idx)];
       if (slot.kind == ac::gp_slot_chol) {
-            if (slot.tiled_L_ready) {
-                  const long B = slot.tile_B;
-                  const long T = slot.tile_T;
-                  const long B2 = B * B;
-                  const double* const lbase = slot.L_tiles.data();
-                  for (long tk = 0; tk < T; tk++) {
-                        const long k0 = tk * B;
-                        const long bk = (B < (N - k0)) ? B : (N - k0);
-                        const double* const tptr = lbase + ac::gp_tile_index(tk, tk) * B2;
-                        for (long c = 0; c < bk; c++) mv.f_vals.coeffRef(k0 + c) = tptr[c + c * bk];
-                  }
-            } else if (slot.lr_rank > 0 && (slot.lr_mat_initialized == false)) {
+            if (slot.lr_rank > 0 && !slot.lr_mat_initialized) {
                   mv.f_vals = Eigen::Map<const Eigen::Matrix<double, -1, 1>>(slot.lr_d, N);
             } else {
                   mv.f_vals = slot.mat.diagonal();
@@ -5874,9 +5826,7 @@ class gp_bernoulli_glm_vari final : public stan::math::vari {
                   }
             }
             if (z_adj_ != nullptr) {
-                  if (chol.tiled_L_ready) {
-                        ac::gp_tiled_tril_T_mul_add(chol, d_ptr, z_adj_, false);
-                  } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
+                  if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
                         ac::gp_lr_tril_T_mul_add(chol, d_ptr, z_adj_, false);
                   } else {
                         Eigen::Map<Eigen::Matrix<double, -1, 1>>(z_adj_, N_).noalias()
@@ -5884,9 +5834,7 @@ class gp_bernoulli_glm_vari final : public stan::math::vari {
                   }
             } else if (z_varis_ != nullptr) {
                   double* const gz_ptr = ac::numbers_kept_for_a_read(N_);
-                  if (chol.tiled_L_ready) {
-                        ac::gp_tiled_tril_T_mul_add(chol, d_ptr, gz_ptr, true);
-                  } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
+                  if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
                         ac::gp_lr_tril_T_mul_add(chol, d_ptr, gz_ptr, true);
                   } else {
                         Eigen::Map<Eigen::Matrix<double, -1, 1>> gz(gz_ptr, N_);
@@ -5996,9 +5944,7 @@ inline stan::math::var gp_bernoulli_glm_direct(const Y& y,
       double* const deriv_ptr = work_arena + 2 * N;
       Eigen::Map<Eigen::Array<double, -1, 1>> deriv_arr(deriv_ptr, N);
       Eigen::Map<Eigen::Array<double, -1, 1>> exp_m_yt(work_arena + 3 * N, N);
-      if (chol.tiled_L_ready) {
-            ac::gp_tiled_tril_mul_vec(chol, z_ptr, work_arena);
-      } else if (chol.lr_rank > 0 && (chol.lr_mat_initialized == false)) {
+      if (chol.lr_rank > 0 && !chol.lr_mat_initialized) {
             ac::gp_lr_tril_mul_vec(chol, z_ptr, work_arena);
       } else {
             ytheta_m.noalias() = chol.mat.triangularView<Eigen::Lower>() * z_vec;
@@ -6011,21 +5957,19 @@ inline stan::math::var gp_bernoulli_glm_direct(const Y& y,
       //// (nico_bernoulli_logit_glm_lpmf: on the predictor L z + alpha, the call's own NicoSIMD pass,
       ////  d log p / d f in the derivative's column; an outcome out of range or a predictor not finite: Stan's
       ////  formulas below, whose checks throw)
-#ifdef NICOSTAN_A4_FUSED
       if constexpr (nico && std::is_same<std::decay_t<Y>, std::vector<int>>::value) {
             if (static_cast<long>(y.size()) == N) {
                   bool bad = false;
                   const double logp = ::nico::chunked_var::kernel_nico_log_glm_of_a_chunk::bernoulli_logit(
                       y.data(), static_cast<int>(N), 0, nullptr, 0, nullptr, work_arena, 0.0, deriv_ptr, nullptr,
                       nullptr, bad);
-                  if ((bad == false) && std::isfinite(logp)) {
+                  if (!bad && std::isfinite(logp)) {
                         return stan::math::var(new gp_bernoulli_glm_vari(
                             logp, chol_idx, N, z_ptr, deriv_ptr, nuis_grad, z_varis,
                             alpha_scalar_vari, alpha_vec_varis));
                   }
             }
       }
-#endif
       if constexpr (std::is_integral<std::decay_t<Y>>::value) {
             signs.setConstant(static_cast<double>(2 * static_cast<int>(y) - 1));
       } else {
@@ -6063,6 +6007,7 @@ inline stan::math::var gp_bernoulli_glm_direct(const Y& y,
           alpha_scalar_vari, alpha_vec_varis));
 
 }
+#ifdef NICOSTAN_A4_FUSED
 template <::nico::chunked_var::call name, bool propto, typename Y, typename M, typename A, typename B>
 inline stan::math::var gp_glm_taken(const Y& y,
                                     const M& m,
@@ -6156,6 +6101,8 @@ inline stan::math::var gp_glm_taken(const Y& y,
       }
 
 }
+#endif
+#ifdef NICOSTAN_A4_FUSED
 template <::nico::chunked_var::call name, bool propto, typename Y, typename M, typename A, typename B, typename S>
 inline stan::math::var gp_glm_taken(const Y& y,
                                     const M& m,
@@ -6177,6 +6124,7 @@ inline stan::math::var gp_glm_taken(const Y& y,
       return stan::math::normal_lpdf<propto>(y, stan::math::add(alpha, f), sigma);
 
 }
+#endif
 template <typename T>
 struct is_plain_var_eigen : std::false_type {};
 template <int Rows, int Cols, int Options>

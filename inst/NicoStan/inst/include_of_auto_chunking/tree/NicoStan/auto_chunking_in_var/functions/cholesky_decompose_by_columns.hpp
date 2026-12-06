@@ -18,7 +18,6 @@
 #include <stan/math/prim/err/check_symmetric.hpp>
 #include <stan/math/prim/err/throw_domain_error.hpp>
 #include <algorithm>
-#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -106,13 +105,10 @@ public:
             const bool in_place_adj = (adjL_ == adjoints_of_L_);
             for (long c0 = 0; c0 < M_; c0 += columns_of_a_chunk_) {
                   const long c1 = std::min(M_, c0 + columns_of_a_chunk_);
-                  for (long j = c0; j < c1; j += 1L) {
-                        if (j > 0) {
-                              std::memset(adjL_ + j * M_, 0, static_cast<std::size_t>(j) * sizeof(double));
-                        }
-                        if (in_place_adj == false && M_ > j) {
-                              std::memcpy(adjL_ + j + j * M_, adjoints_of_L_ + j + j * M_,
-                                          static_cast<std::size_t>(M_ - j) * sizeof(double));
+                  for (long j = c0; j < c1; j++) {
+                        for (long i = 0; i < j; i++) L_adj.coeffRef(i, j) = 0.0;
+                        if (!in_place_adj) {
+                              for (long i = j; i < M_; i++) L_adj.coeffRef(i, j) = adjoints_of_L.coeff(i, j);
                         }
                   }
             }
@@ -131,6 +127,8 @@ public:
                   auto C_adj = L_adj.block(k, j, M_ - k, b);
                   D.transposeInPlace();
                   if (C_adj.size() > 0) {
+                        //// (cut CH2, cdb946f3's parity fix: stock's C_adj = D.triangularView<Upper>().solve(C_adj^T)^T
+                        ////  solves a plain column-major copy of C_adj^T; the same copy in the store's block)
                         map_of_a_matrix_of_numbers C_adj_transposed(transposed_C_adj_, b, M_ - k);
                         C_adj_transposed = C_adj.transpose();
                         D.template triangularView<Upper>().solveInPlace(C_adj_transposed);
@@ -148,22 +146,11 @@ public:
                   R_adj.noalias() -= D_adj.template selfadjointView<Lower>() * R;
                   D_adj.diagonal() *= 0.5;
             }
-            if (A_.nodes == nullptr && A_.adjoints != nullptr) {
-                  for (long c0 = 0; c0 < M_; c0 += columns_of_a_chunk_) {
-                        const long c1 = std::min(M_, c0 + columns_of_a_chunk_);
-                        for (long jj = c0; jj < c1; jj += 1L) {
-                              if (M_ > jj) {
-                                    Eigen::Map<Eigen::Array<double, -1, 1>>(A_.adjoints + jj + jj * M_, M_ - jj)
-                                        += Eigen::Map<const Eigen::Array<double, -1, 1>>(adjL_ + jj + jj * M_, M_ - jj);
-                              }
-                        }
-                  }
-            } else {
-                  for (long c0 = 0; c0 < M_; c0 += columns_of_a_chunk_) {
-                        const long c1 = std::min(M_, c0 + columns_of_a_chunk_);
-                        for (long jj = c0; jj < c1; jj += 1L) {
-                              for (long i = jj; i < M_; i += 1L) A_.add_to_the_adjoint(i + jj * M_, L_adj.coeff(i, jj));
-                        }
+            //// (stock's A.adj().triangularView<Lower>() += L_adj, a chunk of columns at a time)
+            for (long c0 = 0; c0 < M_; c0 += columns_of_a_chunk_) {
+                  const long c1 = std::min(M_, c0 + columns_of_a_chunk_);
+                  for (long jj = c0; jj < c1; jj++) {
+                        for (long i = jj; i < M_; i++) A_.add_to_the_adjoint(i + jj * M_, L_adj.coeff(i, jj));
                   }
             }
 
@@ -208,10 +195,8 @@ inline stan::return_var_matrix_t<T> cholesky_decompose_by_chunks(const T& A) {
       //// (stock's L_A.triangularView<StrictlyUpper>().setZero(), a chunk of columns at a time)
       for (long c0 = 0; c0 < K; c0 += columns_of_a_chunk) {
             const long c1 = std::min(K, c0 + columns_of_a_chunk);
-            for (long j = c0; j < c1; j += 1L) {
-                  if (j > 0) {
-                        std::memset(L + j * K, 0, static_cast<std::size_t>(j) * sizeof(double));
-                  }
+            for (long j = c0; j < c1; j++) {
+                  for (long i = 0; i < j; i++) L[i + j * K] = 0.0;
             }
       }
       double* const adjoints_of_L = zeros_in_the_store(K * K, columns_of_a_chunk * K);

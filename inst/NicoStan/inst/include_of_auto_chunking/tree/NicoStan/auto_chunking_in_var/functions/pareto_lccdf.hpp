@@ -51,22 +51,19 @@ public:
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double seed = adj_;
+            const double N_dbl = static_cast<double>(R_);
             stream_pure_numbers_two_held_reverse(y_min_place_,
                                                  alpha_place_,
                                                  R_,
                                                  rows_of_a_chunk_,
                                                  [&](const long b, const long m, const double* const y_min_vals, double* const y_min_adjs,
                                                      const double* const alpha_vals, double* const alpha_adjs) {
-                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> ym(y_min_vals, m);
-                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> al(alpha_vals, m);
-                                                       Eigen::Map<Eigen::Array<double, -1, 1>> ym_adj(y_min_adjs, m);
-                                                       Eigen::Map<Eigen::Array<double, -1, 1>> al_adj(alpha_adjs, m);
-                                                       ym_adj = seed * (al / ym);
-                                                       if (y_ptr_ != nullptr) {
-                                                             const Eigen::Map<const Eigen::Array<double, -1, 1>> yv(y_ptr_ + b, m);
-                                                             al_adj = seed * (ym / yv).log();
-                                                       } else {
-                                                             al_adj = seed * (ym / y_scalar_).log();
+                                                       for (long k = 0; k < m; k++) {
+                                                             const double y_dbl = y_ptr_ != nullptr ? y_ptr_[b + k] : y_scalar_;
+                                                             const double y_min_dbl = y_min_vals[k];
+                                                             const double alpha_dbl = alpha_vals[k];
+                                                             y_min_adjs[k] = seed * (((alpha_dbl / y_min_dbl) * N_dbl) / N_dbl);
+                                                             alpha_adjs[k] = seed * std::log(y_min_dbl / y_dbl);
                                                        }
                                                  });
 
@@ -151,13 +148,9 @@ stan::return_type_t<T_y, T_scale, T_shape> pareto_lccdf_by_chunks(const T_y& y,
                                                                  }
                                                                  if (a_y_negative || has_bad_y_min || has_bad_alpha || a_y_below_y_min || a_y_is_inf) return;
                                                                  //// (stock's P = sum(alpha * log_quot), row by row)
-                                                                 const Eigen::Map<const Eigen::Array<double, -1, 1>> ym(y_min_vals, c);
-                                                                 const Eigen::Map<const Eigen::Array<double, -1, 1>> al(alpha_vals, c);
-                                                                 if (y_ptr != nullptr) {
-                                                                       const Eigen::Map<const Eigen::Array<double, -1, 1>> yv(y_ptr + b, c);
-                                                                       P += (al * (ym / yv).log()).sum();
-                                                                 } else {
-                                                                       P += (al * (ym / y_sc).log()).sum();
+                                                                 for (long k = 0; k < c; k++) {
+                                                                       const double y_dbl = y_ptr != nullptr ? y_ptr[b + k] : y_sc;
+                                                                       P += alpha_vals[k] * std::log(y_min_vals[k] / y_dbl);
                                                                  }
                                                            })) {
                         //// (guard 3: Stan's checks in stock's order: y non-negative, y_min, then alpha positive finite)

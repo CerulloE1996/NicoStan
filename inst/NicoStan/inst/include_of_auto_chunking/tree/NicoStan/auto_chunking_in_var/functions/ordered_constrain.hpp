@@ -48,65 +48,52 @@ public:
             ////  add_to_the_adjoint's own order (a function of an operand: none; a replay: replay_values, replay_adjoints;
             ////  a block read at stride 1: block_values, block_gradient zeroed where first written once, with its flag; a
             ////  column of numbers: numbers); nullptr keeps value() and add_to_the_adjoint, their tests, an element)
+            const double* y_values = nullptr;
             double* y_adds = nullptr;
-            bool the_chunks_decide = false;
-            if (y_.is_a_column && y_.of_operand == nullptr && y_.has_vars) {
+            if (y_.is_a_column && y_.of_operand == nullptr) {
                   if (y_.replayed_operation >= 0) {
-                        y_adds = y_.replay_adjoints;
+                        y_values = y_.replay_values;
+                        if (y_.has_vars) y_adds = y_.replay_adjoints;
                   } else if (y_.reads_the_block && y_.stride == 1) {
-                        y_adds = y_.block_gradient;
-                        the_chunks_decide = y_.gradient_zeroed_where_first_written == false;
+                        y_values = y_.block_values;
+                        if (y_.has_vars) {
+                              if (!y_.gradient_zeroed_where_first_written) {
+                                    y_.zero_the_gradient_of_the_rows_where_first_written(0, y_.rows_of_the_read);
+                                    y_.gradient_zeroed_where_first_written = true;
+                              }
+                              y_adds = y_.block_gradient;
+                        }
+                  } else if (!y_.reads_the_block && y_.vars == nullptr && !y_.has_vars) {
+                        y_values = y_.numbers;
                   }
             }
-            auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             double rolling_adjoint_sum = 0.0;
-            const long last_start = ((N_ - 1L) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
+            const long last_start = ((N_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
+            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
                   const long e = std::min(N_, s + rows_of_a_chunk_);
-                  const long n_stop = (s == 0L) ? 1L : s;
-                  const bool assigned = the_chunks_decide
-                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  if (y_adds != nullptr) {
-                        if (assigned) {
-                              for (long n = e - 1L; n >= n_stop; n -= 1L) {
-                                    rolling_adjoint_sum += x_adjoints_[n];
-                                    double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
-                                    if constexpr (Jacobian) {
-                                          y_adj_n += lp_adj;
-                                    }
-                                    y_adds[n] = y_adj_n;
-                              }
-                              if (s == 0L) {
-                                    y_adds[0] = rolling_adjoint_sum + x_adjoints_[0];
-                              }
-                        } else {
-                              for (long n = e - 1L; n >= n_stop; n -= 1L) {
-                                    rolling_adjoint_sum += x_adjoints_[n];
-                                    double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
-                                    if constexpr (Jacobian) {
-                                          y_adj_n += lp_adj;
-                                    }
-                                    y_adds[n] += y_adj_n;
-                              }
-                              if (s == 0L) {
-                                    y_adds[0] += rolling_adjoint_sum + x_adjoints_[0];
-                              }
-                        }
-                  } else {
-                        for (long n = e - 1L; n >= n_stop; n -= 1L) {
+                  for (long n = e - 1; n >= s; n--) {
+                        if (n > 0) {
                               rolling_adjoint_sum += x_adjoints_[n];
+                              //// (cut EX1: exp(y_n) from the forward, not taken again)
+                              // double y_adj_n = std::exp(y_values != nullptr ? y_values[n] : y_.value(n)) * rolling_adjoint_sum;
                               double y_adj_n = exp_y_[n] * rolling_adjoint_sum;
                               if constexpr (Jacobian) {
                                     y_adj_n += lp_adj;
                               }
-                              y_.add_to_the_adjoint(n, y_adj_n);
-                        }
-                        if (s == 0L) {
-                              y_.add_to_the_adjoint(0, rolling_adjoint_sum + x_adjoints_[0]);
+                              if (y_adds != nullptr) {
+                                    y_adds[n] += y_adj_n;
+                              } else {
+                                    y_.add_to_the_adjoint(n, y_adj_n);
+                              }
+                        } else {
+                              if (y_adds != nullptr) {
+                                    y_adds[0] += rolling_adjoint_sum + x_adjoints_[0];
+                              } else {
+                                    y_.add_to_the_adjoint(0, rolling_adjoint_sum + x_adjoints_[0]);
+                              }
                         }
                   }
             }
-            if (the_chunks_decide) y_.gradient_zeroed_where_first_written = true;
 
       }
 
@@ -135,50 +122,20 @@ stan::plain_type_t<T> ordered_constrain_by_chunks(const T& y,
       //// (Stan's forward loop, n = 0 to N - 1, chunk by chunk; the running x carried from chunk to chunk; the Jacobian,
       ////  y's rows 1 to N - 1, summed into one number)
       double jacobian = 0.0;
-      for (long s = 0L; s < N; s += rows_of_a_chunk) {
+      for (long s = 0; s < N; s += rows_of_a_chunk) {
             const long e = std::min(N, s + rows_of_a_chunk);
-            const long c = e - s;
-            fill_the_rows_of(y_o, y, s, c);
-            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
-                  const auto y_arr = values_of_the_chunk(y_o, y, s, c);
-                  if (s == 0L) {
-                        x_values[0] = y_arr[0];
-                        if (c > 1L) {
-                              Eigen::Map<Eigen::Array<double, -1, 1>>(exp_y + 1L, c - 1L) = y_arr.tail(c - 1L).exp();
-                              if constexpr (Jacobian) {
-                                    jacobian += y_arr.tail(c - 1L).sum();
-                              }
-                              double running_x = x_values[0];
-                              for (long n = 1L; n < e; n += 1L) {
-                                    running_x += exp_y[n];
-                                    x_values[n] = running_x;
-                              }
-                        }
+            fill_the_rows_of(y_o, y, s, e - s);
+            for (long n = s; n < e; n++) {
+                  if (n == 0) {
+                        x_values[0] = y_o.value(0);
                   } else {
-                        Eigen::Map<Eigen::Array<double, -1, 1>>(exp_y + s, c) = y_arr.exp();
+                        exp_y[n] = std::exp(y_o.value(n));
+                        x_values[n] = x_values[n - 1] + exp_y[n];
                         if constexpr (Jacobian) {
-                              jacobian += y_arr.sum();
-                        }
-                        double running_x = x_values[s - 1L];
-                        for (long n = s; n < e; n += 1L) {
-                              running_x += exp_y[n];
-                              x_values[n] = running_x;
+                              jacobian += y_o.value(n);
                         }
                   }
-                  Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, c).setZero();
-            } else {
-                  for (long n = s; n < e; n += 1L) {
-                        if (n == 0L) {
-                              x_values[0] = y_o.value(0);
-                        } else {
-                              exp_y[n] = std::exp(y_o.value(n));
-                              x_values[n] = x_values[n - 1L] + exp_y[n];
-                              if constexpr (Jacobian) {
-                                    jacobian += y_o.value(n);
-                              }
-                        }
-                        x_adjoints[n] = 0.0;
-                  }
+                  x_adjoints[n] = 0.0;
             }
       }
       stan::math::var term(new node_of_an_ordered_constrain_run_by_chunks<Jacobian>(

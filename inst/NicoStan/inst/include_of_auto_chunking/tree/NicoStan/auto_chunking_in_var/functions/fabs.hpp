@@ -40,37 +40,13 @@ struct fabs_run_by_chunks {
             }
 
       }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> out_arr(out, n);
-            out_arr = x_arr.abs();
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)val;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            const auto contrib = (x_arr > 0.0).select(a_arr, (x_arr < 0.0).select(-a_arr, (x_arr == 0.0).select(a_arr * x_arr, stan::math::NOT_A_NUMBER)));
-            if (assigned) {
-                  g_arr = contrib;
-            } else {
-                  g_arr += contrib;
-            }
-
-      }
 
 };
 
+//// fabs of a var_value matrix, chunk by chunk: Stan's own maths of the var_value overload of stan/math/rev/fun/fabs.hpp
+//// (the value: NaN for NaN, else std::abs(x); its reverse: a NaN element's adjoint set to NaN, x < 0 subtracts
+//// vi.adj(), every other x (0 included) adds vi.adj(), so the partial is NaN, -1 or +1), run by
+//// var_matrix_elementwise_by_chunks of functions/elementwise_function_run_by_chunks.hpp
 struct fabs_of_a_var_matrix_run_by_chunks {
 
       static inline double value(const double x) {
@@ -92,34 +68,6 @@ struct fabs_of_a_var_matrix_run_by_chunks {
                   return -1.0;
             } else {
                   return 1.0;
-            }
-
-      }
-      static inline void value_chunk(const double* const x,
-                                     double* const out,
-                                     const long n) {
-
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> out_arr(out, n);
-            out_arr = x_arr.abs();
-
-      }
-      static inline void adjoint_chunk(const double* const adj,
-                                       const double* const x,
-                                       const double* const val,
-                                       double* const dst,
-                                       const long n,
-                                       const bool assigned) {
-
-            (void)val;
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(adj, n);
-            const Eigen::Map<const Eigen::Array<double, -1, 1>> x_arr(x, n);
-            Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(dst, n);
-            const auto contrib = (x_arr.isNaN()).select(stan::math::NOT_A_NUMBER, (x_arr < 0.0).select(-a_arr, a_arr));
-            if (assigned) {
-                  g_arr = contrib;
-            } else {
-                  g_arr += contrib;
             }
 
       }

@@ -59,27 +59,19 @@ public:
             const ac::state_of_the_thread& th = ac::state_of_this_thread();
             if (__builtin_expect(ac::off_tls_aux().c09_seeded_pass_of_the_evaluation == th.evaluations, 0)) return;
             const double alpha_v = alpha_val_;
-            const double seed_alpha = seed * alpha_v;
-            const bool use_seed_alpha = std::isfinite(seed_alpha) && (seed_alpha != 0.0);
             stream_pure_numbers_held_reverse(sigma_place_,
                                              R_,
                                              rows_of_a_chunk_,
                                              [&](const long b, const long m, const double* const vals, double* const adjs) {
+                                                   const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_v(vals, m);
+                                                   const auto inv_sigma = sigma_v.inverse();
                                                    if (y_ptr_ != nullptr) {
-                                                         const double* const y_b = y_ptr_ + b;
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double inv_s = 1.0 / vals[k];
-                                                               const double pow_k = std::pow(y_b[k] * inv_s, alpha_v);
-                                                               adjs[k] = use_seed_alpha ? (seed_alpha * inv_s * (pow_k - 1.0))
-                                                                                        : (seed * (alpha_v * inv_s * (pow_k - 1.0)));
-                                                         }
+                                                         const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr_ + b, m);
+                                                         const auto pow_v = (y_v * inv_sigma).unaryExpr([alpha_v](const double x) { return std::pow(x, alpha_v); });
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (alpha_v * inv_sigma * (pow_v - 1.0));
                                                    } else {
-                                                         for (long k = 0L; k < m; k = k + 1L) {
-                                                               const double inv_s = 1.0 / vals[k];
-                                                               const double pow_k = std::pow(y_scalar_ * inv_s, alpha_v);
-                                                               adjs[k] = use_seed_alpha ? (seed_alpha * inv_s * (pow_k - 1.0))
-                                                                                        : (seed * (alpha_v * inv_s * (pow_k - 1.0)));
-                                                         }
+                                                         const auto pow_v = (y_scalar_ * inv_sigma).unaryExpr([alpha_v](const double x) { return std::pow(x, alpha_v); });
+                                                         Eigen::Map<Eigen::Array<double, -1, 1>>(adjs, m) = seed * (alpha_v * inv_sigma * (pow_v - 1.0));
                                                    }
                                              });
 
@@ -245,9 +237,10 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
             if (R > 0 && y_persists && can_stream_pure_numbers_held_operand(sigma, R, held_place)) {
                   const long stream_chunk = rows_of_a_chunk_by_the_calculator(R, 0);
                   const long chunk_cap = std::min(R, stream_chunk);
-                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281633L>>(2 * chunk_cap).data();
+                  double* const work = ::nico::made_once_per_chain::vector_of_the_chain<double, std::integral_constant<long, 2811281633L>>(3 * chunk_cap).data();
                   double* const log_y_buf = work;
                   double* const log_sigma_buf = work + chunk_cap;
+                  double* const pow_buf = work + 2 * chunk_cap;
                   const double* const y_ptr = [&]() -> const double* {
                         if constexpr (sd4_y_is_scalar) {
                               return nullptr;
@@ -278,15 +271,14 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                         }
                   }
                   const bool alpha_ok = alpha_val > 0.0 && std::isfinite(alpha_val);
-                  const double inv_alpha = alpha_ok ? (1.0 / alpha_val) : 0.0;
                   const double log_y_scalar = (sd4_y_is_scalar && y_sc >= 0.0) ? std::log(y_sc) : 0.0;
                   constexpr bool sd4_alpha_summand = include_summand<propto, T_shape>::value;
                   constexpr bool sd4_y_alpha_summand = include_summand<propto, T_y, T_shape>::value;
                   constexpr bool sd4_alpha_sigma_summand = include_summand<propto, T_shape, T_scale>::value;
                   constexpr double inf = std::numeric_limits<double>::infinity();
                   double sum_pow = 0.0;
-                  double sum_log_y = 0.0;
-                  double sum_log_sigma = 0.0;
+                  double sum_alpha_minus_1_log_y = 0.0;
+                  double sum_alpha_log_sigma = 0.0;
                   double d_alpha = 0.0;
                   bool every_row_checks = true;
                   bool a_y_is_negative = false;
@@ -300,9 +292,9 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                                        [&](const long b, const long m, const double* const vals) {
                                                              const Eigen::Map<const Eigen::Array<double, -1, 1>> sigma_v(vals, m);
                                                              const bool sigma_ok = ((sigma_v > 0.0) && (sigma_v < inf)).all();
-                                                             if ((sigma_ok == false) && (has_bad_sigma == false)) {
+                                                             if (!sigma_ok && !has_bad_sigma) {
                                                                    for (long k = 0; k < m; k++) {
-                                                                         if ((vals[k] > 0.0 && std::isfinite(vals[k])) == false) {
+                                                                         if (!(vals[k] > 0.0 && std::isfinite(vals[k]))) {
                                                                                has_bad_sigma = true;
                                                                                first_bad_sigma = vals[k];
                                                                                break;
@@ -314,7 +306,7 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                                              if constexpr (sd4_y_is_scalar) {
                                                                    y_ok = std::isfinite(y_sc);
                                                                    chunk_y_neg = y_sc < 0.0;
-                                                                   if ((y_ok == false) && (has_bad_y == false)) {
+                                                                   if (!y_ok && !has_bad_y) {
                                                                          has_bad_y = true;
                                                                          first_bad_y = y_sc;
                                                                    }
@@ -322,9 +314,9 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
                                                                    y_ok = ((y_v > -inf) && (y_v < inf)).all();
                                                                    chunk_y_neg = (y_v < 0.0).any();
-                                                                   if ((y_ok == false) && (has_bad_y == false)) {
+                                                                   if (!y_ok && !has_bad_y) {
                                                                          for (long k = 0; k < m; k++) {
-                                                                               if (std::isfinite(y_ptr[b + k]) == false) {
+                                                                               if (!std::isfinite(y_ptr[b + k])) {
                                                                                      has_bad_y = true;
                                                                                      first_bad_y = y_ptr[b + k];
                                                                                      break;
@@ -334,54 +326,38 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                                                              }
                                                              every_row_checks = every_row_checks && y_ok && sigma_ok;
                                                              a_y_is_negative = a_y_is_negative || chunk_y_neg;
-                                                             if ((alpha_ok == false) || (y_ok == false) || (sigma_ok == false) || chunk_y_neg) return;
-                                                             if constexpr (sd4_alpha_sigma_summand || sd4_alpha_has_vars) {
-                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_sigma(log_sigma_buf, m);
-                                                                   log_sigma = sigma_v.log();
-                                                                   if constexpr (sd4_alpha_sigma_summand) {
-                                                                         sum_log_sigma += log_sigma.sum();
-                                                                   }
-                                                             }
+                                                             if (!alpha_ok || !y_ok || !sigma_ok || chunk_y_neg) return;
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> log_sigma(log_sigma_buf, m);
+                                                             Eigen::Map<Eigen::Array<double, -1, 1>> pow_v(pow_buf, m);
+                                                             log_sigma = sigma_v.log();
+                                                             const auto inv_sigma = sigma_v.inverse();
                                                              if constexpr (sd4_y_is_scalar) {
-                                                                   double chunk_pow = 0.0;
-                                                                   double chunk_d_alpha = 0.0;
-                                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                                         const double pow_k = std::pow(y_sc / vals[k], alpha_val);
-                                                                         chunk_pow += pow_k;
-                                                                         if constexpr (sd4_alpha_has_vars) {
-                                                                               chunk_d_alpha += (1.0 - pow_k) * (log_y_scalar - log_sigma_buf[k]);
-                                                                         }
+                                                                   pow_v = (y_sc * inv_sigma).unaryExpr([alpha_val](const double x) { return std::pow(x, alpha_val); });
+                                                                   sum_pow += sum_of_the_chunk(pow_v, m);
+                                                                   if constexpr (sd4_alpha_sigma_summand) {
+                                                                         sum_alpha_log_sigma += sum_of_the_chunk(alpha_val * log_sigma, m);
                                                                    }
-                                                                   sum_pow += chunk_pow;
                                                                    if constexpr (sd4_alpha_has_vars) {
-                                                                         d_alpha += static_cast<double>(m) * inv_alpha + chunk_d_alpha;
+                                                                         d_alpha += sum_of_the_chunk(1.0 / alpha_val + (1.0 - pow_v) * (log_y_scalar - log_sigma), m);
                                                                    }
                                                              } else {
                                                                    const Eigen::Map<const Eigen::Array<double, -1, 1>> y_v(y_ptr + b, m);
-                                                                   if constexpr (sd4_y_alpha_summand || sd4_alpha_has_vars) {
-                                                                         Eigen::Map<Eigen::Array<double, -1, 1>> log_y(log_y_buf, m);
-                                                                         log_y = y_v.log();
-                                                                         if constexpr (sd4_y_alpha_summand) {
-                                                                               sum_log_y += log_y.sum();
-                                                                         }
+                                                                   Eigen::Map<Eigen::Array<double, -1, 1>> log_y(log_y_buf, m);
+                                                                   log_y = y_v.log();
+                                                                   pow_v = (y_v * inv_sigma).unaryExpr([alpha_val](const double x) { return std::pow(x, alpha_val); });
+                                                                   sum_pow += sum_of_the_chunk(pow_v, m);
+                                                                   if constexpr (sd4_y_alpha_summand) {
+                                                                         sum_alpha_minus_1_log_y += sum_of_the_chunk((alpha_val - 1.0) * log_y, m);
                                                                    }
-                                                                   const double* const y_b = y_ptr + b;
-                                                                   double chunk_pow = 0.0;
-                                                                   double chunk_d_alpha = 0.0;
-                                                                   for (long k = 0L; k < m; k = k + 1L) {
-                                                                         const double pow_k = std::pow(y_b[k] / vals[k], alpha_val);
-                                                                         chunk_pow += pow_k;
-                                                                         if constexpr (sd4_alpha_has_vars) {
-                                                                               chunk_d_alpha += (1.0 - pow_k) * (log_y_buf[k] - log_sigma_buf[k]);
-                                                                         }
+                                                                   if constexpr (sd4_alpha_sigma_summand) {
+                                                                         sum_alpha_log_sigma += sum_of_the_chunk(alpha_val * log_sigma, m);
                                                                    }
-                                                                   sum_pow += chunk_pow;
                                                                    if constexpr (sd4_alpha_has_vars) {
-                                                                         d_alpha += static_cast<double>(m) * inv_alpha + chunk_d_alpha;
+                                                                         d_alpha += sum_of_the_chunk(1.0 / alpha_val + (1.0 - pow_v) * (log_y - log_sigma), m);
                                                                    }
                                                              }
                                                        })) {
-                        if ((every_row_checks == false) || (alpha_ok == false)) {
+                        if (!every_row_checks || !alpha_ok) {
                               if (has_bad_y) {
                                     stan::math::check_finite(function, "Random variable", first_bad_y);
                               }
@@ -393,7 +369,7 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                         if (a_y_is_negative) {
                               return stan::math::var(stan::math::LOG_ZERO);
                         }
-                        if constexpr (include_summand<propto, T_y, T_shape, T_scale>::value == false) {
+                        if constexpr (!include_summand<propto, T_y, T_shape, T_scale>::value) {
                               return 0.0;
                         }
                         const double N = static_cast<double>(R);
@@ -405,11 +381,11 @@ stan::return_type_t<T_y, T_shape, T_scale> weibull_lpdf_by_chunks(const T_y& y,
                               if constexpr (sd4_y_is_scalar) {
                                     logp += (alpha_val - 1.0) * log_y_scalar * N;
                               } else {
-                                    logp += ((alpha_val - 1.0) * sum_log_y) * N / static_cast<double>(stan::math::max_size(alpha, y));
+                                    logp += sum_alpha_minus_1_log_y * N / static_cast<double>(stan::math::max_size(alpha, y));
                               }
                         }
                         if constexpr (sd4_alpha_sigma_summand) {
-                              logp -= (alpha_val * sum_log_sigma) * N / static_cast<double>(stan::math::max_size(alpha, sigma));
+                              logp -= sum_alpha_log_sigma * N / static_cast<double>(stan::math::max_size(alpha, sigma));
                         }
                         return stan::math::var(new node_of_streamed_weibull_lpdf_sigma(logp, held_place, R, stream_chunk, y_ptr, y_sc, alpha_val, alpha_vi, d_alpha));
                   }

@@ -1616,8 +1616,8 @@ inline void gp_cov_slice_forward(
             const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
             if (owner.offdiag_ready && pos < static_cast<long>(owner.offdiag_k.size())) {
                   out[r] = owner.offdiag_k.coeff(pos);
-            } else if ((slot.ard_length_scale == false) && gp_has_sq_dist_source(owner)) {
-                  out[r] = sigma_sq * std::exp(gp_sq_dist_of_pair(owner, row_i, j) * neg_half_inv_l2);
+            } else if (!slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
+                  out[r] = sigma_sq * std::exp(owner.cached_dist_sq_low[pos] * neg_half_inv_l2);
             } else {
                   double sq_scaled = 0.0;
                   for (int d = 0; d < owner.D; d++) {
@@ -1689,9 +1689,16 @@ inline void gp_cov_slice_reverse(
             if (slot.sigma_vari != nullptr) {
                   adjsigma += gk;
             }
-            if (slot.ard_length_scale == false) {
-                  if (slot.ls_scalar_vari != nullptr && gp_has_sq_dist_source(owner)) {
-                        adjl += gk * gp_sq_dist_of_pair(owner, row_i, j);
+            if (!slot.ard_length_scale) {
+                  if (slot.ls_scalar_vari != nullptr && owner.cached_dist_sq_low != nullptr) {
+                        const long lo = std::min(
+                            row_i,
+                            j);
+                        const long hi = std::max(
+                            row_i,
+                            j);
+                        const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
+                        adjl += gk * owner.cached_dist_sq_low[pos];
                   }
             } else if (slot.ls_vec_varis != nullptr) {
                   for (int d = 0; d < owner.D; d++) {
@@ -1728,7 +1735,9 @@ inline void gp_chol_slice_forward(
       const gp_cov_slice_payload& pl = *reinterpret_cast<const gp_cov_slice_payload*>(op.call_object);
       gp_chol_thread_state& st = gp_chol_state();
       gp_matrix_slot& slot = st.slots[static_cast<std::size_t>(pl.slot_idx)];
-      ensure_gp_chol_mat(slot);
+      if (slot.lr_rank > 0 && !slot.lr_mat_initialized) {
+            ensure_gp_chol_mat(slot);
+      }
       double* const out = op.values.data();
       for (long r = 0; r < n; r++) {
             const long var_idx = op.rows != nullptr ? op.rows[r] : (b + r);
@@ -1937,9 +1946,16 @@ class gp_slice_replay_vari final : public stan::math::vari_base {
                         if (slot.sigma_vari != nullptr) {
                               adjsigma += gk;
                         }
-                        if (slot.ard_length_scale == false) {
-                              if (slot.ls_scalar_vari != nullptr && gp_has_sq_dist_source(owner)) {
-                                    adjl += gk * gp_sq_dist_of_pair(owner, row_i, j);
+                        if (!slot.ard_length_scale) {
+                              if (slot.ls_scalar_vari != nullptr && owner.cached_dist_sq_low != nullptr) {
+                                    const long lo = std::min(
+                                        row_i,
+                                        j);
+                                    const long hi = std::max(
+                                        row_i,
+                                        j);
+                                    const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
+                                    adjl += gk * owner.cached_dist_sq_low[pos];
                               }
                         } else if (slot.ls_vec_varis != nullptr) {
                               for (int d = 0; d < owner.D; d++) {
@@ -2032,8 +2048,8 @@ inline const stan::math::var_value<double>* gp_slice_replay(operation& op) {
                         const long pos = lo * N - (lo * (lo + 1L)) / 2L + (hi - lo - 1L);
                         if (owner.offdiag_ready && pos < static_cast<long>(owner.offdiag_k.size())) {
                               val = owner.offdiag_k.coeff(pos);
-                        } else if ((slot.ard_length_scale == false) && gp_has_sq_dist_source(owner)) {
-                              val = sigma_sq * std::exp(gp_sq_dist_of_pair(owner, row_i, j) * neg_half_inv_l2);
+                        } else if (!slot.ard_length_scale && owner.cached_dist_sq_low != nullptr) {
+                              val = sigma_sq * std::exp(owner.cached_dist_sq_low[pos] * neg_half_inv_l2);
                         } else {
                               double sq_scaled = 0.0;
                               for (int d = 0; d < owner.D; d++) {
@@ -2055,7 +2071,9 @@ inline const stan::math::var_value<double>* gp_slice_replay(operation& op) {
                   new (&out[row_i]) stan::math::var_value<double>(vis[row_i]);
             }
       } else {
-            ensure_gp_chol_mat(slot);
+            if (slot.lr_rank > 0 && !slot.lr_mat_initialized) {
+                  ensure_gp_chol_mat(slot);
+            }
             for (long var_idx = 0; var_idx < N; var_idx++) {
                   const long row_i = (pl.is_column != 0) ? var_idx : j;
                   const long col_j = (pl.is_column != 0) ? j : var_idx;
@@ -3969,7 +3987,7 @@ inline bool held_bind_wide_row(::nico::auto_chunking::operand& out,
             out.stride = a.outerStride();
             ac::keep_slice_numbers_on_arena_if_local(out, a);
             return true;
-      } else if constexpr (held_is_direct_double_vector<T>::value && T::RowsAtCompileTime == 1) {
+      } else if constexpr (std::is_same<T, Eigen::Matrix<double, 1, -1>>::value) {
             if (i != 0) return false;
             out.kind = ac::rows_are_cut(a.cols()) ? ac::cut_numbers : ac::small_numbers;
             out.numbers = a.data();
@@ -4040,7 +4058,7 @@ inline bool held_bind_tall_col(::nico::auto_chunking::operand& out,
             out.stride = 1;
             ac::keep_slice_numbers_on_arena_if_local(out, b);
             return true;
-      } else if constexpr (held_is_direct_double_vector<T>::value && T::ColsAtCompileTime == 1) {
+      } else if constexpr (std::is_same<T, Eigen::Matrix<double, -1, 1>>::value) {
             if (j != 0) return false;
             out.kind = ac::rows_are_cut(b.rows()) ? ac::cut_numbers : ac::small_numbers;
             out.numbers = b.data();
@@ -4081,8 +4099,8 @@ inline bool held_contracted_is_taken(const A& a,
                          || std::is_same<Plain, ac::var_matrix>::value)) {
             return false;
       } else {
-            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
-                || ac::evaluation_runs() == false) {
+            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
+                || !ac::evaluation_runs()) {
                   return false;
             }
             const long K = static_cast<long>(a.rows());
@@ -4307,8 +4325,8 @@ inline bool held_small_left_wide_right_is_taken(const A& a,
                          || std::is_same<Plain, Eigen::Matrix<stan::math::var, 1, -1>>::value)) {
             return false;
       } else {
-            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
-                || ac::evaluation_runs() == false) {
+            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
+                || !ac::evaluation_runs()) {
                   return false;
             }
             if constexpr (b_is_var_mat) {
@@ -4471,23 +4489,21 @@ inline bool held_outer_product_is_taken(const A& a,
       namespace ac = ::nico::auto_chunking;
       using TA = std::decay_t<A>;
       using TB = std::decay_t<B>;
-      if constexpr (std::is_same<Plain, ac::var_matrix>::value == false
-                    || (std::is_same<TA, ac::var_vector>::value
-                        || (held_is_double_eigen<TA>::value && TA::ColsAtCompileTime == 1)) == false
-                    || (std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
-                        || (held_is_double_eigen<TB>::value && TB::RowsAtCompileTime == 1)) == false
-                    || (held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value) == false) {
+      if constexpr (!std::is_same<Plain, ac::var_matrix>::value
+                    || !(std::is_same<TA, ac::var_vector>::value
+                         || std::is_same<TA, Eigen::Matrix<double, -1, 1>>::value)
+                    || !(std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
+                         || std::is_same<TB, Eigen::Matrix<double, 1, -1>>::value)
+                    || !(held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value)) {
             return false;
       } else {
-            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
-                || ac::evaluation_runs() == false) {
+            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
+                || !ac::evaluation_runs()) {
                   return false;
             }
             const long R = static_cast<long>(a.rows());
             const long C = static_cast<long>(b.cols());
-            if (::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C) == false
-                && product_operand_is_held_storage(a) == false
-                && product_operand_is_held_storage(b) == false) {
+            if (!::nico::auto_chunking::bigger_than_min_of_50_and_chunk_size(static_cast<long>(R) * C) && !product_operand_is_held_storage(a) && !product_operand_is_held_storage(b)) {
                   return false;
             }
             const bool tall = ac::rows_are_cut(R) && C >= 1 && C <= R;
@@ -4504,14 +4520,6 @@ inline Plain held_outer_product_taken(const A& a,
       namespace ac = ::nico::auto_chunking;
       using TA = std::decay_t<A>;
       using TB = std::decay_t<B>;
-      if constexpr (std::is_same<Plain, ac::var_matrix>::value == false
-                    || (std::is_same<TA, ac::var_vector>::value
-                        || (held_is_double_eigen<TA>::value && TA::ColsAtCompileTime == 1)) == false
-                    || (std::is_same<TB, Eigen::Matrix<stan::math::var, 1, -1>>::value
-                        || (held_is_double_eigen<TB>::value && TB::RowsAtCompileTime == 1)) == false
-                    || (held_is_var_dense_eigen<TA>::value || held_is_var_dense_eigen<TB>::value) == false) {
-            return Plain{};
-      } else {
       stan::math::check_multiplicable("multiply", "A", a, "B", b);
       const long R = static_cast<long>(a.rows());
       const long C = static_cast<long>(b.cols());
@@ -4523,9 +4531,9 @@ inline Plain held_outer_product_taken(const A& a,
             st.nico_wait(R, C);
             for (long j = 0; j < C; j++) {
                   ac::operand sj;
-                  if constexpr (held_is_double_eigen<TB>::value) {
+                  if constexpr (std::is_same<TB, Eigen::Matrix<double, 1, -1>>::value) {
                         sj.kind = ac::one_number;
-                        sj.number = b.coeff(0, j);
+                        sj.number = b.coeff(j);
                         sj.rows = 1;
                   } else {
                         const stan::math::var bj = ac::element_of_a_connected_row(b, j);
@@ -4542,9 +4550,9 @@ inline Plain held_outer_product_taken(const A& a,
       st.nico_wait_in_rows(R, C);
       for (long i = 0; i < R; i++) {
             ac::operand si;
-            if constexpr (held_is_double_eigen<TA>::value) {
+            if constexpr (std::is_same<TA, Eigen::Matrix<double, -1, 1>>::value) {
                   si.kind = ac::one_number;
-                  si.number = a.coeff(i, 0);
+                  si.number = a.coeff(i);
                   si.rows = 1;
             } else {
                   const stan::math::var ai = ac::element_of_a_held_vector(a, i);
@@ -4555,7 +4563,6 @@ inline Plain held_outer_product_taken(const A& a,
             st.nico_hold_the_row(i, static_cast<std::uintptr_t>(op_i + 1));
       }
       return result;
-      }
 
 }
 
@@ -4574,8 +4581,8 @@ inline bool held_tall_double_expr_times_var_is_taken(const A& a,
                          || std::is_same<Plain, ac::var_vector>::value)) {
             return false;
       } else {
-            if (ac::chunking_is_on() == false || ac::state_of_this_thread().inside != 0
-                || ac::evaluation_runs() == false) {
+            if (!ac::more_than_one_chunk() || ac::state_of_this_thread().inside != 0
+                || !ac::evaluation_runs()) {
                   return false;
             }
             const long R = static_cast<long>(a.rows());
