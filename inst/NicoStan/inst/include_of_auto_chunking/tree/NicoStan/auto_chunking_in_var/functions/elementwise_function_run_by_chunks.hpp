@@ -13,6 +13,7 @@
 #include <stan/math/prim/err/check_matching_dims.hpp>
 #include <stdexcept>
 #include <cstdlib>
+#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -521,8 +522,8 @@ inline void fill_the_rows_of_a_var_matrix_pair(operand_of_a_var_matrix_pair& o,
             fill_the_rows_of(o.column_of_vars, x, s, e - s);
       } else if constexpr (stan::is_eigen<D>::value && !stan::is_var_matrix<D>::value) {
             const double* const first = x.data();
-            if (o.values != first) {
-                  for (long i = s; i < e; i++) o.values[i] = first[i];
+            if (o.values != first && e > s) {
+                  std::memcpy(o.values + s, first + s, static_cast<std::size_t>(e - s) * sizeof(double));
             }
       } else {
             (void)o;
@@ -633,6 +634,57 @@ struct of_is_direct_add : std::false_type {};
 template <>
 struct of_is_direct_add<operator_addition_run_by_chunks> : std::true_type {};
 
+template <typename Of, typename = void>
+struct vm_of_has_pair_value_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_value_chunk<
+    Of,
+    std::void_t<decltype(Of::value_chunk_vv(static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L)),
+                decltype(Of::value_chunk_vs(static_cast<const double*>(nullptr), 0.0, static_cast<double*>(nullptr), 0L)),
+                decltype(Of::value_chunk_sv(0.0, static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L))>>
+    : std::true_type {};
+
+template <typename Of, typename = void>
+struct vm_of_has_pair_adjoint_col_col_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_adjoint_col_col_chunk<
+    Of,
+    std::void_t<decltype(Of::adjoint_a_chunk_vv(static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L, false)),
+                decltype(Of::adjoint_b_chunk_vv(static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L, false))>>
+    : std::true_type {};
+
+template <typename Of, typename = void>
+struct vm_of_has_pair_adjoint_col_scalar_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_adjoint_col_scalar_chunk<
+    Of,
+    std::void_t<decltype(Of::adjoint_a_chunk_vs(static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), 0.0, static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L, false))>>
+    : std::true_type {};
+
+template <typename Of, typename = void>
+struct vm_of_has_pair_adjoint_scalar_col_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_adjoint_scalar_col_chunk<
+    Of,
+    std::void_t<decltype(Of::adjoint_b_chunk_sv(static_cast<const double*>(nullptr), 0.0, static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), static_cast<double*>(nullptr), 0L, false))>>
+    : std::true_type {};
+
+template <typename Of, typename = void>
+struct vm_of_has_pair_adjoint_scalar_a_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_adjoint_scalar_a_chunk<
+    Of,
+    std::void_t<decltype(Of::adjoint_scalar_a_chunk_sv(static_cast<const double*>(nullptr), 0.0, static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), 0L))>>
+    : std::true_type {};
+
+template <typename Of, typename = void>
+struct vm_of_has_pair_adjoint_scalar_b_chunk : std::false_type {};
+template <typename Of>
+struct vm_of_has_pair_adjoint_scalar_b_chunk<
+    Of,
+    std::void_t<decltype(Of::adjoint_scalar_b_chunk_vs(static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), 0.0, static_cast<const double*>(nullptr), 0L))>>
+    : std::true_type {};
+
 template <typename Of, typename A, typename B>
 stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_elementwise_of_a_pair_by_chunks(const A& a,
                                                                                                          const B& b) {
@@ -665,7 +717,22 @@ stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_element
                         const long e = std::min(R, s + rows_of_a_chunk);
                         fill_the_rows_of_a_var_matrix_pair(a_o, a, s, e);
                         fill_the_rows_of_a_var_matrix_pair(b_o, b, s, e);
-                        for (long i = s; i < e; i++) {
+                        const long len = e - s;
+                        if constexpr (vm_of_has_pair_value_chunk<Of>::value) {
+                              if (len > 0 && a_o.is_a_column_of_vars == false && b_o.is_a_column_of_vars == false) {
+                                    if (a_o.is_a_column && b_o.is_a_column && a_o.values != nullptr && b_o.values != nullptr) {
+                                          Of::value_chunk_vv(a_o.values + s, b_o.values + s, result_values + s, len);
+                                          continue;
+                                    } else if (a_o.is_a_column && b_o.is_a_column == false && a_o.values != nullptr) {
+                                          Of::value_chunk_vs(a_o.values + s, b_o.number, result_values + s, len);
+                                          continue;
+                                    } else if (a_o.is_a_column == false && b_o.is_a_column && b_o.values != nullptr) {
+                                          Of::value_chunk_sv(a_o.number, b_o.values + s, result_values + s, len);
+                                          continue;
+                                    }
+                              }
+                        }
+                        for (long i = s; i < e; i += 1L) {
                               result_values[i] = Of::value(a_o.value(i), b_o.value(i));
                         }
                   }
@@ -678,9 +745,26 @@ stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_element
             const long e = std::min(R, s + rows_of_a_chunk);
             fill_the_rows_of_a_var_matrix_pair(a_o, a, s, e);
             fill_the_rows_of_a_var_matrix_pair(b_o, b, s, e);
-            for (long i = s; i < e; i++) {
+            const long len = e - s;
+            if (len > 0) {
+                  std::memset(result_adjoints + s, 0, static_cast<std::size_t>(len) * sizeof(double));
+            }
+            if constexpr (vm_of_has_pair_value_chunk<Of>::value) {
+                  if (len > 0 && a_o.is_a_column_of_vars == false && b_o.is_a_column_of_vars == false) {
+                        if (a_o.is_a_column && b_o.is_a_column && a_o.values != nullptr && b_o.values != nullptr) {
+                              Of::value_chunk_vv(a_o.values + s, b_o.values + s, result_values + s, len);
+                              continue;
+                        } else if (a_o.is_a_column && b_o.is_a_column == false && a_o.values != nullptr) {
+                              Of::value_chunk_vs(a_o.values + s, b_o.number, result_values + s, len);
+                              continue;
+                        } else if (a_o.is_a_column == false && b_o.is_a_column && b_o.values != nullptr) {
+                              Of::value_chunk_sv(a_o.number, b_o.values + s, result_values + s, len);
+                              continue;
+                        }
+                  }
+            }
+            for (long i = s; i < e; i += 1L) {
                   result_values[i] = Of::value(a_o.value(i), b_o.value(i));
-                  result_adjoints[i] = 0.0;
             }
       }
       stan::math::var_value<M> result
@@ -703,9 +787,92 @@ stan::math::var_value<values_of_the_result_of_a_pair_t<A, B>> var_matrix_element
             const operand_of_a_var_matrix_pair& b_o = *b_kept;
             double sum_of_a = 0.0;
             double sum_of_b = 0.0;
+            constexpr bool needs_vals = of_reverse_needs_values<Of>::value;
+            const bool a_has_vals = (needs_vals == false) || (a_o.values != nullptr);
+            const bool b_has_vals = (needs_vals == false) || (b_o.values != nullptr);
+            const bool plain_pair = (a_o.is_a_column_of_vars == false) && (b_o.is_a_column_of_vars == false);
             for (long s = 0; s < R; s += rows_of_a_chunk) {
                   const long e = std::min(R, s + rows_of_a_chunk);
-                  for (long i = s; i < e; i++) {
+                  const long len = e - s;
+                  if (len <= 0) continue;
+                  if (plain_pair) {
+                        const double* const av_ptr = (needs_vals && a_o.values != nullptr) ? (a_o.values + s) : static_cast<const double*>(nullptr);
+                        const double* const bv_ptr = (needs_vals && b_o.values != nullptr) ? (b_o.values + s) : static_cast<const double*>(nullptr);
+                        if constexpr (vm_of_has_pair_adjoint_col_col_chunk<Of>::value) {
+                              if (a_o.is_a_column && b_o.is_a_column && a_has_vals && b_has_vals) {
+                                    if (a_o.has_vars && b_o.has_vars && a_o.adjoints != nullptr && b_o.adjoints != nullptr) {
+                                          Of::adjoint_a_chunk_vv(result_adjoints + s, av_ptr, bv_ptr, result_values + s,
+                                                                 a_o.adjoints + s, len, false);
+                                          Of::adjoint_b_chunk_vv(result_adjoints + s, av_ptr, bv_ptr, result_values + s,
+                                                                 b_o.adjoints + s, len, false);
+                                          continue;
+                                    } else if (a_o.has_vars && b_o.has_vars == false && a_o.adjoints != nullptr) {
+                                          Of::adjoint_a_chunk_vv(result_adjoints + s, av_ptr, bv_ptr, result_values + s,
+                                                                 a_o.adjoints + s, len, false);
+                                          continue;
+                                    } else if (a_o.has_vars == false && b_o.has_vars && b_o.adjoints != nullptr) {
+                                          Of::adjoint_b_chunk_vv(result_adjoints + s, av_ptr, bv_ptr, result_values + s,
+                                                                 b_o.adjoints + s, len, false);
+                                          continue;
+                                    }
+                              }
+                        }
+                        if (a_o.is_a_column && b_o.is_a_column == false && a_has_vals) {
+                              if constexpr (vm_of_has_pair_adjoint_col_scalar_chunk<Of>::value
+                                            && vm_of_has_pair_adjoint_scalar_b_chunk<Of>::value
+                                            && of_b_of_one_var_divides_the_sum<Of>::value == false) {
+                                    if (a_o.has_vars && b_o.has_vars && a_o.adjoints != nullptr) {
+                                          Of::adjoint_a_chunk_vs(result_adjoints + s, av_ptr, b_o.number, result_values + s,
+                                                                 a_o.adjoints + s, len, false);
+                                          sum_of_b += Of::adjoint_scalar_b_chunk_vs(result_adjoints + s, av_ptr, b_o.number,
+                                                                                    result_values + s, len);
+                                          continue;
+                                    }
+                              }
+                              if constexpr (vm_of_has_pair_adjoint_col_scalar_chunk<Of>::value) {
+                                    if (a_o.has_vars && b_o.has_vars == false && a_o.adjoints != nullptr) {
+                                          Of::adjoint_a_chunk_vs(result_adjoints + s, av_ptr, b_o.number, result_values + s,
+                                                                 a_o.adjoints + s, len, false);
+                                          continue;
+                                    }
+                              }
+                              if constexpr (vm_of_has_pair_adjoint_scalar_b_chunk<Of>::value
+                                            && of_b_of_one_var_divides_the_sum<Of>::value == false) {
+                                    if (a_o.has_vars == false && b_o.has_vars) {
+                                          sum_of_b += Of::adjoint_scalar_b_chunk_vs(result_adjoints + s, av_ptr, b_o.number,
+                                                                                    result_values + s, len);
+                                          continue;
+                                    }
+                              }
+                        }
+                        if (a_o.is_a_column == false && b_o.is_a_column && b_has_vals) {
+                              if constexpr (vm_of_has_pair_adjoint_scalar_col_chunk<Of>::value
+                                            && vm_of_has_pair_adjoint_scalar_a_chunk<Of>::value) {
+                                    if (a_o.has_vars && b_o.has_vars && b_o.adjoints != nullptr) {
+                                          sum_of_a += Of::adjoint_scalar_a_chunk_sv(result_adjoints + s, a_o.number, bv_ptr,
+                                                                                    result_values + s, len);
+                                          Of::adjoint_b_chunk_sv(result_adjoints + s, a_o.number, bv_ptr, result_values + s,
+                                                                 b_o.adjoints + s, len, false);
+                                          continue;
+                                    }
+                              }
+                              if constexpr (vm_of_has_pair_adjoint_scalar_col_chunk<Of>::value) {
+                                    if (a_o.has_vars == false && b_o.has_vars && b_o.adjoints != nullptr) {
+                                          Of::adjoint_b_chunk_sv(result_adjoints + s, a_o.number, bv_ptr, result_values + s,
+                                                                 b_o.adjoints + s, len, false);
+                                          continue;
+                                    }
+                              }
+                              if constexpr (vm_of_has_pair_adjoint_scalar_a_chunk<Of>::value) {
+                                    if (a_o.has_vars && b_o.has_vars == false) {
+                                          sum_of_a += Of::adjoint_scalar_a_chunk_sv(result_adjoints + s, a_o.number, bv_ptr,
+                                                                                    result_values + s, len);
+                                          continue;
+                                    }
+                              }
+                        }
+                  }
+                  for (long i = s; i < e; i += 1L) {
                         const double av = of_reverse_needs_values<Of>::value ? a_o.value(i) : 0.0;
                         const double bv = of_reverse_needs_values<Of>::value ? b_o.value(i) : 0.0;
                         const double r = result_adjoints[i];

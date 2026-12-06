@@ -149,35 +149,74 @@ inline void reverse_of_one_elementwise_operand(const operand_run_by_chunks& o,
                                                const long elements,
                                                const long rows_of_a_chunk) {
 
-      if (!o.has_vars) return;
+      if (o.has_vars == false) return;
       double sum_of_the_scalar = 0.0;
-      //// (cut UN5, UN2's: a plain column of nodes, add_to_the_adjoint's own last case, its place chosen once)
       stan::math::vari* const* nodes = nullptr;
-      if (o.is_a_column && o.has_vars && o.of_operand == nullptr && o.replayed_operation < 0 && !o.reads_the_block
-          && o.vars == nullptr && o.plain_adds == nullptr && o.nodes != nullptr) {
-            nodes = o.nodes;
+      double* direct_adds = nullptr;
+      bool chunks_decide = false;
+      auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
+      if (o.is_a_column && o.of_operand == nullptr) {
+            if (o.replayed_operation >= 0) {
+                  if (o.replay_adjoints != nullptr) {
+                        direct_adds = o.replay_adjoints;
+                  }
+            } else if (o.reads_the_block && o.stride == 1 && o.block_gradient != nullptr) {
+                  direct_adds = o.block_gradient;
+                  if (o.rows_of_the_read > 0 && o.gradient_zeroed_where_first_written == false) {
+                        chunks_decide = (block != nullptr && o.rows_of_the_read == elements);
+                        if (chunks_decide == false) {
+                              o.zero_the_gradient_of_the_rows_where_first_written(0, o.rows_of_the_read);
+                              o.gradient_zeroed_where_first_written = true;
+                        }
+                  }
+            } else if (o.reads_the_block == false && o.vars == nullptr && o.plain_adds == nullptr && o.nodes != nullptr) {
+                  nodes = o.nodes;
+            }
       }
       for (long s = 0; s < elements; s += rows_of_a_chunk) {
             const long e = std::min(elements, s + rows_of_a_chunk);
+            const long len = e - s;
+            if (len <= 0) continue;
+            const bool assigned = chunks_decide
+                                  && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, direct_adds + s, len);
             if (o.is_a_column && o.kind_of_the_partial == 1) {
-                  //// (cut DV1: every row's partial the one number kept in the forward, the same product as from the store)
                   const double number = o.factor_of_the_partials;
-                  if (nodes != nullptr) {
-                        for (long i = s; i < e; i++) nodes[i]->adj_ += adjoints_of_the_result[i] * number;
+                  if (direct_adds != nullptr) {
+                        Eigen::Map<Eigen::Array<double, -1, 1>> dst(direct_adds + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result + s, len);
+                        if (assigned) {
+                              dst = res_adj * number;
+                        } else {
+                              dst += res_adj * number;
+                        }
+                  } else if (nodes != nullptr) {
+                        for (long i = s; i < e; i += 1L) nodes[i]->adj_ += adjoints_of_the_result[i] * number;
                   } else {
-                        for (long i = s; i < e; i++) o.add_to_the_adjoint(i, adjoints_of_the_result[i] * number);
+                        for (long i = s; i < e; i += 1L) o.add_to_the_adjoint(i, adjoints_of_the_result[i] * number);
                   }
-            } else if (o.is_a_column && nodes != nullptr) {
-                  for (long i = s; i < e; i++) nodes[i]->adj_ += adjoints_of_the_result[i] * o.partials[i];
+            } else if (o.is_a_column && direct_adds != nullptr && o.partials != nullptr) {
+                  Eigen::Map<Eigen::Array<double, -1, 1>> dst(direct_adds + s, len);
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result + s, len);
+                  const Eigen::Map<const Eigen::Array<double, -1, 1>> parts(o.partials + s, len);
+                  if (assigned) {
+                        dst = res_adj * parts;
+                  } else {
+                        dst += res_adj * parts;
+                  }
+            } else if (o.is_a_column && nodes != nullptr && o.partials != nullptr) {
+                  for (long i = s; i < e; i += 1L) nodes[i]->adj_ += adjoints_of_the_result[i] * o.partials[i];
             } else if (o.is_a_column) {
-                  for (long i = s; i < e; i++) o.add_to_the_adjoint(i, adjoints_of_the_result[i] * o.partials[i]);
-            } else {
-                  for (long i = s; i < e; i++) sum_of_the_scalar += adjoints_of_the_result[i] * o.partials[i];
+                  for (long i = s; i < e; i += 1L) o.add_to_the_adjoint(i, adjoints_of_the_result[i] * o.partials[i]);
+            } else if (o.partials != nullptr) {
+                  sum_of_the_scalar += (Eigen::Map<const Eigen::Array<double, -1, 1>>(adjoints_of_the_result + s, len)
+                                        * Eigen::Map<const Eigen::Array<double, -1, 1>>(o.partials + s, len))
+                                           .sum();
             }
       }
-      //// (cut DV2: times the scalar's factor, 1.0 for every scalar but divide(m, c)'s c, whose partials are the result's
-      ////  values and whose factor is -inv_c, functions/operator_division.hpp)
-      if (!o.is_a_column) o.node->adj_ += sum_of_the_scalar * o.factor_of_the_partials;
+      if (chunks_decide) {
+            o.gradient_zeroed_where_first_written = true;
+      }
+      if (o.is_a_column == false) o.node->adj_ += sum_of_the_scalar * o.factor_of_the_partials;
 
 }
 //// The one node of an elementwise function of var_value matrices, of up to three operands (the second and third

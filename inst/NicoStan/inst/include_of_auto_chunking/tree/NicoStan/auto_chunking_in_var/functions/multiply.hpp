@@ -14,6 +14,7 @@
 ////  stores, and the storage made once of a result of numbers)
 #include <NicoStan/auto_chunking_in_var/functions/rearrangement_run_by_chunks.hpp>
 #include <NicoStan/auto_chunking_in_var/functions/draws_of_an_rng_in_storage_made_once.hpp>
+#include <cstring>
 
 namespace nico {
 namespace chunked_functions {
@@ -39,6 +40,146 @@ struct multiply_run_by_chunks {
             (void)value;
             return a;
       }
+      static inline void value_chunk_vv(const double* const a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n)
+                  * Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+      }
+      static inline void value_chunk_vs(const double* const a,
+                                        const double b,
+                                        double* const out,
+                                        const long n) {
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n) * b;
+      }
+      static inline void value_chunk_sv(const double a,
+                                        const double* const b,
+                                        double* const out,
+                                        const long n) {
+            Eigen::Map<Eigen::Array<double, -1, 1>>(out, n)
+                = a * Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n);
+      }
+      static inline void adjoint_pair_chunk_vv(const double* const adj,
+                                               const double* const a,
+                                               const double* const b,
+                                               const double* const v,
+                                               double* const out_a,
+                                               double* const out_b,
+                                               const long n,
+                                               const bool assign_a,
+                                               const bool assign_b) {
+            (void)v;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> adj_arr(adj, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(a, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> da(out_a, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> db(out_b, n);
+            if (assign_a) {
+                  da = adj_arr * b_arr;
+            } else {
+                  da += adj_arr * b_arr;
+            }
+            if (assign_b) {
+                  db = adj_arr * a_arr;
+            } else {
+                  db += adj_arr * a_arr;
+            }
+      }
+      static inline void adjoint_a_chunk_vv(const double* const adj,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const v,
+                                            double* const out,
+                                            const long n,
+                                            const bool assign) {
+            (void)a;
+            (void)v;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> adj_arr(adj, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> b_arr(b, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> dst(out, n);
+            if (assign) {
+                  dst = adj_arr * b_arr;
+            } else {
+                  dst += adj_arr * b_arr;
+            }
+      }
+      static inline void adjoint_b_chunk_vv(const double* const adj,
+                                            const double* const a,
+                                            const double* const b,
+                                            const double* const v,
+                                            double* const out,
+                                            const long n,
+                                            const bool assign) {
+            (void)b;
+            (void)v;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> adj_arr(adj, n);
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> a_arr(a, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> dst(out, n);
+            if (assign) {
+                  dst = adj_arr * a_arr;
+            } else {
+                  dst += adj_arr * a_arr;
+            }
+      }
+      static inline void adjoint_a_chunk_vs(const double* const adj,
+                                            const double* const a,
+                                            const double b,
+                                            const double* const v,
+                                            double* const out,
+                                            const long n,
+                                            const bool assign) {
+            (void)a;
+            (void)v;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> adj_arr(adj, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> dst(out, n);
+            if (assign) {
+                  dst = adj_arr * b;
+            } else {
+                  dst += adj_arr * b;
+            }
+      }
+      static inline void adjoint_b_chunk_sv(const double* const adj,
+                                            const double a,
+                                            const double* const b,
+                                            const double* const v,
+                                            double* const out,
+                                            const long n,
+                                            const bool assign) {
+            (void)b;
+            (void)v;
+            const Eigen::Map<const Eigen::Array<double, -1, 1>> adj_arr(adj, n);
+            Eigen::Map<Eigen::Array<double, -1, 1>> dst(out, n);
+            if (assign) {
+                  dst = adj_arr * a;
+            } else {
+                  dst += adj_arr * a;
+            }
+      }
+      static inline double adjoint_scalar_a_chunk_sv(const double* const adj,
+                                                     const double a,
+                                                     const double* const b,
+                                                     const double* const v,
+                                                     const long n) {
+            (void)a;
+            (void)v;
+            return (Eigen::Map<const Eigen::Array<double, -1, 1>>(adj, n)
+                    * Eigen::Map<const Eigen::Array<double, -1, 1>>(b, n))
+                .sum();
+      }
+      static inline double adjoint_scalar_b_chunk_vs(const double* const adj,
+                                                     const double* const a,
+                                                     const double b,
+                                                     const double* const v,
+                                                     const long n) {
+            (void)b;
+            (void)v;
+            return (Eigen::Map<const Eigen::Array<double, -1, 1>>(adj, n)
+                    * Eigen::Map<const Eigen::Array<double, -1, 1>>(a, n))
+                .sum();
+      }
 
 };
 
@@ -59,7 +200,7 @@ inline double* values_of_an_operand_of_a_product(const X& x,
             double* const store = ac::numbers_of_the_evaluation(n);
             const double* const first = x.data();
             ac::for_each_chunk(n, [store, first](const long b, const long len) {
-                  for (long i = b; i < b + len; i++) store[i] = first[i];
+                  if (len > 0) std::memcpy(store + b, first + b, static_cast<std::size_t>(len) * sizeof(double));
             });
             return store;
       }

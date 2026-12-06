@@ -58,12 +58,67 @@ public:
             operand_run_by_chunks& b_ = operands_[1];
             double sum_of_a = 0.0;
             double sum_of_b = 0.0;
+            double* const a_adds
+                = (a_.has_vars && a_.is_a_column && a_.of_operand == nullptr && a_.replayed_operation < 0
+                   && a_.reads_the_block && a_.stride == 1 && a_.rows_of_the_read == 0)
+                      ? a_.block_gradient
+                      : static_cast<double*>(nullptr);
+            double* const b_adds
+                = (b_.has_vars && b_.is_a_column && b_.of_operand == nullptr && b_.replayed_operation < 0
+                   && b_.reads_the_block && b_.stride == 1 && b_.rows_of_the_read == 0)
+                      ? b_.block_gradient
+                      : static_cast<double*>(nullptr);
             for (long s = 0; s < elements_; s += rows_of_a_chunk_) {
                   const long e = std::min(elements_, s + rows_of_a_chunk_);
-                  for (long i = s; i < e; i++) {
+                  const long len = e - s;
+                  if (len <= 0) continue;
+                  if (a_.has_vars && a_.is_a_column && b_.has_vars && b_.is_a_column && a_adds != nullptr
+                      && b_adds != nullptr && values_of_b_ != nullptr) {
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> b_val(values_of_b_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_val(values_of_the_result_ + s, len);
+                        Eigen::Map<Eigen::Array<double, -1, 1>>(a_adds + s, len) += res_adj / b_val;
+                        Eigen::Map<Eigen::Array<double, -1, 1>>(b_adds + s, len) -= res_val * (res_adj / b_val);
+                        continue;
+                  }
+                  if (a_.has_vars && a_.is_a_column && b_.has_vars && b_.is_a_column == false && a_adds != nullptr
+                      && values_of_b_ == nullptr) {
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_val(values_of_the_result_ + s, len);
+                        Eigen::Map<Eigen::Array<double, -1, 1>>(a_adds + s, len) += res_adj / b_.number;
+                        sum_of_b -= (res_val * (res_adj / b_.number)).sum();
+                        continue;
+                  }
+                  if (a_.has_vars && a_.is_a_column && b_.has_vars == false && a_adds != nullptr) {
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result_ + s, len);
+                        if (values_of_b_ != nullptr) {
+                              Eigen::Map<Eigen::Array<double, -1, 1>>(a_adds + s, len)
+                                  += res_adj / Eigen::Map<const Eigen::Array<double, -1, 1>>(values_of_b_ + s, len);
+                        } else {
+                              Eigen::Map<Eigen::Array<double, -1, 1>>(a_adds + s, len) += res_adj / b_.number;
+                        }
+                        continue;
+                  }
+                  if (a_.has_vars && a_.is_a_column == false && b_.has_vars && b_.is_a_column && b_adds != nullptr
+                      && values_of_b_ != nullptr) {
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> b_val(values_of_b_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_val(values_of_the_result_ + s, len);
+                        sum_of_a += (res_adj / b_val).sum();
+                        Eigen::Map<Eigen::Array<double, -1, 1>>(b_adds + s, len) -= res_val * res_adj / b_val;
+                        continue;
+                  }
+                  if (a_.has_vars == false && b_.has_vars && b_.is_a_column && b_adds != nullptr
+                      && values_of_b_ != nullptr) {
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_adj(adjoints_of_the_result_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> b_val(values_of_b_ + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> res_val(values_of_the_result_ + s, len);
+                        Eigen::Map<Eigen::Array<double, -1, 1>>(b_adds + s, len) -= res_val * res_adj / b_val;
+                        continue;
+                  }
+                  for (long i = s; i < e; i += 1L) {
                         const double b_i = values_of_b_ != nullptr ? values_of_b_[i] : b_.number;
                         if (a_.has_vars && a_.is_a_column && b_.has_vars) {
-                              //// (stock :41-43: ret_div = ret.adj / m2; m1.adj += ret_div; m2.adj -= ret.val * ret_div)
                               const double ret_div = adjoints_of_the_result_[i] / b_i;
                               a_.add_to_the_adjoint(i, ret_div);
                               const double h = values_of_the_result_[i] * ret_div;
@@ -75,7 +130,6 @@ public:
                               continue;
                         }
                         if (a_.has_vars) {
-                              //// (stock: m1.adj += ret.adj / m2; s.adj += sum(ret.adj / m))
                               const double g = adjoints_of_the_result_[i] / b_i;
                               if (a_.is_a_column) {
                                     a_.add_to_the_adjoint(i, g);
@@ -84,7 +138,6 @@ public:
                               }
                         }
                         if (b_.has_vars) {
-                              //// (stock: m2.adj -= ret.val * ret.adj / m2)
                               const double h = values_of_the_result_[i] * adjoints_of_the_result_[i] / b_i;
                               if (b_.is_a_column) {
                                     b_.add_to_the_adjoint(i, -h);
@@ -94,8 +147,8 @@ public:
                         }
                   }
             }
-            if (a_.has_vars && !a_.is_a_column) a_.node->adj_ += sum_of_a;
-            if (b_.has_vars && !b_.is_a_column) b_.node->adj_ += sum_of_b;
+            if (a_.has_vars && a_.is_a_column == false) a_.node->adj_ += sum_of_a;
+            if (b_.has_vars && b_.is_a_column == false) b_.node->adj_ += sum_of_b;
 
       }
 
