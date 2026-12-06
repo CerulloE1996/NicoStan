@@ -78,59 +78,95 @@ public:
             }
             auto* const block = stan::math::internal::nicostan_nuisance_block_of_this_chain();
             const long last_start = ((free_values_ - 1) / rows_of_a_chunk_) * rows_of_a_chunk_;
-            for (long s = last_start; s >= 0; s -= rows_of_a_chunk_) {
+            for (long s = last_start; s >= 0L; s -= rows_of_a_chunk_) {
                   const long e = std::min(free_values_, s + rows_of_a_chunk_);
+                  const long len = e - s;
                   const bool assigned = the_chunks_decide
-                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, e - s);
-                  for (long p = e - 1; p >= s; p--) {
-                        const double v = y_.value(p);
-                        //// (cut EX3: tanh(v) from the forward, not taken again)
-                        // const double z = std::tanh(v);
-                        const double z = z_[p];
-                        if (j == i - 1) {
-                              //// (x(i, i) = sqrt(w), w = 1.0 - sum_sqs: w.adj = x(i, i).adj / (2 x(i, i)), sum_sqs.adj -= w.adj)
-                              const double x_ii = x_values_[i * K_ + i];
-                              sum_sqs_adj = 0.0 - x_adjoints_[i * K_ + i] / (2.0 * x_ii);
-                        }
-                        double z_adj = 0.0;
-                        if (j >= 1) {
-                              const double sum_sqs = sum_sqs_before_[p];
-                              const double r = std::sqrt(1.0 - sum_sqs);
-                              const long at = j * K_ + i;
-                              const double x_ij = x_values_[at];
-                              //// (sum_sqs after = sum_sqs + q: both take its adjoint; q = square(x(i, j)))
-                              double sum_sqs_adj_before = sum_sqs_adj;
-                              const double x_adj = x_adjoints_[at] + sum_sqs_adj * 2.0 * x_ij;
-                              //// (x(i, j) = z r)
-                              z_adj += x_adj * r;
-                              const double r_adj = x_adj * z;
-                              //// (r = sqrt(w), w = 1.0 - sum_sqs)
-                              const double w_adj = r_adj / (2.0 * r);
-                              sum_sqs_adj_before -= w_adj;
-                              if constexpr (Jacobian) {
-                                    //// (lp += 0.5 log1m(sum_sqs))
-                                    sum_sqs_adj_before += (lp_adj * 0.5) / (sum_sqs - 1.0);
+                                        && stan::math::internal::nicostan_zero_the_nuisance_gradient_first_written<true>(block, y_adds + s, len);
+                  if (y_adds != nullptr && assigned && y_.block_values != nullptr) {
+                        for (long p = e - 1L; p >= s; p -= 1L) {
+                              const double z = z_[p];
+                              if (j == i - 1L) {
+                                    const double x_ii = x_values_[i * K_ + i];
+                                    sum_sqs_adj = 0.0 - x_adjoints_[i * K_ + i] / (2.0 * x_ii);
                               }
-                              sum_sqs_adj = sum_sqs_adj_before;
-                        } else {
-                              //// (x(i, 0) is z itself; sum_sqs = square(x(i, 0)))
-                              z_adj = x_adjoints_[i] + sum_sqs_adj * 2.0 * z;
+                              double z_adj = 0.0;
+                              if (j >= 1L) {
+                                    const double sum_sqs = sum_sqs_before_[p];
+                                    const double r = std::sqrt(1.0 - sum_sqs);
+                                    const long at = j * K_ + i;
+                                    const double x_ij = x_values_[at];
+                                    double sum_sqs_adj_before = sum_sqs_adj;
+                                    const double x_adj = x_adjoints_[at] + sum_sqs_adj * 2.0 * x_ij;
+                                    z_adj += x_adj * r;
+                                    const double r_adj = x_adj * z;
+                                    const double w_adj = r_adj / (2.0 * r);
+                                    sum_sqs_adj_before -= w_adj;
+                                    if constexpr (Jacobian) {
+                                          sum_sqs_adj_before += (lp_adj * 0.5) / (sum_sqs - 1.0);
+                                    }
+                                    sum_sqs_adj = sum_sqs_adj_before;
+                              } else {
+                                    z_adj = x_adjoints_[i] + sum_sqs_adj * 2.0 * z;
+                              }
+                              y_adds[p] = z_adj;
+                              if (j > 0L) {
+                                    j -= 1L;
+                              } else {
+                                    i -= 1L;
+                                    j = i - 1L;
+                              }
                         }
+                        Eigen::Map<Eigen::Array<double, -1, 1>> g_arr(y_adds + s, len);
+                        const Eigen::Map<const Eigen::Array<double, -1, 1>> v_arr(y_.block_values + s, len);
                         if constexpr (Jacobian) {
-                              //// (corr_constrain's lp += sum(log1m(square(z))))
-                              z_adj += (lp_adj / (z * z - 1.0)) * 2.0 * z;
-                        }
-                        const double a_cosh = std::cosh(v);
-                        if (y_adds != nullptr) {
-                              if (assigned) y_adds[p] = z_adj / (a_cosh * a_cosh); else y_adds[p] += z_adj / (a_cosh * a_cosh);
+                              const Eigen::Map<const Eigen::Array<double, -1, 1>> z_arr(z_ + s, len);
+                              g_arr = g_arr / v_arr.cosh().square() - (2.0 * lp_adj) * z_arr;
                         } else {
-                              y_.add_to_the_adjoint(p, z_adj / (a_cosh * a_cosh));
+                              g_arr /= v_arr.cosh().square();
                         }
-                        if (j > 0) {
-                              j--;
-                        } else {
-                              i--;
-                              j = i - 1;
+                  } else {
+                        for (long p = e - 1L; p >= s; p -= 1L) {
+                              const double v = y_.value(p);
+                              const double z = z_[p];
+                              if (j == i - 1L) {
+                                    const double x_ii = x_values_[i * K_ + i];
+                                    sum_sqs_adj = 0.0 - x_adjoints_[i * K_ + i] / (2.0 * x_ii);
+                              }
+                              double z_adj = 0.0;
+                              if (j >= 1L) {
+                                    const double sum_sqs = sum_sqs_before_[p];
+                                    const double r = std::sqrt(1.0 - sum_sqs);
+                                    const long at = j * K_ + i;
+                                    const double x_ij = x_values_[at];
+                                    double sum_sqs_adj_before = sum_sqs_adj;
+                                    const double x_adj = x_adjoints_[at] + sum_sqs_adj * 2.0 * x_ij;
+                                    z_adj += x_adj * r;
+                                    const double r_adj = x_adj * z;
+                                    const double w_adj = r_adj / (2.0 * r);
+                                    sum_sqs_adj_before -= w_adj;
+                                    if constexpr (Jacobian) {
+                                          sum_sqs_adj_before += (lp_adj * 0.5) / (sum_sqs - 1.0);
+                                    }
+                                    sum_sqs_adj = sum_sqs_adj_before;
+                              } else {
+                                    z_adj = x_adjoints_[i] + sum_sqs_adj * 2.0 * z;
+                              }
+                              if constexpr (Jacobian) {
+                                    z_adj += (lp_adj / (z * z - 1.0)) * 2.0 * z;
+                              }
+                              const double a_cosh = std::cosh(v);
+                              if (y_adds != nullptr) {
+                                    if (assigned) y_adds[p] = z_adj / (a_cosh * a_cosh); else y_adds[p] += z_adj / (a_cosh * a_cosh);
+                              } else {
+                                    y_.add_to_the_adjoint(p, z_adj / (a_cosh * a_cosh));
+                              }
+                              if (j > 0L) {
+                                    j -= 1L;
+                              } else {
+                                    i -= 1L;
+                                    j = i - 1L;
+                              }
                         }
                   }
             }
@@ -192,49 +228,78 @@ void cholesky_corr_constrain_by_chunks(const T& y,
       //// (cut EX3: every z = tanh(y_p) kept for the reverse, as stock's z keeps its value)
       double* const z_of_the_forward = ac::numbers_of_the_evaluation(free_values);
       //// (x's zeros above the diagonal, and every adjoint zero, chunk by chunk over x's K K elements; x(0, 0) = 1)
-      for (long s = 0; s < elements_of_x; s += elements_of_a_chunk) {
-            const long e = std::min(elements_of_x, s + elements_of_a_chunk);
-            for (long q = s; q < e; q++) {
-                  x_values[q] = 0.0;
-                  x_adjoints[q] = 0.0;
-            }
+      for (long s = 0L; s < elements_of_x; s += elements_of_a_chunk) {
+            const long len = std::min(elements_of_x - s, elements_of_a_chunk);
+            Eigen::Map<Eigen::Array<double, -1, 1>>(x_values + s, len).setZero();
+            Eigen::Map<Eigen::Array<double, -1, 1>>(x_adjoints + s, len).setZero();
       }
       x_values[0] = 1.0;
-      //// (Stan's forward loop, row i = 1 to K - 1, column j = 0 to i - 1 in each, chunk by chunk over the free values;
-      ////  corr_constrain's Jacobian terms and the loop's, each summed into one number)
       double jacobian_of_corr_constrain = 0.0;
       double jacobian_of_the_loop = 0.0;
-      long i = 1;
-      long j = 0;
+      long i = 1L;
+      long j = 0L;
       double sum_sqs = 0.0;
-      for (long s = 0; s < free_values; s += rows_of_a_chunk) {
+      for (long s = 0L; s < free_values; s += rows_of_a_chunk) {
             const long e = std::min(free_values, s + rows_of_a_chunk);
-            fill_the_rows_of(y_o, y, s, e - s);
-            for (long p = s; p < e; p++) {
-                  const double z = std::tanh(y_o.value(p));
-                  z_of_the_forward[p] = z;
+            const long len = e - s;
+            fill_the_rows_of(y_o, y, s, len);
+            if constexpr (stan::is_stan_scalar<std::decay_t<T>>::value == false) {
+                  const auto y_arr = values_of_the_chunk(y_o, y, s, len);
+                  Eigen::Map<Eigen::Array<double, -1, 1>> z_arr(z_of_the_forward + s, len);
+                  z_arr = y_arr.tanh();
                   if constexpr (Jacobian) {
-                        jacobian_of_corr_constrain += stan::math::log1m(z * z);
+                        jacobian_of_corr_constrain += (-z_arr.square()).log1p().sum();
                   }
-                  if (j == 0) {
-                        x_values[i] = z;
-                        sum_sqs = z * z;
-                        sum_sqs_before[p] = 0.0;
-                  } else {
-                        if constexpr (Jacobian) {
-                              jacobian_of_the_loop += 0.5 * stan::math::log1m(sum_sqs);
+                  for (long p = s; p < e; p += 1L) {
+                        const double z = z_of_the_forward[p];
+                        if (j == 0L) {
+                              x_values[i] = z;
+                              sum_sqs = z * z;
+                              sum_sqs_before[p] = 0.0;
+                        } else {
+                              if constexpr (Jacobian) {
+                                    jacobian_of_the_loop += 0.5 * stan::math::log1m(sum_sqs);
+                              }
+                              sum_sqs_before[p] = sum_sqs;
+                              const double x_ij = z * std::sqrt(1.0 - sum_sqs);
+                              x_values[j * K + i] = x_ij;
+                              sum_sqs += x_ij * x_ij;
                         }
-                        sum_sqs_before[p] = sum_sqs;
-                        const double x_ij = z * std::sqrt(1.0 - sum_sqs);
-                        x_values[j * K + i] = x_ij;
-                        sum_sqs += x_ij * x_ij;
+                        if (j == i - 1L) {
+                              x_values[i * K + i] = std::sqrt(1.0 - sum_sqs);
+                              i += 1L;
+                              j = 0L;
+                        } else {
+                              j += 1L;
+                        }
                   }
-                  if (j == i - 1) {
-                        x_values[i * K + i] = std::sqrt(1.0 - sum_sqs);
-                        i++;
-                        j = 0;
-                  } else {
-                        j++;
+            } else {
+                  for (long p = s; p < e; p += 1L) {
+                        const double z = std::tanh(y_o.value(p));
+                        z_of_the_forward[p] = z;
+                        if constexpr (Jacobian) {
+                              jacobian_of_corr_constrain += stan::math::log1m(z * z);
+                        }
+                        if (j == 0L) {
+                              x_values[i] = z;
+                              sum_sqs = z * z;
+                              sum_sqs_before[p] = 0.0;
+                        } else {
+                              if constexpr (Jacobian) {
+                                    jacobian_of_the_loop += 0.5 * stan::math::log1m(sum_sqs);
+                              }
+                              sum_sqs_before[p] = sum_sqs;
+                              const double x_ij = z * std::sqrt(1.0 - sum_sqs);
+                              x_values[j * K + i] = x_ij;
+                              sum_sqs += x_ij * x_ij;
+                        }
+                        if (j == i - 1L) {
+                              x_values[i * K + i] = std::sqrt(1.0 - sum_sqs);
+                              i += 1L;
+                              j = 0L;
+                        } else {
+                              j += 1L;
+                        }
                   }
             }
       }
