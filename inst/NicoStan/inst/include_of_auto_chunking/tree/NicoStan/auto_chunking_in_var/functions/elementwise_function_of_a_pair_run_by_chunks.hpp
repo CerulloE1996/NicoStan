@@ -40,6 +40,58 @@ struct of_gives_stans_own_pair_adds<Of, std::void_t<decltype(Of::adjoints_of_a_a
                                                                                       std::declval<double&>(),
                                                                                       std::declval<double&>()))>>
     : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_pair_value_chunk : std::false_type {};
+template <typename Of>
+struct of_has_pair_value_chunk<Of, std::void_t<decltype(Of::value_chunk_vv(static_cast<const double*>(nullptr),
+                                                                           static_cast<const double*>(nullptr),
+                                                                           static_cast<double*>(nullptr),
+                                                                           0L)),
+                                               decltype(Of::value_chunk_vs(static_cast<const double*>(nullptr),
+                                                                           0.0,
+                                                                           static_cast<double*>(nullptr),
+                                                                           0L)),
+                                               decltype(Of::value_chunk_sv(0.0,
+                                                                           static_cast<const double*>(nullptr),
+                                                                           static_cast<double*>(nullptr),
+                                                                           0L))>>
+    : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_pair_adjoint_a_chunk : std::false_type {};
+template <typename Of>
+struct of_has_pair_adjoint_a_chunk<Of, std::void_t<decltype(Of::adjoint_a_chunk_vv(static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<double*>(nullptr),
+                                                                                   0L,
+                                                                                   false)),
+                                                   decltype(Of::adjoint_a_chunk_vs(static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   0.0,
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<double*>(nullptr),
+                                                                                   0L,
+                                                                                   false))>>
+    : std::true_type {};
+template <typename Of, typename = void>
+struct of_has_pair_adjoint_b_chunk : std::false_type {};
+template <typename Of>
+struct of_has_pair_adjoint_b_chunk<Of, std::void_t<decltype(Of::adjoint_b_chunk_vv(static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<double*>(nullptr),
+                                                                                   0L,
+                                                                                   false)),
+                                                   decltype(Of::adjoint_b_chunk_sv(static_cast<const double*>(nullptr),
+                                                                                   0.0,
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<const double*>(nullptr),
+                                                                                   static_cast<double*>(nullptr),
+                                                                                   0L,
+                                                                                   false))>>
+    : std::true_type {};
 
 //// (each partial is taken in the reverse, from the row's a, b and value, Stan's own partials of that name: no stored
 ////  partials, the same maths computed once)
@@ -151,7 +203,29 @@ public:
                   ////  a's in place with b holding no vars; each loop makes the same adds, from the same partials or
                   ////  Stan's own adds, as the loop of every element below, which keeps every other case)
                   if (a_gradient != nullptr && b_gradient != nullptr) {
-                        for (long i = s; i < e; i++) {
+                        if constexpr (of_has_pair_adjoint_a_chunk<Of>::value && of_has_pair_adjoint_b_chunk<Of>::value) {
+                              if (a_values != nullptr && b_values != nullptr) {
+                                    const long chunk_len = e - s;
+                                    const bool disjoint_spans = (b_gradient + e <= a_gradient + s)
+                                                                || (a_gradient + e <= b_gradient + s);
+                                    Of::adjoint_a_chunk_vv(result_adjoints_ + s,
+                                                           a_values + s,
+                                                           b_values + s,
+                                                           result_values_ + s,
+                                                           a_gradient + s,
+                                                           chunk_len,
+                                                           a_assigns);
+                                    Of::adjoint_b_chunk_vv(result_adjoints_ + s,
+                                                           a_values + s,
+                                                           b_values + s,
+                                                           result_values_ + s,
+                                                           b_gradient + s,
+                                                           chunk_len,
+                                                           b_assigns && disjoint_spans);
+                                    continue;
+                              }
+                        }
+                        for (long i = s; i < e; i += 1L) {
                               const double av = a_values[i];
                               const double bv = b_values[i];
                               const double r = result_adjoints_[i];
@@ -178,8 +252,32 @@ public:
                         }
                         continue;
                   }
-                  if (a_gradient != nullptr && !b_.has_vars) {
-                        for (long i = s; i < e; i++) {
+                  if (a_gradient != nullptr && b_.has_vars == false) {
+                        if constexpr (of_has_pair_adjoint_a_chunk<Of>::value) {
+                              if (a_values != nullptr) {
+                                    const long chunk_len = e - s;
+                                    if (b_values != nullptr) {
+                                          Of::adjoint_a_chunk_vv(result_adjoints_ + s,
+                                                                 a_values + s,
+                                                                 b_values + s,
+                                                                 result_values_ + s,
+                                                                 a_gradient + s,
+                                                                 chunk_len,
+                                                                 a_assigns);
+                                          continue;
+                                    } else if (b_.is_a_column == false) {
+                                          Of::adjoint_a_chunk_vs(result_adjoints_ + s,
+                                                                 a_values + s,
+                                                                 b_.number,
+                                                                 result_values_ + s,
+                                                                 a_gradient + s,
+                                                                 chunk_len,
+                                                                 a_assigns);
+                                          continue;
+                                    }
+                              }
+                        }
+                        for (long i = s; i < e; i += 1L) {
                               const double av = a_values[i];
                               const double bv = b_values != nullptr ? b_values[i] : b_.value(i);
                               const double r = result_adjoints_[i];
@@ -192,8 +290,32 @@ public:
                         continue;
                   }
                   //// (cut PR1: the mirror, b's adds in place with a holding no vars, the same add as b's line below)
-                  if (b_gradient != nullptr && !a_.has_vars) {
-                        for (long i = s; i < e; i++) {
+                  if (b_gradient != nullptr && a_.has_vars == false) {
+                        if constexpr (of_has_pair_adjoint_b_chunk<Of>::value) {
+                              if (b_values != nullptr) {
+                                    const long chunk_len = e - s;
+                                    if (a_values != nullptr) {
+                                          Of::adjoint_b_chunk_vv(result_adjoints_ + s,
+                                                                 a_values + s,
+                                                                 b_values + s,
+                                                                 result_values_ + s,
+                                                                 b_gradient + s,
+                                                                 chunk_len,
+                                                                 b_assigns);
+                                          continue;
+                                    } else if (a_.is_a_column == false) {
+                                          Of::adjoint_b_chunk_sv(result_adjoints_ + s,
+                                                                 a_.number,
+                                                                 b_values + s,
+                                                                 result_values_ + s,
+                                                                 b_gradient + s,
+                                                                 chunk_len,
+                                                                 b_assigns);
+                                          continue;
+                                    }
+                              }
+                        }
+                        for (long i = s; i < e; i += 1L) {
                               const double av = a_values != nullptr ? a_values[i] : a_.value(i);
                               const double bv = b_values[i];
                               const double r = result_adjoints_[i];
@@ -456,17 +578,27 @@ Result elementwise_of_a_pair_by_chunks(const A& a,
             ////  no element pays value()'s tests; a scalar operand is its one number, chosen at compile time)
             const auto a_of_the_chunk = values_of_the_chunk(a_o, a, s, n);
             const auto b_of_the_chunk = values_of_the_chunk(b_o, b, s, n);
-            for (long i = 0; i < n; i++) {
-                  const double av = [&]() -> double {
-                        if constexpr (stan::is_stan_scalar<std::decay_t<A>>::value) return a_of_the_chunk;
-                        else return a_of_the_chunk[i];
-                  }();
-                  const double bv = [&]() -> double {
-                        if constexpr (stan::is_stan_scalar<std::decay_t<B>>::value) return b_of_the_chunk;
-                        else return b_of_the_chunk[i];
-                  }();
-                  result_values[s + i] = Of::value(av, bv);
-                  result_adjoints[s + i] = 0.0;
+            Eigen::Map<Eigen::Array<double, -1, 1>>(result_adjoints + s, n).setZero();
+            constexpr bool a_is_scalar = stan::is_stan_scalar<std::decay_t<A>>::value;
+            constexpr bool b_is_scalar = stan::is_stan_scalar<std::decay_t<B>>::value;
+            if constexpr (of_has_pair_value_chunk<Of>::value && (a_is_scalar == false) && (b_is_scalar == false)) {
+                  Of::value_chunk_vv(a_of_the_chunk.data(), b_of_the_chunk.data(), result_values + s, n);
+            } else if constexpr (of_has_pair_value_chunk<Of>::value && (a_is_scalar == false) && b_is_scalar) {
+                  Of::value_chunk_vs(a_of_the_chunk.data(), b_of_the_chunk, result_values + s, n);
+            } else if constexpr (of_has_pair_value_chunk<Of>::value && a_is_scalar && (b_is_scalar == false)) {
+                  Of::value_chunk_sv(a_of_the_chunk, b_of_the_chunk.data(), result_values + s, n);
+            } else {
+                  for (long i = 0; i < n; i += 1L) {
+                        const double av = [&]() -> double {
+                              if constexpr (a_is_scalar) return a_of_the_chunk;
+                              else return a_of_the_chunk[i];
+                        }();
+                        const double bv = [&]() -> double {
+                              if constexpr (b_is_scalar) return b_of_the_chunk;
+                              else return b_of_the_chunk[i];
+                        }();
+                        result_values[s + i] = Of::value(av, bv);
+                  }
             }
       }
       (void)(new node_of_an_elementwise_function_of_a_pair_run_by_chunks<Of>(a_o, b_o, result_values, result_adjoints,
