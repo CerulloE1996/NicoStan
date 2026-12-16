@@ -3490,3 +3490,13 @@ NicoStan has one author, who is also its only contributor (see [How to cite Nico
 and is licensed under GPL-3 (see [LICENSE](LICENSE)).
 Package citation metadata is provided in [CITATION.cff](CITATION.cff),
 and the references above are available as a [BibTeX file](docs/references.bib).
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## The NicoStan logo
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+The NicoStan logo is a portrait of the aforementioned cat, who is called Nico.
+It was specially designed, from a photo of Nico, by [Lucy & Lola](https://lucyandlolashop.com),
+a small pet portrait and embroidery business based in Cambridge (UK); many thanks to Lucy & Lola for making it.

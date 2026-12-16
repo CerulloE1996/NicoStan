@@ -586,3 +586,10 @@ and the network meta-analysis of test accuracy), and the example models, are in 
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## The NicoStan logo
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+The NicoStan logo is a portrait of the aforementioned cat, who is called Nico.
+It was specially designed, from a photo of Nico, by [Lucy & Lola](https://lucyandlolashop.com),
+a small pet portrait and embroidery business based in Cambridge (UK); many thanks to Lucy & Lola for making it.
