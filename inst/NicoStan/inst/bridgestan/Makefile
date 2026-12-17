@@ -49,12 +49,20 @@ STAN_FLAGS=$(STAN_FLAG_THREADS)$(STAN_FLAG_OPENCL)$(STAN_FLAG_HESS)$(STAN_FLAG_A
 
 BRIDGE_DEPS = $(SRC)bridgestan.cpp $(SRC)bridgestan.h $(SRC)model_rng.cpp $(SRC)model_rng.hpp $(SRC)bridgestanR.cpp $(SRC)bridgestanR.h $(SRC)callback_stream.hpp
 BRIDGE_O = $(patsubst %.cpp,%$(STAN_FLAGS).o,$(SRC)bridgestan.cpp)
+## (NicoStan: the bridge object, built once per engine id and given to every model's link line, builds every closing's
+##  kernel; each model's object only declares them (NICOSTAN_CLOSING_KERNEL_BUILT_ONCE, kernels_on_numbers_part_c.hpp))
+$(BRIDGE_O) : override CPPFLAGS += -DNICOSTAN_THE_BRIDGE_OBJECT_BUILDS_EVERY_CLOSING_KERNEL
 
-$(BRIDGE_O) : $(BRIDGE_DEPS)
+## (NicoStan: one writer per bridge object via flock on $@.lock; re-test freshness under the lock against BRIDGE_DEPS and .d,
+##  compile to a per-process file and move .d then .o onto the target atomically, removing per-process files on failure)
+$(BRIDGE_O) : $(BRIDGE_DEPS) $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),$(if $(wildcard $(BRIDGE_O:.o=.d)),,nicostan_missing_bridge_depfile))
 	@echo ''
 	@echo '--- Compiling Stan bridge C++ code ---'
 	@mkdir -p $(dir $@)
-	$(COMPILE.cpp) $(OUTPUT_OPTION) $(LDLIBS) $<
+	exec 9>>"$@.lock" && flock 9 && tmp_o="$(@:.o=)_of_process_$$$$.o" && tmp_d="$(@:.o=)_of_process_$$$$.d" && dep="$(@:.o=.d)" && trap 'rm -f "$$tmp_o" "$$tmp_d"' EXIT && trap 'rm -f "$$tmp_o" "$$tmp_d"; exit 130' INT && trap 'rm -f "$$tmp_o" "$$tmp_d"; exit 143' TERM && trap 'rm -f "$$tmp_o" "$$tmp_d"; exit 129' HUP && { need=0; if [ ! -s "$@" ] $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),|| [ ! -s "$$dep" ]); then need=1; else for p in $(BRIDGE_DEPS); do if [ ! -e "$$p" ] || [ "$$p" -nt "$@" ]; then need=1; break; fi; done; if [ "$$need" -eq 0 ] && [ -f "$$dep" ]; then awk -v tgt="$@" '{ sub(/\r$$/, ""); cont = sub(/\\$$/, ""); buf = (buf == "" ? $$0 : buf " " $$0); if (cont) next; if (buf ~ /^[ \t]*($$|#)/) { buf = ""; next } if (!match(buf, /:([ \t]|$$)/)) exit 1; lhs = substr(buf, 1, RSTART - 1); gsub(/^[ \t]+|[ \t]+$$/, "", lhs); sub(/^\.\//, "", lhs); sub(/^\.\//, "", tgt); if (lhs != tgt) exit 1; rest = substr(buf, RSTART + 1); n = split(rest, a, /[ \t]+/); for (i = 1; i <= n; i++) if (a[i] != "") print a[i]; exit 0 }' "$$dep" | { seen=0; while IFS= read -r p; do seen=1; if [ ! -e "$$p" ] || [ "$$p" -nt "$@" ]; then exit 1; fi; done; [ "$$seen" -eq 1 ]; } || need=1; fi; fi; [ "$$need" -eq 0 ] && exit 0; rc=0; $(COMPILE.cpp) $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),-MT $@ -MF $(@:.o=)_of_process_$$$$.d) -o $(@:.o=)_of_process_$$$$.o $(LDLIBS) $< && $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),mv -f $(@:.o=)_of_process_$$$$.d $(@:.o=.d) &&) mv -f $(@:.o=)_of_process_$$$$.o $@ || rc=$$?; rm -f "$$tmp_o" "$$tmp_d"; exit $$rc; }
+-include $(BRIDGE_O:.o=.d)
+.PHONY: nicostan_missing_bridge_depfile
+nicostan_missing_bridge_depfile: ;
 
 
 ifneq ($(findstring allow-undefined,$(STANCFLAGS)),)

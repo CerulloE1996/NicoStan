@@ -452,14 +452,39 @@ R_fn_bridge_memory_patch_bridge_object_modes <-  function(makefile) {
       }
       ## (the compiler writes every header the bridge object includes into its .d file, which make reads back:
       ##  the object is built again when any of them changes, the overlay and NicoStan's headers included)
-      recipe <-  "\t$(COMPILE.cpp) $(OUTPUT_OPTION) $(LDLIBS) $<"
+      recipe <-  paste0("\texec 9>>\"$@.lock\" && flock 9 && tmp_o=\"$(@:.o=)_of_process_$$$$.o\" && ",
+                        "tmp_d=\"$(@:.o=)_of_process_$$$$.d\" && dep=\"$(@:.o=.d)\" && ",
+                        "trap 'rm -f \"$$tmp_o\" \"$$tmp_d\"' EXIT && ",
+                        "trap 'rm -f \"$$tmp_o\" \"$$tmp_d\"; exit 130' INT && ",
+                        "trap 'rm -f \"$$tmp_o\" \"$$tmp_d\"; exit 143' TERM && ",
+                        "trap 'rm -f \"$$tmp_o\" \"$$tmp_d\"; exit 129' HUP && ",
+                        "{ need=0; if [ ! -s \"$@\" ] $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),|| [ ! -s \"$$dep\" ]); ",
+                        "then need=1; else for p in $(BRIDGE_DEPS); do if [ ! -e \"$$p\" ] || [ \"$$p\" -nt \"$@\" ]; ",
+                        "then need=1; break; fi; done; if [ \"$$need\" -eq 0 ] && [ -f \"$$dep\" ]; then ",
+                        "awk -v tgt=\"$@\" '{ sub(/\\r$$/, \"\"); cont = sub(/\\\\$$/, \"\"); ",
+                        "buf = (buf == \"\" ? $$0 : buf \" \" $$0); if (cont) next; ",
+                        "if (buf ~ /^[ \\t]*($$|#)/) { buf = \"\"; next } ",
+                        "if (!match(buf, /:([ \\t]|$$)/)) exit 1; lhs = substr(buf, 1, RSTART - 1); ",
+                        "gsub(/^[ \\t]+|[ \\t]+$$/, \"\", lhs); sub(/^\\.\\//, \"\", lhs); ",
+                        "sub(/^\\.\\//, \"\", tgt); if (lhs != tgt) exit 1; ",
+                        "rest = substr(buf, RSTART + 1); n = split(rest, a, /[ \\t]+/); ",
+                        "for (i = 1; i <= n; i++) if (a[i] != \"\") print a[i]; exit 0 }' \"$$dep\" | ",
+                        "{ seen=0; while IFS= read -r p; do seen=1; if [ ! -e \"$$p\" ] || [ \"$$p\" -nt \"$@\" ]; ",
+                        "then exit 1; fi; done; [ \"$$seen\" -eq 1 ]; } || need=1; fi; fi; ",
+                        "[ \"$$need\" -eq 0 ] && exit 0; rc=0; ",
+                        "$(COMPILE.cpp) $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),-MT $@ -MF $(@:.o=)_of_process_$$$$.d) ",
+                        "-o $(@:.o=)_of_process_$$$$.o $(LDLIBS) $< && ",
+                        "$(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),mv -f $(@:.o=)_of_process_$$$$.d $(@:.o=.d) &&) ",
+                        "mv -f $(@:.o=)_of_process_$$$$.o $@ || rc=$$?; rm -f \"$$tmp_o\" \"$$tmp_d\"; exit $$rc; }")
       recipe_position <-  which(lines == recipe)
-      if (length(recipe_position) != 1 || recipe_position < position) {
+      if (length(recipe_position) != 1 || recipe_position < position ||
+          recipe_position + 1L > length(lines) || lines[recipe_position + 1L] != "-include $(BRIDGE_O:.o=.d)") {
             stop("Unexpected BridgeStan bridge-object recipe: ", makefile)
       }
-      lines[recipe_position] <-  paste("\t$(COMPILE.cpp) -MMD -MP $(OUTPUT_OPTION) $(LDLIBS) $<",
-                                       "",
-                                       "-include $(BRIDGE_O:.o=.d)",
+      lines[recipe_position] <-  paste(recipe,
+                                       "NICOSTAN_BRIDGE_DEP_FLAGS := $(strip $(if $(filter -MMD,$(CPPFLAGS) $(CXXFLAGS)),,-MMD) $(if $(filter -MP,$(CPPFLAGS) $(CXXFLAGS)),,-MP))",
+                                       "$(BRIDGE_O) : override CPPFLAGS += $(NICOSTAN_BRIDGE_DEP_FLAGS)",
+                                       "$(BRIDGE_O) : $(if $(wildcard $(BRIDGE_O:.o=.d)),,nicostan_missing_bridge_depfile)",
                                        sep = "\n")
       lines[position] <-  paste(
             "NICOSTAN_BRIDGE_FLAGS = $(CPPFLAGS) $(CXXFLAGS)",
