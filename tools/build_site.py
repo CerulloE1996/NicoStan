@@ -429,7 +429,7 @@ benchmark_models = [
     ("Quad-latent-class comorbidity multivariate ordinal probit model (4LC-MVOP)", "four_class_LC_MVOP"),
     ("Network meta-analysis of test accuracy (ordinal-bivariate model, Cerullo et al, 2025, "
      "fixed-effects cutpoints)",
-     "network_meta_analysis_Xu_fixed_cutpoints"),
+     "network_meta_analysis_ord_biv_fixed_cutpoints"),
 ]
 kinds_of_benchmark_file = [("unchunked, with Stan's fused functions",
                             "_unchunked_no_loops_over_N_with_Stan_fused_functions.stan"),

@@ -7,7 +7,8 @@
 [How is NicoStan different to Stan?](#how-is-nicostan-different-to-stan) ·
 [Installation](#installation) ·
 [Compatibility across devices](#compatibility-across-devices) ·
-[A first example](#a-first-example)
+[A first example](#a-first-example) ·
+[Use of AI](#use-of-ai)
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
@@ -1239,11 +1240,11 @@ design (which tests each study has, and the proportion of missing thresholds of 
 
 MetaOrdDTA prepares the data and the priors exactly as it gives them to Stan
 (`MetaOrd_model$new(..., compile = FALSE)`: nothing is compiled or fitted by MetaOrdDTA here).
-NicoStan then fits MetaOrdDTA's Stan model, `DTA_NMA_Nyaga_Xu_FIXEDthr.stan`
-([on GitHub](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr.stan)),
+NicoStan then fits MetaOrdDTA's Stan model, `DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan`
+([on GitHub](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan)),
 with its `#include` files from MetaOrdDTA's `stan_functions` folder.
 The full R script,
-`inst/examples/Run_network_meta_analysis_of_test_accuracy_Xu_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R`,
+`inst/examples/Run_network_meta_analysis_of_test_accuracy_ord_biv_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R`,
 reads the data and then fits the model in five steps: (a) the priors; (b) the nuisance parameters; (c) the
 initial values; (d) the layouts; and (e) the fit and its summaries.
 
@@ -1262,7 +1263,7 @@ model_MetaOrdDTA <-  MetaOrdDTA::MetaOrd_model$new(x                            
                                                    indicator_index_test_in_study  = indicator_index_test_in_study,
                                                    intercept_only                 = TRUE,
                                                    network                        = TRUE,
-                                                   model_parameterisation         = "Xu",
+                                                   model_parameterisation         = "ord_biv",
                                                    random_thresholds              = FALSE,
                                                    Dirichlet_random_effects_type  = "fixed",
                                                    n_chains                       = 4,
@@ -1336,12 +1337,12 @@ main parameters with standard HMC.
 
 
 NicoStan writes the version of the model with these two blocks held by NicoStan
-(`DTA_NMA_Nyaga_Xu_FIXEDthr_nico_reduce_sum.stan`, next to the model; the rest of the model is unchanged), and
+(`DTA_NMA_Nyaga_ord_biv_FIXEDthr_nico_reduce_sum.stan`, next to the model; the rest of the model is unchanged), and
 the `#include` files are found with `stanc_args`:
 
 ```r
-Stan_model_file_path <-  file.path(tempdir(), "DTA_NMA_Nyaga_Xu_FIXEDthr.stan")
-file.copy(from = system.file("stan_models", "stan_models_NMA", "DTA_NMA_Nyaga_Xu_FIXEDthr.stan",
+Stan_model_file_path <-  file.path(tempdir(), "DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan")
+file.copy(from = system.file("stan_models", "stan_models_NMA", "DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan",
                              package = "MetaOrdDTA"),
           to = Stan_model_file_path, overwrite = TRUE)
 Stan_functions_folder <-  system.file("stan_functions", package = "MetaOrdDTA")
@@ -1408,7 +1409,7 @@ Note that when the layouts are left out (or set to `NULL`), NicoStan finds them 
 
 MetaOrdDTA also has its own NicoStan option, `model_MetaOrdDTA$sample(algorithm = "NicoStan", NicoStan_args =
 list(...))`, which names the nuisance blocks of its own models by itself and fits the nico::math (AVX) version of
-the model with the fused nico_ functions (`DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan`).
+the model with the fused nico_ functions (`DTA_NMA_Nyaga_ord_biv_FIXEDthr_NicoStan_fused_AVX.stan`).
 This example calls NicoStan directly instead, so that every step is shown.
 
 ### The example models
@@ -1436,7 +1437,7 @@ order and any number, as in the worked examples above; NicoStan never chooses th
 | Robust Student-t regression | none | [robust_regression_t4.stan](inst/examples/models/robust_regression_t4.stan) | [robust_regression_t4_avx.stan](inst/examples/models/robust_regression_t4_avx.stan) (`nico_log1p`) | - | [Run_robust_t4_regression.R](inst/examples/Run_robust_t4_regression.R) (N = 250, 1000, 3000) |
 | Gaussian process regression (marginal) | none (the latent GP is integrated out) | [Gaussian_process.stan](inst/examples/models/Gaussian_process.stan) | [Gaussian_process_avx.stan](inst/examples/models/Gaussian_process_avx.stan) (`nico_exp`) | - | [Run_Gaussian_process.R](inst/examples/Run_Gaussian_process.R) (N = 40, 80, 160) |
 | One-class multivariate ordered probit (the real NHANES data of the [hexbin](https://cran.r-project.org/package=hexbin) package) | `u_raw[N]` (row vectors) | - | - | `one_class_MVOP_with_the_fused_GHK_log_likelihood.stan` (NicoSIMD's fused GHK function) | `Run_one_class_MVOP_with_the_fused_GHK_log_likelihood_and_BayesMVP.R` (N = 9575) |
-| Network meta-analysis of test accuracy, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)) with fixed-effects cutpoints ([MetaOrdDTA](https://github.com/CerulloE1996/MetaOrdDTA)) | `beta_eta_z`, `beta_delta_z_vec` | [DTA_NMA_Nyaga_Xu_FIXEDthr.stan](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr.stan) (in MetaOrdDTA) | - | [DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_Xu_FIXEDthr_NicoStan_fused_AVX.stan) (in MetaOrdDTA) | `Run_network_meta_analysis_of_test_accuracy_Xu_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R` (simulated data, 80 studies) |
+| Network meta-analysis of test accuracy, ordinal-bivariate model ([Cerullo et al, 2025](https://arxiv.org/abs/2505.23393)) with fixed-effects cutpoints ([MetaOrdDTA](https://github.com/CerulloE1996/MetaOrdDTA)) | `beta_eta_z`, `beta_delta_z_vec` | [DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_ord_biv_FIXEDthr.stan) (in MetaOrdDTA) | - | [DTA_NMA_Nyaga_ord_biv_FIXEDthr_NicoStan_fused_AVX.stan](https://github.com/CerulloE1996/MetaOrdDTA/blob/main/inst/stan_models/stan_models_NMA/DTA_NMA_Nyaga_ord_biv_FIXEDthr_NicoStan_fused_AVX.stan) (in MetaOrdDTA) | `Run_network_meta_analysis_of_test_accuracy_ord_biv_fixed_cutpoints_with_MetaOrdDTA_and_NicoStan.R` (simulated data, 80 studies) |
 
 
 The one-class multivariate ordered probit has no Stan::math version, because Stan has no fused GHK function;
@@ -3428,6 +3429,35 @@ The cache-aware chunking of BayesMVP's models is described in
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## Use of AI
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+All of the research behind NicoStan is my own work. I began using AI (i.e., large language models, LLMs) in September 2024; before then, I wrote everything by hand, including BayesMVP (NicoStan was originally part of the BayesMVP R package, and was only recently split into 3 R packages: NicoStan, BayesMVP and NicoSIMD).
+
+Hence, the first version of chunking (with manual gradients) was written entirely by hand in C++, and the AI models were used (and are currently being used - this is an ongoing project) to accelerate the process of applying the same technique to Stan's C++ maths library (Stan Math).
+
+As of 18th December 2026, the following LLMs have been used (in parallel) in developing NicoStan:
+
+* Claude Opus 5.5 (Anthropic)
+* Gemini Neon 4.0 (Google)
+* GPT-6.3 Astra (OpenAI)
+
+I also used the following models, but to a lesser extent than the above:
+
+* Claude Fable 5.1 (Anthropic)
+* Claude Fable 5.2 (Anthropic)
+* Gemini Carbon 4.0 (Google)
+
+These models were used as coding agents (e.g., Claude Code), for the following tasks:
+
+* Translating Stan Math's C++ function files (distributions, functions, etc.) into chunked form, following my hand-written BayesMVP C++ as the reference, under fixed rules (i.e., hooks) which are enforced automatically before every edit and every run (e.g., no containers made during sampling, all containers chunk_size or greater must be made once before sampling in the persistent workspace, no model-specific code, no silent fallback to unchunked code, etc);
+* Reviewing every change line by line, with a second and also third independent model checking each change before it is used (e.g. if GPT-6.3 implements something, then both Claude Opus 5.5 and Gemini Neon 4.0 must independently QC it - and for particularly tricky parts, I have 2 of those 3 models code them in parallel, independently, and then have the 3rd model QC both and pick the best implementation and/or merge them and/or correct them, etc).
+* Compiling, checking the log-density values and gradients of every chunked function against unmodified (i.e., unchunked) Stan, and benchmarking it at several N (from data which fits in the L2 or L3 cache, up to data which only fits in RAM) on two CPUs (a 96-core workstation and an 8-core laptop), then fixing any function which is slower than Stan;
+* Writing test models, build scripts and documentation, and making tables and figures of results from measured outputs.
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 ## References
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
@@ -3490,13 +3520,3 @@ NicoStan has one author, who is also its only contributor (see [How to cite Nico
 and is licensed under GPL-3 (see [LICENSE](LICENSE)).
 Package citation metadata is provided in [CITATION.cff](CITATION.cff),
 and the references above are available as a [BibTeX file](docs/references.bib).
-
-
-<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## The NicoStan logo
-<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-
-
-The NicoStan logo is a portrait of the aforementioned cat, who is called Nico.
-It was specially designed, from a photo of Nico, by [Lucy & Lola](https://lucyandlolashop.com),
-a small pet portrait and embroidery business based in Cambridge (UK); many thanks to Lucy & Lola for making it.

@@ -7,7 +7,8 @@
 [How is NicoStan different to Stan?](#how-is-nicostan-different-to-stan) ·
 [Installation](#installation) ·
 [Compatibility across devices](#compatibility-across-devices) ·
-[A first example](#a-first-example)
+[A first example](#a-first-example) ·
+[Use of AI](#use-of-ai)
 
 
 The rest of the documentation is on the website:
@@ -586,10 +587,32 @@ and the network meta-analysis of test accuracy), and the example models, are in 
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
-## The NicoStan logo
+## Use of AI
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 
 
-The NicoStan logo is a portrait of the aforementioned cat, who is called Nico.
-It was specially designed, from a photo of Nico, by [Lucy & Lola](https://lucyandlolashop.com),
-a small pet portrait and embroidery business based in Cambridge (UK); many thanks to Lucy & Lola for making it.
+All of the research behind NicoStan is my own work. I began using AI (i.e., large language models, LLMs) in September 2024; before then, I wrote everything by hand, including BayesMVP (NicoStan was originally part of the BayesMVP R package, and was only recently split into 3 R packages: NicoStan, BayesMVP and NicoSIMD).
+
+Hence, the first version of chunking (with manual gradients) was written entirely by hand in C++, and the AI models were used (and are currently being used - this is an ongoing project) to accelerate the process of applying the same technique to Stan's C++ maths library (Stan Math).
+
+As of 18th December 2026, the following LLMs have been used (in parallel) in developing NicoStan:
+
+* Claude Opus 5.5 (Anthropic)
+* Gemini Neon 4.0 (Google)
+* GPT-6.3 Astra (OpenAI)
+
+I also used the following models, but to a lesser extent than the above:
+
+* Claude Fable 5.1 (Anthropic)
+* Claude Fable 5.2 (Anthropic)
+* Gemini Carbon 4.0 (Google)
+
+These models were used as coding agents (e.g., Claude Code), for the following tasks:
+
+* Translating Stan Math's C++ function files (distributions, functions, etc.) into chunked form, following my hand-written BayesMVP C++ as the reference, under fixed rules (i.e., hooks) which are enforced automatically before every edit and every run (e.g., no containers made during sampling, all containers chunk_size or greater must be made once before sampling in the persistent workspace, no model-specific code, no silent fallback to unchunked code, etc);
+* Reviewing every change line by line, with a second and also third independent model checking each change before it is used (e.g. if GPT-6.3 implements something, then both Claude Opus 5.5 and Gemini Neon 4.0 must independently QC it - and for particularly tricky parts, I have 2 of those 3 models code them in parallel, independently, and then have the 3rd model QC both and pick the best implementation and/or merge them and/or correct them, etc).
+* Compiling, checking the log-density values and gradients of every chunked function against unmodified (i.e., unchunked) Stan, and benchmarking it at several N (from data which fits in the L2 or L3 cache, up to data which only fits in RAM) on two CPUs (a 96-core workstation and an 8-core laptop), then fixing any function which is slower than Stan;
+* Writing test models, build scripts and documentation, and making tables and figures of results from measured outputs.
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
