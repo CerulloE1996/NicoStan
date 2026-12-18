@@ -616,3 +616,10 @@ These models were used as coding agents (e.g., Claude Code), for the following t
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## The NicoStan logo
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+The NicoStan logo is a portrait of the aforementioned cat, who is called Nico.
+It was specially designed, from a photo of Nico, by [Lucy & Lola](https://lucyandlolashop.com),
+a small pet portrait and embroidery business based in Cambridge (UK); many thanks to Lucy & Lola for making it.
