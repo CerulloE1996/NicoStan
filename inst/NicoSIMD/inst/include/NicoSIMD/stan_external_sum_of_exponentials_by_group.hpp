@@ -55,7 +55,7 @@ inline void values_and_exponentials(const double* t,
         const double* B_of_term = B + static_cast<std::ptrdiff_t>(k) * G;
         const double* A_of_term = A + static_cast<std::ptrdiff_t>(k) * G;
         for (int i = 0; i < M; i++) e[i] = B_of_term[group[i] - 1] * t[i];
-        nico::math::k_exp(e, M);
+        nico::math::nico_inplace_exp(e, M);
         for (int i = 0; i < M; i++) y[i] += A_of_term[group[i] - 1] * e[i];
     }
 
@@ -169,7 +169,7 @@ inline stan::return_type_t<T_w, T_x> nico_dot_product_exp(const T_w& w,
     if (M == 0) return 0.0;
     const Eigen::Matrix<double, -1, 1> w_values = stan::math::value_of(w_ref);
     Eigen::Matrix<double, -1, 1> exp_x = stan::math::value_of(x_ref);
-    nico::math::k_exp(exp_x.data(), M);
+    nico::math::nico_inplace_exp(exp_x.data(), M);
     const double value = w_values.dot(exp_x);
     if constexpr (stan::is_constant_all<T_w, T_x>::value) {
         return value;
@@ -205,7 +205,7 @@ inline stan::return_type_t<T_x> nico_sum_log(const T_x& x,
     if (M == 0) return 0.0;
     const Eigen::Matrix<double, -1, 1> x_values = stan::math::value_of(x_ref);
     Eigen::Matrix<double, -1, 1> log_x = x_values;
-    nico::math::k_log(log_x.data(), M);
+    nico::math::nico_inplace_log(log_x.data(), M);
     const double value = log_x.sum();
     if constexpr (stan::is_constant_all<T_x>::value) {
         return value;

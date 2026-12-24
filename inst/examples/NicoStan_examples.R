@@ -15,10 +15,10 @@
 NicoStan_example_registry <-  function() {
 
         data.frame(
-            model = c("cox_frailty", "weibull", "robust_t4", "hierarchical_logistic", "joint_longitudinal_survival", "gaussian_process", "EASY_stochastic_volatility",
+            model = c("cox_frailty", "weibull", "robust_t4", "hierarchical_logistic", "joint_longitudinal_survival", "gaussian_process", "stochastic_volatility_AR1",
                       "latent_diffusion_survival"),
             file = c("Frailty_surv_shared_frailty_Cox.stan", "standard_surv_Weibull.stan", "robust_regression_t4.stan",
-                     "hierarchical_logistic_regression.stan", "Joint_longitudinal_surv.stan", "Gaussian_process.stan", "EASY_Stochastic_volatility.stan",
+                     "hierarchical_logistic_regression.stan", "Joint_longitudinal_surv.stan", "Gaussian_process.stan", "stochastic_volatility_AR1.stan",
                      "Latent_diffusion_survival.stan"),
             diffusion_eligible = c(TRUE, FALSE, FALSE, TRUE, TRUE, FALSE, TRUE, TRUE),
             nuisance = c("log_frailty_raw[J]", "none", "none", "beta_raw[K,2]", "b_raw[2,N_subj]", "none: latent GP integrated out", "h_std[T]",
@@ -224,7 +224,7 @@ make_NicoStan_example <-  function( model,
                 main <-  c("mu", "sigma")
                 latent_name <-  "beta_raw"
                 n_nuisance <-  2L * n_groups
-        } else if (model == "EASY_stochastic_volatility") {
+        } else if (model == "stochastic_volatility_AR1") {
                 n <-  size(if (small) 60 else 500)
                 innovations <-  rnorm(n)
                 h <-  numeric(n)
@@ -314,8 +314,9 @@ make_NicoStan_example <-  function( model,
 
         list(model = model, data = data, initial_values = initial_values, main_parameters = main,
              n_nuisance = n_nuisance, diffusion_eligible = n_nuisance > 0L,
+             latent_name = if (n_nuisance > 0) latent_name else NULL,
              N = if (model == "joint_longitudinal_survival") n_subjects else n,
-             N_unit = if (model %in% c("joint_longitudinal_survival", "latent_diffusion_survival")) "subjects" else if (model == "EASY_stochastic_volatility") "time points" else "observations",
+             N_unit = if (model %in% c("joint_longitudinal_survival", "latent_diffusion_survival")) "subjects" else if (model == "stochastic_volatility_AR1") "time points" else "observations",
              source_file = registry$file[match(model, registry$model)], seed = seed, profile = profile)
 }
 
@@ -335,9 +336,10 @@ NicoStan_check_gradient <-  function(model, example, expected_simd_lanes = NULL)
                 observed_simd_lanes <-  unname(generated[match("simd_lanes", names_with_gq)])
                 stopifnot(identical(as.numeric(observed_simd_lanes), as.numeric(expected_simd_lanes)))
         }
-        ## The first declared parameter must be the complete standard normal nuisance block.
+        ## (the model is given its nuisance block by name; NicoStan's library then holds the named block first, so
+        ##  the first n_nuisance unconstrained values of the library must be the values of that block)
         expected_latent_name <-  switch(example$model, cox_frailty = "log_frailty_raw", hierarchical_logistic = "beta_raw",
-                                       joint_longitudinal_survival = "b_raw", EASY_stochastic_volatility = "h_std",
+                                       joint_longitudinal_survival = "b_raw", stochastic_volatility_AR1 = "h_std",
                                        latent_diffusion_survival = "w", NULL)
         if (example$n_nuisance > 0) {
                 names <-  unlist(bs$param_names(include_tp = FALSE, include_gq = FALSE))
@@ -372,7 +374,7 @@ NicoStan_check_gradient <-  function(model, example, expected_simd_lanes = NULL)
 }
 
 ## Structural checks are kept separate from the numerical gradient check so
-## benchmark runs can still verify automatic nuisance detection and the AVX
+## benchmark runs can still verify that the named nuisance block is the one NicoStan holds, and the AVX
 ## generated quantity without paying for an independent finite-difference pass
 ## for every arm and sample size.
 NicoStan_check_model_structure <- function(model, example, expected_simd_lanes = NULL) {
@@ -383,7 +385,7 @@ NicoStan_check_model_structure <- function(model, example, expected_simd_lanes =
         unconstrained_names <- as.character(bs$param_unc_names())
         stopifnot(length(unconstrained_names) == as.integer(init$n_nuisance + init$n_params_main))
         expected_latent_name <- switch(example$model, cox_frailty = "log_frailty_raw", hierarchical_logistic = "beta_raw",
-                                       joint_longitudinal_survival = "b_raw", EASY_stochastic_volatility = "h_std",
+                                       joint_longitudinal_survival = "b_raw", stochastic_volatility_AR1 = "h_std",
                                        latent_diffusion_survival = "w", NULL)
         if (example$n_nuisance > 0) {
                 unconstrained_bases <- sub("\\..*$", "", unconstrained_names[seq_len(example$n_nuisance)])
@@ -446,9 +448,9 @@ run_NicoStan_example <-  function( model,
         math_backend <-  match.arg(math_backend)
         if (engine == "cmdstanr" && math_backend != "Stan") stop("The CmdStanR comparison arm uses the Stan::math model.")
         profile <-  match.arg(profile)
-        if (is.null(warmup)) warmup <-  if (profile == "smoke") if (model == "EASY_stochastic_volatility") 500 else 200 else 1000
-        if (is.null(iterations)) iterations <-  if (profile == "smoke") if (model == "EASY_stochastic_volatility") 500 else 250 else 1000
-        if (is.null(adapt_delta)) adapt_delta <-  if (model == "EASY_stochastic_volatility") 0.999 else 0.9
+        if (is.null(warmup)) warmup <-  if (profile == "smoke") if (model == "stochastic_volatility_AR1") 500 else 200 else 1000
+        if (is.null(iterations)) iterations <-  if (profile == "smoke") if (model == "stochastic_volatility_AR1") 500 else 250 else 1000
+        if (is.null(adapt_delta)) adapt_delta <-  if (model == "stochastic_volatility_AR1") 0.999 else 0.9
         if (is.null(validate)) validate <-  profile == "smoke"
         stopifnot(is.numeric(adapt_delta), length(adapt_delta) == 1, adapt_delta > 0, adapt_delta < 1)
         example <-  make_NicoStan_example(model = model, profile = profile, seed = seed, chains = chains, N = N)
@@ -509,8 +511,11 @@ run_NicoStan_example <-  function( model,
         }
         if (engine == "NicoStan") {
 
+                ## (the nuisance block is always named with nuisance_params; NicoStan never chooses it itself)
                 fit <-  NicoStan::MVP_model$new(Model_type = "Stan", Stan_data_list = example$data,
-                    Stan_model_file_path = stan_file, sample_nuisance = example$n_nuisance > 0,
+                    Stan_model_file_path = stan_file,
+                    nuisance_params = if (example$n_nuisance > 0) example$latent_name else NULL,
+                    sample_nuisance = example$n_nuisance > 0,
                     Stan_cpp_user_header = header, make_args = compile_arguments)
                 compilation_seconds <-  proc.time()[[3]] - compile_started
                 structure_check <- NicoStan_check_model_structure(fit, example,

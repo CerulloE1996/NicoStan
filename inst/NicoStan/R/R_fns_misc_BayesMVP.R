@@ -428,6 +428,8 @@ get_n_params_main_from_n_nuisance_using_Stan_bs_model <- function(  n_nuisance,
         }
         ##
         bs_model <- outs$bs_model
+        if (inherits(bs_model, "StanModel")) attr(bs_model, ".nicostan_session_token") <- paste(Sys.getpid(), tempdir(), sep = "|")
+        outs$bs_model <- bs_model
         ##
         bs_names  <- bs_model$param_names() ## bookmark_2 (previous code)
         bs_names_inc_tp <-  (bs_model$param_names(include_tp = TRUE))
@@ -577,6 +579,8 @@ get_model_info <- function(  Model_type,
                                                           auto_chunking = auto_chunking)
           
                 bs_model <- outs_bs_model$bs_model
+                if (inherits(bs_model, "StanModel")) attr(bs_model, ".nicostan_session_token") <- paste(Sys.getpid(), tempdir(), sep = "|")
+                outs_bs_model$bs_model <- bs_model
                 
                 # Total number of parameters is the UNCONSTRAINED dimension - that is
                 # what the sampler integrates over. Counting constrained names is wrong
@@ -640,9 +644,11 @@ get_model_info <- function(  Model_type,
                     ##      no values at this N must still be declared in the parameters block
                     unconstrained_names <- bs_model$param_unc_names()
                     Stan_model_text <- paste(readLines(Stan_model_file_path), collapse = "\n")
-                    parameters_block_text <- regmatches(Stan_model_text,
-                                                        regexpr("(?s)\\nparameters\\s*\\{.*?\\n\\}",
-                                                                Stan_model_text, perl = TRUE))
+                    Stan_model_no_comments <- gsub("(?s)/\\*.*?\\*/", "", Stan_model_text, perl = TRUE)
+                    Stan_model_no_comments <- gsub("//[^\n]*", "", Stan_model_no_comments, perl = TRUE)
+                    params_match <- regexpr("(?s)(?:^|\\n)\\s*parameters\\s*\\{([^}]*)\\}",
+                                            Stan_model_no_comments, perl = TRUE)
+                    parameters_block_text <- if (params_match > 0L) regmatches(Stan_model_no_comments, params_match) else ""
                     is_nuisance_coordinate <- rep(FALSE, length(unconstrained_names))
                     positions_of_each_nuisance_block <-  list()
                     for (name_of_block in names_of_the_nuisance_blocks_of_a_regular_library) {
@@ -756,6 +762,9 @@ get_model_info <- function(  Model_type,
                                                                make_args = NULL,
                                                                auto_chunking = auto_chunking)
                 }
+                if (is.list(outs_bs_model) && inherits(outs_bs_model$bs_model, "StanModel")) {
+                      attr(outs_bs_model$bs_model, ".nicostan_session_token") <- paste(Sys.getpid(), tempdir(), sep = "|")
+                }
                 # ##
 #                 # # make_Stan_data_list_for_internal_models(Model_type = "LC_MVP", model_args_list = list(y = y))
 #                 # Stan_data_list <- make_Stan_data_list_for_internal_models( Model_type = "LC_MVOP",
@@ -801,7 +810,7 @@ get_model_info <- function(  Model_type,
                 ##
                 if (is.null(y)) { 
                   stop("input data y (inside 'model_args_list') is needed if using a built-in/hard-coded model
-                 (i.e. for Model_type = 'LC_MVP', 'MVP', 'latent_trait')")
+                 (i.e. for Model_type = 'MVP', 'MVOP', 'LC_MVP', 'LC_MVOP', 'CLC_MVOP', 'latent_trait')")
                 }
                 ##
                 n_tests <- ncol(y)
@@ -1023,10 +1032,22 @@ inspect_model <- function(model_obj) {
               cat("  JSON file:", model_obj$init_object$json_file_path, "\n")
               cat("  SO file:", model_obj$init_object$model_so_file, "\n")
               
-              if (!is.null(model_obj$init_object$bs_model)) {
-                param_names <- model_obj$init_object$bs_model$param_names()
+              if (!is.null(model_obj$init_object$stan_main_param_names)) {
+                param_names <- model_obj$init_object$stan_main_param_names
                 cat("  Total parameters:", length(param_names), "\n")
                 cat("  First 5 params:", paste(head(param_names, 5), collapse = ", "), "\n")
+              } else if (inherits(model_obj$init_object$bs_model, "StanModel")) {
+                bs_cand <- model_obj$init_object$bs_model
+                bs_ptr <- tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL)
+                bs_lib <- tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL)
+                if (identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), paste(Sys.getpid(), tempdir(), sep = "|")) &&
+                    is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                    is.character(bs_lib) && (length(bs_lib) == 1L) &&
+                    is.loaded("bs_model_construct_R", PACKAGE = bs_lib)) {
+                  param_names <- bs_cand$param_names()
+                  cat("  Total parameters:", length(param_names), "\n")
+                  cat("  First 5 params:", paste(head(param_names, 5), collapse = ", "), "\n")
+                }
               }
           
         } else {

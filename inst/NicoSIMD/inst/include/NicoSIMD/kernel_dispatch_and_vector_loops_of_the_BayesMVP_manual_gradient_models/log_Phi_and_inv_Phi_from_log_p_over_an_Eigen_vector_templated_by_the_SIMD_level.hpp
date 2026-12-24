@@ -90,8 +90,8 @@ inline void fn_inv_Phi_from_log_p_exact_T(  const Eigen::Matrix<double, -1, 1> &
           #endif
         }
         for (; index_value < n_values; index_value++) {
-          Z_out_pointer[index_value] = nico_inv_Phi_from_log_p(log_p_pointer[index_value],
-                        log_1m_p_pointer[index_value]);
+          Z_out_pointer[index_value] = nico_inv_Phi_from_log_p_wo_checks(log_p_pointer[index_value],
+                                                                         log_1m_p_pointer[index_value]);
         }
   
 }

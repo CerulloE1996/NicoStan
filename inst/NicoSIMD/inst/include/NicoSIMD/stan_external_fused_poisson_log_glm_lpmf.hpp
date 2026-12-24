@@ -93,7 +93,7 @@ inline double sum_of_poisson_glm_log_probabilities(poisson_glm_pass& pass,
             eta.array() += pass.alpha_scalar;
         }
         std::copy(eta_of_chunk, eta_of_chunk + chunk_rows, exp_eta_of_chunk);
-        nico::math::k_exp(exp_eta_of_chunk, chunk_rows);
+        nico::math::nico_inplace_exp(exp_eta_of_chunk, chunk_rows);
         // ---- the chunk's sum and partials d_i = y_i - exp(eta_i):
         for (int i = 0; i < chunk_rows; i++) {
             const double y_i = static_cast<double>(y_of_chunk[i]);
@@ -105,7 +105,7 @@ inline double sum_of_poisson_glm_log_probabilities(poisson_glm_pass& pass,
         // ---- minus lgamma(y_i + 1) (NicoSIMD), only for _lpmf:
         if constexpr (!propto) {
             for (int i = 0; i < chunk_rows; i++) exp_eta_of_chunk[i] = static_cast<double>(y_of_chunk[i]) + 1.0;
-            nico::math::k_lgamma(exp_eta_of_chunk, chunk_rows);
+            nico::math::nico_inplace_lgamma(exp_eta_of_chunk, chunk_rows);
             for (int i = 0; i < chunk_rows; i++) sum -= exp_eta_of_chunk[i];
         }
         // ---- the chunk's partials: d kept where asked for, and x^T d (Eigen) added to the partials of beta:

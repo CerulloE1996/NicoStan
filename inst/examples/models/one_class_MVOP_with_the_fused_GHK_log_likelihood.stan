@@ -193,7 +193,7 @@ transformed data {
     matrix[n_tests, n_tests] known_values = rep_matrix(0.0, n_tests, n_tests);
 }
 parameters {
-      array[N] row_vector[n_tests] u_raw;     //// the nuisance block (declared first): one GHK value per result
+      array[N] row_vector[n_tests] u_raw;     //// the nuisance block (named with nuisance_params): one GHK value per result
       vector[n_coefficients_total] beta_vec;  //// the coefficients of each outcome (its intercept first)
       vector[n_tests * (n_tests - 1) / 2] Omega_unconstrained_vec;
       vector<lower=C_raw_lower, upper=C_raw_upper>[n_cutpoints_total] C_raw;   //// first cutpoint, then log gaps

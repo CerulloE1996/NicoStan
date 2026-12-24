@@ -32,7 +32,7 @@ namespace nico::math {
 //         Eigen::Matrix<double, -1, 1> log_gamma_of_alpha_and_sum(K + 1);
 //         log_gamma_of_alpha_and_sum.head(K) = alpha;
 //         log_gamma_of_alpha_and_sum[K] = alpha.sum();
-//         k_lgamma(log_gamma_of_alpha_and_sum.data(), static_cast<int>(K + 1));
+//         nico_inplace_lgamma(log_gamma_of_alpha_and_sum.data(), static_cast<int>(K + 1));
 //         log_prob += log_gamma_of_alpha_and_sum[K] - log_gamma_of_alpha_and_sum.head(K).sum();
 //     }
 //     if constexpr (stan::math::include_summand<propto__, T_theta>::value) {
@@ -55,8 +55,8 @@ namespace nico::math {
 // ---- alpha data or parameters (e.g. alpha = 0.01 + phi kappa): one node for theta and alpha,
 //      d / d theta_i = (alpha_i - 1) / theta_i,
 //      d / d alpha_i = log(theta_i) + digamma(sum(alpha)) - digamma(alpha_i),
-//      log(theta) with k_log_into; lgamma (and digamma for a parameter alpha) of alpha_1, ..., alpha_K and of
-//      sum(alpha) in one pass (k_lgamma_and_digamma); each term kept as Stan's dirichlet_lpdf keeps it (the
+//      log(theta) with nico_copy_log_into; lgamma (and digamma for a parameter alpha) of alpha_1, ..., alpha_K and of
+//      sum(alpha) in one pass (nico_copy_lgamma_and_digamma); each term kept as Stan's dirichlet_lpdf keeps it (the
 //      lgamma terms not in the lupdf of a data alpha). The values of a call sit in the thread's scratch buffer.
 //      Declared as   real nico_dirichlet_lpdf(vector theta, vector alpha);
 #include "stan_external_functions.hpp"
@@ -64,7 +64,7 @@ namespace nico::math {
 namespace nico::math {
 
 // ---- K <= 7 (e.g. q of the m + 1 segments): no buffer and no Eigen temporaries; log(theta) in one SIMD vector
-//      (k_log_and_log1m_short), lgamma (and digamma) of alpha and sum(alpha) in one more (k_lgamma_and_digamma);
+//      (nico_copy_log_and_log1m_short), lgamma (and digamma) of alpha and sum(alpha) in one more (nico_copy_lgamma_and_digamma);
 //      the same terms and partials as the general path below
 static constexpr int NICO_DIRICHLET_SHORT_PATH_UP_TO_K = 7;
 
@@ -105,7 +105,7 @@ nico_dirichlet_lpdf_short(const T_theta_ref& theta_ref,
     }
 
     double log_theta[NICO_DIRICHLET_SHORT_PATH_UP_TO_K];
-    k_log_and_log1m_short(theta_values, K, nullptr, 0, log_theta, nullptr);
+    nico_copy_log_and_log1m_short(theta_values, K, nullptr, 0, log_theta, nullptr);
     double log_prob = 0.0;
     for (int i = 0; i < K; i++) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
     constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value;
@@ -117,7 +117,7 @@ nico_dirichlet_lpdf_short(const T_theta_ref& theta_ref,
         // for (int i = 0; i < K; ++i) sum_of_alpha += alpha_and_sum[i];
         //// (sum(alpha) from the check pass)
         alpha_and_sum[K] = sum_of_alpha;
-        k_lgamma_and_digamma<digamma_needed>(alpha_and_sum, K + 1, lgamma_of_alpha_and_sum,
+        nico_copy_lgamma_and_digamma<digamma_needed>(alpha_and_sum, K + 1, lgamma_of_alpha_and_sum,
                                              digamma_of_alpha_and_sum);
     }
     if constexpr (lgamma_needed) {
@@ -169,14 +169,14 @@ nico_dirichlet_lpdf(const T_theta& theta,
         return 0.0;
     }
 
-    k_log_into(theta_values.data(), K, log_theta.data());
+    nico_copy_log_into(theta_values.data(), K, log_theta.data());
     double log_prob = 0.0;
     for (int i = 0; i < K; i++) log_prob += (alpha_and_sum[i] - 1.0) * log_theta[i];
     constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value;
     constexpr bool digamma_needed = !stan::is_constant_all<T_alpha>::value;
     if constexpr (lgamma_needed || digamma_needed) {
         alpha_and_sum[K] = alpha_and_sum.head(K).sum();
-        k_lgamma_and_digamma<digamma_needed>(alpha_and_sum.data(), K + 1, lgamma_of_alpha_and_sum.data(),
+        nico_copy_lgamma_and_digamma<digamma_needed>(alpha_and_sum.data(), K + 1, lgamma_of_alpha_and_sum.data(),
                                              digamma_of_alpha_and_sum.data());
     }
     if constexpr (lgamma_needed) {

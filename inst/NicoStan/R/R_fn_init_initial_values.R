@@ -95,23 +95,25 @@ R_fn_init_initial_values <- function( Model_type,
                     ## model defaults and retry.
                     bs_names <- bs_model$param_names()
                     ##
-                    default_theta_constrained <- tryCatch( expr = {
-                      bs_model$param_constrain( rep( x = 0.0,
-                                                     times = bs_model$param_unc_num()),
-                                                include_tp = FALSE,
-                                                include_gq = FALSE,
-                                                rng = bs_model$new_rng(seed = 123))
+                    default_constrain_res <- tryCatch( expr = {
+                      list(ok = TRUE,
+                           value = bs_model$param_constrain( rep( x = 0.0,
+                                                                  times = bs_model$param_unc_num()),
+                                                             include_tp = FALSE,
+                                                             include_gq = FALSE,
+                                                             rng = bs_model$new_rng(seed = 123)))
                     }, error = function(error_condition) {
-
-                      return(NULL)
+                      list(ok = FALSE,
+                           error_message = conditionMessage(error_condition))
                     })
+                    default_theta_constrained <- if (isTRUE(default_constrain_res$ok)) default_constrain_res$value else NULL
 
                     ##
                     if (is.null(default_theta_constrained)) {
                       stop( "R_fn_init_initial_values: the initial values for chain ", kk,
                             " could not be unconstrained, and model-default initial values could not be ",
                             "constructed either. BridgeStan error: ",
-                            conditionMessage(error_condition))
+                            default_constrain_res$error_message)
                     }
                     ##
                     names(default_theta_constrained) <- bs_names

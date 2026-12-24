@@ -34,7 +34,7 @@
 //                                                                            matrix transposed_loadings,
 //                                                                            data int exponentiate);
 //
-//// Included after stan_external_functions.hpp of the same folder (its exp kernel, nico::math::k_exp).
+//// Included after stan_external_functions.hpp of the same folder (its exp kernel, nico::math::nico_inplace_exp).
 //
 // -----------------------------------------------------------------------------------------------------------
 
@@ -86,7 +86,7 @@ nico_rows_mean_plus_effects_times_loadings_t(const T_z& z,
                   -1> result_values = stan::math::value_of(z_ref) * stan::math::value_of(transposed_loadings_ref);
     result_values.rowwise() += stan::math::value_of(mean_ref);
     if (exponentiate == 1 && result_values.size() > 0) {
-        nico::math::k_exp(result_values.data(), static_cast<int>(result_values.size()));
+        nico::math::nico_inplace_exp(result_values.data(), static_cast<int>(result_values.size()));
     }
     if constexpr (!stan::is_var<stan::return_type_t<T_z, T_mean, T_transposed_loadings>>::value) {
         return result_values;

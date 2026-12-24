@@ -59,7 +59,7 @@ transformed data {
 
 
 parameters {
-    vector[N] theta;                                 // abilities: standard normal nuisance block, declared first
+    vector[N] theta;                                 // abilities: standard normal nuisance block (named with nuisance_params)
     vector<lower=0>[J] a;                            // item discriminations
     array[J] ordered[K - 1] c;                       // item cutpoints (logit scale), ordered within each item
 }

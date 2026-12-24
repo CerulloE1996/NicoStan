@@ -62,7 +62,7 @@ inline Eigen::Matrix<double, -1, 1> fn_EIGEN_inv_Phi_from_log_p(const Eigen::Mat
           }
       }
 #endif
-      for (; i < N; i++) out(i) = nico_inv_Phi_from_log_p(log_p(i), log_1m_p(i));
+      for (; i < N; i++) out(i) = nico_inv_Phi_from_log_p_wo_checks(log_p(i), log_1m_p(i));
       return out;
 
 }

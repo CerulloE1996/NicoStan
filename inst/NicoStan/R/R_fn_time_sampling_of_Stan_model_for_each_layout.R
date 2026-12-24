@@ -33,6 +33,7 @@
 ##  is used again)
 environment_of_the_data_files_of_each_chunk_size_written_by_this_R_process <-  list2env(list(), parent = emptyenv())
 
+fn_small_values <-  function(n_values) 0.005 * (((seq_len(n_values) * 7) %% 5) - 2)
 
 
 
@@ -46,6 +47,7 @@ environment_of_the_data_files_of_each_chunk_size_written_by_this_R_process <-  l
 #' @param Stan_data_list The Stan data (with integer fields N and chunk_size).
 #' @param layouts A data frame with columns n_chains (the sampling chains, run in parallel), n_threads_WCP
 #'   (within-chain threads) and num_chunks.
+#'   For a single layout marked check_sealed_workspace, return its chunk count after the untimed check.
 #' @param minimum_seconds_per_timing The cap on each layout timed in one call; 0 keeps a fixed call.
 #'   Its shortest call may exceed the cap when one iteration with one leapfrog step is already longer.
 #' @param n_iterations_of_short_call The iterations of the short call (default 1).
@@ -150,6 +152,12 @@ fn_time_sampling_of_Stan_model_for_each_layout <-  function( init_object,
         ##      on, equal to it): one shared count, never two:
         ##
         library_is_auto_chunked <-  isTRUE(init_object$auto_chunking)
+        check_the_sealed_sampler <-  "check_sealed_workspace" %in% names(layouts)
+        if (check_the_sealed_sampler &&
+            (!isTRUE(layouts[["check_sealed_workspace"]]) || !library_is_auto_chunked ||
+             !isTRUE(time_layout_in_one_call) || !isTRUE(nrow(layouts) == 1L))) {
+              stop("The sealed check needs one auto-chunked layout and its short call.")
+        }
         layouts_give_the_chunks_of_auto_chunking <-  "num_chunks_of_auto_chunking" %in% names(layouts)
         if (layouts_give_the_chunks_of_auto_chunking && !library_is_auto_chunked) {
               stop("num_chunks_of_auto_chunking is given for a library that is not auto-chunked: ",
@@ -313,7 +321,6 @@ fn_time_sampling_of_Stan_model_for_each_layout <-  function( init_object,
                   EHMC_Metric_as_Rcpp_List$theta_hat_us_vec <-  matrix(0.01 * cos(seq_len(n_nuisance)), ncol = 1)
             }
 
-            fn_small_values <-  function(n_values) 0.005 * (((seq_len(n_values) * 7) %% 5) - 2)
             ##
             layouts$seconds_per_iteration <-  NA_real_
             layouts$seconds_per_draw_over_all_chains <-  NA_real_
@@ -509,7 +516,7 @@ fn_time_sampling_of_Stan_model_for_each_layout <-  function( init_object,
                         predicted_seconds_of_call <-  NA_real_
                         seconds_per_iteration_measured <-  NA_real_
                         sizing_the_layout <-  seconds_cap > 0
-                        if (sizing_the_layout) {
+                        if (sizing_the_layout || check_the_sealed_sampler) {
                               n_timed_iterations <-  1L
                               L_of_this_layout <-  minimum_L
                         } else {
@@ -539,15 +546,53 @@ fn_time_sampling_of_Stan_model_for_each_layout <-  function( init_object,
                               EHMC_args_of_one_call$tau_main <-  L_of_this_layout * eps_main
                               EHMC_args_of_one_call$tau_us <-  L_of_this_layout * eps_main
                               EHMC_args_as_Rcpp_List <-  EHMC_args_of_one_call
+                              ##
+                              ## ---- Check each chain before any timing --------------------------------------------------------------
+                              ##
+                              if (check_the_sealed_sampler) {
+                                    if (n_untimed_iterations != 0) stop("Unexpected warm-up in the sealed check.")
+                                    draws <-  fn_sampling_call(n_timed_iterations, 1)
+                                    main <-  draws[["theta_main_last_position_of_each_chain"]]
+                                    nuis <-  draws[["theta_us_last_position_of_each_chain"]]
+                                    if (!is.numeric(main) || !is.matrix(main) ||
+                                        !identical(dim(main), dim(initial_main)) ||
+                                        !is.numeric(nuis) || !is.matrix(nuis) ||
+                                        !identical(dim(nuis), dim(initial_nuisance)) ||
+                                        !all(is.finite(main)) || !all(is.finite(nuis))) {
+                                          stop("Invalid final positions in the sealed check.")
+                                    }
+                                    native <-  draws[["sampling_call_timing"]]
+                                    per_chain <-  native[["seconds_of_timed_iterations_of_each_chain"]]
+                                    if (!is.numeric(per_chain) || length(per_chain) != n_chains ||
+                                        !all(is.finite(per_chain)) || !all(per_chain > 0)) {
+                                          stop("Missing native chain results in the sealed check.")
+                                    }
+                                    divs <-  draws[[2L]]
+                                    if (!is.list(divs) || length(divs) != n_chains) {
+                                          stop("Missing chains in the sealed check.")
+                                    }
+                                    for (chain in seq_along(divs)) {
+                                          d <-  divs[[chain]]
+                                          if (!is.numeric(d) || !is.matrix(d) || nrow(d) != 1L ||
+                                              ncol(d) != n_timed_iterations || !isTRUE(all(d == 0))) {
+                                                stop("Invalid or divergent sealed transition, chain ", chain,
+                                                     ", chunks ", chunks_of_the_layout$num_chunks, ".")
+                                          }
+                                    }
+                                    used <-  chunks_of_the_layout$num_chunks_of_auto_chunking
+                                    return(invisible(c(chains = ncol(main),
+                                                       transitions = sum(lengths(divs)),
+                                                       chunks = used)))
+                              }
                               one_call <-  fn_timed_call(function() fn_sampling_call(n_untimed_iterations +
                                                                                     n_timed_iterations, 1))
                               EHMC_args_as_Rcpp_List <-  EHMC_args_as_Rcpp_List_of_all_calls
                               seconds_of_timed_iterations_of_each_chain <-
                                     one_call$seconds_of_timed_iterations_of_each_chain
-                              if (is.null(seconds_of_timed_iterations_of_each_chain) ||
-                                  length(seconds_of_timed_iterations_of_each_chain) == 0 ||
+                              if (!is.numeric(seconds_of_timed_iterations_of_each_chain) ||
+                                  length(seconds_of_timed_iterations_of_each_chain) != n_chains ||
                                   !all(is.finite(seconds_of_timed_iterations_of_each_chain)) ||
-                                  max(seconds_of_timed_iterations_of_each_chain) <= 0) {
+                                  !all(seconds_of_timed_iterations_of_each_chain > 0)) {
 
                                     stop("The sampler did not return finite positive timed sampling seconds.")
                               }

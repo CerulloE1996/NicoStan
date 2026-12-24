@@ -241,7 +241,7 @@ nico_strat_bivariate_priors_lpdf(
         }
     }
 
-    k_log(log_l22, n_thr);
+    nico_inplace_log(log_l22, n_thr);
     for (int k = 0; k < n_thr; k++) {
         const double eta = stan::math::value_of(eta_ref.coeff(k));
         if (eta > 0.0 && eta != 1.0) {

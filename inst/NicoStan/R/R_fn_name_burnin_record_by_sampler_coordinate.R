@@ -35,7 +35,14 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
 
         n_params_main <-  init_object$n_params_main
         n_nuisance    <-  init_object$n_nuisance
-        bs_model      <-  init_object$bs_model
+        bs_tok        <-  paste(Sys.getpid(), tempdir(), sep = "|")
+        bs_cand       <-  init_object$bs_model
+        bs_ptr        <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+        bs_lib        <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+        bs_model      <-  if (inherits(bs_cand, "StanModel") &&
+                              identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                              is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                              is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)) bs_cand else NULL
         n_tests       <-  init_object$model_args_list$n_tests
         if (is.null(test_perm) && !is.null(n_tests)) test_perm <-  seq_len(n_tests)
         ##
@@ -47,7 +54,7 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
         main_descriptions <-  paste0("sampler main position ", seq_len(n_params_main),
                                      ": parameter name not identified (transformed parameters)")
         names_method_main <-  "positional"
-        n_unconstrained <-  tryCatch(bs_model$param_unc_num(), error = function(error_object) NA)
+        n_unconstrained <-  if (!is.null(bs_model)) tryCatch(bs_model$param_unc_num(), error = function(error_object) NA) else NA
         n_leading_coordinates <-  if (isTRUE(n_unconstrained == n_params_main)) 0 else
                                   if (isTRUE(n_unconstrained == n_params_main + n_nuisance)) n_nuisance else NA
         if (!is.na(n_leading_coordinates)) {

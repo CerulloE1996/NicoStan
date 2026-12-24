@@ -423,8 +423,34 @@ create_summary_and_traces <- function(    model_results,
         ##
         if (n_nuisance_names > 0) {
 
-              constrain_model_unc_num <-  tryCatch(model_results$init_object$bs_model$param_unc_num(),
-                                                  error = function(e) NA_integer_)
+              bs_tok <- paste(Sys.getpid(), tempdir(), sep = "|")
+              bs_cand <- model_results$init_object$bs_model
+              bs_lib <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+              bs_ptr <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+              bs_live_ok <- inherits(bs_cand, "StanModel") &&
+                            identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                            is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                            is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)
+              bs_model_live <- if (bs_live_ok) bs_cand else tryCatch({
+                    bs_json_fp <- model_results$init_object$json_file_path
+                    if (is.null(bs_json_fp) || identical(bs_json_fp, "")) bs_json_fp <- model_results$init_object$Model_args_as_Rcpp_List$json_file_path
+                    bs_so_fp <- model_results$init_object$model_so_file
+                    if (is.null(bs_so_fp) || identical(bs_so_fp, "")) bs_so_fp <- model_results$init_object$Model_args_as_Rcpp_List$model_so_file
+                    bs_rebuilt <- R_fn_create_BridgeStan_model(lib = bs_so_fp,
+                                                               data = bs_json_fp,
+                                                               seed = 123L,
+                                                               stanc_args = NULL,
+                                                               make_args = NULL,
+                                                               auto_chunking = isTRUE(model_results$init_object$auto_chunking))
+                    attr(bs_rebuilt, ".nicostan_session_token") <- bs_tok
+                    bs_rebuilt
+              }, error = function(e) NULL)
+              if (!is.null(bs_model_live)) model_results$init_object$bs_model <- bs_model_live
+              constrain_model_unc_num <-  if (!is.null(bs_model_live)) {
+                    tryCatch(bs_model_live$param_unc_num(), error = function(e) NA_integer_)
+              } else {
+                    NA_integer_
+              }
               ##
               if (!is.na(constrain_model_unc_num) && (constrain_model_unc_num == n_params_main)) {
 
@@ -993,8 +1019,37 @@ create_summary_and_traces <- function(    model_results,
                  ## same quantity and throws "n_nuisance (...) + n_params_main (...) does not match the
                  ## model's unconstrained dimension" when the two disagree.
                  ##
-                 constrain_model_unc_num <-  tryCatch(model_results$init_object$bs_model$param_unc_num(),
-                                                     error = function(e) NA_integer_)
+                 bs_tok <- paste(Sys.getpid(), tempdir(), sep = "|")
+                 bs_cand <- model_results$init_object$bs_model
+                 bs_lib <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+                 bs_ptr <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+                 bs_live_ok <- inherits(bs_cand, "StanModel") &&
+                               identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                               is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                               is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)
+                 bs_model_live <- if (bs_live_ok) bs_cand else tryCatch({
+                       bs_json_fp <- model_results$init_object$json_file_path
+                       if (is.null(bs_json_fp) || identical(bs_json_fp, "")) bs_json_fp <- model_results$init_object$Model_args_as_Rcpp_List$json_file_path
+                       bs_so_fp <- model_results$init_object$model_so_file
+                       if (is.null(bs_so_fp) || identical(bs_so_fp, "")) bs_so_fp <- model_results$init_object$Model_args_as_Rcpp_List$model_so_file
+                       bs_rebuilt <- R_fn_create_BridgeStan_model(lib = bs_so_fp,
+                                                                  data = bs_json_fp,
+                                                                  seed = 123L,
+                                                                  stanc_args = NULL,
+                                                                  make_args = NULL,
+                                                                  auto_chunking = isTRUE(model_results$init_object$auto_chunking))
+                       attr(bs_rebuilt, ".nicostan_session_token") <- bs_tok
+                       bs_rebuilt
+                 }, error = function(e) {
+                       warning("create_summary_and_traces: ", conditionMessage(e), call. = FALSE)
+                       NULL
+                 })
+                 if (!is.null(bs_model_live)) model_results$init_object$bs_model <- bs_model_live
+                 constrain_model_unc_num <-  if (!is.null(bs_model_live)) {
+                       tryCatch(bs_model_live$param_unc_num(), error = function(e) NA_integer_)
+                 } else {
+                       NA_integer_
+                 }
                  ##
                  if (!is.na(constrain_model_unc_num) && (constrain_model_unc_num == n_params_main)) {
 
@@ -1046,7 +1101,29 @@ create_summary_and_traces <- function(    model_results,
                          ##      NicoStan's readers, so each draw's nuisance values are set first (the values used
                          ##      outside NicoStan's gradient call), then that draw is constrained, draw by draw:
                          library_name_of_the_model <-  tools::file_path_sans_ext(basename(model_so_file))
-                         bs_model_for_constrain <-  model_results$init_object$bs_model
+                         bs_tok <- paste(Sys.getpid(), tempdir(), sep = "|")
+                         bs_cand <- model_results$init_object$bs_model
+                         bs_lib <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+                         bs_ptr <- if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+                         bs_live_ok <- inherits(bs_cand, "StanModel") &&
+                                       identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                                       is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                                       is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)
+                         bs_model_for_constrain <- if (bs_live_ok) bs_cand else {
+                               bs_json_fp <- model_results$init_object$json_file_path
+                               if (is.null(bs_json_fp) || identical(bs_json_fp, "")) bs_json_fp <- model_results$init_object$Model_args_as_Rcpp_List$json_file_path
+                               bs_so_fp <- model_results$init_object$model_so_file
+                               if (is.null(bs_so_fp) || identical(bs_so_fp, "")) bs_so_fp <- model_results$init_object$Model_args_as_Rcpp_List$model_so_file
+                               bs_rebuilt <- R_fn_create_BridgeStan_model(lib = bs_so_fp,
+                                                                          data = bs_json_fp,
+                                                                          seed = 123L,
+                                                                          stanc_args = NULL,
+                                                                          make_args = NULL,
+                                                                          auto_chunking = isTRUE(model_results$init_object$auto_chunking))
+                               attr(bs_rebuilt, ".nicostan_session_token") <- bs_tok
+                               bs_rebuilt
+                         }
+                         model_results$init_object$bs_model <-  bs_model_for_constrain
                          rng_for_constrain <-  bs_model_for_constrain$new_rng(seed = 1)
                          all_param_outs_trace <-  lapply(seq_along(main_trace), function(kk) {
 
@@ -1838,7 +1915,7 @@ create_summary_and_traces <- function(    model_results,
             ### --------- GENERATED QUANTITIES ---------------------------------------------------------------- 
             
             ## Before calling generate_summary_tibble for gq:
-            print(paste("dim trace_tp:", paste(dim(trace_gq), collapse=" x ")))
+            print(paste("dim trace_gq:", paste(dim(trace_gq), collapse=" x ")))
             print(paste("length names_gq:", length(names_gq)))
             print(paste("n_gq:", n_gq))
             
@@ -1964,9 +2041,34 @@ create_summary_and_traces <- function(    model_results,
             
              ## then convert from array -> to df/tibble format  
              if (save_trace_tibbles == TRUE) {
-                 trace_params_main_tibble <- dplyr::tibble(posterior::as_draws_df(trace_params_main_reshaped))
-                 if (compute_transformed_parameters == TRUE)  trace_transformed_params_tibble <- dplyr::tibble(posterior::as_draws_df(trace_tp_reshaped))
-                 if (compute_generated_quantities == TRUE) trace_generated_quantities_tibble <-  dplyr::tibble(posterior::as_draws_df(trace_gq_reshaped))
+                 mat_main <- matrix(trace_params_main_reshaped,
+                                    nrow = n_iter * n_chains_sampling,
+                                    ncol = dim(trace_params_main_reshaped)[3L])
+                 colnames(mat_main) <- dimnames(trace_params_main_reshaped)[[3L]]
+                 trace_params_main_tibble <- dplyr::as_tibble(mat_main)
+                 trace_params_main_tibble$.chain <- rep(seq_len(n_chains_sampling), each = n_iter)
+                 trace_params_main_tibble$.iteration <- rep(seq_len(n_iter), times = n_chains_sampling)
+                 trace_params_main_tibble$.draw <- seq_len(n_iter * n_chains_sampling)
+                 if (compute_transformed_parameters == TRUE) {
+                     mat_tp <- matrix(trace_tp_reshaped,
+                                      nrow = n_iter * n_chains_sampling,
+                                      ncol = dim(trace_tp_reshaped)[3L])
+                     colnames(mat_tp) <- dimnames(trace_tp_reshaped)[[3L]]
+                     trace_transformed_params_tibble <- dplyr::as_tibble(mat_tp)
+                     trace_transformed_params_tibble$.chain <- trace_params_main_tibble$.chain
+                     trace_transformed_params_tibble$.iteration <- trace_params_main_tibble$.iteration
+                     trace_transformed_params_tibble$.draw <- trace_params_main_tibble$.draw
+                 }
+                 if (compute_generated_quantities == TRUE) {
+                     mat_gq <- matrix(trace_gq_reshaped,
+                                      nrow = n_iter * n_chains_sampling,
+                                      ncol = dim(trace_gq_reshaped)[3L])
+                     colnames(mat_gq) <- dimnames(trace_gq_reshaped)[[3L]]
+                     trace_generated_quantities_tibble <- dplyr::as_tibble(mat_gq)
+                     trace_generated_quantities_tibble$.chain <- trace_params_main_tibble$.chain
+                     trace_generated_quantities_tibble$.iteration <- trace_params_main_tibble$.iteration
+                     trace_generated_quantities_tibble$.draw <- trace_params_main_tibble$.draw
+                 }
              }
              ##
              ##  ----- Make OVERALL (full) draws array   --------------- 

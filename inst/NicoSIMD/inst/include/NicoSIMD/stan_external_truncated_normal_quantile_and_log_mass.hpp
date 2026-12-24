@@ -98,16 +98,16 @@ nico_truncated_normal_quantile_and_log_mass(const T_lower& lower,
     }
 
     //// ---- the central rows, all at once in SIMD (the tail rows are written over below):
-    nico::math::k_Phi(Phi_a, M);
-    nico::math::k_Phi(Phi_b, M);
+    nico::math::nico_inplace_Phi(Phi_a, M);
+    nico::math::nico_inplace_Phi(Phi_b, M);
     for (int i = 0; i < M; i++) {
         const double prob = Phi_b[i] - Phi_a[i];
         const double u_or_1m_u = (reflect[i] == 1.0) ? 1.0 - u_values[i] : u_values[i];
         q[i] = Phi_a[i] + u_or_1m_u * prob;
         log_mass_central[i] = prob;
     }
-    nico::math::k_inv_Phi(q, M);
-    nico::math::k_log(log_mass_central, M);
+    nico::math::nico_inplace_inv_Phi(q, M);
+    nico::math::nico_inplace_log(log_mass_central, M);
     Eigen::Matrix<double, -1, 1> Z_values(M);
     Eigen::Matrix<double, -1, 1> log_mass_values(M);
     for (int i = 0; i < M; i++) {

@@ -243,7 +243,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal Brownian increments, declared first
+    vector[M] w;                             // standard normal Brownian increments (the nuisance block, named with nuisance_params)
     real drift_sin_coefficient;              // drift: -(drift_sin_coefficient * sin(x) + drift_constant)
     real drift_constant;
     real<lower=0> hazard_scale;              // h(u) = hazard_scale * (x(u)^2 + x_squared_hazard_offset)

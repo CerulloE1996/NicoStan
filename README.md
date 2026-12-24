@@ -587,6 +587,63 @@ and the network meta-analysis of test accuracy), and the example models, are in 
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## Saving the burnin: stop a fit and pick it up again without a second burnin
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+For large models, burnin (i.e., warm-up) is often a large share of the total run time.
+NicoStan can therefore save the burnin the moment it ends, and start any later run from it,
+using two arguments of `$sample()`:
+
+- `burnin_save_path`: the path of a file.
+The burnin record (i.e., the adapted step size, the trajectory length, the metric and the final states of the burnin chains)
+is written there as soon as the main burnin ends, i.e., **before** any sampling.
+Hence, a run which stops during sampling (e.g., a cluster job which reaches its time limit) has not lost its burnin.
+The file is first written under another name and then renamed, so a run which stops whilst writing it leaves no half-written file.
+- `burnin_reuse_path`: the path of a file saved through `burnin_save_path`.
+The main burnin is then **not** run: the saved record is taken in its place, and sampling starts straight after it.
+
+
+This is useful for, e.g.:
+
+- picking up a fit which stopped during sampling, without paying for the burnin twice;
+- running more sampling iterations after seeing that the effective sample size (ESS) is too low;
+- running a long fit in several pieces on a cluster with a short time limit.
+
+
+For example (the call of [Example 1](https://cerulloe1996.github.io/NicoStan/examples.html#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block),
+with the burnin saved in the first run and taken from the file in the second):
+
+```r
+##
+## ---- the first run: the burnin is saved the moment it ends (before any sampling):
+##
+model$sample(n_burnin = 125, n_iter = 250,
+             n_chains_burnin = 4, n_chains_sampling = 4, n_superchains = 2,
+             init_lists_per_chain = initial_values,
+             burnin_save_path = "burnin_of_example_1.rds",
+             diffusion_HMC = TRUE, partitioned_HMC = FALSE,
+             seed = 2026)
+##
+## ---- any later run: no second burnin (here with 4 times as many sampling iterations):
+##
+model$sample(n_burnin = 125, n_iter = 1000,
+             n_chains_burnin = 4, n_chains_sampling = 4, n_superchains = 2,
+             init_lists_per_chain = initial_values,
+             burnin_reuse_path = "burnin_of_example_1.rds",
+             diffusion_HMC = TRUE, partitioned_HMC = FALSE,
+             seed = 2027)
+```
+
+The saved burnin must come from the same model, the same data and the same burnin settings as the run which takes it.
+
+
+In Stan (and, to our knowledge, in other general-purpose MCMC software), there is no single switch for this:
+to pick a fit up again, the user has to extract the adapted step size, the metric and the last draws,
+and pass them back by hand with adaptation switched off.
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 ## Use of AI
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
 

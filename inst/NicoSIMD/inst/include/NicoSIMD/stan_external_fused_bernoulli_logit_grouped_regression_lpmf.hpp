@@ -153,12 +153,12 @@ inline stan::partials_return_t<T_x, T_beta> value_and_partials(
     }
 
     negative_abs(signed_eta, n, logp_values);
-    nico::math::k_exp(logp_values, n);
+    nico::math::nico_inplace_exp(logp_values, n);
     if (beta_partials != nullptr) {
         derivatives(signed_eta, logp_values, eta_derivatives, n, eta_derivatives);
     }
 
-    nico::math::k_log1p(logp_values, n);
+    nico::math::nico_inplace_log1p(logp_values, n);
     T_partials_return logp = sum_log_probability(signed_eta, logp_values, n);
 
     if (beta_partials != nullptr) {

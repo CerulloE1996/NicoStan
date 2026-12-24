@@ -181,27 +181,58 @@ R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first <-  function(Stan_
         }
         declarations_of_the_nuisance_blocks <-  sort(declaration_of_each_nuisance_block)
         ##
+        ## ---- Expand transitively to include any earlier parameter referenced by a moved declaration, preserving declaration order ----
+        ##
+        repeat {
+
+              added_declarations <-  integer(0)
+              moved_names <-  name_of_each_declaration[declarations_of_the_nuisance_blocks]
+              for (declaration in declarations_of_the_nuisance_blocks) {
+
+                    if (declaration <= 1L) next
+                    earlier_indices <-  setdiff(seq_len(declaration - 1L), declarations_of_the_nuisance_blocks)
+                    if (length(earlier_indices) == 0L) next
+                    names_declared_before <-  name_of_each_declaration[earlier_indices]
+                    code_of_the_declaration <-  paste(code_of_each_line[declaration_of_each_line %in% declaration],
+                                                      collapse = " ")
+                    used_mask <-  vapply(names_declared_before,
+                                         function(name) grepl(paste0("\\b", name, "\\b"),
+                                                              code_of_the_declaration,
+                                                              perl = TRUE),
+                                         logical(1))
+                    if (any(used_mask)) {
+                          added_declarations <-  union(added_declarations, earlier_indices[used_mask])
+                    }
+
+              }
+              if (length(added_declarations) == 0L) break
+              declarations_of_the_nuisance_blocks <-  sort(union(declarations_of_the_nuisance_blocks, added_declarations))
+
+        }
+        moved_param_names <-  name_of_each_declaration[declarations_of_the_nuisance_blocks]
+        ##
         ## ---- A copy already written, with its nuisance blocks first, is used as it is ----------------------------------------------
         ##
         if (grepl("_nuisance_first\\.stan$", Stan_model_file_path) &&
-            identical(declarations_of_the_nuisance_blocks, seq_along(nuisance_params))) {
+            identical(declarations_of_the_nuisance_blocks, seq_along(declarations_of_the_nuisance_blocks))) {
 
               return(Stan_model_file_path)
 
         }
         ##
-        ## ---- A nuisance block whose declaration uses a parameter declared before it cannot move first ------------------------------
+        ## ---- Consistency check: stop if any moved declaration still references an unmoved earlier parameter -------------------------
         ##
         for (declaration in declarations_of_the_nuisance_blocks) {
 
               names_declared_before <-  setdiff(name_of_each_declaration[seq_len(declaration - 1L)],
-                                                nuisance_params)
+                                                moved_param_names)
               code_of_the_declaration <-  paste(code_of_each_line[declaration_of_each_line %in% declaration],
                                                 collapse = " ")
-              names_used <-  names_declared_before[unlist(sapply(names_declared_before,
-                                                                 function(name) grepl(paste0("\\b", name, "\\b"),
-                                                                                      code_of_the_declaration,
-                                                                                      perl = TRUE)))]
+              names_used <-  names_declared_before[vapply(names_declared_before,
+                                                          function(name) grepl(paste0("\\b", name, "\\b"),
+                                                                               code_of_the_declaration,
+                                                                               perl = TRUE),
+                                                          logical(1))]
               ##
               ## ---- Stop, naming the block and the parameters it uses ---------------------------------------------------------------
               ##
@@ -232,9 +263,17 @@ R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first <-  function(Stan_
                                                      file) {
 
               text_of_the_file <-  paste0(paste(lines, collapse = "\n"), "\n")
-              if (file.exists(file) && identical(readChar(con = file, nchars = file.info(file)$size,
-                                                          useBytes = TRUE), text_of_the_file)) {
-                    return(value_not_printed <- FALSE)
+              if (file.exists(file)) {
+                    if (identical(readChar(con = file, nchars = file.info(file)$size,
+                                           useBytes = TRUE), text_of_the_file)) {
+                          return(value_not_printed <- FALSE)
+                    }
+                    existing_code <-  trimws(sub("//.*$", "", readLines(file, warn = FALSE)))
+                    new_code <-  trimws(sub("//.*$", "", lines))
+                    if (identical(existing_code[nzchar(existing_code)],
+                                  new_code[nzchar(new_code)])) {
+                          return(value_not_printed <- FALSE)
+                    }
               }
               writeLines(text = lines, con = file)
               return(value_not_printed <- TRUE)

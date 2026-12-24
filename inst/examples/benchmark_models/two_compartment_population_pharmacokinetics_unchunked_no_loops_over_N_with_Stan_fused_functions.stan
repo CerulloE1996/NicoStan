@@ -1,5 +1,5 @@
 // two_compartment_population_pharmacokinetics_unchunked_no_loops_over_N_with_Stan_fused_functions.stan
-// Unchunked Stan::math version of the population PK model of the tape-chunking paper's layout timings
+// Unchunked plain Stan version of the population PK model of Paper 1's layout timings
 // (two_compartment_population_pharmacokinetics_chunked_no_loops_over_N_v2_automatic_reduce_sum_chunked, from its
 // source two_compartment_population_pharmacokinetics_chunked_no_loops_over_N_v2): the same log density as that
 // source at N_chunks = 1, and as two_compartment_population_pharmacokinetics.stan, as one pass over all N
@@ -39,8 +39,8 @@
 //   A = (alpha - k21) / ((ka - alpha) (alpha - beta)),  B = (k21 - beta) / ((ka - beta) (alpha - beta)),
 //   K = (k21 - ka) / ((ka - alpha) (ka - beta)),
 // i.e. dose ka / V1 times the second divided difference of f(lambda) = (k21 - lambda) exp(-lambda t) over the
-// three rates {alpha, beta, ka}. Torsten's pmx_solve_twocpt is not used: the solution is written here, in
-// Stan::math.
+// three rates {alpha, beta, ka}. Torsten's pmx_solve_twocpt is not used: the solution is written here, in plain
+// Stan.
 //
 // Numerical robustness: the tri-exponential divides by the differences of the three rates, so when ka is close
 // to alpha or beta (or alpha close to beta) its terms grow like 1 / (difference) and cancel: for a difference d
@@ -59,8 +59,8 @@
 //
 // Patient parameters (log scale; patient i = column i): log_theta_i = (log CL_i, log Q_i, log V1_i, log V2_i,
 // log ka_i)' = mu + diag(omega) L_Omega z_i, z_i ~ N(0, I_5) (non-centred), i.e. log_theta_i ~ N(mu, Sigma)
-// with Sigma = diag(omega) L_Omega L_Omega' diag(omega). z (5 x N) is the nuisance block, declared first
-// (NicoStan samples the first declared block, with its standard normal prior, by diffusion-pathspace HMC); the
+// with Sigma = diag(omega) L_Omega L_Omega' diag(omega). z (5 x N) is the nuisance block
+// (named with nuisance_params; NicoStan samples it, with its standard normal prior, by diffusion-pathspace HMC); the
 // main block is mu = (mu_CL, mu_Q, mu_V1, mu_V2, mu_ka), omega, L_Omega and sigma (5 + 5 + 10 + 1 = 21
 // unconstrained coordinates).
 //
@@ -598,7 +598,7 @@ transformed data {
     matrix[5, 5] known_values = rep_matrix(0.0, 5, 5);
 }
 parameters {
-    matrix[5, N] z;                                    // standard normal nuisance block, declared first: patient
+    matrix[5, N] z;                                    // standard normal nuisance block (named with nuisance_params): patient
                                                        // i's 5 values in column i
     real mu_CL;                                        // population mean of log CL (CL in L/h)
     real mu_Q;                                         // population mean of log Q (L/h)

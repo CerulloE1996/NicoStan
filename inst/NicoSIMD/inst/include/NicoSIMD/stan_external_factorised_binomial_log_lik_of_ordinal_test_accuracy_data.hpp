@@ -10,10 +10,10 @@
 // k = cutpoint_index[c, s, cut_i + 1], latent_surv[c][s, cut_i] is (+infinity everywhere else):
 //
 //   * nico_map_latent_surv_to_random_hetero_C(C, n_thr, locations, [scales,] n_studies, n_obs_cutpoints,
-//                                             cutpoint_index)          (Xu, random cutpoints: C[c] a matrix)
+//                                             cutpoint_index)          (ordinal-bivariate, random cutpoints: C[c] a matrix)
 //       (locations[s, c] - C[c][s, k]) / scales[s, c], or locations[s, c] - C[c][s, k], when k != -1;
 //   * nico_map_latent_surv_to_fixed_hetero_C(C, locations, [scales,] n_studies, n_obs_cutpoints, cutpoint_index)
-//                                                                       (Xu, fixed cutpoints: C[c] a vector)
+//                                                                       (ordinal-bivariate, fixed cutpoints: C[c] a vector)
 //       -(C[c][k] - locations[s, c]) / scales[s, c], or locations[s, c] - C[c][k], when k != -1;
 //   * nico_map_latent_surv_prob_to_fixed_C_HSROC(C, locations, scales, n_studies, n_obs_cutpoints,
 //                                                cutpoint_index)
@@ -173,9 +173,9 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
         surv_prob[c] = latent_c;
         double* values = surv_prob[c].data();
         if (use_probit_link == 1) {
-            nico::math::k_Phi(values, n_values);
+            nico::math::nico_inplace_Phi(values, n_values);
         } else {
-            nico::math::k_inv_logit(values, n_values);
+            nico::math::nico_inplace_inv_logit(values, n_values);
         }
         for (int i = 0; i < n_values; i++) {
             const double x = latent_c.data()[i];
@@ -204,7 +204,7 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
     log_p_of_each_term = p_of_each_term;
     log1m_p_of_each_term = p_of_each_term;
     if (n_terms > 0) {
-        nico::math::k_log(log_p_of_each_term.data(), n_terms);
+        nico::math::nico_inplace_log(log_p_of_each_term.data(), n_terms);
         binomial::log1m_in_double_precision(log1m_p_of_each_term.data(), n_terms);
     }
     const double* table = binomial::table_of_log_factorials();
@@ -230,7 +230,7 @@ inline std::vector<std::vector<Eigen::Matrix<double, -1, -1>>> factorised_binomi
 
 // ---- the Stan-facing functions (global scope; stanc calls them with pstream__ last)
 //
-// (Xu, random cutpoints, with scales)
+// (ordinal-bivariate, random cutpoints, with scales)
 namespace nico::math {
 
 template <typename T_C, typename T_locations, typename T_scales>
@@ -260,7 +260,7 @@ inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_random
 
 using nico::math::nico_map_latent_surv_to_random_hetero_C;
 //
-// (Xu, random cutpoints, without scales: scale 1)
+// (ordinal-bivariate, random cutpoints, without scales: scale 1)
 namespace nico::math {
 
 template <typename T_C, typename T_locations>
@@ -288,7 +288,7 @@ inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_random
 
 using nico::math::nico_map_latent_surv_to_random_hetero_C;
 //
-// (Xu, fixed cutpoints, with scales)
+// (ordinal-bivariate, fixed cutpoints, with scales)
 namespace nico::math {
 
 template <typename T_C, typename T_locations, typename T_scales>
@@ -318,7 +318,7 @@ inline std::vector<Eigen::Matrix<double, -1, -1>> nico_map_latent_surv_to_fixed_
 
 using nico::math::nico_map_latent_surv_to_fixed_hetero_C;
 //
-// (Xu, fixed cutpoints, without scales)
+// (ordinal-bivariate, fixed cutpoints, without scales)
 namespace nico::math {
 
 template <typename T_C, typename T_locations>

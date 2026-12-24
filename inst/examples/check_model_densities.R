@@ -38,7 +38,7 @@ NicoStan_reference_log_density <-  function(example, p) {
                 return(sum(dbinom(d$y, 1, plogis(eta), log = TRUE)) + centred_prior + log_jacobian +
                        normal(p$mu, sd = 2) + normal(p$sigma, sd = 2))
         }
-        if (example$model == "EASY_stochastic_volatility") {
+        if (example$model == "stochastic_volatility_AR1") {
 
                 h <-  numeric(d$T)
                 h[1] <-  p$mu + p$sigma * p$h_std[1] / sqrt(1 - p$phi^2)

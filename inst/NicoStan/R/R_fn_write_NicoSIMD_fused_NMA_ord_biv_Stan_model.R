@@ -13,7 +13,7 @@ fn_write_NicoSIMD_fused_NMA_ord_biv_Stan_model <-  function(
       source_path <-  normalizePath(source_Stan_model_file_path, mustWork = TRUE)
       output_directory <-  normalizePath(dirname(NicoSIMD_fused_Stan_model_file_path), mustWork = TRUE)
       output_path <-  file.path(output_directory, basename(NicoSIMD_fused_Stan_model_file_path))
-      source_stem <-  paste0("network_meta_analysis_Xu_fixed_cutpoints_chunked_no_loops_over_N_with_the_fused_",
+      source_stem <-  paste0("network_meta_analysis_ord_biv_fixed_cutpoints_chunked_no_loops_over_N_with_the_fused_",
                              "binomial_counts_on_AVX_and_the_constants_of_the_data_left_out")
       source_names <-  paste0(source_stem, c("", "_automatic_reduce_sum_chunked"),
                               "_Stan_math_for_layout_timings.stan")

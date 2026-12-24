@@ -4,7 +4,7 @@
 //
 // Vector -> vector versions of the special functions that dominate the LC-MVOP likelihood, computed
 // with the BayesMVP SIMD kernels (nico_and_approx_AVX512_fns.hpp / nico_and_approx_AVX2_fns.hpp)
-// instead of Stan's scalar implementations. Each function has
+//// instead of Stan's scalar implementations. Each function has
 //
 //     * a PRIM overload  (Eigen column vector of double)  -> Eigen::Matrix<double, -1, 1>
 //     * a REV  overload  (Eigen column vector of var)     -> Eigen::Matrix<var, -1, 1>
@@ -41,17 +41,33 @@
 //             nico_inv_Phi_from_log_p(log_p, log_1m_p); and every elementwise function also for a row_vector and a
 //             matrix (the sections at the end of this file)
 //
-// Kernel dispatch: AVX-512 (8 lanes) when compiled with -mavx512f -mavx512vl -mavx512dq, else AVX2
+//// Kernel dispatch: AVX-512 (8 lanes) when compiled with -mavx512f -mavx512vl -mavx512dq, else AVX2
 // (4 lanes) with -mavx2; anything less is a compile error (a silently scalar build is what we do NOT
-// want to benchmark). Compiling with -DBAYESMVP_FORCE_AVX2 selects the 4-lane AVX2 kernels
+//// want to benchmark). Compiling with -DBAYESMVP_FORCE_AVX2 selects the 4-lane AVX2 kernels
 // even when AVX-512 is enabled (e.g. BridgeStan make argument CPPFLAGS_OPTIM=-DBAYESMVP_FORCE_AVX2), so an
 // AVX-512 machine can run the AVX2 arm with every other compile flag unchanged; bmvp_simd_lanes() then
-// returns 4, which callers check against the requested backend. Tail handling: a partial final block goes through a padded stack buffer whose
+//// returns 4, which callers check against the requested backend. Tail handling: a partial final block goes through a padded stack buffer whose
 // spare lanes repeat the last valid element; only the valid lanes are written back.
 //
 // -----------------------------------------------------------------------------------------------------------------------------
 
 #include <stan/math/rev.hpp>
+#ifdef NICOSTAN_AUTO_CHUNKING
+#include <NicoStan/auto_chunking_in_var/hooks.hpp>
+//// auto-chunking: an R-row argument becomes a chunked node running the nico_ function's own kernels
+#define NICO_VAR_RESULT auto
+#define NICO_MATRIX_RESULT(T) auto
+#define NICO_AUTO_CHUNKING_FIRST(NAME, T, x)                                                  \
+    using nico_hook_ = ::nico::chunked_var::kernel_hook<::nico::chunked_var::kernel_##NAME, T>;   \
+    if constexpr (nico_hook_::takes_over) {                                                      \
+        return nico_hook_::apply(x);                                                              \
+    } else
+#else
+#define NICO_VAR_RESULT Eigen::Matrix<stan::math::var, -1, 1>
+#define NICO_MATRIX_RESULT(T)                                                                 \
+    Eigen::Matrix<stan::value_type_t<T>, std::decay_t<T>::RowsAtCompileTime, std::decay_t<T>::ColsAtCompileTime>
+#define NICO_AUTO_CHUNKING_FIRST(NAME, T, x)
+#endif
 #include <stan/math/prim.hpp>
 
 #include <Eigen/Dense>
@@ -109,7 +125,7 @@ namespace nico::math {
 
 using stan::math::var;
 using stan::math::vari;
-using VecVar = Eigen::Matrix<var, -1, 1>;
+using VecVar = Eigen::Matrix<stan::math::var, -1, 1>;
 
 // ---- constants
 static constexpr double INV_SQRT_2PI = 0.398942280401432677939946059934;
@@ -121,7 +137,7 @@ static constexpr double INV_PHI_APPROX_C1 = 0.34176618822627863;   // the model'
 static constexpr double INV_PHI_APPROX_C2 = 5.494448514153059;
 
 // ---- generic elementwise application on a raw buffer, in place. Kernels are passed as callables
-// (the BayesMVP kernels are always_inline and cannot be called through function pointers).
+//// (the BayesMVP kernels are always_inline and cannot be called through function pointers).
 ////
 //// ---- SIMD register type: single instruction, multiple data, with double-precision lanes:
 ////
@@ -130,37 +146,86 @@ static constexpr double INV_PHI_APPROX_C2 = 5.494448514153059;
 //// one double: the scalar lane keeps every kernel call shape identical to the SIMD lanes.
 using simd_t = double;
 inline simd_t simd_loadu(const double* p) { return *p; }
-inline void   simd_storeu(double* p, simd_t v) { *p = v; }
+inline void   simd_storeu(double* p,
+                          simd_t v) { *p = v; }
 inline simd_t simd_load(const double* p) { return *p; }
-inline void   simd_store(double* p, simd_t v) { *p = v; }
+inline void   simd_store(double* p,
+                         simd_t v) { *p = v; }
 #elif BMVP_LANES == 8
 //// __m512d is a 512-bit register holding eight doubles, selected for AVX-512.
 using simd_t = __m512d;
 inline simd_t simd_loadu(const double* p) { return _mm512_loadu_pd(p); }
-inline void   simd_storeu(double* p, simd_t v) { _mm512_storeu_pd(p, v); }
+inline void   simd_storeu(double* p,
+                          simd_t v) { _mm512_storeu_pd(p, v); }
 inline simd_t simd_load(const double* p) { return _mm512_load_pd(p); }
-inline void   simd_store(double* p, simd_t v) { _mm512_store_pd(p, v); }
+inline void   simd_store(double* p,
+                         simd_t v) { _mm512_store_pd(p, v); }
 #else
 //// __m256d is a 256-bit register holding four doubles, selected for AVX2.
 using simd_t = __m256d;
 inline simd_t simd_loadu(const double* p) { return _mm256_loadu_pd(p); }
-inline void   simd_storeu(double* p, simd_t v) { _mm256_storeu_pd(p, v); }
+inline void   simd_storeu(double* p,
+                          simd_t v) { _mm256_storeu_pd(p, v); }
 inline simd_t simd_load(const double* p) { return _mm256_load_pd(p); }
-inline void   simd_store(double* p, simd_t v) { _mm256_store_pd(p, v); }
+inline void   simd_store(double* p,
+                         simd_t v) { _mm256_store_pd(p, v); }
 #endif
 
 template <typename K>
-inline void apply_kernel(double* p, const int n, K k) {
+inline void apply_kernel(double* p,
+                         const int n,
+                         K k) {
 
     int i = 0;
     for (; i + BMVP_LANES <= n; i += BMVP_LANES) simd_storeu(p + i, k(simd_loadu(p + i)));
     if (i < n) {
         alignas(64) double buf[BMVP_LANES];
         const int rem = n - i;
-        for (int j = 0; j < BMVP_LANES; ++j) buf[j] = p[i + (j < rem ? j : rem - 1)];
+        for (int j = 0; j < BMVP_LANES; j++) buf[j] = p[i + (j < rem ? j : rem - 1)];
         simd_store(buf, k(simd_load(buf)));
-        for (int j = 0; j < rem; ++j) p[i + j] = buf[j];
+        for (int j = 0; j < rem; j++) p[i + j] = buf[j];
     }
+
+}
+
+// ---- the sum of n doubles in one fixed order, wherever the buffer sits in memory: SIMD from the first value on
+//      (unaligned loads) into four registers, then their lanes and the last values in index order (the sum of an
+//      Eigen Map starts its SIMD part at the first aligned value, so its order moves with the address)
+inline double sum_in_a_fixed_order(const double* p,
+                                   const Eigen::Index n) {
+
+    Eigen::Index i = 0;
+    double sum = 0.0;
+#if !defined(NICO_SIMD_SCALAR_KERNELS)
+    constexpr int L = BMVP_LANES;
+    if (n >= 4 * L) {
+        simd_t s0 = simd_loadu(p);
+        simd_t s1 = simd_loadu(p + L);
+        simd_t s2 = simd_loadu(p + 2 * L);
+        simd_t s3 = simd_loadu(p + 3 * L);
+        for (i = 4 * L; i + 4 * L <= n; i += 4 * L) {
+#if BMVP_LANES == 8
+            s0 = _mm512_add_pd(s0, simd_loadu(p + i));
+            s1 = _mm512_add_pd(s1, simd_loadu(p + i + L));
+            s2 = _mm512_add_pd(s2, simd_loadu(p + i + 2 * L));
+            s3 = _mm512_add_pd(s3, simd_loadu(p + i + 3 * L));
+#else
+            s0 = _mm256_add_pd(s0, simd_loadu(p + i));
+            s1 = _mm256_add_pd(s1, simd_loadu(p + i + L));
+            s2 = _mm256_add_pd(s2, simd_loadu(p + i + 2 * L));
+            s3 = _mm256_add_pd(s3, simd_loadu(p + i + 3 * L));
+#endif
+        }
+        alignas(64) double lanes[4 * L];
+        simd_store(lanes, s0);
+        simd_store(lanes + L, s1);
+        simd_store(lanes + 2 * L, s2);
+        simd_store(lanes + 3 * L, s3);
+        for (int j = 0; j < 4 * L; j++) sum += lanes[j];
+    }
+#endif
+    for (; i < n; i++) sum += p[i];
+    return sum;
 
 }
 
@@ -168,29 +233,43 @@ inline void apply_kernel(double* p, const int n, K k) {
 #define BMVP_K(stem) [](const simd_t v) { return BMVP_KERNEL_NAME(stem)(v); }
 
 // ---- in-place kernels on a buffer of n doubles
-inline void k_Phi(double* p, int n)            { apply_kernel(p, n, BMVP_K(nico_Phi)); }
-inline void k_log_Phi(double* p, int n)        { apply_kernel(p, n, BMVP_K(nico_log_Phi)); }
-inline void k_dlog_Phi_dx(double* p, int n)    { apply_kernel(p, n, BMVP_K(nico_dlog_Phi_dx)); }
-inline void k_inv_Phi(double* p, int n)        { apply_kernel(p, n, BMVP_K(nico_inv_Phi_wo_checks)); }
-inline void k_exp(double* p, int n)            { apply_kernel(p, n, BMVP_K(nico_exp_1)); }
+inline void nico_inplace_Phi(double* p,
+                  int n)            { apply_kernel(p, n, BMVP_K(nico_Phi)); }
+inline void nico_inplace_log_Phi(double* p,
+                      int n)        { apply_kernel(p, n, BMVP_K(nico_log_Phi)); }
+inline void nico_inplace_dlog_Phi_dx(double* p,
+                          int n)    { apply_kernel(p, n, BMVP_K(nico_dlog_Phi_dx)); }
+inline void nico_inplace_inv_Phi(double* p,
+                      int n)        { apply_kernel(p, n, BMVP_K(nico_inv_Phi_wo_checks)); }
+inline void nico_inplace_exp(double* p,
+                  int n)            { apply_kernel(p, n, BMVP_K(nico_exp_1)); }
 // (log on plain numbers keeps full double precision; the single-precision polynomial made the two-class
 //  LC-MVOP's log density differ from Stan math by 2.2e-9, over the 1e-9 gate)
-// inline void k_log(double* p, int n)            { apply_kernel(p, n, BMVP_K(nico_log_1)); }
-inline void k_log(double* p, int n)            { apply_kernel(p, n, BMVP_K(nico_log_1_double_precision)); }
-inline void k_log1m(double* p, int n)          { apply_kernel(p, n, BMVP_K(nico_log1m_1)); }
-inline void k_log1p(double* p, int n)          { apply_kernel(p, n, BMVP_K(nico_log1p_1_double_precision)); }
-inline void k_log1p_exp(double* p, int n)      { apply_kernel(p, n, BMVP_K(nico_log1p_exp_1)); }
-inline void k_inv_logit(double* p, int n)      { apply_kernel(p, n, BMVP_K(nico_inv_logit)); }
-inline void k_log_inv_logit(double* p, int n)  { apply_kernel(p, n, BMVP_K(nico_log_inv_logit)); }
-inline void k_Phi_approx(double* p, int n)     { apply_kernel(p, n, BMVP_K(nico_Phi_approx)); }
-inline void k_log_Phi_approx(double* p, int n) { apply_kernel(p, n, BMVP_K(nico_log_Phi_approx)); }
-inline void k_inv_Phi_approx(double* p, int n) { apply_kernel(p, n, BMVP_K(nico_inv_Phi_approx)); }
-// inline void k_inv_Phi_approx_from_logit_prob(double* p, int n) { apply_kernel(p, n, BMVP_K(nico_inv_Phi_approx_from_logit_prob)); }
+// inline void nico_inplace_log(double* p, int n)            { apply_kernel(p, n, BMVP_K(nico_log_1)); }
+inline void nico_inplace_log(double* p,
+                  int n)            { apply_kernel(p, n, BMVP_K(nico_log_1_double_precision)); }
+inline void nico_inplace_log1m(double* p,
+                    int n)          { apply_kernel(p, n, BMVP_K(nico_log1m_1)); }
+inline void nico_inplace_log1p(double* p,
+                    int n)          { apply_kernel(p, n, BMVP_K(nico_log1p_1_double_precision)); }
+inline void nico_inplace_log1p_exp(double* p,
+                        int n)      { apply_kernel(p, n, BMVP_K(nico_log1p_exp_1)); }
+inline void nico_inplace_inv_logit(double* p,
+                        int n)      { apply_kernel(p, n, BMVP_K(nico_inv_logit)); }
+inline void nico_inplace_log_inv_logit(double* p,
+                            int n)  { apply_kernel(p, n, BMVP_K(nico_log_inv_logit)); }
+inline void nico_inplace_Phi_approx(double* p,
+                         int n)     { apply_kernel(p, n, BMVP_K(nico_Phi_approx)); }
+inline void nico_inplace_log_Phi_approx(double* p,
+                             int n) { apply_kernel(p, n, BMVP_K(nico_log_Phi_approx)); }
+inline void nico_inplace_inv_Phi_approx(double* p,
+                             int n) { apply_kernel(p, n, BMVP_K(nico_inv_Phi_approx)); }
+// inline void nico_inplace_inv_Phi_approx_from_logit_prob(double* p, int n) { apply_kernel(p, n, BMVP_K(nico_inv_Phi_approx_from_logit_prob)); }
 // inv_Phi_approx_from_logit_prob(L) = C2 sinh(asinh(C1 L) / 3) is odd in L: computed from s = |C1 L|,
-// and the sign of L is put back at the end. (The kernel nico_inv_Phi_approx_from_logit_prob_* takes
+//// and the sign of L is put back at the end. (The kernel nico_inv_Phi_approx_from_logit_prob_* takes
 // asinh(x) = log(x + sqrt(x^2 + 1)), which cancels for x < 0: -inf for L below about -3e8, and 0.6% off
 // at L = -1e8; and it gives 7.3e-14, not 0, at L = 0.) Here asinh(s) = log1p(s + s^2 / (1 + sqrt(1 + s^2)))
-// where s <= 1e8, and log1p(2 s - 1) = log(2 s) above (exact to double precision there, and no overflow of
+//// where s <= 1e8, and log1p(2 s - 1) = log(2 s) above (exact to double precision there, and no overflow of
 // s^2); sinh(y), y >= 0, is (exp(y) - 1 / exp(y)) / 2 where y > 0.5, and the odd Taylor series to
 // y^15 / 15! where y <= 0.5 (the first term left out is below 5e-20 of the value)
 inline simd_t simd_inv_Phi_approx_from_logit_prob_of(const simd_t logit_p) {
@@ -213,7 +292,7 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_of(const simd_t logit_p) {
                                                                                   two_s_minus_one)));
     ALIGN64  __m512d const y_squared        = _mm512_mul_pd(y, y);
     ALIGN64  __m512d series = _mm512_set1_pd(odd_inverse_factorials[0]);
-    for (int k = 1; k < 8; ++k) {
+    for (int k = 1; k < 8; k++) {
         series = _mm512_fmadd_pd(series, y_squared, _mm512_set1_pd(odd_inverse_factorials[k]));
     }
     series = _mm512_mul_pd(series, y);
@@ -238,7 +317,7 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_of(const simd_t logit_p) {
                                                                             large)));
     ALIGN32  __m256d const y_squared        = _mm256_mul_pd(y, y);
     ALIGN32  __m256d series = _mm256_set1_pd(odd_inverse_factorials[0]);
-    for (int k = 1; k < 8; ++k) {
+    for (int k = 1; k < 8; k++) {
         series = _mm256_fmadd_pd(series, y_squared, _mm256_set1_pd(odd_inverse_factorials[k]));
     }
     series = _mm256_mul_pd(series, y);
@@ -252,209 +331,211 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_of(const simd_t logit_p) {
 #endif
 
 }
-inline void k_inv_Phi_approx_from_logit_prob(double* p, int n) {
+inline void nico_inplace_inv_Phi_approx_from_logit_prob(double* p,
+                                             int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_inv_Phi_approx_from_logit_prob_of(v); });
 
 }
-inline void k_log1m_exp(double* p, int n)      { apply_kernel(p, n, BMVP_K(nico_log1m_exp_1)); }
+inline void nico_inplace_log1m_exp(double* p,
+                        int n)      { apply_kernel(p, n, BMVP_K(nico_log1m_exp_1)); }
 #undef BMVP_K
 #else
 
 // ---- the scalar lane calls the native double functions.
-inline void k_Phi(double* p,
+inline void nico_inplace_Phi(double* p,
                   int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_Phi(p[i]);
     }
 
 }
 
-inline void k_log_Phi(double* p,
+inline void nico_inplace_log_Phi(double* p,
                       int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log_Phi(p[i]);
     }
 
 }
 
-inline void k_dlog_Phi_dx(double* p,
+inline void nico_inplace_dlog_Phi_dx(double* p,
                           int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_dlog_Phi_dx(p[i]);
     }
 
 }
 
-inline void k_inv_Phi(double* p,
+inline void nico_inplace_inv_Phi(double* p,
                       int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_inv_Phi_wo_checks(p[i]);
     }
 
 }
 
-inline void k_exp(double* p,
+inline void nico_inplace_exp(double* p,
                   int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_exp_1(p[i]);
     }
 
 }
 
-inline void k_log(double* p,
+inline void nico_inplace_log(double* p,
                   int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log_1_double_precision(p[i]);
     }
 
 }
 
-inline void k_log1m(double* p,
+inline void nico_inplace_log1m(double* p,
                     int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log1m_1(p[i]);
     }
 
 }
 
-inline void k_log1p(double* p,
+inline void nico_inplace_log1p(double* p,
                     int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log1p_1_double_precision(p[i]);
     }
 
 }
 
-inline void k_log1p_exp(double* p,
+inline void nico_inplace_log1p_exp(double* p,
                         int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log1p_exp_1(p[i]);
     }
 
 }
 
-inline void k_inv_logit(double* p,
+inline void nico_inplace_inv_logit(double* p,
                         int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_inv_logit(p[i]);
     }
 
 }
 
-inline void k_log_inv_logit(double* p,
+inline void nico_inplace_log_inv_logit(double* p,
                             int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log_inv_logit(p[i]);
     }
 
 }
 
-inline void k_Phi_approx(double* p,
+inline void nico_inplace_Phi_approx(double* p,
                          int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_Phi_approx(p[i]);
     }
 
 }
 
-inline void k_log_Phi_approx(double* p,
+inline void nico_inplace_log_Phi_approx(double* p,
                              int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log_Phi_approx(p[i]);
     }
 
 }
 
-inline void k_inv_Phi_approx(double* p,
+inline void nico_inplace_inv_Phi_approx(double* p,
                              int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_inv_Phi_approx(p[i]);
     }
 
 }
 
-inline void k_inv_Phi_approx_from_logit_prob(double* p,
+inline void nico_inplace_inv_Phi_approx_from_logit_prob(double* p,
                                              int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_inv_Phi_approx_from_logit_prob_public(p[i]);
     }
 
 }
 
-inline void k_log1m_exp(double* p,
+inline void nico_inplace_log1m_exp(double* p,
                         int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log1m_exp_1(p[i]);
     }
 
 }
 
-inline void k_expm1(double* p,
+inline void nico_inplace_expm1(double* p,
                     int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_expm1_value(p[i]);
     }
 
 }
 
-inline void k_tanh(double* p,
+inline void nico_inplace_tanh(double* p,
                    int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_tanh_value(p[i]);
     }
 
 }
 
-inline void k_square(double* p,
+inline void nico_inplace_square(double* p,
                      int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_square(p[i]);
     }
 
 }
 
-inline void k_sqrt(double* p,
+inline void nico_inplace_sqrt(double* p,
                    int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_sqrt(p[i]);
     }
 
 }
 
-inline void k_logit(double* p,
+inline void nico_inplace_logit(double* p,
                     int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_logit(p[i]);
     }
 
 }
 
-inline void k_log1m_inv_logit(double* p,
+inline void nico_inplace_log1m_inv_logit(double* p,
                               int n) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         p[i] = nico_log_inv_logit(-p[i]);
     }
 
@@ -462,109 +543,165 @@ inline void k_log1m_inv_logit(double* p,
 
 #endif
 
-inline void copy_n(const double* x, int n, double* out) { for (int i = 0; i < n; ++i) out[i] = x[i]; }
+inline void copy_n(const double* x,
+                   int n,
+                   double* out) { for (int i = 0; i < n; i++) out[i] = x[i]; }
 
 // ---- VALUE functions:      f <- F(x)            (x read-only; f written; both length n; f != x)
 // ---- DERIVATIVE functions: d <- F'(x)           given the operand values x AND the result values f,
 //                                                  so the reverse pass can recompute cheaply.
 
-inline void v_Phi(const double* x, int n, double* f) { copy_n(x, n, f); k_Phi(f, n); }
-inline void d_Phi(const double* x, const double*, int n, double* d) {
+inline void nico_copy_Phi(const double* x,
+                  int n,
+                  double* f) { copy_n(x, n, f); nico_inplace_Phi(f, n); }
+inline void d_Phi(const double* x,
+                  const double*,
+                  int n,
+                  double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = -0.5 * x[i] * x[i];
-    k_exp(d, n);
-    for (int i = 0; i < n; ++i) d[i] *= INV_SQRT_2PI;                          // phi(x)
-
-}
-
-inline void v_log_Phi(const double* x, int n, double* f) { copy_n(x, n, f); k_log_Phi(f, n); }
-inline void d_log_Phi(const double* x, const double*, int n, double* d) { copy_n(x, n, d); k_dlog_Phi_dx(d, n); }
-
-inline void v_inv_Phi(const double* p, int n, double* f) { copy_n(p, n, f); k_inv_Phi(f, n); }
-inline void d_inv_Phi(const double*, const double* z, int n, double* d) {
-
-    for (int i = 0; i < n; ++i) d[i] = 0.5 * z[i] * z[i];
-    k_exp(d, n);
-    for (int i = 0; i < n; ++i) d[i] *= SQRT_2PI;                               // 1 / phi(z)
+    for (int i = 0; i < n; i++) d[i] = -0.5 * x[i] * x[i];
+    nico_inplace_exp(d, n);
+    for (int i = 0; i < n; i++) d[i] *= INV_SQRT_2PI;                          // phi(x)
 
 }
 
-inline void v_exp(const double* x, int n, double* f) { copy_n(x, n, f); k_exp(f, n); }
-inline void d_exp(const double*, const double* f, int n, double* d) { copy_n(f, n, d); }
+inline void nico_copy_log_Phi(const double* x,
+                      int n,
+                      double* f) { copy_n(x, n, f); nico_inplace_log_Phi(f, n); }
+inline void d_log_Phi(const double* x,
+                      const double*,
+                      int n,
+                      double* d) { copy_n(x, n, d); nico_inplace_dlog_Phi_dx(d, n); }
 
-inline void v_log(const double* x, int n, double* f) { copy_n(x, n, f); k_log(f, n); }
+inline void nico_copy_inv_Phi(const double* p,
+                      int n,
+                      double* f) { copy_n(p, n, f); nico_inplace_inv_Phi(f, n); }
+inline void d_inv_Phi(const double*,
+                      const double* z,
+                      int n,
+                      double* d) {
+
+    for (int i = 0; i < n; i++) d[i] = 0.5 * z[i] * z[i];
+    nico_inplace_exp(d, n);
+    for (int i = 0; i < n; i++) d[i] *= SQRT_2PI;                               // 1 / phi(z)
+
+}
+
+inline void nico_copy_exp(const double* x,
+                  int n,
+                  double* f) { copy_n(x, n, f); nico_inplace_exp(f, n); }
+inline void d_exp(const double*,
+                  const double* f,
+                  int n,
+                  double* d) { copy_n(f, n, d); }
+
+inline void nico_copy_log(const double* x,
+                  int n,
+                  double* f) { copy_n(x, n, f); nico_inplace_log(f, n); }
 inline void d_log(const double* x,
                   const double*,
                   int n,
-                  double* d) { for (int i = 0; i < n; ++i) d[i] = 1.0 / x[i]; }
+                  double* d) { for (int i = 0; i < n; i++) d[i] = 1.0 / x[i]; }
 
-inline void v_log1m(const double* x, int n, double* f) { copy_n(x, n, f); k_log1m(f, n); }
+inline void nico_copy_log1m(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_log1m(f, n); }
 inline void d_log1m(const double* x,
                     const double*,
                     int n,
-                    double* d) { for (int i = 0; i < n; ++i) d[i] = -1.0 / (1.0 - x[i]); }
+                    double* d) { for (int i = 0; i < n; i++) d[i] = -1.0 / (1.0 - x[i]); }
 
-inline void v_log1p(const double* x, int n, double* f) { copy_n(x, n, f); k_log1p(f, n); }
+inline void nico_copy_log1p(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_log1p(f, n); }
 inline void d_log1p(const double* x,
                     const double*,
                     int n,
-                    double* d) { for (int i = 0; i < n; ++i) d[i] = 1.0 / (1.0 + x[i]); }
+                    double* d) { for (int i = 0; i < n; i++) d[i] = 1.0 / (1.0 + x[i]); }
 
-inline void v_log1p_exp(const double* x, int n, double* f) { copy_n(x, n, f); k_log1p_exp(f, n); }
-inline void d_log1p_exp(const double* x, const double*, int n, double* d) { copy_n(x, n, d); k_inv_logit(d, n); }
+inline void nico_copy_log1p_exp(const double* x,
+                        int n,
+                        double* f) { copy_n(x, n, f); nico_inplace_log1p_exp(f, n); }
+inline void d_log1p_exp(const double* x,
+                        const double*,
+                        int n,
+                        double* d) { copy_n(x, n, d); nico_inplace_inv_logit(d, n); }
 
 // log1m_exp(x) = log(1 - exp(x)), x <= 0: log1p(-exp(x)) via the kernels for x < -ln 2; nearer 0
-// that loses digits, so those lanes use the scalar log(-expm1(x)).
-// inline void v_log1m_exp(const double* x, int n, double* f) {
-//     copy_n(x, n, f); k_exp(f, n);
+//// that loses digits, so those lanes use the scalar log(-expm1(x)).
+// inline void nico_copy_log1m_exp(const double* x, int n, double* f) {
+//     copy_n(x, n, f); nico_inplace_exp(f, n);
 //     for (int i = 0; i < n; ++i) f[i] = -f[i];
-//     k_log1p(f, n);
+//     nico_inplace_log1p(f, n);
 //     for (int i = 0; i < n; ++i) if (x[i] >= -LN2) f[i] = std::log(-std::expm1(x[i]));
 // }
-// log1m_exp by the SIMD kernel nico_log1m_exp_1 (math/nico_and_approx_*_fns.hpp): log1p(-exp(x)) for x < -ln 2 (the
-// same operations as above), and log(-x) + log(expm1(x) / x) with the double-precision log nearer 0, in SIMD.
-inline void v_log1m_exp(const double* x, int n, double* f) { copy_n(x, n, f); k_log1m_exp(f, n); }
-inline void d_log1m_exp(const double* x, const double* f, int n, double* d) {
+//// log1m_exp by the SIMD kernel nico_log1m_exp_1 (math/nico_and_approx_*_fns.hpp): log1p(-exp(x)) for x < -ln 2 (the
+//// same operations as above), and log(-x) + log(expm1(x) / x) with the double-precision log nearer 0, in SIMD.
+inline void nico_copy_log1m_exp(const double* x,
+                        int n,
+                        double* f) { copy_n(x, n, f); nico_inplace_log1m_exp(f, n); }
+inline void d_log1m_exp(const double* x,
+                        const double* f,
+                        int n,
+                        double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = x[i] - f[i];
-    k_exp(d, n);
-    for (int i = 0; i < n; ++i) d[i] = -d[i];                                   // -exp(x) / (1 - exp(x))
+    for (int i = 0; i < n; i++) d[i] = x[i] - f[i];
+    nico_inplace_exp(d, n);
+    for (int i = 0; i < n; i++) d[i] = -d[i];                                   // -exp(x) / (1 - exp(x))
 
 }
 
-inline void v_inv_logit(const double* x, int n, double* f) { copy_n(x, n, f); k_inv_logit(f, n); }
+inline void nico_copy_inv_logit(const double* x,
+                        int n,
+                        double* f) { copy_n(x, n, f); nico_inplace_inv_logit(f, n); }
 inline void d_inv_logit(const double*,
                         const double* f,
                         int n,
-                        double* d) { for (int i = 0; i < n; ++i) d[i] = f[i] * (1.0 - f[i]); }
+                        double* d) { for (int i = 0; i < n; i++) d[i] = f[i] * (1.0 - f[i]); }
 
-inline void v_log_inv_logit(const double* x, int n, double* f) { copy_n(x, n, f); k_log_inv_logit(f, n); }
-inline void d_log_inv_logit(const double* x, const double*, int n, double* d) {
+inline void nico_copy_log_inv_logit(const double* x,
+                            int n,
+                            double* f) { copy_n(x, n, f); nico_inplace_log_inv_logit(f, n); }
+inline void d_log_inv_logit(const double* x,
+                            const double*,
+                            int n,
+                            double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = -x[i];
-    k_inv_logit(d, n);                                                           // 1 - inv_logit(x)
+    for (int i = 0; i < n; i++) d[i] = -x[i];
+    nico_inplace_inv_logit(d, n);                                                           // 1 - inv_logit(x)
 
 }
 
 inline double phi_approx_dpoly(double x) { return 3.0 * PHI_APPROX_A * x * x + PHI_APPROX_B; }
 
-inline void v_Phi_approx(const double* x, int n, double* f) { copy_n(x, n, f); k_Phi_approx(f, n); }
-inline void d_Phi_approx(const double* x, const double* f, int n, double* d) {
+inline void nico_copy_Phi_approx(const double* x,
+                         int n,
+                         double* f) { copy_n(x, n, f); nico_inplace_Phi_approx(f, n); }
+inline void d_Phi_approx(const double* x,
+                         const double* f,
+                         int n,
+                         double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = f[i] * (1.0 - f[i]) * phi_approx_dpoly(x[i]);
+    for (int i = 0; i < n; i++) d[i] = f[i] * (1.0 - f[i]) * phi_approx_dpoly(x[i]);
 
 }
 
-inline void v_log_Phi_approx(const double* x, int n, double* f) { copy_n(x, n, f); k_log_Phi_approx(f, n); }
-inline void d_log_Phi_approx(const double* x, const double* f, int n, double* d) {
+inline void nico_copy_log_Phi_approx(const double* x,
+                             int n,
+                             double* f) { copy_n(x, n, f); nico_inplace_log_Phi_approx(f, n); }
+inline void d_log_Phi_approx(const double* x,
+                             const double* f,
+                             int n,
+                             double* d) {
 
-    copy_n(f, n, d); k_exp(d, n);                                                // p = exp(f)
-    for (int i = 0; i < n; ++i) d[i] = (1.0 - d[i]) * phi_approx_dpoly(x[i]);
+    copy_n(f, n, d); nico_inplace_exp(d, n);                                                // p = exp(f)
+    for (int i = 0; i < n; i++) d[i] = (1.0 - d[i]) * phi_approx_dpoly(x[i]);
 
 }
 
 // z = C2 * sinh(asinh(C1 * L) / 3): dz/dL = (C2 C1 / 3) * sqrt(1 + (z / C2)^2) / sqrt(1 + (C1 L)^2)
-inline double inv_phi_approx_dz_dL(double L, double z) {
+inline double inv_phi_approx_dz_dL(double L,
+                                   double z) {
 
     const double zc = z / INV_PHI_APPROX_C2;
     const double Lc = INV_PHI_APPROX_C1 * L;
@@ -572,20 +709,30 @@ inline double inv_phi_approx_dz_dL(double L, double z) {
 
 }
 
-inline void v_inv_Phi_approx(const double* p, int n, double* f) { copy_n(p, n, f); k_inv_Phi_approx(f, n); }
-inline void d_inv_Phi_approx(const double* p, const double* z, int n, double* d) {
+inline void nico_copy_inv_Phi_approx(const double* p,
+                             int n,
+                             double* f) { copy_n(p, n, f); nico_inplace_inv_Phi_approx(f, n); }
+inline void d_inv_Phi_approx(const double* p,
+                             const double* z,
+                             int n,
+                             double* d) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double L = std::log(p[i] / (1.0 - p[i]));
         d[i] = inv_phi_approx_dz_dL(L, z[i]) / (p[i] * (1.0 - p[i]));
     }
 
 }
 
-inline void v_inv_Phi_approx_from_logit_prob(const double* lp, int n, double* f) { copy_n(lp, n, f); k_inv_Phi_approx_from_logit_prob(f, n); }
-inline void d_inv_Phi_approx_from_logit_prob(const double* lp, const double* z, int n, double* d) {
+inline void nico_copy_inv_Phi_approx_from_logit_prob(const double* lp,
+                                             int n,
+                                             double* f) { copy_n(lp, n, f); nico_inplace_inv_Phi_approx_from_logit_prob(f, n); }
+inline void d_inv_Phi_approx_from_logit_prob(const double* lp,
+                                             const double* z,
+                                             int n,
+                                             double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = inv_phi_approx_dz_dL(lp[i], z[i]);
+    for (int i = 0; i < n; i++) d[i] = inv_phi_approx_dz_dL(lp[i], z[i]);
 
 }
 
@@ -611,7 +758,7 @@ inline simd_t simd_expm1_of(const simd_t x) {
         1.0 / 6.0, 1.0 / 2.0, 1.0 };                                            // 1 / 15!, ..., 1 / 1!
 #if BMVP_LANES == 8
     ALIGN64  __m512d series = _mm512_set1_pd(inverse_factorials[0]);
-    for (int k = 1; k < 15; ++k) series = _mm512_fmadd_pd(series, x, _mm512_set1_pd(inverse_factorials[k]));
+    for (int k = 1; k < 15; k++) series = _mm512_fmadd_pd(series, x, _mm512_set1_pd(inverse_factorials[k]));
     series = _mm512_mul_pd(series, x);
     const __mmask8 small = _mm512_cmp_pd_mask(_mm512_abs_pd(x), _mm512_set1_pd(0.5), _CMP_LE_OQ);
     if (small == 0xff) return series;
@@ -619,7 +766,7 @@ inline simd_t simd_expm1_of(const simd_t x) {
     return _mm512_mask_blend_pd(small, from_exp, series);
 #else
     ALIGN32  __m256d series = _mm256_set1_pd(inverse_factorials[0]);
-    for (int k = 1; k < 15; ++k) series = _mm256_fmadd_pd(series, x, _mm256_set1_pd(inverse_factorials[k]));
+    for (int k = 1; k < 15; k++) series = _mm256_fmadd_pd(series, x, _mm256_set1_pd(inverse_factorials[k]));
     series = _mm256_mul_pd(series, x);
     ALIGN32  __m256d const small = _mm256_cmp_pd(_mm256_abs_pd(x), _mm256_set1_pd(0.5), _CMP_LE_OQ);
     if (_mm256_movemask_pd(small) == 0xf) return series;
@@ -628,7 +775,8 @@ inline simd_t simd_expm1_of(const simd_t x) {
 #endif
 
 }
-inline void k_expm1(double* p, int n) {
+inline void nico_inplace_expm1(double* p,
+                    int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_expm1_of(v); });
 
@@ -643,7 +791,7 @@ inline simd_t simd_tanh_of(const simd_t x) {
 #if BMVP_LANES == 8
     ALIGN64  __m512d const squared = _mm512_mul_pd(x, x);
     ALIGN64  __m512d series = _mm512_set1_pd(coefficients[0]);
-    for (int k = 1; k < 8; ++k) series = _mm512_fmadd_pd(series, squared, _mm512_set1_pd(coefficients[k]));
+    for (int k = 1; k < 8; k++) series = _mm512_fmadd_pd(series, squared, _mm512_set1_pd(coefficients[k]));
     series = _mm512_mul_pd(series, x);
     const __mmask8 small = _mm512_cmp_pd_mask(_mm512_abs_pd(x), _mm512_set1_pd(0.125), _CMP_LE_OQ);
     if (small == 0xff) return series;
@@ -651,7 +799,7 @@ inline simd_t simd_tanh_of(const simd_t x) {
 #else
     ALIGN32  __m256d const squared = _mm256_mul_pd(x, x);
     ALIGN32  __m256d series = _mm256_set1_pd(coefficients[0]);
-    for (int k = 1; k < 8; ++k) series = _mm256_fmadd_pd(series, squared, _mm256_set1_pd(coefficients[k]));
+    for (int k = 1; k < 8; k++) series = _mm256_fmadd_pd(series, squared, _mm256_set1_pd(coefficients[k]));
     series = _mm256_mul_pd(series, x);
     ALIGN32  __m256d const small = _mm256_cmp_pd(_mm256_abs_pd(x), _mm256_set1_pd(0.125), _CMP_LE_OQ);
     if (_mm256_movemask_pd(small) == 0xf) return series;
@@ -659,28 +807,33 @@ inline simd_t simd_tanh_of(const simd_t x) {
 #endif
 
 }
-inline void k_tanh(double* p, int n) {
+inline void nico_inplace_tanh(double* p,
+                   int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_tanh_of(v); });
 
 }
-inline void k_square(double* p, int n) {
+inline void nico_inplace_square(double* p,
+                     int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_square_of(v); });
 
 }
-inline void k_sqrt(double* p, int n) {
+inline void nico_inplace_sqrt(double* p,
+                   int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_square_root_of(v); });
 
 }
-inline void k_logit(double* p, int n) {
+inline void nico_inplace_logit(double* p,
+                    int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return BMVP_KERNEL_NAME(nico_logit)(v); });
 
 }
 // log(1 - inv_logit(x)) = log_inv_logit(-x)
-inline void k_log1m_inv_logit(double* p, int n) {
+inline void nico_inplace_log1m_inv_logit(double* p,
+                              int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return BMVP_KERNEL_NAME(nico_log_inv_logit)(simd_negative_of(v)); });
 
@@ -688,46 +841,61 @@ inline void k_log1m_inv_logit(double* p, int n) {
 #endif
 
 // tanh(x) (simd_tanh_of above): d/dx = 1 - tanh(x)^2, from the result
-inline void v_tanh(const double* x, int n, double* f) { copy_n(x, n, f); k_tanh(f, n); }
+inline void nico_copy_tanh(const double* x,
+                   int n,
+                   double* f) { copy_n(x, n, f); nico_inplace_tanh(f, n); }
 inline void d_tanh(const double*,
                    const double* f,
                    int n,
-                   double* d) { for (int i = 0; i < n; ++i) d[i] = 1.0 - f[i] * f[i]; }
+                   double* d) { for (int i = 0; i < n; i++) d[i] = 1.0 - f[i] * f[i]; }
 
 // square(x) = x * x: d/dx = 2 x, from the operand
-inline void v_square(const double* x, int n, double* f) { copy_n(x, n, f); k_square(f, n); }
+inline void nico_copy_square(const double* x,
+                     int n,
+                     double* f) { copy_n(x, n, f); nico_inplace_square(f, n); }
 inline void d_square(const double* x,
                      const double*,
                      int n,
-                     double* d) { for (int i = 0; i < n; ++i) d[i] = 2.0 * x[i]; }
+                     double* d) { for (int i = 0; i < n; i++) d[i] = 2.0 * x[i]; }
 
 // sqrt(x): d/dx = 0.5 / sqrt(x), from the result (infinite at x = 0, as Stan's sqrt)
-inline void v_sqrt(const double* x, int n, double* f) { copy_n(x, n, f); k_sqrt(f, n); }
+inline void nico_copy_sqrt(const double* x,
+                   int n,
+                   double* f) { copy_n(x, n, f); nico_inplace_sqrt(f, n); }
 inline void d_sqrt(const double*,
                    const double* f,
                    int n,
-                   double* d) { for (int i = 0; i < n; ++i) d[i] = 0.5 / f[i]; }
+                   double* d) { for (int i = 0; i < n; i++) d[i] = 0.5 / f[i]; }
 
 // logit(x) = log(x) - log1m(x): d/dx = 1 / (x (1 - x)), from the operand
-inline void v_logit(const double* x, int n, double* f) { copy_n(x, n, f); k_logit(f, n); }
+inline void nico_copy_logit(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_logit(f, n); }
 inline void d_logit(const double* x,
                     const double*,
                     int n,
-                    double* d) { for (int i = 0; i < n; ++i) d[i] = 1.0 / (x[i] * (1.0 - x[i])); }
+                    double* d) { for (int i = 0; i < n; i++) d[i] = 1.0 / (x[i] * (1.0 - x[i])); }
 
 // expm1(x): d/dx = exp(x) = expm1(x) + 1, from the result
-inline void v_expm1(const double* x, int n, double* f) { copy_n(x, n, f); k_expm1(f, n); }
+inline void nico_copy_expm1(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_expm1(f, n); }
 inline void d_expm1(const double*,
                     const double* f,
                     int n,
-                    double* d) { for (int i = 0; i < n; ++i) d[i] = f[i] + 1.0; }
+                    double* d) { for (int i = 0; i < n; i++) d[i] = f[i] + 1.0; }
 
 // log1m_inv_logit(x) = log_inv_logit(-x): d/dx = -inv_logit(x), from the operand
-inline void v_log1m_inv_logit(const double* x, int n, double* f) { copy_n(x, n, f); k_log1m_inv_logit(f, n); }
-inline void d_log1m_inv_logit(const double* x, const double*, int n, double* d) {
+inline void nico_copy_log1m_inv_logit(const double* x,
+                              int n,
+                              double* f) { copy_n(x, n, f); nico_inplace_log1m_inv_logit(f, n); }
+inline void d_log1m_inv_logit(const double* x,
+                              const double*,
+                              int n,
+                              double* d) {
 
-    copy_n(x, n, d); k_inv_logit(d, n);
-    for (int i = 0; i < n; ++i) d[i] = -d[i];
+    copy_n(x, n, d); nico_inplace_inv_logit(d, n);
+    for (int i = 0; i < n; i++) d[i] = -d[i];
 
 }
 
@@ -739,50 +907,53 @@ struct scratch_t {
 inline scratch_t& scratch() { thread_local scratch_t s; return s; }
 
 // ---- the rev-mode wrapper (see the header comment). Arena per element: 8 (operand vari*) + 24 (result vari).
-// Select dependencies at compile time: never reread values which the derivative does not use.
-// Keep 'both' as the default for existing callers and the matched pre-optimisation benchmark.
+//// Select dependencies at compile time: never reread values which the derivative does not use.
+//// Keep 'both' as the default for existing callers and the matched pre-optimisation benchmark.
 // Unused derivative arguments are nullptr; only the declared buffers are populated.
 enum class derivative_values { operand, result, both };
 template <derivative_values needed = derivative_values::both, typename T, typename V, typename D, typename InPlace = std::nullptr_t>
-inline VecVar rev_apply(const T& x_in, V v, D d, InPlace in_place = nullptr) {
+inline VecVar rev_apply(const T& x_in,
+                        V v,
+                        D d,
+                        InPlace in_place) {
 
     const int n = static_cast<int>(x_in.size());
     auto& mem = stan::math::ChainableStack::instance_->memalloc_;
-    vari** xp = mem.alloc_array<vari*>(n);
+    stan::math::vari** xp = mem.alloc_array<stan::math::vari*>(n);
     scratch_t& sc = scratch(); sc.ensure(n);
     double* xb = sc.a.data(); double* fb = sc.b.data();
-    for (int i = 0; i < n; ++i) { xp[i] = x_in.coeff(i).vi_; xb[i] = xp[i]->val_; }
+    for (int i = 0; i < n; i++) { xp[i] = x_in.coeff(i).vi_; xb[i] = xp[i]->val_; }
     if constexpr (std::is_same<InPlace, std::nullptr_t>::value) {
         v(xb, n, fb);
     } else {
         in_place(xb, n);
         fb = xb;
     }
-    vari* rv = mem.alloc_array<vari>(n);
+    stan::math::vari* rv = mem.alloc_array<stan::math::vari>(n);
     VecVar res(n);
     // for (int i = 0; i < n; ++i) {
     //     ::new (static_cast<void*>(rv + i)) vari(fb[i], false);       // nochain stack: chain() is empty
     //     res.coeffRef(i) = var(rv + i);
     // }
     // (the result nodes in a loop of their own, then the returned vars, as in rev_apply_strip_mined)
-    for (int i = 0; i < n; ++i) ::new (static_cast<void*>(rv + i)) vari(fb[i], false);   // nochain stack
-    var* res_vars = res.data();
-    for (int i = 0; i < n; ++i) res_vars[i] = var(rv + i);
+    for (int i = 0; i < n; i++) ::new (static_cast<void*>(rv + i)) stan::math::vari(fb[i], false);   // nochain stack
+    stan::math::var* res_vars = res.data();
+    for (int i = 0; i < n; i++) res_vars[i] = stan::math::var(rv + i);
     stan::math::reverse_pass_callback([xp, rv, n, d]() {
 
         scratch_t& s2 = scratch(); s2.ensure(n);
         double* xb2 = s2.a.data(); double* fb2 = s2.b.data(); double* db2 = s2.c.data();
         if constexpr (needed == derivative_values::both) {
-            for (int i = 0; i < n; ++i) { xb2[i] = xp[i]->val_; fb2[i] = rv[i].val_; }
+            for (int i = 0; i < n; i++) { xb2[i] = xp[i]->val_; fb2[i] = rv[i].val_; }
         } else if constexpr (needed == derivative_values::operand) {
-            for (int i = 0; i < n; ++i) xb2[i] = xp[i]->val_;
+            for (int i = 0; i < n; i++) xb2[i] = xp[i]->val_;
             fb2 = nullptr;
         } else {
-            for (int i = 0; i < n; ++i) fb2[i] = rv[i].val_;
+            for (int i = 0; i < n; i++) fb2[i] = rv[i].val_;
             xb2 = nullptr;
         }
         d(xb2, fb2, n, db2);
-        for (int i = 0; i < n; ++i) xp[i]->adj_ += rv[i].adj_ * db2[i];
+        for (int i = 0; i < n; i++) xp[i]->adj_ += rv[i].adj_ * db2[i];
 
     });
     return res;
@@ -791,26 +962,26 @@ inline VecVar rev_apply(const T& x_in, V v, D d, InPlace in_place = nullptr) {
 
 // ---- Specialised log / inv_Phi wrappers: same kernels, derivatives and arena ownership as rev_apply.
 // Gather once and transform in place. log's reverse pass needs only operand values; inv_Phi's needs
-// only result values. Keep adjoint accumulation scalar and ordered: different inputs can alias one vari.
+//// only result values. Keep adjoint accumulation scalar and ordered: different inputs can alias one vari.
 template <bool inverse_normal, typename T>
 inline VecVar rev_apply_log_or_inv_Phi(const T& input) {
 
     const int n = static_cast<int>(input.size());
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** input_nodes = arena.alloc_array<vari*>(n);
+    stan::math::vari** input_nodes = arena.alloc_array<stan::math::vari*>(n);
     scratch_t& buffers = scratch(); buffers.ensure(n);
     double* values = buffers.a.data();
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         input_nodes[i] = input.coeff(i).vi_;
         values[i] = input_nodes[i]->val_;
     }
-    if constexpr (inverse_normal) k_inv_Phi(values, n);
-    else                          k_log(values, n);
-    vari* result_nodes = arena.alloc_array<vari>(n);
+    if constexpr (inverse_normal) nico_inplace_inv_Phi(values, n);
+    else                          nico_inplace_log(values, n);
+    stan::math::vari* result_nodes = arena.alloc_array<stan::math::vari>(n);
     VecVar result(n);
-    for (int i = 0; i < n; ++i) {
-        ::new (static_cast<void*>(result_nodes + i)) vari(values[i], false);
-        result.coeffRef(i) = var(result_nodes + i);
+    for (int i = 0; i < n; i++) {
+        ::new (static_cast<void*>(result_nodes + i)) stan::math::vari(values[i], false);
+        result.coeffRef(i) = stan::math::var(result_nodes + i);
     }
     stan::math::reverse_pass_callback([input_nodes, result_nodes, n]() {
 
@@ -818,10 +989,10 @@ inline VecVar rev_apply_log_or_inv_Phi(const T& input) {
 
             alignas(64) double derivatives[BMVP_LANES];
             if constexpr (!inverse_normal) {
-                for (int lane = 0; lane < BMVP_LANES; ++lane)
+                for (int lane = 0; lane < BMVP_LANES; lane++)
                     derivatives[lane] = input_nodes[first + (lane < count ? lane : count - 1)]->val_;
 #if defined(NICO_SIMD_SCALAR_KERNELS)
-                for (int j = 0; j < count; ++j) derivatives[j] = 1.0 / derivatives[j];
+                for (int j = 0; j < count; j++) derivatives[j] = 1.0 / derivatives[j];
 #elif BMVP_LANES == 8
                 simd_store(derivatives, _mm512_div_pd(_mm512_set1_pd(1.0), simd_load(derivatives)));
 #else
@@ -829,15 +1000,15 @@ inline VecVar rev_apply_log_or_inv_Phi(const T& input) {
 #endif
             } else {
                 alignas(64) double result_values[BMVP_LANES];
-                for (int lane = 0; lane < BMVP_LANES; ++lane)
+                for (int lane = 0; lane < BMVP_LANES; lane++)
                     result_values[lane] = result_nodes[first + (lane < count ? lane : count - 1)].val_;
                 d_inv_Phi(nullptr, result_values, BMVP_LANES, derivatives);
             }
-            for (int lane = 0; lane < count; ++lane)
+            for (int lane = 0; lane < count; lane++)
                 input_nodes[first + lane]->adj_ += result_nodes[first + lane].adj_ * derivatives[lane];
 
         };
-        // A constant full-block size lets the compiler remove padding/index tests from the hot loop.
+        //// A constant full-block size lets the compiler remove padding/index tests from the hot loop.
         int first = 0;
         for (; first + BMVP_LANES <= n; first += BMVP_LANES) update_block(first, BMVP_LANES);
         if (first < n) update_block(first, n - first);
@@ -847,20 +1018,22 @@ inline VecVar rev_apply_log_or_inv_Phi(const T& input) {
 
 }
 
-// These two value-only paths can apply the kernel directly to the returned Eigen vector.
+//// These two value-only paths can apply the kernel directly to the returned Eigen vector.
 template <bool inverse_normal, typename T>
 inline Eigen::Matrix<double, -1, 1> prim_apply_log_or_inv_Phi(const T& input) {
 
     Eigen::Matrix<double, -1, 1> result = input.template cast<double>();
-    if constexpr (inverse_normal) k_inv_Phi(result.data(), static_cast<int>(result.size()));
-    else                          k_log(result.data(), static_cast<int>(result.size()));
+    if constexpr (inverse_normal) nico_inplace_inv_Phi(result.data(), static_cast<int>(result.size()));
+    else                          nico_inplace_log(result.data(), static_cast<int>(result.size()));
     return result;
 
 }
 
 // ---- the prim (double) path: one output allocation, same as Stan's own vectorised functions.
 template <typename T, typename V, typename InPlace = std::nullptr_t>
-inline Eigen::Matrix<double, -1, 1> prim_apply(const T& x_in, V v, InPlace in_place = nullptr) {
+inline Eigen::Matrix<double, -1, 1> prim_apply(const T& x_in,
+                                               V v,
+                                               InPlace in_place) {
 
     const int n = static_cast<int>(x_in.size());
     if constexpr (!std::is_same<InPlace, std::nullptr_t>::value) {
@@ -870,7 +1043,7 @@ inline Eigen::Matrix<double, -1, 1> prim_apply(const T& x_in, V v, InPlace in_pl
     }
     scratch_t& sc = scratch(); sc.ensure(n);
     double* xb = sc.a.data();
-    for (int i = 0; i < n; ++i) xb[i] = x_in.coeff(i);
+    for (int i = 0; i < n; i++) xb[i] = x_in.coeff(i);
     Eigen::Matrix<double, -1, 1> f(n);
     v(xb, n, f.data());
     return f;
@@ -884,15 +1057,15 @@ inline Eigen::Matrix<double, -1, 1> prim_apply(const T& x_in, V v, InPlace in_pl
 
 // -| --------- strip-mined reverse-mode (var) wrappers: the var overloads of the Stan-facing functions -----------
 //
-// Reverse-mode versions of the elementwise externals of this file, with the same kernels and
-// value functions, the same derivative functions (exceptions below) and the same tape registration: result varis
-// placement-new'ed in one arena block on the nochain stack (chain() is empty), operand vari pointers stored, ONE
-// reverse callback per call, adjoints accumulated in element order (repeated operands stay correct).
+//// Reverse-mode versions of the elementwise externals of this file, with the same kernels and
+//// value functions, the same derivative functions (exceptions below) and the same tape registration: result varis
+//// placement-new'ed in one arena block on the nochain stack (chain() is empty), operand vari pointers stored, ONE
+//// reverse callback per call, adjoints accumulated in element order (repeated operands stay correct).
 //
 // rev_apply (above) makes three full passes over the n elements in each direction,
-// through three length-n thread-local scratch buffers: gather all operand values, apply the kernel to all of
+//// through three length-n thread-local scratch buffers: gather all operand values, apply the kernel to all of
 // them, construct all result varis; in reverse, gather all values, compute all derivatives, scatter all
-// adjoints. Here both directions are strip-mined into blocks of REV_BLOCK_LENGTH elements on stack buffers:
+//// adjoints. Here both directions are strip-mined into blocks of REV_BLOCK_LENGTH elements on stack buffers:
 //
 //     * forward:  per block, gather the operand vari pointers and values, apply the kernel in place, construct
 //                 the result varis and the returned var vector, whilst the block's lines are still in L1.
@@ -902,9 +1075,9 @@ inline Eigen::Matrix<double, -1, 1> prim_apply(const T& x_in, V v, InPlace in_pl
 // Full blocks have a compile-time trip count (unrolled, no tail tests); one tail block takes the rest. No
 // length-n scratch, no thread-local lookups and no scratch resizing per call. Of the block lengths 8, 16, 32,
 // 64 and 256, 64 was the fastest or within 1.2% of it (benchmark_wrapper_design_variants.cpp, in
-// Alg_paper_analysis/paper_3_general_sampler/fused_AVX_log_density_functions/elementwise).
+//// Alg_paper_analysis/paper_3_general_sampler/fused_AVX_log_density_functions/elementwise).
 //
-// Function-specific paths:
+//// Function-specific paths:
 //
 //     log_Phi:          nico_log_Phi and nico_dlog_Phi_dx each evaluate the 40-term Mills-ratio continued
 //                       fraction, and rev_apply evaluated it again in the reverse pass. Here ONE evaluation per
@@ -938,12 +1111,15 @@ static_assert(REV_BLOCK_LENGTH % 8 == 0, "REV_BLOCK_LENGTH must be a multiple of
 //      value function V(x, n, f); derivative function D(x, f, n, d) as in stan_external_functions.hpp. 'needed'
 //      says which values D reads; the argument D does not read is nullptr.
 template <derivative_values needed, typename T, typename V, typename K, typename D>
-inline VecVar rev_apply_strip_mined(const T& input, V value_function, K in_place_kernel, D derivative_function) {
+inline VecVar rev_apply_strip_mined(const T& input,
+                                    V value_function,
+                                    K in_place_kernel,
+                                    D derivative_function) {
 
     const int n = static_cast<int>(input.size());
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** input_nodes  = arena.alloc_array<vari*>(n);
-    vari*  result_nodes = arena.alloc_array<vari>(n);
+    stan::math::vari** input_nodes  = arena.alloc_array<stan::math::vari*>(n);
+    stan::math::vari*  result_nodes = arena.alloc_array<stan::math::vari>(n);
     VecVar result(n);
 
     alignas(64) double operand_values[REV_BLOCK_LENGTH];
@@ -951,8 +1127,8 @@ inline VecVar rev_apply_strip_mined(const T& input, V value_function, K in_place
 
     const auto forward_block = [&](const int first, const int count) {
 
-        for (int i = 0; i < count; ++i) {
-            vari* node = input.coeff(first + i).vi_;
+        for (int i = 0; i < count; i++) {
+            stan::math::vari* node = input.coeff(first + i).vi_;
             input_nodes[first + i] = node;
             operand_values[i] = node->val_;
         }
@@ -968,13 +1144,13 @@ inline VecVar rev_apply_strip_mined(const T& input, V value_function, K in_place
         //     ::new (static_cast<void*>(node)) vari(values[i], false);      // nochain stack: chain() is empty
         //     result.coeffRef(first + i) = var(node);
         // }
-        // (the result nodes in a loop of their own, then the returned vars: in one loop, each node's
+        //// (the result nodes in a loop of their own, then the returned vars: in one loop, each node's
         //  registration on the nochain stack waits on the stores of the element before it)
-        for (int i = 0; i < count; ++i) {
-            ::new (static_cast<void*>(result_nodes + first + i)) vari(values[i], false);   // nochain stack
+        for (int i = 0; i < count; i++) {
+            ::new (static_cast<void*>(result_nodes + first + i)) stan::math::vari(values[i], false);   // nochain stack
         }
-        var* result_vars_of_block = result.data() + first;
-        for (int i = 0; i < count; ++i) result_vars_of_block[i] = var(result_nodes + first + i);
+        stan::math::var* result_vars_of_block = result.data() + first;
+        for (int i = 0; i < count; i++) result_vars_of_block[i] = stan::math::var(result_nodes + first + i);
 
     };
     int first = 0;
@@ -988,20 +1164,20 @@ inline VecVar rev_apply_strip_mined(const T& input, V value_function, K in_place
         alignas(64) double derivatives[REV_BLOCK_LENGTH];
         const auto reverse_block = [&](const int first, const int count) {
 
-            vari** block_input_nodes  = input_nodes + first;
-            vari*  block_result_nodes = result_nodes + first;
+            stan::math::vari** block_input_nodes  = input_nodes + first;
+            stan::math::vari*  block_result_nodes = result_nodes + first;
             const double* block_operand_values = nullptr;
             const double* block_result_values  = nullptr;
             if constexpr (needed != derivative_values::result) {
-                for (int i = 0; i < count; ++i) operand_values[i] = block_input_nodes[i]->val_;
+                for (int i = 0; i < count; i++) operand_values[i] = block_input_nodes[i]->val_;
                 block_operand_values = operand_values;
             }
             if constexpr (needed != derivative_values::operand) {
-                for (int i = 0; i < count; ++i) result_values[i] = block_result_nodes[i].val_;
+                for (int i = 0; i < count; i++) result_values[i] = block_result_nodes[i].val_;
                 block_result_values = result_values;
             }
             derivative_function(block_operand_values, block_result_values, count, derivatives);
-            for (int i = 0; i < count; ++i) {
+            for (int i = 0; i < count; i++) {
                 block_input_nodes[i]->adj_ += block_result_nodes[i].adj_ * derivatives[i];
             }
 
@@ -1031,7 +1207,9 @@ inline void log_Phi_and_dlog_Phi_dx_simd(const double x,
 }
 #else
 #if BMVP_LANES == 8
-inline void log_Phi_and_dlog_Phi_dx_simd(const __m512d x, __m512d& log_Phi_x, __m512d& dlog_Phi_dx_x) {
+inline void log_Phi_and_dlog_Phi_dx_simd(const __m512d x,
+                                         __m512d& log_Phi_x,
+                                         __m512d& dlog_Phi_dx_x) {
 
     ALIGN64  __m512d const x_aligned = x;
     ALIGN64  __m512d const thresh   = _mm512_set1_pd(NORMAL_TAIL_THRESH);
@@ -1062,7 +1240,9 @@ inline void log_Phi_and_dlog_Phi_dx_simd(const __m512d x, __m512d& log_Phi_x, __
 
 }
 #else
-inline void log_Phi_and_dlog_Phi_dx_simd(const __m256d x, __m256d& log_Phi_x, __m256d& dlog_Phi_dx_x) {
+inline void log_Phi_and_dlog_Phi_dx_simd(const __m256d x,
+                                         __m256d& log_Phi_x,
+                                         __m256d& dlog_Phi_dx_x) {
 
     ALIGN32  __m256d const x_aligned = x;
     ALIGN32  __m256d const thresh     = _mm256_set1_pd(NORMAL_TAIL_THRESH);
@@ -1097,7 +1277,9 @@ inline void log_Phi_and_dlog_Phi_dx_simd(const __m256d x, __m256d& log_Phi_x, __
 
 // ---- on n doubles: values (in) -> log Phi(values) (out, in place), and derivatives -> d/dx log Phi; a partial
 //      final SIMD vector is padded with the last valid element, as in apply_kernel
-inline void k_log_Phi_and_dlog_Phi_dx(double* values, const int n, double* derivatives) {
+inline void nico_inplace_log_Phi_and_dlog_Phi_dx(double* values,
+                                      const int n,
+                                      double* derivatives) {
 
     int i = 0;
     for (; i + BMVP_LANES <= n; i += BMVP_LANES) {
@@ -1110,14 +1292,14 @@ inline void k_log_Phi_and_dlog_Phi_dx(double* values, const int n, double* deriv
         alignas(64) double padded_values[BMVP_LANES];
         alignas(64) double padded_derivatives[BMVP_LANES];
         const int remaining = n - i;
-        for (int lane = 0; lane < BMVP_LANES; ++lane) {
+        for (int lane = 0; lane < BMVP_LANES; lane++) {
             padded_values[lane] = values[i + (lane < remaining ? lane : remaining - 1)];
         }
         simd_t log_Phi_x, dlog_Phi_dx_x;
         log_Phi_and_dlog_Phi_dx_simd(simd_load(padded_values), log_Phi_x, dlog_Phi_dx_x);
         simd_store(padded_values, log_Phi_x);
         simd_store(padded_derivatives, dlog_Phi_dx_x);
-        for (int lane = 0; lane < remaining; ++lane) {
+        for (int lane = 0; lane < remaining; lane++) {
             values[i + lane]      = padded_values[lane];
             derivatives[i + lane] = padded_derivatives[lane];
         }
@@ -1132,8 +1314,8 @@ inline VecVar rev_apply_log_Phi_storing_derivative(const T& input) {
 
     const int n = static_cast<int>(input.size());
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari** input_nodes  = arena.alloc_array<vari*>(n);
-    vari*  result_nodes = arena.alloc_array<vari>(n);
+    stan::math::vari** input_nodes  = arena.alloc_array<stan::math::vari*>(n);
+    stan::math::vari*  result_nodes = arena.alloc_array<stan::math::vari>(n);
     double* derivatives = arena.alloc_array<double>(n);
     VecVar result(n);
 
@@ -1141,24 +1323,24 @@ inline VecVar rev_apply_log_Phi_storing_derivative(const T& input) {
 
     const auto forward_block = [&](const int first, const int count) {
 
-        for (int i = 0; i < count; ++i) {
-            vari* node = input.coeff(first + i).vi_;
+        for (int i = 0; i < count; i++) {
+            stan::math::vari* node = input.coeff(first + i).vi_;
             input_nodes[first + i] = node;
             values[i] = node->val_;
         }
-        k_log_Phi_and_dlog_Phi_dx(values, count, derivatives + first);
+        nico_inplace_log_Phi_and_dlog_Phi_dx(values, count, derivatives + first);
         // for (int i = 0; i < count; ++i) {
         //     vari* node = result_nodes + first + i;
         //     ::new (static_cast<void*>(node)) vari(values[i], false);      // nochain stack: chain() is empty
         //     result.coeffRef(first + i) = var(node);
         // }
-        // (the result nodes in a loop of their own, then the returned vars: in one loop, each node's
+        //// (the result nodes in a loop of their own, then the returned vars: in one loop, each node's
         //  registration on the nochain stack waits on the stores of the element before it)
-        for (int i = 0; i < count; ++i) {
-            ::new (static_cast<void*>(result_nodes + first + i)) vari(values[i], false);   // nochain stack
+        for (int i = 0; i < count; i++) {
+            ::new (static_cast<void*>(result_nodes + first + i)) stan::math::vari(values[i], false);   // nochain stack
         }
-        var* result_vars_of_block = result.data() + first;
-        for (int i = 0; i < count; ++i) result_vars_of_block[i] = var(result_nodes + first + i);
+        stan::math::var* result_vars_of_block = result.data() + first;
+        for (int i = 0; i < count; i++) result_vars_of_block[i] = stan::math::var(result_nodes + first + i);
 
     };
     int first = 0;
@@ -1167,7 +1349,7 @@ inline VecVar rev_apply_log_Phi_storing_derivative(const T& input) {
 
     stan::math::reverse_pass_callback([input_nodes, result_nodes, derivatives, n]() {
 
-        for (int i = 0; i < n; ++i) input_nodes[i]->adj_ += result_nodes[i].adj_ * derivatives[i];
+        for (int i = 0; i < n; i++) input_nodes[i]->adj_ += result_nodes[i].adj_ * derivatives[i];
 
     });
 
@@ -1179,19 +1361,24 @@ inline VecVar rev_apply_log_Phi_storing_derivative(const T& input) {
 //      dz/dL = (C1 C2 / 3) / (1 + 4 u^2) and dz/dp = dz/dL / (p (1 - p)). Plain loops (vectorised by g++).
 static constexpr double INV_PHI_APPROX_DZ_DL_AT_ZERO = INV_PHI_APPROX_C1 * INV_PHI_APPROX_C2 / 3.0;
 
-inline void d_inv_Phi_approx_from_logit_prob_from_z(const double* /*logit_p*/, const double* z, int n,
+inline void d_inv_Phi_approx_from_logit_prob_from_z(const double* /*logit_p*/,
+                                                    const double* z,
+                                                    int n,
                                                     double* d) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double u = z[i] / INV_PHI_APPROX_C2;
         d[i] = INV_PHI_APPROX_DZ_DL_AT_ZERO / (1.0 + 4.0 * u * u);
     }
 
 }
 
-inline void d_inv_Phi_approx_from_z_and_p(const double* p, const double* z, int n, double* d) {
+inline void d_inv_Phi_approx_from_z_and_p(const double* p,
+                                          const double* z,
+                                          int n,
+                                          double* d) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double u = z[i] / INV_PHI_APPROX_C2;
         d[i] = INV_PHI_APPROX_DZ_DL_AT_ZERO / ((1.0 + 4.0 * u * u) * (p[i] * (1.0 - p[i])));
     }
@@ -1207,7 +1394,8 @@ inline void d_inv_Phi_approx_from_z_and_p(const double* p, const double* z, int 
 #define BMVP_FASTER_REV_EXTERNAL(NAME, V, K, D, NEEDED)                                                          \
 namespace nico::math { namespace faster_rev {                                                                 \
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>                             \
-inline VecVar NAME(const T& x, std::ostream* /*pstream__*/) {                                                    \
+inline VecVar NAME(const T& x,                                                                                   \
+                   std::ostream* /*pstream__*/) {                                                                \
                                                                                                                 \
     return rev_apply_strip_mined<derivative_values::NEEDED>(                                                     \
                x, [](const double* a, int n, double* f) { V(a, n, f); }, K,                                      \
@@ -1218,44 +1406,44 @@ inline VecVar NAME(const T& x, std::ostream* /*pstream__*/) {                   
 
 #define BMVP_FASTER_REV_IN_PLACE(KERNEL) [](double* values, int n) { KERNEL(values, n); }
 
-BMVP_FASTER_REV_EXTERNAL(nico_Phi,            v_Phi,            BMVP_FASTER_REV_IN_PLACE(k_Phi),
+BMVP_FASTER_REV_EXTERNAL(nico_Phi,            nico_copy_Phi,            BMVP_FASTER_REV_IN_PLACE(nico_inplace_Phi),
                          d_Phi,                                                                    operand)
-BMVP_FASTER_REV_EXTERNAL(nico_exp,            v_exp,            BMVP_FASTER_REV_IN_PLACE(k_exp),
+BMVP_FASTER_REV_EXTERNAL(nico_exp,            nico_copy_exp,            BMVP_FASTER_REV_IN_PLACE(nico_inplace_exp),
                          d_exp,                                                                    result)
-BMVP_FASTER_REV_EXTERNAL(nico_log1m,          v_log1m,          BMVP_FASTER_REV_IN_PLACE(k_log1m),
+BMVP_FASTER_REV_EXTERNAL(nico_log1m,          nico_copy_log1m,          BMVP_FASTER_REV_IN_PLACE(nico_inplace_log1m),
                          d_log1m,                                                                  operand)
-BMVP_FASTER_REV_EXTERNAL(nico_log1p,          v_log1p,          BMVP_FASTER_REV_IN_PLACE(k_log1p),
+BMVP_FASTER_REV_EXTERNAL(nico_log1p,          nico_copy_log1p,          BMVP_FASTER_REV_IN_PLACE(nico_inplace_log1p),
                          d_log1p,                                                                  operand)
-BMVP_FASTER_REV_EXTERNAL(nico_log1p_exp,      v_log1p_exp,      BMVP_FASTER_REV_IN_PLACE(k_log1p_exp),
+BMVP_FASTER_REV_EXTERNAL(nico_log1p_exp,      nico_copy_log1p_exp,      BMVP_FASTER_REV_IN_PLACE(nico_inplace_log1p_exp),
                          d_log1p_exp,                                                              operand)
-// log1m_exp: the SIMD kernel nico_log1m_exp_1 (no scalar near-zero repair), in place
-BMVP_FASTER_REV_EXTERNAL(nico_log1m_exp,      v_log1m_exp,      BMVP_FASTER_REV_IN_PLACE(k_log1m_exp),
+//// log1m_exp: the SIMD kernel nico_log1m_exp_1 (no scalar near-zero repair), in place
+BMVP_FASTER_REV_EXTERNAL(nico_log1m_exp,      nico_copy_log1m_exp,      BMVP_FASTER_REV_IN_PLACE(nico_inplace_log1m_exp),
                          d_log1m_exp,                                                              both)
-BMVP_FASTER_REV_EXTERNAL(nico_inv_logit,      v_inv_logit,      BMVP_FASTER_REV_IN_PLACE(k_inv_logit),
+BMVP_FASTER_REV_EXTERNAL(nico_inv_logit,      nico_copy_inv_logit,      BMVP_FASTER_REV_IN_PLACE(nico_inplace_inv_logit),
                          d_inv_logit,                                                              result)
-BMVP_FASTER_REV_EXTERNAL(nico_log_inv_logit,  v_log_inv_logit,  BMVP_FASTER_REV_IN_PLACE(k_log_inv_logit),
+BMVP_FASTER_REV_EXTERNAL(nico_log_inv_logit,  nico_copy_log_inv_logit,  BMVP_FASTER_REV_IN_PLACE(nico_inplace_log_inv_logit),
                          d_log_inv_logit,                                                          operand)
-// 'both': the reverse pass re-reads x from the operand varis, so the forward block can still be overwritten
-BMVP_FASTER_REV_EXTERNAL(nico_Phi_approx,     v_Phi_approx,     BMVP_FASTER_REV_IN_PLACE(k_Phi_approx),
+//// 'both': the reverse pass re-reads x from the operand varis, so the forward block can still be overwritten
+BMVP_FASTER_REV_EXTERNAL(nico_Phi_approx,     nico_copy_Phi_approx,     BMVP_FASTER_REV_IN_PLACE(nico_inplace_Phi_approx),
                          d_Phi_approx,                                                             both)
-BMVP_FASTER_REV_EXTERNAL(nico_log_Phi_approx, v_log_Phi_approx, BMVP_FASTER_REV_IN_PLACE(k_log_Phi_approx),
+BMVP_FASTER_REV_EXTERNAL(nico_log_Phi_approx, nico_copy_log_Phi_approx, BMVP_FASTER_REV_IN_PLACE(nico_inplace_log_Phi_approx),
                          d_log_Phi_approx,                                                         both)
-BMVP_FASTER_REV_EXTERNAL(nico_inv_Phi_approx, v_inv_Phi_approx, BMVP_FASTER_REV_IN_PLACE(k_inv_Phi_approx),
+BMVP_FASTER_REV_EXTERNAL(nico_inv_Phi_approx, nico_copy_inv_Phi_approx, BMVP_FASTER_REV_IN_PLACE(nico_inplace_inv_Phi_approx),
                          faster_rev::d_inv_Phi_approx_from_z_and_p,                                both)
-BMVP_FASTER_REV_EXTERNAL(nico_inv_Phi_approx_from_logit_prob, v_inv_Phi_approx_from_logit_prob,
-                         BMVP_FASTER_REV_IN_PLACE(k_inv_Phi_approx_from_logit_prob),
+BMVP_FASTER_REV_EXTERNAL(nico_inv_Phi_approx_from_logit_prob, nico_copy_inv_Phi_approx_from_logit_prob,
+                         BMVP_FASTER_REV_IN_PLACE(nico_inplace_inv_Phi_approx_from_logit_prob),
                          faster_rev::d_inv_Phi_approx_from_logit_prob_from_z,                      result)
-BMVP_FASTER_REV_EXTERNAL(nico_tanh,           v_tanh,           BMVP_FASTER_REV_IN_PLACE(k_tanh),
+BMVP_FASTER_REV_EXTERNAL(nico_tanh,           nico_copy_tanh,           BMVP_FASTER_REV_IN_PLACE(nico_inplace_tanh),
                          d_tanh,                                                                   result)
-BMVP_FASTER_REV_EXTERNAL(nico_square,         v_square,         BMVP_FASTER_REV_IN_PLACE(k_square),
+BMVP_FASTER_REV_EXTERNAL(nico_square,         nico_copy_square,         BMVP_FASTER_REV_IN_PLACE(nico_inplace_square),
                          d_square,                                                                 operand)
-BMVP_FASTER_REV_EXTERNAL(nico_sqrt,           v_sqrt,           BMVP_FASTER_REV_IN_PLACE(k_sqrt),
+BMVP_FASTER_REV_EXTERNAL(nico_sqrt,           nico_copy_sqrt,           BMVP_FASTER_REV_IN_PLACE(nico_inplace_sqrt),
                          d_sqrt,                                                                   result)
-BMVP_FASTER_REV_EXTERNAL(nico_logit,          v_logit,          BMVP_FASTER_REV_IN_PLACE(k_logit),
+BMVP_FASTER_REV_EXTERNAL(nico_logit,          nico_copy_logit,          BMVP_FASTER_REV_IN_PLACE(nico_inplace_logit),
                          d_logit,                                                                  operand)
-BMVP_FASTER_REV_EXTERNAL(nico_log1m_inv_logit, v_log1m_inv_logit, BMVP_FASTER_REV_IN_PLACE(k_log1m_inv_logit),
+BMVP_FASTER_REV_EXTERNAL(nico_log1m_inv_logit, nico_copy_log1m_inv_logit, BMVP_FASTER_REV_IN_PLACE(nico_inplace_log1m_inv_logit),
                          d_log1m_inv_logit,                                                        operand)
-BMVP_FASTER_REV_EXTERNAL(nico_expm1,          v_expm1,          BMVP_FASTER_REV_IN_PLACE(k_expm1),
+BMVP_FASTER_REV_EXTERNAL(nico_expm1,          nico_copy_expm1,          BMVP_FASTER_REV_IN_PLACE(nico_inplace_expm1),
                          d_expm1,                                                                  result)
 
 #undef BMVP_FASTER_REV_EXTERNAL
@@ -1265,21 +1453,24 @@ namespace nico::math {
 namespace faster_rev {
 
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>
-inline VecVar nico_log_Phi(const T& x, std::ostream* /*pstream__*/) {
+inline VecVar nico_log_Phi(const T& x,
+                           std::ostream* /*pstream__*/) {
 
     return rev_apply_log_Phi_storing_derivative(x);
 
 }
 
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>
-inline VecVar nico_log(const T& x, std::ostream* /*pstream__*/) {
+inline VecVar nico_log(const T& x,
+                       std::ostream* /*pstream__*/) {
 
     return rev_apply_log_or_inv_Phi<false>(x);
 
 }
 
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>
-inline VecVar nico_inv_Phi(const T& x, std::ostream* /*pstream__*/) {
+inline VecVar nico_inv_Phi(const T& x,
+                           std::ostream* /*pstream__*/) {
 
     return rev_apply_log_or_inv_Phi<true>(x);
 
@@ -1303,7 +1494,8 @@ inline Eigen::Matrix<double, -1, 1> NAME(const T& x,                            
                                                                                                                 \
 }                                                                                                                \
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>                           \
-inline Eigen::Matrix<stan::math::var, -1, 1> NAME(const T& x, std::ostream* /*pstream__*/) {                    \
+inline Eigen::Matrix<stan::math::var, -1, 1> NAME(const T& x,                                                   \
+                                                  std::ostream* /*pstream__*/) {                                \
                                                                                                                 \
     return nico::math::rev_apply<nico::math::derivative_values::NEEDED>(                                 \
                                        x, [](const double* a, int n, double* f) { nico::math::V(a, n, f); }, \
@@ -1326,45 +1518,48 @@ inline Eigen::Matrix<double, -1, 1> NAME(const T& x,                            
                                                                                                                 \
 }                                                                                                              \
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>                         \
-inline Eigen::Matrix<stan::math::var, -1, 1> NAME(const T& x, std::ostream* pstream__) {                      \
+inline NICO_VAR_RESULT NAME(const T& x,                                                                         \
+                            std::ostream* pstream__) {                                                          \
                                                                                                                 \
-    return nico::math::faster_rev::NAME(x, pstream__);                                                    \
+    NICO_AUTO_CHUNKING_FIRST(NAME, T, x) {                                                                    \
+        return nico::math::faster_rev::NAME(x, pstream__);                                                    \
+    }                                                                                                          \
                                                                                                                 \
 }                                                                \
 }                                                             \
 using nico::math::NAME;
 
 #define BMVP_IN_PLACE(K) [](double* values, int n) { nico::math::K(values, n); }
-BMVP_STAN_EXTERNAL(nico_Phi, v_Phi, d_Phi, operand, BMVP_IN_PLACE(k_Phi))
-BMVP_STAN_EXTERNAL(nico_log_Phi, v_log_Phi, d_log_Phi, operand, BMVP_IN_PLACE(k_log_Phi))
-BMVP_STAN_EXTERNAL(nico_exp, v_exp, d_exp, result, BMVP_IN_PLACE(k_exp))
-BMVP_STAN_EXTERNAL(nico_log1m, v_log1m, d_log1m, operand, BMVP_IN_PLACE(k_log1m))
-BMVP_STAN_EXTERNAL(nico_log1p, v_log1p, d_log1p, operand, BMVP_IN_PLACE(k_log1p))
-BMVP_STAN_EXTERNAL(nico_log1p_exp, v_log1p_exp, d_log1p_exp, operand, BMVP_IN_PLACE(k_log1p_exp))
-// log1m_exp's near-zero repair still needs the original x: do not overwrite it with exp(x).
-// (v_log1m_exp is now the SIMD kernel nico_log1m_exp_1, with no scalar repair; the copy path is kept here.)
-BMVP_STAN_EXTERNAL(nico_log1m_exp, v_log1m_exp, d_log1m_exp, both, nullptr)
-BMVP_STAN_EXTERNAL(nico_inv_logit, v_inv_logit, d_inv_logit, result, BMVP_IN_PLACE(k_inv_logit))
-BMVP_STAN_EXTERNAL(nico_log_inv_logit, v_log_inv_logit, d_log_inv_logit, operand, BMVP_IN_PLACE(k_log_inv_logit))
-// Keep the copy path here: in-place evaluation regressed complete-call timings in the matched benchmark.
-BMVP_STAN_EXTERNAL(nico_Phi_approx, v_Phi_approx, d_Phi_approx, both, nullptr)
-BMVP_STAN_EXTERNAL(nico_log_Phi_approx, v_log_Phi_approx, d_log_Phi_approx, both, BMVP_IN_PLACE(k_log_Phi_approx))
-BMVP_STAN_EXTERNAL(nico_inv_Phi_approx, v_inv_Phi_approx, d_inv_Phi_approx, both, BMVP_IN_PLACE(k_inv_Phi_approx))
+BMVP_STAN_EXTERNAL(nico_Phi, nico_copy_Phi, d_Phi, operand, BMVP_IN_PLACE(nico_inplace_Phi))
+BMVP_STAN_EXTERNAL(nico_log_Phi, nico_copy_log_Phi, d_log_Phi, operand, BMVP_IN_PLACE(nico_inplace_log_Phi))
+BMVP_STAN_EXTERNAL(nico_exp, nico_copy_exp, d_exp, result, BMVP_IN_PLACE(nico_inplace_exp))
+BMVP_STAN_EXTERNAL(nico_log1m, nico_copy_log1m, d_log1m, operand, BMVP_IN_PLACE(nico_inplace_log1m))
+BMVP_STAN_EXTERNAL(nico_log1p, nico_copy_log1p, d_log1p, operand, BMVP_IN_PLACE(nico_inplace_log1p))
+BMVP_STAN_EXTERNAL(nico_log1p_exp, nico_copy_log1p_exp, d_log1p_exp, operand, BMVP_IN_PLACE(nico_inplace_log1p_exp))
+//// log1m_exp's near-zero repair still needs the original x: do not overwrite it with exp(x).
+// (nico_copy_log1m_exp is now the SIMD kernel nico_log1m_exp_1, with no scalar repair; the copy path is kept here.)
+BMVP_STAN_EXTERNAL(nico_log1m_exp, nico_copy_log1m_exp, d_log1m_exp, both, nullptr)
+BMVP_STAN_EXTERNAL(nico_inv_logit, nico_copy_inv_logit, d_inv_logit, result, BMVP_IN_PLACE(nico_inplace_inv_logit))
+BMVP_STAN_EXTERNAL(nico_log_inv_logit, nico_copy_log_inv_logit, d_log_inv_logit, operand, BMVP_IN_PLACE(nico_inplace_log_inv_logit))
+//// Keep the copy path here: in-place evaluation regressed complete-call timings in the matched benchmark.
+BMVP_STAN_EXTERNAL(nico_Phi_approx, nico_copy_Phi_approx, d_Phi_approx, both, nullptr)
+BMVP_STAN_EXTERNAL(nico_log_Phi_approx, nico_copy_log_Phi_approx, d_log_Phi_approx, both, BMVP_IN_PLACE(nico_inplace_log_Phi_approx))
+BMVP_STAN_EXTERNAL(nico_inv_Phi_approx, nico_copy_inv_Phi_approx, d_inv_Phi_approx, both, BMVP_IN_PLACE(nico_inplace_inv_Phi_approx))
 BMVP_STAN_EXTERNAL(nico_inv_Phi_approx_from_logit_prob,
-                   v_inv_Phi_approx_from_logit_prob,
+                   nico_copy_inv_Phi_approx_from_logit_prob,
                    d_inv_Phi_approx_from_logit_prob,
                    both,
-                   BMVP_IN_PLACE(k_inv_Phi_approx_from_logit_prob))
-BMVP_STAN_EXTERNAL(nico_tanh, v_tanh, d_tanh, result, BMVP_IN_PLACE(k_tanh))
-BMVP_STAN_EXTERNAL(nico_square, v_square, d_square, operand, BMVP_IN_PLACE(k_square))
-BMVP_STAN_EXTERNAL(nico_sqrt, v_sqrt, d_sqrt, result, BMVP_IN_PLACE(k_sqrt))
-BMVP_STAN_EXTERNAL(nico_logit, v_logit, d_logit, operand, BMVP_IN_PLACE(k_logit))
+                   BMVP_IN_PLACE(nico_inplace_inv_Phi_approx_from_logit_prob))
+BMVP_STAN_EXTERNAL(nico_tanh, nico_copy_tanh, d_tanh, result, BMVP_IN_PLACE(nico_inplace_tanh))
+BMVP_STAN_EXTERNAL(nico_square, nico_copy_square, d_square, operand, BMVP_IN_PLACE(nico_inplace_square))
+BMVP_STAN_EXTERNAL(nico_sqrt, nico_copy_sqrt, d_sqrt, result, BMVP_IN_PLACE(nico_inplace_sqrt))
+BMVP_STAN_EXTERNAL(nico_logit, nico_copy_logit, d_logit, operand, BMVP_IN_PLACE(nico_inplace_logit))
 BMVP_STAN_EXTERNAL(nico_log1m_inv_logit,
-                   v_log1m_inv_logit,
+                   nico_copy_log1m_inv_logit,
                    d_log1m_inv_logit,
                    operand,
-                   BMVP_IN_PLACE(k_log1m_inv_logit))
-BMVP_STAN_EXTERNAL(nico_expm1, v_expm1, d_expm1, result, BMVP_IN_PLACE(k_expm1))
+                   BMVP_IN_PLACE(nico_inplace_log1m_inv_logit))
+BMVP_STAN_EXTERNAL(nico_expm1, nico_copy_expm1, d_expm1, result, BMVP_IN_PLACE(nico_inplace_expm1))
 
 #undef BMVP_STAN_EXTERNAL
 #undef BMVP_IN_PLACE
@@ -1372,7 +1567,8 @@ BMVP_STAN_EXTERNAL(nico_expm1, v_expm1, d_expm1, result, BMVP_IN_PLACE(k_expm1))
 namespace nico::math {
 
 template <typename T, stan::require_eigen_col_vector_vt<std::is_arithmetic, T>* = nullptr>
-inline Eigen::Matrix<double, -1, 1> nico_log(const T& input, std::ostream* /*pstream__*/) {
+inline Eigen::Matrix<double, -1, 1> nico_log(const T& input,
+                                             std::ostream* /*pstream__*/) {
 
     return nico::math::prim_apply_log_or_inv_Phi<false>(input);
 
@@ -1384,9 +1580,12 @@ using nico::math::nico_log;
 namespace nico::math {
 
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>
-inline nico::math::VecVar nico_log(const T& input, std::ostream* /*pstream__*/) {
+inline NICO_VAR_RESULT nico_log(const T& input,
+                                std::ostream* /*pstream__*/) {
 
-    return nico::math::rev_apply_log_or_inv_Phi<false>(input);
+    NICO_AUTO_CHUNKING_FIRST(nico_log, T, input) {
+        return nico::math::rev_apply_log_or_inv_Phi<false>(input);
+    }
 
 }
 
@@ -1396,7 +1595,8 @@ using nico::math::nico_log;
 namespace nico::math {
 
 template <typename T, stan::require_eigen_col_vector_vt<std::is_arithmetic, T>* = nullptr>
-inline Eigen::Matrix<double, -1, 1> nico_inv_Phi(const T& input, std::ostream* /*pstream__*/) {
+inline Eigen::Matrix<double, -1, 1> nico_inv_Phi(const T& input,
+                                                 std::ostream* /*pstream__*/) {
 
     return nico::math::prim_apply_log_or_inv_Phi<true>(input);
 
@@ -1408,9 +1608,12 @@ using nico::math::nico_inv_Phi;
 namespace nico::math {
 
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>
-inline nico::math::VecVar nico_inv_Phi(const T& input, std::ostream* /*pstream__*/) {
+inline NICO_VAR_RESULT nico_inv_Phi(const T& input,
+                                    std::ostream* /*pstream__*/) {
 
-    return nico::math::rev_apply_log_or_inv_Phi<true>(input);
+    NICO_AUTO_CHUNKING_FIRST(nico_inv_Phi, T, input) {
+        return nico::math::rev_apply_log_or_inv_Phi<true>(input);
+    }
 
 }
 
@@ -1426,16 +1629,16 @@ using nico::math::nico_inv_Phi;
 // z = Phi^{-1}(p), given log(p) and log(1 - p) (two vectors of the same length), with BayesMVP's kernel
 // nico_inv_Phi_from_log_p_wo_checks (math/nico_and_approx_*_fns.hpp; AS241): in the central region,
 // |p - 0.5| <= 0.425 with p = exp(log_p), from p; elsewhere from r = sqrt(-min(log_p, log_1m_p)), negative where
-// log_p < log_1m_p. The value depends on log_p in the central region and where log_p < log_1m_p, and on log_1m_p
+//// log_p < log_1m_p. The value depends on log_p in the central region and where log_p < log_1m_p, and on log_1m_p
 // elsewhere (p > 0.925); the derivative is taken on the same side, i.e. it is the derivative of the value as it is
-// computed, with 1 / phi(z) = exp(0.5 z^2 + 0.5 log(2 pi)):
+//// computed, with 1 / phi(z) = exp(0.5 z^2 + 0.5 log(2 pi)):
 //
 //     log_p side:     dz/dlog_p = exp(log_p + 0.5 z^2 + 0.5 log(2 pi)),       dz/dlog_1m_p = 0
 //     log_1m_p side:  dz/dlog_1m_p = -exp(log_1m_p + 0.5 z^2 + 0.5 log(2 pi)), dz/dlog_p = 0
 //
 // (BayesMVP's own C++ gradient, nico_dZ_dv_from_log_p, takes the side from the sign of z instead; for log_p and
 // log_1m_p of the same p both give the same derivative with respect to anything p depends on.)
-// The side and both derivatives are computed in the forward pass, in SIMD, and stored on the arena (8 bytes per
+//// The side and both derivatives are computed in the forward pass, in SIMD, and stored on the arena (8 bytes per
 // var argument per element); the reverse pass is the adjoint update alone. Either argument may be data.
 //
 // ---------------------------------------------------------------------------------------------------------------
@@ -1461,8 +1664,11 @@ inline void inv_Phi_from_log_p_and_its_derivatives_simd(
 }
 #else
 #if BMVP_LANES == 8
-inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m512d log_p, const __m512d log_1m_p, __m512d& z,
-                                                         __m512d& dz_dlog_p, __m512d& dz_dlog_1m_p) {
+inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m512d log_p,
+                                                        const __m512d log_1m_p,
+                                                        __m512d& z,
+                                                        __m512d& dz_dlog_p,
+                                                        __m512d& dz_dlog_1m_p) {
 
     ALIGN64  __m512d const log_p_aligned = log_p;
     ALIGN64  __m512d const log_1m_p_aligned = log_1m_p;
@@ -1483,8 +1689,11 @@ inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m512d log_p, con
 
 }
 #else
-inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m256d log_p, const __m256d log_1m_p, __m256d& z,
-                                                         __m256d& dz_dlog_p, __m256d& dz_dlog_1m_p) {
+inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m256d log_p,
+                                                        const __m256d log_1m_p,
+                                                        __m256d& z,
+                                                        __m256d& dz_dlog_p,
+                                                        __m256d& dz_dlog_1m_p) {
 
     ALIGN32  __m256d const log_p_aligned = log_p;
     ALIGN32  __m256d const log_1m_p_aligned = log_1m_p;
@@ -1508,7 +1717,8 @@ inline void inv_Phi_from_log_p_and_its_derivatives_simd(const __m256d log_p, con
 
 template <typename T_log_p, typename T_log_1m_p>
 inline Eigen::Matrix<stan::return_type_t<T_log_p, T_log_1m_p>, -1, 1>
-inv_Phi_from_log_p_on_vectors(const T_log_p& log_p, const T_log_1m_p& log_1m_p) {
+inv_Phi_from_log_p_on_vectors(const T_log_p& log_p,
+                              const T_log_1m_p& log_1m_p) {
 
     constexpr bool log_p_is_var    = stan::is_var<stan::value_type_t<T_log_p>>::value;
     constexpr bool log_1m_p_is_var = stan::is_var<stan::value_type_t<T_log_1m_p>>::value;
@@ -1519,18 +1729,18 @@ inv_Phi_from_log_p_on_vectors(const T_log_p& log_p, const T_log_1m_p& log_1m_p) 
     Eigen::Matrix<stan::return_type_t<T_log_p, T_log_1m_p>, -1, 1> result(n);
 
     auto& arena = stan::math::ChainableStack::instance_->memalloc_;
-    vari**  log_p_nodes       = log_p_is_var    ? arena.alloc_array<vari*>(n)  : nullptr;
-    vari**  log_1m_p_nodes    = log_1m_p_is_var ? arena.alloc_array<vari*>(n)  : nullptr;
+    stan::math::vari**  log_p_nodes       = log_p_is_var    ? arena.alloc_array<stan::math::vari*>(n)  : nullptr;
+    stan::math::vari**  log_1m_p_nodes    = log_1m_p_is_var ? arena.alloc_array<stan::math::vari*>(n)  : nullptr;
     double* dz_dlog_p_values    = log_p_is_var    ? arena.alloc_array<double>(n) : nullptr;
     double* dz_dlog_1m_p_values = log_1m_p_is_var ? arena.alloc_array<double>(n) : nullptr;
-    vari*   result_nodes      = (log_p_is_var || log_1m_p_is_var) ? arena.alloc_array<vari>(n) : nullptr;
+    stan::math::vari*   result_nodes      = (log_p_is_var || log_1m_p_is_var) ? arena.alloc_array<stan::math::vari>(n) : nullptr;
 
     // one SIMD vector at a time; a partial final vector is padded with the last valid element, as in apply_kernel
     alignas(64) double log_p_lanes[BMVP_LANES], log_1m_p_lanes[BMVP_LANES];
     alignas(64) double z_lanes[BMVP_LANES], dz_dlog_p_lanes[BMVP_LANES], dz_dlog_1m_p_lanes[BMVP_LANES];
     for (int first = 0; first < n; first += BMVP_LANES) {
         const int count = std::min(BMVP_LANES, n - first);
-        for (int lane = 0; lane < BMVP_LANES; ++lane) {
+        for (int lane = 0; lane < BMVP_LANES; lane++) {
             const int i = first + (lane < count ? lane : count - 1);
             log_p_lanes[lane]    = stan::math::value_of(log_p_evaluated.coeff(i));
             log_1m_p_lanes[lane] = stan::math::value_of(log_1m_p_evaluated.coeff(i));
@@ -1541,7 +1751,7 @@ inv_Phi_from_log_p_on_vectors(const T_log_p& log_p, const T_log_1m_p& log_1m_p) 
         simd_store(z_lanes, z);
         simd_store(dz_dlog_p_lanes, dz_dlog_p);
         simd_store(dz_dlog_1m_p_lanes, dz_dlog_1m_p);
-        for (int lane = 0; lane < count; ++lane) {
+        for (int lane = 0; lane < count; lane++) {
             const int i = first + lane;
             if constexpr (log_p_is_var || log_1m_p_is_var) {
                 if constexpr (log_p_is_var) {
@@ -1552,8 +1762,8 @@ inv_Phi_from_log_p_on_vectors(const T_log_p& log_p, const T_log_1m_p& log_1m_p) 
                     log_1m_p_nodes[i]      = log_1m_p_evaluated.coeff(i).vi_;
                     dz_dlog_1m_p_values[i] = dz_dlog_1m_p_lanes[lane];
                 }
-                ::new (static_cast<void*>(result_nodes + i)) vari(z_lanes[lane], false);  // nochain stack
-                result.coeffRef(i) = var(result_nodes + i);
+                ::new (static_cast<void*>(result_nodes + i)) stan::math::vari(z_lanes[lane], false);  // nochain stack
+                result.coeffRef(i) = stan::math::var(result_nodes + i);
             } else {
                 result.coeffRef(i) = z_lanes[lane];
             }
@@ -1564,7 +1774,7 @@ inv_Phi_from_log_p_on_vectors(const T_log_p& log_p, const T_log_1m_p& log_1m_p) 
         stan::math::reverse_pass_callback([log_p_nodes, log_1m_p_nodes, dz_dlog_p_values, dz_dlog_1m_p_values,
                                            result_nodes, n]() {
 
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < n; i++) {
                 const double adjoint_of_z = result_nodes[i].adj_;
                 if constexpr (log_p_is_var)    log_p_nodes[i]->adj_    += adjoint_of_z * dz_dlog_p_values[i];
                 if constexpr (log_1m_p_is_var) log_1m_p_nodes[i]->adj_ += adjoint_of_z * dz_dlog_1m_p_values[i];
@@ -1583,7 +1793,9 @@ namespace nico::math {
 template <typename T_log_p, typename T_log_1m_p,
           stan::require_all_eigen_col_vector_t<T_log_p, T_log_1m_p>* = nullptr>
 inline Eigen::Matrix<stan::return_type_t<T_log_p, T_log_1m_p>, -1, 1>
-nico_inv_Phi_from_log_p(const T_log_p& log_p, const T_log_1m_p& log_1m_p, std::ostream* /*pstream__*/) {
+nico_inv_Phi_from_log_p(const T_log_p& log_p,
+                        const T_log_1m_p& log_1m_p,
+                        std::ostream* /*pstream__*/) {
 
     return nico::math::inv_Phi_from_log_p_on_vectors(log_p, log_1m_p);
 
@@ -1598,11 +1810,11 @@ using nico::math::nico_inv_Phi_from_log_p;
 
 // -| --------- the row_vector and matrix overloads of every elementwise function --------------------------------
 //
-// Each elementwise function above (prim and var) is defined for a column vector. For a row_vector or a matrix
-// (or an expression of either), the coefficients are read as one column vector, in Eigen's column-major order (a
+//// Each elementwise function above (prim and var) is defined for a column vector. For a row_vector or a matrix
+//// (or an expression of either), the coefficients are read as one column vector, in Eigen's column-major order (a
 // plain row_vector or matrix in place, through a map; an expression evaluated once into a plain matrix), the
-// column-vector function is applied (the same kernels, derivatives and tape), and the result is returned with
-// the shape of the argument. For var, the coefficients are node pointers: the reshape copies pointers only.
+//// column-vector function is applied (the same kernels, derivatives and tape), and the result is returned with
+//// the shape of the argument. For var, the coefficients are node pointers: the reshape copies pointers only.
 //
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -1610,12 +1822,13 @@ namespace nico::math {
 
 template <typename T, typename F>
 inline Eigen::Matrix<stan::value_type_t<T>, std::decay_t<T>::RowsAtCompileTime, std::decay_t<T>::ColsAtCompileTime>
-apply_column_vector_function_to_coefficients(const T& x, F column_vector_function) {
+apply_column_vector_function_to_coefficients(const T& x,
+                                             F column_vector_function) {
 
     using value_type  = stan::value_type_t<T>;
     using plain_type  = Eigen::Matrix<value_type, std::decay_t<T>::RowsAtCompileTime,
                                       std::decay_t<T>::ColsAtCompileTime>;
-    using column_type = Eigen::Matrix<value_type, Eigen::Dynamic, 1>;
+    using column_type = Eigen::Matrix<value_type, -1, 1>;
     if constexpr (std::is_same<std::decay_t<T>, plain_type>::value) {
         const Eigen::Map<const column_type> x_as_column(x.data(), x.size());
         const column_type result_as_column = column_vector_function(x_as_column);
@@ -1634,10 +1847,11 @@ apply_column_vector_function_to_coefficients(const T& x, F column_vector_functio
 #define BMVP_ROW_VECTOR_AND_MATRIX_OVERLOADS(NAME)                                                               \
 namespace nico::math {                                         \
 template <typename T, stan::require_eigen_t<T>* = nullptr, stan::require_not_eigen_col_vector_t<T>* = nullptr>   \
-inline Eigen::Matrix<stan::value_type_t<T>, std::decay_t<T>::RowsAtCompileTime,                                  \
-                     std::decay_t<T>::ColsAtCompileTime>                                                         \
-NAME(const T& x, std::ostream* pstream__) {                                                                       \
+inline NICO_MATRIX_RESULT(T)                                                                                     \
+NAME(const T& x,                                                                                                  \
+     std::ostream* pstream__) {                                                                                   \
                                                                                                                 \
+    NICO_AUTO_CHUNKING_FIRST(NAME, T, x)                                                                        \
     return nico::math::apply_column_vector_function_to_coefficients(                                          \
                x, [pstream__](const auto& x_as_column) { return NAME(x_as_column, pstream__); });                \
                                                                                                                 \
@@ -1685,14 +1899,14 @@ using nico::math::bmvp_simd_lanes;
 #include "stan_external_fused_weibull_lpdf.hpp"
 #include "stan_external_fused_ordered_logistic_lpmf.hpp"
 #include "stan_external_fused_bernoulli_logit_lpmf.hpp"
-// left out while stan_external_fused_bernoulli_logit_lpmf.hpp is being included (it includes this file before its
+//// left out while stan_external_fused_bernoulli_logit_lpmf.hpp is being included (it includes this file before its
 // own namespace, which the GLM header needs); every other entry point gets the GLM header here
 #ifndef BMVP_FUSED_BERNOULLI_LOGIT_LPMF_BEING_INCLUDED
 #include "stan_external_fused_bernoulli_logit_and_probit_glm_lpmf.hpp"
 // (the Student-t identity GLM, the Weibull log GLM and the Bernoulli-logit GLM with coefficients by group,
 //  which use the GLM header's code)
 #include "stan_external_fused_student_t_id_glm_weibull_log_glm_and_bernoulli_logit_glm_by_group.hpp"
-// (the Student-t regression and the grouped Bernoulli-logit regression, private until now, timed
+//// (the Student-t regression and the grouped Bernoulli-logit regression, private until now, timed
 //  against the GLMs above: the faster of each is the one the models use)
 #include "stan_external_fused_student_t_regression_lpdf.hpp"
 #include "stan_external_fused_bernoulli_logit_grouped_regression_lpmf.hpp"
@@ -1700,7 +1914,7 @@ using nico::math::bmvp_simd_lanes;
 #include "stan_external_log_cumulative_sum_exp.hpp"
 // (any multi-exponential curve with each group's own coefficients and exponents, one autodiff step)
 #include "stan_external_sum_of_exponentials_by_group.hpp"
-// (the weighted sum of exponentials of an affine predictor by column, e.g. any cumulative hazard by quadrature
+//// (the weighted sum of exponentials of an affine predictor by column, e.g. any cumulative hazard by quadrature
 //  with subject effects, one autodiff step)
 #include "stan_external_dot_product_exp_of_affine_predictor_by_column.hpp"
 #include "stan_external_AR1_path.hpp"
@@ -1708,7 +1922,7 @@ using nico::math::bmvp_simd_lanes;
 // (the fused normal with a log scale)
 #include "stan_external_fused_normal_log_scale_lpdf.hpp"
 #include "stan_external_fused_affine_compositions.hpp"
-// (the dot products of an affine predictor with indexed group effects and its log cumulative sum of
+//// (the dot products of an affine predictor with indexed group effects and its log cumulative sum of
 //  exponentials, e.g. the partial likelihood of any proportional-hazards model with group effects, one autodiff
 //  step)
 #include "stan_external_dot_products_of_affine_predictor_with_indexed_effects_and_log_cumulative_sum_exp.hpp"
@@ -1784,3 +1998,6 @@ using nico::math::bmvp_simd_lanes;
 
 
 
+#ifdef NICOSTAN_AUTO_CHUNKING
+#include "auto_chunking_kernels.hpp"
+#endif

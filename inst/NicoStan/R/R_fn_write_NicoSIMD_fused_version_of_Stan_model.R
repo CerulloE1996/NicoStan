@@ -198,7 +198,7 @@ fn_write_NicoSIMD_fused_version_of_Stan_model <-  function( source_Stan_model_fi
           }
 
           if (base::basename(source_path) %in% base::paste0(
-                "network_meta_analysis_Xu_fixed_cutpoints_chunked_no_loops_over_N_with_the_fused_binomial_",
+                "network_meta_analysis_ord_biv_fixed_cutpoints_chunked_no_loops_over_N_with_the_fused_binomial_",
                 "counts_on_AVX_and_the_constants_of_the_data_left_out", c("", "_automatic_reduce_sum_chunked"),
                 "_Stan_math_for_layout_timings.stan")) {
                 NMA_writer <-  base::get0(

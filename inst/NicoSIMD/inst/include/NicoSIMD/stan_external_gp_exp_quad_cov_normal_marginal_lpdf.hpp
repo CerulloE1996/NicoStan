@@ -19,7 +19,7 @@
 //       (gp_exp_quad_cov::column_segment, stan_external_gp_exp_quad_cov.hpp);
 //   L = the Cholesky factor of K, in place, in tiles (below);
 //   z = L \ (y - mu),  alpha = L' \ z  (two triangular solves),  log density = -0.5 z' z - sum(log(diagonal(L)))
-//       - 0.5 N log(2 pi), the log of the diagonal of L with BayesMVP's AVX log kernel (k_log); with propto =
+//       - 0.5 N log(2 pi), the log of the diagonal of L with BayesMVP's AVX log kernel (nico_inplace_log); with propto =
 //       true the terms which do not depend on a parameter are dropped, as in Stan (the constant always;
 //       sum(log(diagonal(L))) when sigma, length_scale and diagonal are data).
 //
@@ -787,7 +787,7 @@ inline void solves_and_log_determinant_from_the_factor(const double* factor,
     L.triangularView<Eigen::Lower>().solveInPlace(residual);
     sum_of_squares_of_z = residual.squaredNorm();
     Eigen::Matrix<double, -1, 1> log_of_diagonal = L.diagonal();
-    k_log(log_of_diagonal.data(), n);
+    nico_inplace_log(log_of_diagonal.data(), n);
     sum_of_log_of_diagonal_of_factor = log_of_diagonal.sum();
     if (alpha_wanted) L.triangularView<Eigen::Lower>().transpose().solveInPlace(residual);
 

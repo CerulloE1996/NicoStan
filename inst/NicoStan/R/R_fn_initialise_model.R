@@ -172,66 +172,7 @@ initialise_model <- function( Model_type,
         ##
         ## ---- Auto-chunking on, no reduce_sum or map_rect: every other parameter block of more than 48 values is held in the chunks too
         ##
-        ## (a parameter block of more than 48 values that is not a named nuisance block is held by NicoStan inside the
-        ##  chunks of the gradient, exactly as a nuisance block is, but the sampler samples it as a main parameter, by
-        ##  normal HMC, never by the nuisance block's diffusion: these blocks are declared second, after the named
-        ##  nuisance blocks, and the gradient's held prefix is the two together. 48 is min(48, chunk_size - 1) at its
-        ##  largest: N_chunks, so chunk_size, is not known at the build, and a block of 48 values or fewer is a fixed
-        ##  small container anyway; so it is the block's own number of values, never N or one length. Each block's
-        ##  number of values: the product of its declared dimensions, worked out from Stan_data_list)
         names_of_the_blocks_held_in_the_chunks_and_sampled_as_main <-  character(0)
-        if (Model_type == "Stan" && isTRUE(auto_chunking) && is.list(Stan_data_list) &&
-            !R_fn_Stan_model_calls_reduce_sum_or_map_rect(Stan_model_file_path  = Stan_model_file_path,
-                                                          stanc_args            = stanc_args)) {
-              ## (only the names and sizes of the parameters block's declarations are read, never a statement's shape;
-              ##  its // and /* */ comments are taken out first, and a dimension that is not an expression of the data,
-              ##  e.g. rows(X), gives NA, so its block is not held)
-              code_of_the_model <-  gsub("/\\*.*?\\*/", "",
-                                         paste(sub("//.*$", "", readLines(Stan_model_file_path, warn = FALSE)),
-                                               collapse = "\n"),
-                                         perl = TRUE)
-              code_of_the_parameters_block <-  regmatches(code_of_the_model,
-                                                          regexec("(^|\n)\\s*parameters\\s*\\{([^}]*)\\}",
-                                                                  code_of_the_model))[[1]][3]
-              declarations <-  if (is.na(code_of_the_parameters_block)) character(0) else
-                                     gsub("^\\s+|\\s+$", "", strsplit(code_of_the_parameters_block, ";", fixed = TRUE)[[1]])
-              for (declaration in declarations[nchar(declarations) > 0]) {
-                    name_of_the_block <-  sub("^.*?([A-Za-z_][A-Za-z0-9_]*)\\s*$", "\\1", declaration, perl = TRUE)
-                    ## (its dimensions: every [ ... ] once the < ... > of its bounds is taken out)
-                    declaration_without_its_bounds <-  gsub("<[^>]*>", "", declaration)
-                    dimensions <-  unlist(strsplit(gsub("^\\[|\\]$", "",
-                                                        regmatches(declaration_without_its_bounds,
-                                                                   gregexpr("\\[[^]]*\\]",
-                                                                            declaration_without_its_bounds))[[1]]),
-                                                   ",", fixed = TRUE))
-                    number_of_values <-  1
-                    for (dimension in dimensions) {
-                          value_of_the_dimension <-  tryCatch(as.numeric(eval(parse(text = dimension),
-                                                                              envir = Stan_data_list)),
-                                                              error = function(e) NA_real_)
-                          number_of_values <-  number_of_values * value_of_the_dimension
-                    }
-                    if (isTRUE(number_of_values > 48) && !(name_of_the_block %in% nuisance_params)) {
-                          names_of_the_blocks_held_in_the_chunks_and_sampled_as_main <-
-                                c(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main, name_of_the_block)
-                    }
-              }
-              if (length(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main) > 0 &&
-                  !(is.character(nuisance_params) && length(nuisance_params) > 0)) {
-                    Stan_model_file_path <-  R_fn_write_Stan_model_with_the_nuisance_blocks_declared_first(Stan_model_file_path  = Stan_model_file_path,
-                                                                                                            nuisance_params       = names_of_the_blocks_held_in_the_chunks_and_sampled_as_main)
-                    options(NicoStan.reduce_sum_lean_slicing = TRUE, NicoStan.reduce_sum_nuisance_block = TRUE)
-              }
-              if (length(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main) > 0) {
-                    message(colourise(paste0("auto-chunking on: the parameter blocks ",
-                                             paste(names_of_the_blocks_held_in_the_chunks_and_sampled_as_main,
-                                                   collapse = ", "),
-                                             " (more than 48 values each) are held by NicoStan inside the chunks ",
-                                             "and sampled as main parameters"),
-                                      "cyan",
-                                      bg = NULL))
-              }
-        }
         ##
         ## ---- No reduce_sum or map_rect: the nuisance blocks held by Stan, or by NicoStan when auto-chunking is on ------------------
         ##

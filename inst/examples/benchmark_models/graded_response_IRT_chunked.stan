@@ -46,8 +46,8 @@
 //   y ~ ordered_logistic(a[item] .* theta[person], c[item])
 // (Stan's vectorised ordered logistic, with the cutpoint vector of each response's item).
 //
-// The abilities theta (N) are the nuisance block, declared first (NicoStan samples the first declared block,
-// with its standard normal prior, by diffusion-pathspace HMC); their N(0, 1) prior fixes the location and the
+// The abilities theta (N) are the nuisance block (named with nuisance_params; NicoStan samples it, with its
+// standard normal prior, by diffusion-pathspace HMC); their N(0, 1) prior fixes the location and the
 // scale of the latent trait, and a_j > 0 its sign. The main block is a (J) and c (J x (K - 1)), i.e. J K
 // unconstrained coordinates (100 for J = 20 items with K = 5 categories).
 //
@@ -204,9 +204,9 @@ transformed data {
     }
 }
 parameters {
-    // vector[N] theta;                               // abilities: standard normal nuisance block, declared first
+    // vector[N] theta;                               // abilities: standard normal nuisance block (named with nuisance_params)
     // (the same block as an array, the sliced argument of reduce_sum_static)
-    array[N] real theta;                             // abilities: standard normal nuisance block, declared first
+    array[N] real theta;                             // abilities: standard normal nuisance block (named with nuisance_params)
     vector<lower=0>[J] a;                            // item discriminations
     array[J] ordered[K - 1] c;                       // item cutpoints (logit scale), ordered within each item
 }

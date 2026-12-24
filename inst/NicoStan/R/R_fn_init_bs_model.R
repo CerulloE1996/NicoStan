@@ -51,6 +51,8 @@ R_fn_create_BridgeStan_model <-  function( lib,
         ##
         R_fn_stop_if_several_TBB_copies_loaded(package_name = package_name)
         if (!(isTRUE(auto_chunking) || isFALSE(auto_chunking))) stop("auto_chunking must be TRUE or FALSE.")
+        make_args_chr <-  as.character(unlist(make_args, use.names = FALSE))
+        make_args <-  as.list(c("STAN_THREADS=true", make_args_chr[!grepl("^STAN_THREADS=", make_args_chr)]))
         ##
         ## ---- auto-chunking: the library built from stanc's own C++ of the model's Stan file, with auto-chunking on -----------------
         ##
@@ -281,6 +283,10 @@ init_bs_model_external <- function( stream,
             if (!model_library_needs_build && force_recompile) {
                   stop(paste0("force_recompile = TRUE: the existing library is retained: ", model_so_file,
                               ". Rebuilding an existing library requires a separate build."))
+            }
+            if (model_library_needs_build) {
+                  make_args_chr <-  as.character(unlist(make_args, use.names = FALSE))
+                  make_args <-  as.list(c("STAN_THREADS=true", make_args_chr[!grepl("^STAN_THREADS=", make_args_chr)]))
             }
             if (page_release_linux && model_library_needs_build) {
                   memory_compile_options <-  R_fn_bridge_memory_compile_options(

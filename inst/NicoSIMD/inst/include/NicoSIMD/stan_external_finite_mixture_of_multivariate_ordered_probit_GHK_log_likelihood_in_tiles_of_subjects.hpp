@@ -221,10 +221,10 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             log_derivative_of_u[k] = -0.5 * u_raw_values[k] * u_raw_values[k] + NEG_HALF_LOG_2PI;
             derivative_of_log_Jacobian[k] = -u_raw_values[k];
         }
-        k_Phi(u_values, static_cast<int>(nT));
-        k_Phi(one_minus_u_values, static_cast<int>(nT));
-        k_log_Phi_in_double_precision(log_u_values, static_cast<int>(nT));
-        k_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(nT));
+        nico_inplace_Phi(u_values, static_cast<int>(nT));
+        nico_inplace_Phi(one_minus_u_values, static_cast<int>(nT));
+        nico_inplace_log_Phi_in_double_precision(log_u_values, static_cast<int>(nT));
+        nico_inplace_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(nT));
     } else {
         for (std::size_t k = 0; k < nT; k++) {
             u_values[k] = 2.0 * u_raw_values[k];
@@ -232,10 +232,10 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             log_u_values[k] = 2.0 * u_raw_values[k];
             log_1m_u_values[k] = -2.0 * u_raw_values[k];
         }
-        k_inv_logit(u_values, static_cast<int>(nT));
-        k_inv_logit(one_minus_u_values, static_cast<int>(nT));
-        k_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(nT));
-        k_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(nT));
+        nico_inplace_inv_logit(u_values, static_cast<int>(nT));
+        nico_inplace_inv_logit(one_minus_u_values, static_cast<int>(nT));
+        nico_inplace_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(nT));
+        nico_inplace_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(nT));
         for (std::size_t k = 0; k < nT; k++) {
             log_derivative_of_u[k] = LN2 + log_u_values[k] + log_1m_u_values[k];
             derivative_of_log_Jacobian[k] = 2.0 * (one_minus_u_values[k] - u_values[k]);
@@ -463,9 +463,9 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                     log_density_of_b[i] = (b[i] == infinity) ? 0.0 : b[i];
                     log_density_of_Z[i] = Z_of_position[i];
                 }
-                k_log_density_of_F(log_density_of_a, n, Phi_type, work);
-                k_log_density_of_F(log_density_of_b, n, Phi_type, work);
-                k_log_density_of_F(log_density_of_Z, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_a, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_b, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_Z, n, Phi_type, work);
                 int n_exponents = 0;
                 for (int i = 0; i < n; i++) {
                     exponent[n_exponents++] = log_mass[i] + log_derivative_of_u_of_position[i]
@@ -481,7 +481,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
                         exponent[n_exponents++] = log_density_of_b[i] - log_mass[i];
                     }
                 }
-                k_exp(exponent, n_exponents);
+                nico_inplace_exp(exponent, n_exponents);
                 int next_exponent = 0;
                 for (int i = 0; i < n; i++) {
                     const bool a_is_finite = (a[i] != -infinity);
@@ -522,7 +522,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
             for (int i = 0; i < n; i++) weight[i] = log_mass_sum[i] - largest_term[i];
         }
-        k_exp(weight_of_each_class, static_cast<int>(nC));
+        nico_inplace_exp(weight_of_each_class, static_cast<int>(nC));
         for (int i = 0; i < n; i++) sum_of_exponentials[i] = 0.0;
         for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
@@ -532,7 +532,7 @@ inline double GHK_mixture_log_likelihood_of_one_tile_of_subjects(
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
             for (int i = 0; i < n; i++) weight[i] /= sum_of_exponentials[i];
         }
-        k_log(sum_of_exponentials, n);
+        nico_inplace_log(sum_of_exponentials, n);
         for (int i = 0; i < n; i++) value += largest_term[i] + sum_of_exponentials[i];
     }
 
@@ -1159,10 +1159,10 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             log_derivative_of_u[k] = -0.5 * u_raw * u_raw + NEG_HALF_LOG_2PI;
             derivative_of_log_Jacobian[k] = -u_raw;
         }
-        k_Phi(u_values, n_cells);
-        k_Phi(one_minus_u_values, n_cells);
-        k_log_Phi_in_double_precision(log_u_values, n_cells);
-        k_log_Phi_in_double_precision(log_1m_u_values, n_cells);
+        nico_inplace_Phi(u_values, n_cells);
+        nico_inplace_Phi(one_minus_u_values, n_cells);
+        nico_inplace_log_Phi_in_double_precision(log_u_values, n_cells);
+        nico_inplace_log_Phi_in_double_precision(log_1m_u_values, n_cells);
     } else {
         for (std::size_t k = 0; k < n_cells_of_tile; k++) {
             const int c = value_of_cell[k];
@@ -1174,10 +1174,10 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             log_u_values[k] = 2.0 * u_raw;
             log_1m_u_values[k] = -2.0 * u_raw;
         }
-        k_inv_logit(u_values, n_cells);
-        k_inv_logit(one_minus_u_values, n_cells);
-        k_log_inv_logit_in_double_precision(log_u_values, n_cells);
-        k_log_inv_logit_in_double_precision(log_1m_u_values, n_cells);
+        nico_inplace_inv_logit(u_values, n_cells);
+        nico_inplace_inv_logit(one_minus_u_values, n_cells);
+        nico_inplace_log_inv_logit_in_double_precision(log_u_values, n_cells);
+        nico_inplace_log_inv_logit_in_double_precision(log_1m_u_values, n_cells);
         for (std::size_t k = 0; k < n_cells_of_tile; k++) {
             log_derivative_of_u[k] = LN2 + log_u_values[k] + log_1m_u_values[k];
             derivative_of_log_Jacobian[k] = 2.0 * (one_minus_u_values[k] - u_values[k]);
@@ -1392,9 +1392,9 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                     log_density_of_b[i] = (b[i] == infinity) ? 0.0 : b[i];
                     log_density_of_Z[i] = Z_of_position[i];
                 }
-                k_log_density_of_F(log_density_of_a, n, Phi_type, work);
-                k_log_density_of_F(log_density_of_b, n, Phi_type, work);
-                k_log_density_of_F(log_density_of_Z, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_a, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_b, n, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_Z, n, Phi_type, work);
                 int n_exponents = 0;
                 for (int i = 0; i < n; i++) {
                     if (cells[i] < 0) continue;
@@ -1411,7 +1411,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
                         exponent[n_exponents++] = log_density_of_b[i] - log_mass[i];
                     }
                 }
-                k_exp(exponent, n_exponents);
+                nico_inplace_exp(exponent, n_exponents);
                 int next_exponent = 0;
                 for (int i = 0; i < n; i++) {
                     if (cells[i] < 0) {
@@ -1466,7 +1466,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
             for (int i = 0; i < n; i++) weight[i] = log_mass_sum[i] - largest_term[i];
         }
-        k_exp(weight_of_each_class, static_cast<int>(nC));
+        nico_inplace_exp(weight_of_each_class, static_cast<int>(nC));
         for (int i = 0; i < n; i++) sum_of_exponentials[i] = 0.0;
         for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
@@ -1476,7 +1476,7 @@ inline double GHK_mixture_log_likelihood_of_the_observed_results_of_one_tile_of_
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * n;
             for (int i = 0; i < n; i++) weight[i] /= sum_of_exponentials[i];
         }
-        k_log(sum_of_exponentials, n);
+        nico_inplace_log(sum_of_exponentials, n);
         for (int i = 0; i < n; i++) value += largest_term[i] + sum_of_exponentials[i];
     }
 

@@ -12,7 +12,7 @@ NicoStan_benchmark_registry <- function() {
 
         data.frame(
             model = c("cox_frailty", "weibull", "robust_t4", "hierarchical_logistic",
-                      "joint_longitudinal_survival", "gaussian_process", "EASY_stochastic_volatility",
+                      "joint_longitudinal_survival", "gaussian_process", "stochastic_volatility_AR1",
                       "latent_diffusion_survival"),
             N_1 = c(100, 100, 250, 300, 25, 40, 250, 100),
             N_2 = c(250, 250, 1000, 1200, 75, 80, 1000, 200),

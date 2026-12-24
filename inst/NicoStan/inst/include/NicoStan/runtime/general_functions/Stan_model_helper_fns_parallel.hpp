@@ -127,15 +127,11 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
               
               char* error_msg = nullptr;
         
-              //// Thread-local model instance
-              static std::mutex bs_construct_mutex;
-              bs_model* local_model = nullptr;
-              {
-                std::lock_guard<std::mutex> guard(bs_construct_mutex);
-                local_model = shared_Stan_model.bs_model_construct(json_file_path.c_str(),
-                                                                   123,
-                                                                   &error_msg);
-              }
+              //// The ONE model loaded in the constructor, used by every chain: a BridgeStan model is not changed by
+              //// param_constrain, so the threads can share it, each with its own RNG (below). Building a model per
+              //// chain read the data JSON once per chain, one chain at a time under a lock (120 MB at N 7500), which
+              //// was most of the summary's time.
+              bs_model* local_model = shared_Stan_model.bs_model_ptr;
 
               const int n_iter = unc_params_trace_input_main[kk].cols();
               const int n_tracked = static_cast<int>(pars_indicies_to_track.size());
@@ -264,11 +260,7 @@ struct ParamConstrainWorker : public RcppParallel::Worker {
                 shared_Stan_model.bs_rng_destruct(bs_rng_object);
               } 
               
-              //// Clean up thread-local model
-              if (local_model != nullptr) {
-                std::lock_guard<std::mutex> guard(bs_construct_mutex);
-                shared_Stan_model.bs_model_destruct(local_model);
-              }
+              //// (the shared model is destroyed once, by the caller's cleanup_model())
               
               // std::cout << "G: chain done" << std::flush;
               

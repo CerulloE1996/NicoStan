@@ -4,7 +4,7 @@
 ////
 //// Only when NICOSIMD_SIMD_LUB_CONSTRAIN is defined. The same transform, Jacobian and adjoints as Stan math's
 //// rev/constraint/lub_constrain.hpp (matrix, scalar bounds): inv_logit and log1p_exp of all the values go
-//// through nico::math::k_inv_logit and k_log1p_exp, not one scalar exp / log1p per value. Stan's deserializer
+//// through nico::math::nico_inplace_inv_logit and nico_inplace_log1p_exp, not one scalar exp / log1p per value. Stan's deserializer
 //// reads a matrix<lower=a, upper=b> parameter through lub_constrain(x, a, b, lp), which finds these by ADL
 //// (they are not templates, so they are taken over Stan's template for these argument types).
 ////
@@ -37,11 +37,11 @@ inline Eigen::Matrix<stan::math::var, -1, -1> fn_lub_constrain(const Eigen::Matr
 
                 Eigen::Array<double, -1, 1> neg_abs_x = -(inv_logit_x.reshaped().array().abs());
                 Eigen::Array<double, -1, 1> log1p_exp_of_neg_abs_x = neg_abs_x;
-                nico::math::k_log1p_exp(log1p_exp_of_neg_abs_x.data(), n);
+                nico::math::nico_inplace_log1p_exp(log1p_exp_of_neg_abs_x.data(), n);
                 *lp += (std::log(diff) + (neg_abs_x - (2.0 * log1p_exp_of_neg_abs_x))).sum();
 
         }
-        nico::math::k_inv_logit(inv_logit_x.data(), n);
+        nico::math::nico_inplace_inv_logit(inv_logit_x.data(), n);
         stan::arena_t<Eigen::Matrix<stan::math::var, -1, -1>> ret = (diff * inv_logit_x.array() + lb_val).matrix();
         ////
         //// ---- Adjoints ------------------------------------------------------------------------------------------------------------

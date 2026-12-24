@@ -106,7 +106,13 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
               stop(paste0("The library ", library_name, " is already loaded in this R process; time each model ",
                           "in a fresh R process (a library loaded again is not updated if its file changed)."))
         }
-        if (!library_already_loaded) dyn.load(model_so_file)
+        ## (an auto-chunked library is loaded, unless it is loaded already, by the package's own check of its symbols, ABI
+        ##  version and thread-local tape)
+        if (isTRUE(auto_chunking)) {
+              R_fn_verify_auto_chunking_library_abi(model_so_file = model_so_file, expected_abi_version = 2L)
+        } else if (!library_already_loaded) {
+              dyn.load(model_so_file)
+        }
         ##
         ## ---- the model, constructed with the data (or the model given):
         ##
@@ -133,8 +139,15 @@ fn_seconds_per_lp_grad_call_of_compiled_Stan_model <-  function( model_so_file,
                                    err_ptr  = raw(8),
                                    PACKAGE  = library_name)
               if (all(construction$ptr_out == 0)) {
+                    ## (bridgestan.cpp:64-66 writes "construct(<the whole data JSON>, <seed>) failed with exception: <e.what()>";
+                    ##  R cuts an error message at 8170 characters, so for a large data set the cause, e.what(), was cut off
+                    ##  after the JSON. The JSON is dropped here, so the cause is always shown.)
+                    message_without_the_data <-  sub("(?s)^construct\\(.*?\\)\\s*failed with",
+                                                     "construct(<the data>) failed with",
+                                                     construction$err_msg,
+                                                     perl = TRUE)
                     stop(paste0("BridgeStan could not construct the model ", library_name, ": ",
-                                construction$err_msg))
+                                message_without_the_data))
               }
               model_pointer <-  construction$ptr_out
         }
@@ -463,11 +476,10 @@ fn_a_gradient_of_the_library_ran_in_this_R_process <-  function(model_so_file) {
 #' Rcpp_fn_release_free_heap_memory()); and the pages of this thread's autodiff arena and stacks given back to the
 #' kernel (the library's nicostan_bs_release_thread_memory_v1(), of NicoStan's page-release runtime), so that the
 #' gradient touches them again as in a fresh process. It is used only for a library none of whose gradients ran
-#' in this R process before (see fn_a_gradient_of_the_library_ran_in_this_R_process()). Then this thread is
-#' pinned to the CPU it runs on, the peak resident memory is reset (/proc/self/clear_refs), the resident memory is
-#' read (Rss of /proc/self/smaps_rollup), ONE log density and gradient is evaluated, and the resident memory,
-#' VmHWM and VmRSS are read again; the thread's CPUs are then put back. M_bytes/chain is the resident growth plus
-#' the transient part max(0, VmHWM - VmRSS).
+#' in this R process before (see fn_a_gradient_of_the_library_ran_in_this_R_process()). The peak resident
+#' memory is reset (/proc/self/clear_refs), the resident memory is read (Rss of /proc/self/smaps_rollup),
+#' ONE log density and gradient is evaluated, and the resident memory, VmHWM and VmRSS are read again.
+#' M_bytes/chain is the resident growth plus the transient part max(0, VmHWM - VmRSS).
 #'
 #' It differs from the fresh process only by what this process already holds: the code pages of the gradient,
 #' when a gradient of this library ran here before (not counted, as in a fresh process they are; hence the
@@ -595,109 +607,83 @@ fn_memory_of_one_gradient_measured_in_this_R_process <-  function( library_name,
         }
 
         ##
-        ## ---- this thread pinned to the CPU it runs on (field 39 of /proc/self/stat, 0-based), so that the
-        ##      kernel's per-CPU counters of resident memory add at most one batch of error; put back afterwards:
+        ## ---- leave the CPU set unchanged; keep the result field for existing callers:
+        pinned_CPU_index <-  NA_real_
+
         ##
-        CPUs_of_thread_before_pinning <-  tryCatch(expr  = parallel::mcaffinity(),
-                                                   error = function(condition) NULL)
-        tryCatch({
+        ## ---- the peak reset, the readings before, ONE log density and gradient, and the readings after:
+        ##
+        page_size_bytes <-  4096
+        resident_memory_counter_batch_bytes <-  max(32, 2 * parallel::detectCores(logical = TRUE)) *
+                                                page_size_bytes
+        peak_reset_tolerance_bytes <-  max(1024^2, 4 * resident_memory_counter_batch_bytes)
+        VmHWM_before_reset_bytes <-  fn_VmHWM_and_VmRSS_bytes()[["VmHWM"]]
+        peak_reset_write_succeeded <-  tryCatch(expr    = { cat("5", file = "/proc/self/clear_refs"); TRUE },
 
-            pinned_CPU_index <-  NA_real_
-            if (length(CPUs_of_thread_before_pinning) > 1) {
+                                                warning = function(condition) FALSE,
+                                                error   = function(condition) FALSE)
+        VmHWM_and_VmRSS_before_gradient <-  fn_VmHWM_and_VmRSS_bytes()
+        peak_reset_succeeded <-  peak_reset_write_succeeded &&
+                                 ((VmHWM_and_VmRSS_before_gradient[["VmHWM"]] < VmHWM_before_reset_bytes) ||
+                                  (VmHWM_and_VmRSS_before_gradient[["VmHWM"]] -
+                                   VmHWM_and_VmRSS_before_gradient[["VmRSS"]] <= peak_reset_tolerance_bytes))
+        resident_memory_before_gradient_bytes <-  fn_exact_resident_memory_bytes()
+        if (isTRUE(auto_chunking) && n_nuisance_of_a_regular_library > 0) {
+              ## (an auto-chunked library: the FULL theta goes in, its nuisance coordinates first, and the
+              ##  library adds the nuisance block's gradient into the first n_nuisance positions itself)
+              gradient_call <-  do.call(".C", list( paste0("nicostan_bs_log_density_gradient_with_the_nuisance_",
+                                                           "block_first_R"),
+                                                    as.raw(model_pointer),
+                                                    as.integer(propto),
+                                                    as.integer(jacobian),
+                                                    as.double(theta),
+                                                    as.integer(n_nuisance_of_a_regular_library),
+                                                    val          = double(1),
+                                                    gradient     = double(n_unconstrained_parameters),
+                                                    return_code  = as.integer(0),
+                                                    err_msg      = as.character(""),
+                                                    err_ptr      = raw(8),
+                                                    NAOK         = TRUE,
+                                                    PACKAGE      = library_name))
+        } else {
+              gradient_call <-  .C( "bs_log_density_gradient_R",
+                                    as.raw(model_pointer),
+                                    as.logical(propto),
+                                    as.logical(jacobian),
+                                    as.double(theta),
+                                    val          = double(1),
+                                    gradient     = double(n_unconstrained_parameters),
+                                    return_code  = as.integer(0),
+                                    err_msg      = as.character(""),
+                                    err_ptr      = raw(8),
+                                    NAOK         = TRUE,
+                                    PACKAGE      = library_name)
+        }
+        VmHWM_and_VmRSS_after_gradient <-  fn_VmHWM_and_VmRSS_bytes()
+        resident_memory_after_gradient_bytes <-  fn_exact_resident_memory_bytes()
+        if (gradient_call$return_code != 0) {
 
-                  process_stat_line <-  readLines(con = "/proc/self/stat", warn = FALSE)[1]
-                  process_stat_fields <-  strsplit(x = sub(pattern = "^.*\\) ", replacement = "",
-                                                           x = process_stat_line),
-                                                   split = " ", fixed = TRUE)[[1]]
-                  current_CPU_index <-  suppressWarnings(as.numeric(process_stat_fields[37])) + 1
-                  pinned_CPU_index <-  if (isTRUE(current_CPU_index %in% CPUs_of_thread_before_pinning)) {
-                        current_CPU_index
-                  } else {
-                        CPUs_of_thread_before_pinning[1]
-                  }
-                  tryCatch(expr = parallel::mcaffinity(affinity = pinned_CPU_index),
-                                     error = function(condition) NULL)
-            }
+              stop(paste0("fn_memory_of_one_gradient_measured_in_this_R_process: the gradient of ", library_name,
+                          " failed: ", gradient_call$err_msg))
+        }
 
-            ##
-            ## ---- the peak reset, the readings before, ONE log density and gradient, and the readings after:
-            ##
-            page_size_bytes <-  4096
-            resident_memory_counter_batch_bytes <-  max(32, 2 * parallel::detectCores(logical = TRUE)) *
-                                                    page_size_bytes
-            peak_reset_tolerance_bytes <-  max(1024^2, 4 * resident_memory_counter_batch_bytes)
-            VmHWM_before_reset_bytes <-  fn_VmHWM_and_VmRSS_bytes()[["VmHWM"]]
-            peak_reset_write_succeeded <-  tryCatch(expr    = { cat("5", file = "/proc/self/clear_refs"); TRUE },
-
-                                                    warning = function(condition) FALSE,
-                                                    error   = function(condition) FALSE)
-            VmHWM_and_VmRSS_before_gradient <-  fn_VmHWM_and_VmRSS_bytes()
-            peak_reset_succeeded <-  peak_reset_write_succeeded &&
-                                     ((VmHWM_and_VmRSS_before_gradient[["VmHWM"]] < VmHWM_before_reset_bytes) ||
-                                      (VmHWM_and_VmRSS_before_gradient[["VmHWM"]] -
-                                       VmHWM_and_VmRSS_before_gradient[["VmRSS"]] <= peak_reset_tolerance_bytes))
-            resident_memory_before_gradient_bytes <-  fn_exact_resident_memory_bytes()
-            if (isTRUE(auto_chunking) && n_nuisance_of_a_regular_library > 0) {
-                  ## (an auto-chunked library: the FULL theta goes in, its nuisance coordinates first, and the
-                  ##  library adds the nuisance block's gradient into the first n_nuisance positions itself)
-                  gradient_call <-  do.call(".C", list( paste0("nicostan_bs_log_density_gradient_with_the_nuisance_",
-                                                               "block_first_R"),
-                                                        as.raw(model_pointer),
-                                                        as.integer(propto),
-                                                        as.integer(jacobian),
-                                                        as.double(theta),
-                                                        as.integer(n_nuisance_of_a_regular_library),
-                                                        val          = double(1),
-                                                        gradient     = double(n_unconstrained_parameters),
-                                                        return_code  = as.integer(0),
-                                                        err_msg      = as.character(""),
-                                                        err_ptr      = raw(8),
-                                                        NAOK         = TRUE,
-                                                        PACKAGE      = library_name))
-            } else {
-                  gradient_call <-  .C( "bs_log_density_gradient_R",
-                                        as.raw(model_pointer),
-                                        as.logical(propto),
-                                        as.logical(jacobian),
-                                        as.double(theta),
-                                        val          = double(1),
-                                        gradient     = double(n_unconstrained_parameters),
-                                        return_code  = as.integer(0),
-                                        err_msg      = as.character(""),
-                                        err_ptr      = raw(8),
-                                        NAOK         = TRUE,
-                                        PACKAGE      = library_name)
-            }
-            VmHWM_and_VmRSS_after_gradient <-  fn_VmHWM_and_VmRSS_bytes()
-            resident_memory_after_gradient_bytes <-  fn_exact_resident_memory_bytes()
-            if (gradient_call$return_code != 0) {
-
-                  stop(paste0("fn_memory_of_one_gradient_measured_in_this_R_process: the gradient of ", library_name,
-                              " failed: ", gradient_call$err_msg))
-            }
-
-            ##
-            ## ---- the resident growth (exact) plus the transient part (touched and freed before the gradient ended):
-            ##
-            resident_memory_growth_bytes <-  resident_memory_after_gradient_bytes -
-                                             resident_memory_before_gradient_bytes
-            transient_peak_bytes <-  max(0, VmHWM_and_VmRSS_after_gradient[["VmHWM"]] -
-                                            VmHWM_and_VmRSS_after_gradient[["VmRSS"]])
-            M_bytes_per_chain <-  resident_memory_growth_bytes + if (peak_reset_succeeded) transient_peak_bytes else 0
-            ##
-            return(list( M_bytes_per_chain                       = M_bytes_per_chain,
-                         resident_memory_growth_bytes            = resident_memory_growth_bytes,
-                         transient_peak_bytes                    = transient_peak_bytes,
-                         peak_reset_succeeded                    = peak_reset_succeeded,
-                         thread_memory_released                  = thread_memory_released,
-                         free_heap_release_result                = free_heap_release_result,
-                         pinned_CPU_index                        = pinned_CPU_index,
-                         evaluation_point_description            = evaluation_point_description))
-        }, finally = if (length(CPUs_of_thread_before_pinning) > 1) {
-
-                      tryCatch(expr = parallel::mcaffinity(affinity = CPUs_of_thread_before_pinning),
-                                         error = function(condition) NULL)
-                })
+        ##
+        ## ---- the resident growth (exact) plus the transient part (touched and freed before the gradient ended):
+        ##
+        resident_memory_growth_bytes <-  resident_memory_after_gradient_bytes -
+                                         resident_memory_before_gradient_bytes
+        transient_peak_bytes <-  max(0, VmHWM_and_VmRSS_after_gradient[["VmHWM"]] -
+                                        VmHWM_and_VmRSS_after_gradient[["VmRSS"]])
+        M_bytes_per_chain <-  resident_memory_growth_bytes + if (peak_reset_succeeded) transient_peak_bytes else 0
+        ##
+        return(list( M_bytes_per_chain                       = M_bytes_per_chain,
+                     resident_memory_growth_bytes            = resident_memory_growth_bytes,
+                     transient_peak_bytes                    = transient_peak_bytes,
+                     peak_reset_succeeded                    = peak_reset_succeeded,
+                     thread_memory_released                  = thread_memory_released,
+                     free_heap_release_result                = free_heap_release_result,
+                     pinned_CPU_index                        = pinned_CPU_index,
+                     evaluation_point_description            = evaluation_point_description))
 }
 
 

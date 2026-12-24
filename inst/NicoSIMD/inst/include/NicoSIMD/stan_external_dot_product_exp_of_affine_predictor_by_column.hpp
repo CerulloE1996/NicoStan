@@ -92,7 +92,7 @@ inline stan::return_type_t<T_a, T_b, T_beta> nico_dot_prod_exp_by_col(
     const Eigen::Map<const Eigen::Matrix<double, -1, -1>> t_by_column(t_values.data(), Q, n);
     weighted_exponentials.array() += t_by_column.array().rowwise() * b_values.transpose().array();
     weighted_exponentials.rowwise() += a_values.transpose();
-    nico::math::k_exp(weighted_exponentials.data(), M);
+    nico::math::nico_inplace_exp(weighted_exponentials.data(), M);
     weighted_exponentials.array() *= Eigen::Map<const Eigen::Matrix<double, -1, -1>>(w_values.data(), Q,
                                                                                      n).array();
     const double value = weighted_exponentials.sum();

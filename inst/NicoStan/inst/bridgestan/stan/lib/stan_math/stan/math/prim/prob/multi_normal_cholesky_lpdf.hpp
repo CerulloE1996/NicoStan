@@ -133,9 +133,8 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf(
     matrix_partials_t half;
     matrix_partials_t scaled_diff;
 
-    // If the covariance is not autodiff, we can avoid computing a matrix
-    // inverse
-    if (is_constant<T_covar_elem>::value) {
+    // Rule 2 unchunked solves baseline: use triangular solves instead of inv_L
+    {
       matrix_partials_t L_val = value_of(L_ref);
 
       half = mdivide_left_tri<Eigen::Lower>(L_val, y_val_minus_mu_val)
@@ -143,25 +142,16 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf(
 
       scaled_diff = mdivide_right_tri<Eigen::Lower>(half, L_val).transpose();
 
-      if (include_summand<propto>::value) {
+      if (include_summand<propto>::value || !is_constant<T_covar_elem>::value) {
         logp -= sum(log(L_val.diagonal())) * size_vec;
       }
-    } else {
-      matrix_partials_t inv_L_val
-          = mdivide_left_tri<Eigen::Lower>(value_of(L_ref));
-
-      half = (inv_L_val.template triangularView<Eigen::Lower>()
-              * y_val_minus_mu_val)
-                 .transpose();
-
-      scaled_diff = (half * inv_L_val.template triangularView<Eigen::Lower>())
-                        .transpose();
-
-      logp += sum(log(inv_L_val.diagonal())) * size_vec;
-      partials<2>(ops_partials) -= size_vec * inv_L_val.transpose();
-
-      for (size_t i = 0; i < size_vec; i++) {
-        partials_vec<2>(ops_partials)[i] += scaled_diff.col(i) * half.row(i);
+      if constexpr (!is_constant<T_covar_elem>::value) {
+        partials<2>(ops_partials).diagonal()
+            -= static_cast<T_partials_return>(size_vec)
+               * L_val.diagonal().cwiseInverse();
+        for (size_t i = 0; i < size_vec; i++) {
+          partials_vec<2>(ops_partials)[i] += scaled_diff.col(i) * half.row(i);
+        }
       }
     }
 
@@ -254,9 +244,8 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf(
     vector_partials_t scaled_diff;
     vector_partials_t y_val_minus_mu_val = y_val - mu_val;
 
-    // If the covariance is not autodiff, we can avoid computing a matrix
-    // inverse
-    if (is_constant<T_covar_elem>::value) {
+    // Rule 2 unchunked solves baseline: use triangular solves instead of inv_L
+    {
       matrix_partials_t L_val = value_of(L_ref);
 
       half = mdivide_left_tri<Eigen::Lower>(L_val, y_val_minus_mu_val)
@@ -264,23 +253,14 @@ return_type_t<T_y, T_loc, T_covar> multi_normal_cholesky_lpdf(
 
       scaled_diff = mdivide_right_tri<Eigen::Lower>(half, L_val).transpose();
 
-      if (include_summand<propto>::value) {
+      if (include_summand<propto>::value || !is_constant<T_covar_elem>::value) {
         logp -= sum(log(L_val.diagonal()));
       }
-    } else {
-      matrix_partials_t inv_L_val
-          = mdivide_left_tri<Eigen::Lower>(value_of(L_ref));
-
-      half = (inv_L_val.template triangularView<Eigen::Lower>()
-              * y_val_minus_mu_val.template cast<T_partials_return>())
-                 .transpose();
-
-      scaled_diff = (half * inv_L_val.template triangularView<Eigen::Lower>())
-                        .transpose();
-
-      logp += sum(log(inv_L_val.diagonal()));
-      edge<2>(ops_partials).partials_
-          += scaled_diff * half - inv_L_val.transpose();
+      if constexpr (!is_constant<T_covar_elem>::value) {
+        edge<2>(ops_partials).partials_ += scaled_diff * half;
+        edge<2>(ops_partials).partials_.diagonal()
+            -= L_val.diagonal().cwiseInverse();
+      }
     }
 
     logp -= 0.5 * sum(dot_self(half));

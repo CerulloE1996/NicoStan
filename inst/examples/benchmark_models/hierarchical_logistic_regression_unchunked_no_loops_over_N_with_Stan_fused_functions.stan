@@ -36,7 +36,7 @@ transformed data {
 
 
 parameters {
-    matrix[K, 2] beta_raw;             // standard normal nuisance block, declared first
+    matrix[K, 2] beta_raw;             // standard normal nuisance block (named with nuisance_params)
     vector[2] mu;                      // population means for [intercept, slope]
     vector<lower=0>[2] sigma;          // population standard deviations
 }

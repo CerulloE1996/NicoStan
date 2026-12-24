@@ -26,7 +26,7 @@
 //
 //// which also gives  nico_binomial_lupmf(n | N, theta)  and  n ~ nico_binomial(N, theta).
 //
-//// It uses the namespace nico::math, BMVP_LANES, the kernel k_log() and the double-precision log1p of
+//// It uses the namespace nico::math, BMVP_LANES, the kernel nico_inplace_log() and the double-precision log1p of
 //// stan_external_functions.hpp, which it includes (#pragma once), so that a user header may include this file
 //// alone. Its helpers are in their own namespace, nico::math::binomial.
 //
@@ -120,7 +120,7 @@ inline bool sum_of_log_probabilities(const int* n,
         log1m_theta[i] = theta_i;
     }
     if (n_bad > 0) return false;
-    k_log(log_theta, M);
+    nico_inplace_log(log_theta, M);
     log1m_in_double_precision(log1m_theta, M);
     double total = 0.0;
     for (int i = 0; i < M; i++) {
@@ -274,9 +274,9 @@ inline bool forward_pass(
     if (n_bad > 0) return false;
     copy_n(latent, K, p);
     if (link == 1) {
-        k_Phi(p, K);
+        nico_inplace_Phi(p, K);
     } else {
-        k_inv_logit(p, K);
+        nico_inplace_inv_logit(p, K);
     }
     const double upper = 1.0 - bound;
     for (int t = 0; t < K; t++) {
@@ -288,7 +288,7 @@ inline bool forward_pass(
         log_p[t] = after_fmax;
         log1m_p[t] = after_fmax;
     }
-    k_log(log_p, K);
+    nico_inplace_log(log_p, K);
     binomial::log1m_in_double_precision(log1m_p, K);
     double total = 0.0;
     for (int t = 0; t < K; t++) {
@@ -510,7 +510,7 @@ nico_strat_bivariate_binomial_lpmf(
                 }
                 if (link == 1) {
                     for (int t = 0; t < K; t++) d_latent[t] = -0.5 * latent[t] * latent[t];
-                    k_exp(d_latent, K);
+                    nico_inplace_exp(d_latent, K);
                     for (int t = 0; t < K; t++) d_latent[t] *= INV_SQRT_2PI * d_S[t];
                 } else {
                     for (int t = 0; t < K; t++) d_latent[t] = d_S[t] * p_buf[t] * (1.0 - p_buf[t]);

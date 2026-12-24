@@ -110,11 +110,11 @@ inline bool forward_pass(const double* x,
     copy_n(x, K, lF);
     for (int k = 0; k < K; k++) lS[k] = -x[k];
     if (link == 1) {
-        k_log_Phi(lF, K);
-        k_log_Phi(lS, K);
+        nico_inplace_log_Phi(lF, K);
+        nico_inplace_log_Phi(lS, K);
     } else {
-        k_log_inv_logit(lF, K);
-        k_log_inv_logit(lS, K);
+        nico_inplace_log_inv_logit(lF, K);
+        nico_inplace_log_inv_logit(lS, K);
     }
     log_p[0] = lF[0];
     log_p[K] = lS[K - 1];
@@ -123,7 +123,7 @@ inline bool forward_pass(const double* x,
         work[k - 1] = (x[k - 1] >= 0.0) ? (lS[k] - lS[k - 1]) : (lF[k - 1] - lF[k]);
         if (!(work[k - 1] <= 0.0)) return false;
     }
-    if (K > 1) k_log1m_exp(work, K - 1);
+    if (K > 1) nico_inplace_log1m_exp(work, K - 1);
     for (int k = 1; k < K; k++) log_p[k] = ((x[k - 1] >= 0.0) ? lS[k - 1] : lF[k]) + work[k - 1];
     double total = 0.0;
     for (int j = 0; j <= K; j++) {
@@ -167,8 +167,8 @@ inline void reverse_pass(const double* x,
         ratio_to_own_category[k] = log_f - log_p[k];
         ratio_to_next_category[k] = log_f - log_p[k + 1];
     }
-    k_exp(ratio_to_own_category, K);
-    k_exp(ratio_to_next_category, K);
+    nico_inplace_exp(ratio_to_own_category, K);
+    nico_inplace_exp(ratio_to_next_category, K);
     for (int k = 0; k < K; k++) {
         double d_F = 0.0;
         if (alpha[k] != 1.0) d_F += (alpha[k] - 1.0) * ratio_to_own_category[k];
@@ -478,11 +478,11 @@ nico_induced_dirichlet_prior_of_ordered_cutpoints_ragged_lpdf(
         lS[p] = -xp;
     }
     if (link == 1) {
-        k_log_Phi(lF, n_C);
-        k_log_Phi(lS, n_C);
+        nico_inplace_log_Phi(lF, n_C);
+        nico_inplace_log_Phi(lS, n_C);
     } else {
-        k_log_inv_logit(lF, n_C);
-        k_log_inv_logit(lS, n_C);
+        nico_inplace_log_inv_logit(lF, n_C);
+        nico_inplace_log_inv_logit(lS, n_C);
     }
 
     int w_idx = 0;
@@ -501,7 +501,7 @@ nico_induced_dirichlet_prior_of_ordered_cutpoints_ragged_lpdf(
         off += Kr;
     }
     if (n_interior > 0) {
-        k_log1m_exp(work, n_interior);
+        nico_inplace_log1m_exp(work, n_interior);
     }
 
     // Stack lookup table for deduplicating unique (lo, hi) segments (handles n_cat <= 128 with zero heap allocs)
@@ -569,7 +569,7 @@ nico_induced_dirichlet_prior_of_ordered_cutpoints_ragged_lpdf(
 
     if constexpr (include_the_lgamma_terms || !alpha_is_constant) {
         u_seg_alpha[n_u] = alpha_0;
-        k_lgamma_and_digamma<!alpha_is_constant>(u_seg_alpha, n_u + 1, u_lgamma, u_digamma);
+        nico_copy_lgamma_and_digamma<!alpha_is_constant>(u_seg_alpha, n_u + 1, u_lgamma, u_digamma);
         if constexpr (include_the_lgamma_terms) {
             double sum_lgamma_seg = 0.0;
             for (int s_i = 0; s_i < n_total_segs; s_i++) {
@@ -610,11 +610,11 @@ nico_induced_dirichlet_prior_of_ordered_cutpoints_ragged_lpdf(
                         ratio_own[p]  = log_f - log_p[seg_own_of_C[p]];
                         ratio_next[p] = log_f - log_p[seg_next_of_C[p]];
                     }
-                    k_exp(ratio_own, n_C);
-                    k_exp(ratio_next, n_C);
+                    nico_inplace_exp(ratio_own, n_C);
+                    nico_inplace_exp(ratio_next, n_C);
                     if (link != 1) {
-                        k_exp(lF, n_C);
-                        k_exp(lS, n_C);
+                        nico_inplace_exp(lF, n_C);
+                        nico_inplace_exp(lS, n_C);
                     }
                     for (int p = 0; p < n_C; p++) {
                         const double a_own  = seg_alpha[seg_own_of_C[p]];
@@ -852,9 +852,9 @@ nico_ord_biv_randthr_ind_dir_and_binomial_lpmf(
         }
         // 2 batched SIMD passes over ALL 4 * n_C values (lF[0..1], lS[0..1])
         if (link == 1) {
-            k_log_Phi(lF, 4 * n_C); // lF and lS are contiguous (x->C_val precedes, lF is 2*n_C followed immediately by lS 2*n_C)
+            nico_inplace_log_Phi(lF, 4 * n_C); // lF and lS are contiguous (x->C_val precedes, lF is 2*n_C followed immediately by lS 2*n_C)
         } else {
-            k_log_inv_logit(lF, 4 * n_C);
+            nico_inplace_log_inv_logit(lF, 4 * n_C);
         }
 
         int w_idx = 0;
@@ -878,11 +878,11 @@ nico_ord_biv_randthr_ind_dir_and_binomial_lpmf(
             }
         }
         if (n_interior > 0) {
-            k_log1m_exp(work, 2 * n_interior);
+            nico_inplace_log1m_exp(work, 2 * n_interior);
         }
 
         if constexpr (include_lgamma || !alpha_is_const) {
-            k_lgamma_and_digamma<!alpha_is_const>(
+            nico_copy_lgamma_and_digamma<!alpha_is_const>(
                 u_seg_alpha, 2 * (n_u_segs + 1), u_lgamma, u_digamma);
         }
 
@@ -1046,10 +1046,10 @@ nico_ord_biv_randthr_ind_dir_and_binomial_lpmf(
                                 rn[p] = log_f - lp_c[seg_next[p]];
                             }
                         }
-                        // Batched SIMD k_exp over BOTH classes at once (4*n_C in 2 contiguous arrays)
-                        k_exp(ratio_own, 4 * n_C); // ratio_own (2*n_C) followed immediately by ratio_next (2*n_C)!
+                        // Batched SIMD nico_inplace_exp over BOTH classes at once (4*n_C in 2 contiguous arrays)
+                        nico_inplace_exp(ratio_own, 4 * n_C); // ratio_own (2*n_C) followed immediately by ratio_next (2*n_C)!
                         if (link != 1) {
-                            k_exp(lF, 4 * n_C);
+                            nico_inplace_exp(lF, 4 * n_C);
                         }
                         for (int c = 0; c < 2; c++) {
                             const double* lFc = lF + c * n_C;
@@ -1261,9 +1261,9 @@ nico_ord_hsroc_randthr_ind_dir_and_binomial_lpmf(
             lS[p]    = -xp;
         }
         if (link == 1) {
-            k_log_Phi(lF, 2 * n_C);
+            nico_inplace_log_Phi(lF, 2 * n_C);
         } else {
-            k_log_inv_logit(lF, 2 * n_C);
+            nico_inplace_log_inv_logit(lF, 2 * n_C);
         }
 
         int w_idx = 0;
@@ -1282,11 +1282,11 @@ nico_ord_hsroc_randthr_ind_dir_and_binomial_lpmf(
             off += Kr;
         }
         if (n_interior > 0) {
-            k_log1m_exp(work, n_interior);
+            nico_inplace_log1m_exp(work, n_interior);
         }
 
         if constexpr (include_lgamma || !alpha_is_const) {
-            k_lgamma_and_digamma<!alpha_is_const>(
+            nico_copy_lgamma_and_digamma<!alpha_is_const>(
                 u_seg_alpha, n_u_segs + 1, u_lgamma, u_digamma);
         }
 
@@ -1431,9 +1431,9 @@ nico_ord_hsroc_randthr_ind_dir_and_binomial_lpmf(
                             ratio_own[p]  = log_f - log_p[seg_own[p]];
                             ratio_next[p] = log_f - log_p[seg_next[p]];
                         }
-                        k_exp(ratio_own, 2 * n_C);
+                        nico_inplace_exp(ratio_own, 2 * n_C);
                         if (link != 1) {
-                            k_exp(lF, 2 * n_C);
+                            nico_inplace_exp(lF, 2 * n_C);
                         }
                         for (int p = 0; p < n_C; p++) {
                             const double a_own  = u_seg_alpha[seg_uid[seg_own[p]]];
@@ -1588,7 +1588,7 @@ inline void counts_reverse_pass_simd(const int* n,
     }
     if (link == 1) {
         for (int i = 0; i < K; i++) d_latent[i] = -0.5 * latent[i] * latent[i];
-        nico::math::k_exp(d_latent, K);
+        nico::math::nico_inplace_exp(d_latent, K);
         for (int i = 0; i < K; i++) d_latent[i] *= INV_SQRT_2PI * d_S[i];
     } else {
         for (int i = 0; i < K; i++) d_latent[i] = d_S[i] * S[i] * (1.0 - S[i]);
@@ -1756,8 +1756,8 @@ nico_ord_biv_randthr_ind_dir_and_binomial_precomputed_lpmf(
                 Cv[p] = cp; xc[p] = xp; lFc[p] = xp; lSc[p] = -xp;
             }
         }
-        if (link == 1) k_log_Phi(lF, 4 * n_C);
-        else           k_log_inv_logit(lF, 4 * n_C);
+        if (link == 1) nico_inplace_log_Phi(lF, 4 * n_C);
+        else           nico_inplace_log_inv_logit(lF, 4 * n_C);
 
         if (n_interior > 0) {
             const int* int_p = id_int_p.data();
@@ -1775,10 +1775,10 @@ nico_ord_biv_randthr_ind_dir_and_binomial_precomputed_lpmf(
                 }
             }
             if (bad_ord) throw std::domain_error(std::string(fn_name) + ": cutpoints are not strictly increasing");
-            k_log1m_exp(work, 2 * n_interior);
+            nico_inplace_log1m_exp(work, 2 * n_interior);
         }
         if constexpr (include_lgamma || !alpha_is_const) {
-            k_lgamma_and_digamma<!alpha_is_const>(u_seg_alpha, 2 * (n_u_segs + 1), u_lgamma, u_digamma);
+            nico_copy_lgamma_and_digamma<!alpha_is_const>(u_seg_alpha, 2 * (n_u_segs + 1), u_lgamma, u_digamma);
         }
 
         const int* sp_arr = id_seg_p.data();
@@ -1926,8 +1926,8 @@ nico_ord_biv_randthr_ind_dir_and_binomial_precomputed_lpmf(
                                 rn[p] = log_f - lp_c[seg_next[p]];
                             }
                         }
-                        k_exp(ratio_own, 4 * n_C);
-                        if (link != 1) k_exp(lF, 4 * n_C);
+                        nico_inplace_exp(ratio_own, 4 * n_C);
+                        if (link != 1) nico_inplace_exp(lF, 4 * n_C);
                         for (int c = 0; c < 2; c++) {
                             const double* lFc = lF + c * n_C;
                             const double* lSc = lS + c * n_C;

@@ -743,7 +743,10 @@ R_fn_sample_model  <-    function(      debug,
                                         Hessian_metric_offdiagonal_shrinkage,
                                         ##
                                         debug_burnin_timing,
-                                        run_in_fresh_R_process
+                                        run_in_fresh_R_process,
+                                        ##
+                                        burnin_save_path,
+                                        burnin_reuse_path
 ) {
                 tryCatch({
                     run_at_exit_1 <- FALSE
@@ -803,6 +806,14 @@ R_fn_sample_model  <-    function(      debug,
                     }
                     if (!is.logical(run_in_fresh_R_process) || length(run_in_fresh_R_process) != 1L || is.na(run_in_fresh_R_process)) {
                         stop("run_in_fresh_R_process must be TRUE or FALSE.")
+                    }
+                    if (!is.null(burnin_save_path) && (!is.character(burnin_save_path) || length(burnin_save_path) != 1L ||
+                        is.na(burnin_save_path) || burnin_save_path == "")) {
+                        stop("burnin_save_path must be NULL or the path of one file.")
+                    }
+                    if (!is.null(burnin_reuse_path) && (!is.character(burnin_reuse_path) || length(burnin_reuse_path) != 1L ||
+                        is.na(burnin_reuse_path) || !file.exists(burnin_reuse_path))) {
+                        stop("burnin_reuse_path must be NULL or the path of a burn-in file saved through burnin_save_path.")
                     }
                     if (!is.numeric(SpESS_R_soft_minimum_power) || length(SpESS_R_soft_minimum_power) != 1 ||
                         !is.finite(SpESS_R_soft_minimum_power) || SpESS_R_soft_minimum_power <= 0) {
@@ -2260,30 +2271,30 @@ R_fn_sample_model  <-    function(      debug,
                               ##  the library and data files, as the parent does after the child; without it
                               ##  R_fn_init_initial_values() stopped with "attempt to apply non-function (in
                               ##  bs_model$param_names())", the end-to-end check of the two-class LC-MVOP after
-                              bs_model_for_the_starting_values <-  init_object$bs_model
-                              if (!is.function(bs_model_for_the_starting_values$param_names)) {
-                                    ## (the child's init_object has no json_file_path field either: the fresh
-                                    ##  process is given Model_args_as_Rcpp_List, whose json_file_path
-                                    ##  initialise_model() set to the same data file (R_fn_initialise_model.R))
-                                    json_file_path_for_the_starting_values <-  init_object$json_file_path
-                                    if (is.null(json_file_path_for_the_starting_values)) {
-                                          json_file_path_for_the_starting_values <-
-                                                init_object$Model_args_as_Rcpp_List$json_file_path
-                                    }
-                                    if (is.null(json_file_path_for_the_starting_values) ||
-                                        !file.exists(json_file_path_for_the_starting_values)) {
-                                          stop(paste0("the starting values of the layout timings need the model's ",
-                                                      "data file, and init_object has no json_file_path (nor ",
-                                                      "Model_args_as_Rcpp_List$json_file_path) that exists"))
-                                    }
-                                    bs_model_for_the_starting_values <-  R_fn_create_BridgeStan_model(
-                                          lib  = init_object$model_so_file,
-                                          # data = init_object$json_file_path,
-                                          data = json_file_path_for_the_starting_values,
-                                          seed = 123,
-                                          auto_chunking = isTRUE(init_object$auto_chunking),
+                              bs_tok <-  paste(Sys.getpid(), tempdir(), sep = "|")
+                              bs_cand <-  init_object$bs_model
+                              bs_lib <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+                              bs_ptr <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+                              bs_live_ok <-  inherits(bs_cand, "StanModel") &&
+                                             identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                                             is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                                             is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)
+                              bs_model_for_the_starting_values <-  if (bs_live_ok) {
+                                    bs_cand
+                              } else {
+                                    bs_json_fp <-  init_object$json_file_path
+                                    if (is.null(bs_json_fp) || identical(bs_json_fp, "")) bs_json_fp <-  init_object$Model_args_as_Rcpp_List$json_file_path
+                                    bs_so_fp <-  init_object$model_so_file
+                                    if (is.null(bs_so_fp) || identical(bs_so_fp, "")) bs_so_fp <-  init_object$Model_args_as_Rcpp_List$model_so_file
+                                    bs_rebuilt <-  R_fn_create_BridgeStan_model(
+                                          lib = bs_so_fp,
+                                          data = bs_json_fp,
+                                          seed = 123L,
                                           stanc_args = NULL,
-                                          make_args = NULL)
+                                          make_args = NULL,
+                                          auto_chunking = isTRUE(init_object$auto_chunking))
+                                    attr(bs_rebuilt, ".nicostan_session_token") <-  bs_tok
+                                    bs_rebuilt
                               }
                               starting_values_given <-  R_fn_init_initial_values(
                                     Model_type                                 = Model_type,
@@ -2823,6 +2834,14 @@ R_fn_sample_model  <-    function(      debug,
                     ##
                     if (inherits(x = init_reuse_bs_model, what = "StanModel")) {
                           ##
+                          init_reuse_tok <-  paste(Sys.getpid(), tempdir(), sep = "|")
+                          init_reuse_ptr <-  tryCatch(init_reuse_bs_model$.__enclos_env__$private$model, error = function(e) NULL)
+                          init_reuse_lib <-  tryCatch(init_reuse_bs_model$.__enclos_env__$private$lib_name, error = function(e) NULL)
+                          if (!(identical(attr(init_reuse_bs_model, ".nicostan_session_token", exact = TRUE), init_reuse_tok) &&
+                                is.raw(init_reuse_ptr) && (length(init_reuse_ptr) == 8L) && !all(init_reuse_ptr == as.raw(0L)) &&
+                                is.character(init_reuse_lib) && (length(init_reuse_lib) == 1L) &&
+                                is.loaded("bs_model_construct_R", PACKAGE = init_reuse_lib))) {
+                          } else {
                           init_reuse_supplied_object <-  tryCatch({
                                 ##
                                 init_reuse_bs_lib_name <-  init_reuse_bs_model$.__enclos_env__$private$lib_name
@@ -2872,6 +2891,7 @@ R_fn_sample_model  <-    function(      debug,
                                 }
                                 ##
                           }, error = function(e) FALSE)
+                          }
                           ##
                           init_reuse_supplied_object <-  isTRUE(init_reuse_supplied_object)
                     }
@@ -4038,6 +4058,14 @@ R_fn_sample_model  <-    function(      debug,
                                               known_values_indicator_list = model_args_list$known_values_indicator_list,
                                               known_values_list = model_args_list$known_values_list)
                                   pool_mode_clc <-  as.integer(model_args_list$pool_correlations_across_classes)
+                                  global_bounds_orig <-  list( lb_corr = list(Reduce(f = pmax, x = correlation_bounds_and_known_values_in_original_test_order$lb_corr)),
+                                                               ub_corr = list(Reduce(f = pmin, x = correlation_bounds_and_known_values_in_original_test_order$ub_corr)),
+                                                               known_values_indicator_list = list(correlation_bounds_and_known_values_in_original_test_order$known_values_indicator_list[[1L]]),
+                                                               known_values_list = list(correlation_bounds_and_known_values_in_original_test_order$known_values_list[[1L]]))
+                                  global_bounds_fitted <-  list( lb_corr = list(Reduce(f = pmax, x = correlation_bounds_and_known_values_in_fitted_test_order$lb_corr)),
+                                                                 ub_corr = list(Reduce(f = pmin, x = correlation_bounds_and_known_values_in_fitted_test_order$ub_corr)),
+                                                                 known_values_indicator_list = list(correlation_bounds_and_known_values_in_fitted_test_order$known_values_indicator_list[[1L]]),
+                                                                 known_values_list = list(correlation_bounds_and_known_values_in_fitted_test_order$known_values_list[[1L]]))
                                   for (kk in 1:n_chains_burnin) {
                                         if (!is.null(init_lists_per_chain[[kk]]$Omega_global_unconstrained_vec) &&
                                             length(init_lists_per_chain[[kk]]$Omega_global_unconstrained_vec) > 0L) {
@@ -4045,8 +4073,8 @@ R_fn_sample_model  <-    function(      debug,
                                                     fn_map_clc_free_corr_vec(
                                                       free_vec_orig = as.numeric(init_lists_per_chain[[kk]]$Omega_global_unconstrained_vec),
                                                       class_index_val = 1L,
-                                                      orig_bounds_info = correlation_bounds_and_known_values_in_original_test_order,
-                                                      fitted_bounds_info = correlation_bounds_and_known_values_in_fitted_test_order,
+                                                      orig_bounds_info = global_bounds_orig,
+                                                      fitted_bounds_info = global_bounds_fitted,
                                                       perm_vec = test_perm,
                                                       force_pos_flag = isTRUE(model_args_list$corr_force_positive)
                                                     )
@@ -4878,6 +4906,8 @@ R_fn_sample_model  <-    function(      debug,
                     ##      final states, and everything after the burn-in goes on as it does after a burn-in of this run.
                     ##
                     file_of_the_saved_burnin <-  Sys.getenv("NICOSTAN_REUSE_THE_BURNIN_SAVED_IN", unset = "")
+                    ## (the $sample() argument burnin_reuse_path names the same kind of file, and is taken first when it is given)
+                    if (!is.null(burnin_reuse_path)) file_of_the_saved_burnin <-  burnin_reuse_path
                     fn_main_burnin <-  fn_burnin
                     if (file_of_the_saved_burnin != "") {
                           fn_main_burnin <-  function(...) {
@@ -5112,6 +5142,19 @@ R_fn_sample_model  <-    function(      debug,
                                                                  ##
                                                                  metric_estimator = metric_estimator)
                                                                 
+                    ##
+                    ## ---- a fit that can be stopped and picked up with no second burn-in: burnin_save_path names a file, and the
+                    ##      burn-in record is saved there the moment the main burn-in ends, before any sampling. A run stopped during
+                    ##      sampling, or a later run with more iterations, is then started with burnin_reuse_path set to that file
+                    ##      (above) and makes no burn-in. Nothing is written when this run itself took a saved burn-in. The file is
+                    ##      written under another name and then renamed, so that a run stopped whilst it writes leaves no half file.
+                    ##
+                    if (!is.null(burnin_save_path) && (file_of_the_saved_burnin == "")) {
+                          saveRDS(burnin_object, paste0(burnin_save_path, ".being_written"))
+                          file.rename(paste0(burnin_save_path, ".being_written"),
+                                      burnin_save_path)
+                          cat("BURN-IN SAVED AT ITS END to ", burnin_save_path, "\n", sep = "")
+                    }
                     ##
                     ## ---- CHESSR_time / SNAPER_time: the sampling timing probe ran for this burn-in, so its wall time is part of the burn-in
                     ##      time (time_burnin, and burnin_object$time_burnin, which the summaries read). The time without it is kept:

@@ -93,7 +93,7 @@ nico_normal_affine_location_and_log_scale_lpdf(const T_y& y,
     inverse_scale = -(b0_value + b1_value * w_values);
     double value = include_log_scale ? nico::math::sum_in_a_fixed_order(inverse_scale.data(), n) : 0.0;
     if constexpr (!propto) value -= n * 0.91893853320467274178;
-    nico::math::k_exp(inverse_scale.data(), static_cast<int>(n));
+    nico::math::nico_inplace_exp(inverse_scale.data(), static_cast<int>(n));
     Eigen::Map<Eigen::Array<double, -1, 1>> residual(buffers.standardised_residual.data(), n);
     residual = (y_values - (a0_value + a1_value * x_values)) * inverse_scale;
     if constexpr (include_quadratic) value -= 0.5 * residual.square().sum();

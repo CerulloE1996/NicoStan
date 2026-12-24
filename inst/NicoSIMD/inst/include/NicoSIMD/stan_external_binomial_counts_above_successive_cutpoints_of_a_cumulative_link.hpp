@@ -93,9 +93,9 @@ inline bool forward_pass(const int* n,
     if (n_bad > 0) return false;
     copy_n(latent, K, S);
     if (link == 1) {
-        k_Phi(S, K);
+        nico_inplace_Phi(S, K);
     } else {
-        k_inv_logit(S, K);
+        nico_inplace_inv_logit(S, K);
     }
     const double upper = 1.0 - bound;
     for (int k = 0; k < K; k++) {
@@ -113,7 +113,7 @@ inline bool forward_pass(const int* n,
         log_p[k] = after_fmax;
         log1m_p[k] = after_fmax;
     }
-    k_log(log_p, K);
+    nico_inplace_log(log_p, K);
     binomial::log1m_in_double_precision(log1m_p, K);
     double total = 0.0;
     for (int k = 0; k < K; k++) {
@@ -170,7 +170,7 @@ inline void reverse_pass(const int* n,
     if (link == 1) {
         //// (phi(latent) = exp(-latent^2 / 2) / sqrt(2 pi), with the exp kernel, as nico_Phi's derivative)
         for (int k = 0; k < K; k++) d_latent[k] = -0.5 * latent[k] * latent[k];
-        k_exp(d_latent, K);
+        nico_inplace_exp(d_latent, K);
         for (int k = 0; k < K; k++) d_latent[k] *= INV_SQRT_2PI * d_S[k];
     } else {
         for (int k = 0; k < K; k++) d_latent[k] = d_S[k] * S[k] * (1.0 - S[k]);

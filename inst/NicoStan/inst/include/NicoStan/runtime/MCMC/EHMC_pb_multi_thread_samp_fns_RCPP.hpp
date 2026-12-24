@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <memory>
 #include <thread>
+#include <atomic>
 #include <functional>
 
  
@@ -172,11 +173,13 @@ struct Stan_model_kept_between_sampling_calls_t {
       int n_burn_in_workers_using_it = 0;
 };
 
-// inline constexpr std::size_t n_Stan_models_kept_between_sampling_calls = 10;
-//// (24: the burn-in timings come back to each of the 11 or so chunk sizes of an N at every number of chains and
-////  threads per chain, and with fewer kept models than chunk sizes the model used longest ago would always be
-////  the next one needed, i.e. each would be built again every time)
-inline constexpr std::size_t n_Stan_models_kept_between_sampling_calls = 24;
+#ifdef __linux__
+#include <malloc.h>
+#endif
+//// (kept_models_ceteris_paribus: keep at most 1 unused Stan model between sampling calls so a multi-layout
+////  chunk search never holds multiple copies of a model's data / transformed data alive at once, matching
+////  stock's single-layout memory footprint ceteris paribus)
+inline constexpr std::size_t n_Stan_models_kept_between_sampling_calls = 1;
 
 inline std::vector<Stan_model_kept_between_sampling_calls_t>& fn_Stan_models_kept_between_sampling_calls() {
 
@@ -261,32 +264,31 @@ inline Stan_model_struct fn_Stan_model_of_this_sampling_call(const std::string &
       //       }
       //       kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(index_of_the_oldest));
       // }
-      //// (only a model that no burn-in worker alive uses can make room; when every kept model is in use, the
-      ////  list grows by one instead)
-      if (kept.size() >= n_Stan_models_kept_between_sampling_calls) {
-            bool a_model_can_make_room = false;
-            std::size_t index_of_the_oldest = 0;
-            for (std::size_t i = 0; i < kept.size(); i++) {
-                  if (kept[i].n_burn_in_workers_using_it > 0) continue;
-                  if (!a_model_can_make_room ||
-                      (kept[i].last_used_at_call < kept[index_of_the_oldest].last_used_at_call)) {
-
-                        index_of_the_oldest = i;
-                        a_model_can_make_room = true;
-
+      //// (kept_models_ceteris_paribus: on a cache miss, destroy EVERY kept model that no burn-in worker
+      ////  uses (n_burn_in_workers_using_it == 0) and release freed pages via malloc_trim(0) BEFORE building
+      ////  the new model, so a multi-layout chunk search never holds more than one unused Stan model alive)
+      bool destroyed_any = false;
+      for (std::size_t i = kept.size(); i-- > 0; ) {
+            if (kept[i].n_burn_in_workers_using_it == 0) {
+                  if (kept[i].is_built) {
+                        fn_bs_destroy_Stan_model(kept[i].model);
                   }
+                  kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(i));
+                  destroyed_any = true;
             }
-            if (a_model_can_make_room) {
-                  if (kept[index_of_the_oldest].is_built) {
-                        fn_bs_destroy_Stan_model(kept[index_of_the_oldest].model);
-                  }
-                  kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(index_of_the_oldest));
-            }
+      }
+      if (destroyed_any) {
+#ifdef __linux__
+            ::malloc_trim(0);
+#endif
       }
       Stan_model_kept_between_sampling_calls_t built;
       built.model = fn_load_Stan_model_and_data( model_so_file,
                                                  json_file,
                                                  seed);
+#ifdef __linux__
+      ::malloc_trim(0);
+#endif
       built.model_so_file = model_so_file;
       built.json_file = json_file;
       built.seed = seed;
@@ -393,6 +395,9 @@ public:
           //// the data rather than one per chain (at large N, the copies of every chain filled the shared cache);
           //// kept between sampling calls (fn_Stan_model_of_this_sampling_call()), not destroyed with the worker:
           Stan_model_struct Stan_model_shared_by_the_chains;
+          //// (first_call_trim_after_setup: counts chains that have sealed their workspaces before sampling,
+          ////  so the last chain to seal releases freed sizing-gradient heap pages once on Linux before sampling)
+          std::atomic<int> n_chains_sealed_before_sampling{0};
 
   ////////////// ---- Constructor (initialise these with the SOURCE format)
   RcppParallel_EHMC_sampling(  const int  &n_threads_R,
@@ -800,6 +805,25 @@ public:
                                                  nicostan_chunk_local_leapfrog_step_t step_that_moves_no_value = {};
                                                  step_that_moves_no_value.fn_make_the_step_of_the_values_first_to_end =
                                                        [](void*, int, int) {};
+                                                 const int n_grad_options_of_the_sizing = (n_nuisance > 0) ? 3 : 1;
+                                                 auto fn_lp_grad_of_sizing_round = [&]() {
+                                                       for (int grad_option_index = 0; grad_option_index < n_grad_options_of_the_sizing; grad_option_index++) {
+                                                             fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
+                                                                                Model_type,
+                                                                                force_autodiff,
+                                                                                force_PartialLog,
+                                                                                multi_attempts,
+                                                                                HMC_inputs[i].main_theta_vec(),
+                                                                                HMC_inputs[i].us_theta_vec(),
+                                                                                y_copies[0],
+                                                                                (grad_option_index == 0) ? "all"
+                                                                                : ((grad_option_index == 1) ? "main_only" : "us_only"),
+                                                                                Model_args_as_cpp_struct_copies[0],
+                                                                                Stan_model_as_cpp_struct,
+                                                                                LC_MVP_ws_structs_double_vec[i],
+                                                                                n_threads_WCP);
+                                                       }
+                                                 };
                                                  for (int sizing = 0; sizing < 8; sizing++) {
                                                        //// (allocated before the 5th, then made again before the 7th at twice
                                                        ////  what the 5th and 6th carved from it, bridgestan.cpp
@@ -811,10 +835,20 @@ public:
                                                        }
                                                        chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call =
                                                              ((sizing % 2) == 1) ? &step_that_moves_no_value : nullptr;
-                                                       fn_lp_grad_at_the_current_state();
+                                                       fn_lp_grad_of_sizing_round();
                                                  }
                                                  chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
-                                                 Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
+                                                 while (Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain() == 1) {
+                                                       if (Stan_model_as_cpp_struct.nicostan_bs_allocate_the_workspace_of_the_chain() != 0) {
+                                                             throw std::runtime_error("auto-chunking: the workspace of the chain was not allocated");
+                                                       }
+                                                       for (int sizing_extra = 0; sizing_extra < 2; sizing_extra++) {
+                                                             chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call =
+                                                                   ((sizing_extra % 2) == 1) ? &step_that_moves_no_value : nullptr;
+                                                             fn_lp_grad_of_sizing_round();
+                                                       }
+                                                       chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
+                                                 }
                                            }
                                            //// (the next nuisance values of the chain's runtime workspace, n_nuisance each, made
                                            ////  and first written here, before sampling, instead of by the first leapfrog step
@@ -837,7 +871,7 @@ public:
                                            ////  PartialLog form first when multi_attempts can fall back to it, the call's own form last,
                                            ////  then sealed before the first iteration; anything made or sized after the seal throws, Rule 0)
                                            if (Model_type != "Stan") {
-                                                 if (multi_attempts && !force_PartialLog) {
+                                                 if (multi_attempts && !force_PartialLog && (Model_type != "latent_trait")) {
                                                        fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
                                                                           Model_type,
                                                                           force_autodiff,
@@ -859,6 +893,11 @@ public:
                                                        if (ws_of_the_chain.ws_of_the_last_chunk) ws_of_the_chain.ws_of_the_last_chunk->sealed = true;
                                                        #endif
                                                  }
+                                           }
+                                           if (n_chains_sealed_before_sampling.fetch_add(1, std::memory_order_acq_rel) + 1 == n_threads) {
+#ifdef __linux__
+                                                 ::malloc_trim(0);
+#endif
                                            }
                                            if ((n_untimed_iterations > 0) && (n_untimed_iterations < n_iter)) {
                                                  // fn_run_iterations(n_untimed_iterations);
@@ -993,6 +1032,11 @@ public:
                                             //// (the dense metric's product vector: only a dense metric reads it)
                                             // fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
                                             if (metric_of_every_chain.metric_shape_main == "dense") fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);
+                                            if (n_chains_sealed_before_sampling.fetch_add(1, std::memory_order_acq_rel) + 1 == n_threads) {
+#ifdef __linux__
+                                                  ::malloc_trim(0);
+#endif
+                                            }
                                             //// (timing a layout in one call: the untimed iterations first,
                                             ////  then the start of the timed ones)
                                             const int n_untimed_iterations =

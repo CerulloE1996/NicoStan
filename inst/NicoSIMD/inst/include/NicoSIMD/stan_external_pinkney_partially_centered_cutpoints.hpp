@@ -69,7 +69,7 @@ nico_pinkney_C_and_log_J_from_pairs(const T_mu& logit_centre_of_pair,
         tau_val[u] = stan::math::value_of(tau_ref.coeff(u));
     }
     log_tau_val = tau_val;
-    nico::math::k_log(log_tau_val.data(), static_cast<int>(n_pairs));
+    nico::math::nico_inplace_log(log_tau_val.data(), static_cast<int>(n_pairs));
 
     if constexpr (!stan::is_var<T>::value) {
         Eigen::Matrix<double, -1, 1> theta(n_C);
@@ -90,13 +90,13 @@ nico_pinkney_C_and_log_J_from_pairs(const T_mu& logit_centre_of_pair,
             sum_log_tau_over_D += log_tau_val[u];
         }
         Eigen::Matrix<double, -1, 1> log_D = D_vec;
-        nico::math::k_log(log_D.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_log(log_D.data(), static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) sum_log_tau_over_D -= log_D[p];
 
         Eigen::Matrix<double, -1, 1> q = theta;
-        nico::math::k_inv_logit(q.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_inv_logit(q.data(), static_cast<int>(n_C));
         Eigen::Matrix<double, -1, 1> log_inv_abs = abs_theta;
-        nico::math::k_log_inv_logit(log_inv_abs.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_log_inv_logit(log_inv_abs.data(), static_cast<int>(n_C));
 
         Eigen::Matrix<double, -1, 1> r_vec(n_C);
         double log_J = sum_log_width + sum_log_tau_over_D;
@@ -108,14 +108,14 @@ nico_pinkney_C_and_log_J_from_pairs(const T_mu& logit_centre_of_pair,
 
         Eigen::Matrix<double, -1, 1> step_val = r_vec;
         if (softplus == 1) {
-            nico::math::k_log1p_exp(step_val.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_log1p_exp(step_val.data(), static_cast<int>(n_C));
             Eigen::Matrix<double, -1, 1> lil_r = r_vec;
-            nico::math::k_log_inv_logit(lil_r.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_log_inv_logit(lil_r.data(), static_cast<int>(n_C));
             for (Eigen::Index p = 0; p < n_C; p++) {
                 if (is_increment_of_each_C[p] == 1) log_J += lil_r[p];
             }
         } else {
-            nico::math::k_exp(step_val.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_exp(step_val.data(), static_cast<int>(n_C));
             for (Eigen::Index p = 0; p < n_C; p++) {
                 if (is_increment_of_each_C[p] == 1) log_J += r_vec[p];
             }
@@ -164,15 +164,15 @@ nico_pinkney_C_and_log_J_from_pairs(const T_mu& logit_centre_of_pair,
         }
 
         Eigen::Matrix<double, -1, 1> log_D = D_vec;
-        nico::math::k_log(log_D.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_log(log_D.data(), static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) sum_log_tau_over_D -= log_D[p];
 
         Eigen::Matrix<double, -1, 1> q = theta;
-        nico::math::k_inv_logit(q.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_inv_logit(q.data(), static_cast<int>(n_C));
         Eigen::Matrix<double, -1, 1> one_m_q = -theta;
-        nico::math::k_inv_logit(one_m_q.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_inv_logit(one_m_q.data(), static_cast<int>(n_C));
         Eigen::Matrix<double, -1, 1> log_inv_abs = abs_theta;
-        nico::math::k_log_inv_logit(log_inv_abs.data(), static_cast<int>(n_C));
+        nico::math::nico_inplace_log_inv_logit(log_inv_abs.data(), static_cast<int>(n_C));
 
         Eigen::Matrix<double, -1, 1> r_vec(n_C);
         double log_J = sum_log_width + sum_log_tau_over_D;
@@ -188,17 +188,17 @@ nico_pinkney_C_and_log_J_from_pairs(const T_mu& logit_centre_of_pair,
 
         Eigen::Matrix<double, -1, 1> step_val = r_vec;
         if (softplus == 1) {
-            nico::math::k_log1p_exp(step_val.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_log1p_exp(step_val.data(), static_cast<int>(n_C));
             Eigen::Matrix<double, -1, 1> s_r = r_vec;
-            nico::math::k_inv_logit(s_r.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_inv_logit(s_r.data(), static_cast<int>(n_C));
             Eigen::Matrix<double, -1, 1> lil_r = r_vec;
-            nico::math::k_log_inv_logit(lil_r.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_log_inv_logit(lil_r.data(), static_cast<int>(n_C));
             for (Eigen::Index p = 0; p < n_C; p++) {
                 arena_buf.coeffRef(6, p) = s_r[p];
                 if (arena_inc[p] == 1) log_J += lil_r[p];
             }
         } else {
-            nico::math::k_exp(step_val.data(), static_cast<int>(n_C));
+            nico::math::nico_inplace_exp(step_val.data(), static_cast<int>(n_C));
             for (Eigen::Index p = 0; p < n_C; p++) {
                 arena_buf.coeffRef(6, p) = step_val[p];
                 if (arena_inc[p] == 1) log_J += r_vec[p];
@@ -399,22 +399,22 @@ nico_pinkney_C_and_log_J_from_alpha(const T_alpha& alpha,
 
     if (use_probit_link == 1) {
         nico::math::copy_n(P_prob, static_cast<int>(K), centre_cut);
-        nico::math::k_inv_Phi(centre_cut, static_cast<int>(K));
+        nico::math::nico_inplace_inv_Phi(centre_cut, static_cast<int>(K));
         nico::math::copy_n(U_prob, static_cast<int>(K), tmp_cut);
-        nico::math::k_inv_Phi(tmp_cut, static_cast<int>(K));
+        nico::math::nico_inplace_inv_Phi(tmp_cut, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) {
             if (P_prob[k] > 0.5) centre_cut[k] = -tmp_cut[k];
             density[k] = -0.5 * centre_cut[k] * centre_cut[k];
         }
-        nico::math::k_exp(density, static_cast<int>(K));
+        nico::math::nico_inplace_exp(density, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) {
             density[k] *= nico::math::INV_SQRT_2PI;
         }
     } else {
         nico::math::copy_n(P_prob, static_cast<int>(K), centre_cut);
-        nico::math::k_log(centre_cut, static_cast<int>(K));
+        nico::math::nico_inplace_log(centre_cut, static_cast<int>(K));
         nico::math::copy_n(U_prob, static_cast<int>(K), tmp_cut);
-        nico::math::k_log(tmp_cut, static_cast<int>(K));
+        nico::math::nico_inplace_log(tmp_cut, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) {
             centre_cut[k] -= tmp_cut[k];
             density[k] = P_prob[k] * U_prob[k];
@@ -514,10 +514,10 @@ nico_pinkney_C_and_log_J_from_alpha(const T_alpha& alpha,
     double* l1pe_b = step_v_tmp;
     nico::math::copy_n(u_asig, n_pairs, l1pe_a);
     nico::math::copy_n(u_bsig, n_pairs, l1pe_b);
-    nico::math::k_log1p_exp(l1pe_a, n_pairs);
-    nico::math::k_log1p_exp(l1pe_b, n_pairs);
-    nico::math::k_inv_logit(u_asig, n_pairs);
-    nico::math::k_inv_logit(u_bsig, n_pairs);
+    nico::math::nico_inplace_log1p_exp(l1pe_a, n_pairs);
+    nico::math::nico_inplace_log1p_exp(l1pe_b, n_pairs);
+    nico::math::nico_inplace_inv_logit(u_asig, n_pairs);
+    nico::math::nico_inplace_inv_logit(u_bsig, n_pairs);
 
     for (int u = 0; u < n_pairs; u++) {
         const unsigned char flags = u_clamp[u];
@@ -541,8 +541,8 @@ nico_pinkney_C_and_log_J_from_alpha(const T_alpha& alpha,
         u_tau[u]     = tau_u;
         u_log_tau[u] = tau_u;
     }
-    nico::math::k_logit(u_mu, n_pairs);
-    nico::math::k_log(u_log_tau, n_pairs);
+    nico::math::nico_inplace_logit(u_mu, n_pairs);
+    nico::math::nico_inplace_log(u_log_tau, n_pairs);
 
     //// Pinkney partial-centering per element
     double sum_log_tau_over_D = 0.0;
@@ -559,16 +559,16 @@ nico_pinkney_C_and_log_J_from_alpha(const T_alpha& alpha,
         log_D_tmp[p]  = D_p;
         sum_log_tau_over_D += u_log_tau[u];
     }
-    nico::math::k_log(log_D_tmp, static_cast<int>(n_C));
+    nico::math::nico_inplace_log(log_D_tmp, static_cast<int>(n_C));
     for (Eigen::Index p = 0; p < n_C; p++) sum_log_tau_over_D -= log_D_tmp[p];
 
     for (Eigen::Index p = 0; p < n_C; p++) {
         q_buf[p]   = theta_tmp[p];
         omq_buf[p] = -theta_tmp[p];
     }
-    nico::math::k_inv_logit(q_buf, static_cast<int>(n_C));
-    nico::math::k_inv_logit(omq_buf, static_cast<int>(n_C));
-    nico::math::k_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
+    nico::math::nico_inplace_inv_logit(q_buf, static_cast<int>(n_C));
+    nico::math::nico_inplace_inv_logit(omq_buf, static_cast<int>(n_C));
+    nico::math::nico_inplace_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
 
     double log_J = sum_log_width + sum_log_tau_over_D;
     for (Eigen::Index p = 0; p < n_C; p++) {
@@ -579,16 +579,16 @@ nico_pinkney_C_and_log_J_from_alpha(const T_alpha& alpha,
     }
 
     if (softplus == 1) {
-        nico::math::k_log1p_exp(step_v_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_log1p_exp(step_v_tmp, static_cast<int>(n_C));
         nico::math::copy_n(r_tmp, static_cast<int>(n_C), sr_buf);
-        nico::math::k_inv_logit(sr_buf, static_cast<int>(n_C));
+        nico::math::nico_inplace_inv_logit(sr_buf, static_cast<int>(n_C));
         nico::math::copy_n(r_tmp, static_cast<int>(n_C), abs_th_tmp);
-        nico::math::k_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) {
             if (is_inc_C[p] == 1) log_J += abs_th_tmp[p];
         }
     } else {
-        nico::math::k_exp(step_v_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_exp(step_v_tmp, static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) {
             if (is_inc_C[p] == 1) log_J += r_tmp[p];
         }
@@ -954,20 +954,20 @@ nico_pinkney_C_and_log_J_from_alpha_precomputed(
 
     if (use_probit_link == 1) {
         nico::math::copy_n(P_prob, static_cast<int>(K), centre_cut);
-        nico::math::k_inv_Phi(centre_cut, static_cast<int>(K));
+        nico::math::nico_inplace_inv_Phi(centre_cut, static_cast<int>(K));
         nico::math::copy_n(U_prob, static_cast<int>(K), tmp_cut);
-        nico::math::k_inv_Phi(tmp_cut, static_cast<int>(K));
+        nico::math::nico_inplace_inv_Phi(tmp_cut, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) {
             if (P_prob[k] > 0.5) centre_cut[k] = -tmp_cut[k];
             density[k] = -0.5 * centre_cut[k] * centre_cut[k];
         }
-        nico::math::k_exp(density, static_cast<int>(K));
+        nico::math::nico_inplace_exp(density, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) density[k] *= nico::math::INV_SQRT_2PI;
     } else {
         nico::math::copy_n(P_prob, static_cast<int>(K), centre_cut);
-        nico::math::k_log(centre_cut, static_cast<int>(K));
+        nico::math::nico_inplace_log(centre_cut, static_cast<int>(K));
         nico::math::copy_n(U_prob, static_cast<int>(K), tmp_cut);
-        nico::math::k_log(tmp_cut, static_cast<int>(K));
+        nico::math::nico_inplace_log(tmp_cut, static_cast<int>(K));
         for (Eigen::Index k = 0; k < K; k++) {
             centre_cut[k] -= tmp_cut[k];
             density[k] = P_prob[k] * U_prob[k];
@@ -1042,10 +1042,10 @@ nico_pinkney_C_and_log_J_from_alpha_precomputed(
     double* l1pe_b = step_v_tmp;
     nico::math::copy_n(u_asig, n_pairs, l1pe_a);
     nico::math::copy_n(u_bsig, n_pairs, l1pe_b);
-    nico::math::k_log1p_exp(l1pe_a, n_pairs);
-    nico::math::k_log1p_exp(l1pe_b, n_pairs);
-    nico::math::k_inv_logit(u_asig, n_pairs);
-    nico::math::k_inv_logit(u_bsig, n_pairs);
+    nico::math::nico_inplace_log1p_exp(l1pe_a, n_pairs);
+    nico::math::nico_inplace_log1p_exp(l1pe_b, n_pairs);
+    nico::math::nico_inplace_inv_logit(u_asig, n_pairs);
+    nico::math::nico_inplace_inv_logit(u_bsig, n_pairs);
 
     for (int u = 0; u < n_pairs; u++) {
         const unsigned char flags = u_clamp[u];
@@ -1069,8 +1069,8 @@ nico_pinkney_C_and_log_J_from_alpha_precomputed(
         u_tau[u]     = tau_u;
         u_log_tau[u] = tau_u;
     }
-    nico::math::k_logit(u_mu, n_pairs);
-    nico::math::k_log(u_log_tau, n_pairs);
+    nico::math::nico_inplace_logit(u_mu, n_pairs);
+    nico::math::nico_inplace_log(u_log_tau, n_pairs);
 
     double sum_log_tau_over_D = 0.0;
     for (Eigen::Index p = 0; p < n_C; p++) {
@@ -1088,16 +1088,16 @@ nico_pinkney_C_and_log_J_from_alpha_precomputed(
         log_D_tmp[p]  = D_p;
         sum_log_tau_over_D += u_log_tau[u];
     }
-    nico::math::k_log(log_D_tmp, static_cast<int>(n_C));
+    nico::math::nico_inplace_log(log_D_tmp, static_cast<int>(n_C));
     for (Eigen::Index p = 0; p < n_C; p++) sum_log_tau_over_D -= log_D_tmp[p];
 
     for (Eigen::Index p = 0; p < n_C; p++) {
         q_buf[p]   = theta_tmp[p];
         omq_buf[p] = -theta_tmp[p];
     }
-    nico::math::k_inv_logit(q_buf, static_cast<int>(n_C));
-    nico::math::k_inv_logit(omq_buf, static_cast<int>(n_C));
-    nico::math::k_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
+    nico::math::nico_inplace_inv_logit(q_buf, static_cast<int>(n_C));
+    nico::math::nico_inplace_inv_logit(omq_buf, static_cast<int>(n_C));
+    nico::math::nico_inplace_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
 
     double log_J = sum_log_width_c + sum_log_tau_over_D;
     for (Eigen::Index p = 0; p < n_C; p++) {
@@ -1108,16 +1108,16 @@ nico_pinkney_C_and_log_J_from_alpha_precomputed(
     }
 
     if (softplus == 1) {
-        nico::math::k_log1p_exp(step_v_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_log1p_exp(step_v_tmp, static_cast<int>(n_C));
         nico::math::copy_n(r_tmp, static_cast<int>(n_C), sr_buf);
-        nico::math::k_inv_logit(sr_buf, static_cast<int>(n_C));
+        nico::math::nico_inplace_inv_logit(sr_buf, static_cast<int>(n_C));
         nico::math::copy_n(r_tmp, static_cast<int>(n_C), abs_th_tmp);
-        nico::math::k_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_log_inv_logit(abs_th_tmp, static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) {
             if (is_inc_C[p] == 1) log_J += abs_th_tmp[p];
         }
     } else {
-        nico::math::k_exp(step_v_tmp, static_cast<int>(n_C));
+        nico::math::nico_inplace_exp(step_v_tmp, static_cast<int>(n_C));
         for (Eigen::Index p = 0; p < n_C; p++) {
             if (is_inc_C[p] == 1) log_J += r_tmp[p];
         }
@@ -1403,6 +1403,9 @@ pinkney_from_alpha_precomputed_impl(
 
     constexpr bool is_var_call = stan::is_var<T>::value;
     constexpr bool is_alpha_var = stan::is_var<T_alpha_scalar>::value;
+    //// (w a Stan variable, a w that depends on parameters, with alpha or z a Stan variable: its derivative is in the reverse pass;
+    ////  with w data, as every caller before had it, nothing below changes)
+    constexpr bool is_w_var = stan::is_var<stan::value_type_t<T_w>>::value;
 
     const std::size_t rev_scratch_sz = (is_var_call && is_alpha_var)
         ? static_cast<std::size_t>(2 * n_pairs_one + 5 * static_cast<int>(K) + static_cast<int>(n_cat))
@@ -1410,7 +1413,8 @@ pinkney_from_alpha_precomputed_impl(
     const std::size_t n_cut_bufs = 9 * static_cast<std::size_t>(K_tot) + static_cast<std::size_t>(n_cls * n_cat);
     const std::size_t n_pair_bufs = 17 * static_cast<std::size_t>(n_pairs_tot) + 3 * static_cast<std::size_t>(n_pairs_one);
     const std::size_t n_C_bufs = 12 * static_cast<std::size_t>(n_C_tot);
-    const std::size_t n_dbl_tot = n_cut_bufs + n_pair_bufs + n_C_bufs + rev_scratch_sz;
+    const std::size_t n_w_bufs = (is_var_call && is_w_var) ? 2 * static_cast<std::size_t>(n_C_tot) : 0U;
+    const std::size_t n_dbl_tot = n_cut_bufs + n_pair_bufs + n_C_bufs + rev_scratch_sz + n_w_bufs;
     const std::size_t n_int_tot = 2 * static_cast<std::size_t>(n_C_one) + 2 * static_cast<std::size_t>(n_pairs_one);
 
     std::vector<double> dbl_prim;
@@ -1481,6 +1485,13 @@ pinkney_from_alpha_precomputed_impl(
     double* uwd_qomq_a = dj_dtau_a + n_C_tot;
     double* rev_work = uwd_qomq_a + n_C_tot;
     double* l1pe_pair_a = dth_dz;
+    //// (w a Stan variable: d theta / d w and d log J / d w of each C, after rev_work)
+    double* dth_dw = nullptr;
+    double* dj_dw = nullptr;
+    if constexpr (is_var_call && is_w_var) {
+        dth_dw = rev_work + rev_scratch_sz;
+        dj_dw = dth_dw + n_C_tot;
+    }
 
     int* pair_of_C = ibuf_base;
     int* is_inc_C = pair_of_C + n_C_one;
@@ -1514,19 +1525,19 @@ pinkney_from_alpha_precomputed_impl(
     if (use_probit_link == 1) {
         nico::math::copy_n(P_prob, K_tot, centre_cut);
         nico::math::copy_n(U_prob, K_tot, tmp_cut);
-        nico::math::k_inv_Phi(centre_cut, K_tot);
-        nico::math::k_inv_Phi(tmp_cut, K_tot);
+        nico::math::nico_inplace_inv_Phi(centre_cut, K_tot);
+        nico::math::nico_inplace_inv_Phi(tmp_cut, K_tot);
         for (int k = 0; k < K_tot; k++) {
             if (P_prob[k] > 0.5) centre_cut[k] = -tmp_cut[k];
             density[k] = -0.5 * centre_cut[k] * centre_cut[k];
         }
-        nico::math::k_exp(density, K_tot);
+        nico::math::nico_inplace_exp(density, K_tot);
         for (int k = 0; k < K_tot; k++) density[k] *= nico::math::INV_SQRT_2PI;
     } else {
         nico::math::copy_n(P_prob, K_tot, centre_cut);
         nico::math::copy_n(U_prob, K_tot, tmp_cut);
-        nico::math::k_log(centre_cut, K_tot);
-        nico::math::k_log(tmp_cut, K_tot);
+        nico::math::nico_inplace_log(centre_cut, K_tot);
+        nico::math::nico_inplace_log(tmp_cut, K_tot);
         for (int k = 0; k < K_tot; k++) {
             centre_cut[k] -= tmp_cut[k];
             density[k] = P_prob[k] * U_prob[k];
@@ -1589,10 +1600,10 @@ pinkney_from_alpha_precomputed_impl(
             }
         }
     }
-    nico::math::k_sqrt(sqrt_work, n_pairs_tot);
+    nico::math::nico_inplace_sqrt(sqrt_work, n_pairs_tot);
     if (softplus == 1) {
         nico::math::copy_n(u_step, n_pairs_tot, u_em1);
-        nico::math::k_expm1(u_em1, n_pairs_tot);
+        nico::math::nico_inplace_expm1(u_em1, n_pairs_tot);
         for (int c = 0; c < n_cls; c++) {
             for (int u = 0; u < n_pairs_one; u++) {
                 const int gu = c * n_pairs_one + u;
@@ -1608,7 +1619,7 @@ pinkney_from_alpha_precomputed_impl(
             }
         }
     }
-    nico::math::k_log(log_work, n_pairs_tot);
+    nico::math::nico_inplace_log(log_work, n_pairs_tot);
     for (int c = 0; c < n_cls; c++) {
         const double* cc = centre_cut + c * K;
         const double blp = blp_cls[c];
@@ -1637,8 +1648,8 @@ pinkney_from_alpha_precomputed_impl(
     }
 
     nico::math::copy_n(u_asig, 2 * n_pairs_tot, l1pe_pair_a);
-    nico::math::k_log1p_exp(l1pe_pair_a, 2 * n_pairs_tot);
-    nico::math::k_inv_logit(u_asig, 2 * n_pairs_tot);
+    nico::math::nico_inplace_log1p_exp(l1pe_pair_a, 2 * n_pairs_tot);
+    nico::math::nico_inplace_inv_logit(u_asig, 2 * n_pairs_tot);
     const double* l1pe_pair_b = l1pe_pair_a + n_pairs_tot;
 
     for (int c = 0; c < n_cls; c++) {
@@ -1661,8 +1672,8 @@ pinkney_from_alpha_precomputed_impl(
             u_inv_pom[gu] = 1.0 / (place_u * (1.0 - place_u));
         }
     }
-    nico::math::k_logit(u_mu, n_pairs_tot);
-    nico::math::k_sqrt(u_inv_d3, n_pairs_tot);
+    nico::math::nico_inplace_logit(u_mu, n_pairs_tot);
+    nico::math::nico_inplace_sqrt(u_inv_d3, n_pairs_tot);
     for (int gu = 0; gu < n_pairs_tot; gu++) {
         const double sp_u = u_spread[gu];
         const double denom = u_inv_d3[gu];
@@ -1673,7 +1684,7 @@ pinkney_from_alpha_precomputed_impl(
         u_log_tau[gu] = tau_u;
         u_inv_d3[gu] = inv_den / (denom * denom);
     }
-    nico::math::k_log(u_log_tau, n_pairs_tot);
+    nico::math::nico_inplace_log(u_log_tau, n_pairs_tot);
 
     // 3) Evaluate all C cutpoints across classes in vectorized batches
     double sum_log_tau_over_D[2] = {0.0, 0.0};
@@ -1727,12 +1738,19 @@ pinkney_from_alpha_precomputed_impl(
                 dth_dtau_a[gp] = (eta_sh - (1.0 - w_p) * th) * inv_D;
                 dj_dtau_a[gp] = w_p * inv_D * u_inv_tau[gu];
             }
+            if constexpr (is_var_call && is_w_var) {
+                //// theta = (w mu + tau ((1 - w) s + z)) / D, D = tau - w (tau - 1): d theta / d w = (mu - tau s - theta (1 - tau)) / D,
+                //// and the -log(D) of log J gives d log J / d w = (tau - 1) / D
+                const double s_p = stan::math::value_of((*s_ptrs[c]).coeff(p));
+                dth_dw[gp] = (u_mu[gu] - tau_u * s_p - th * (1.0 - tau_u)) * inv_D;
+                dj_dw[gp] = (tau_u - 1.0) * inv_D;
+            }
         }
     }
 
-    nico::math::k_log(log_D_tmp, static_cast<int>(n_C_tot));
-    nico::math::k_inv_logit(q_buf, static_cast<int>(n_C_tot));
-    nico::math::k_log_inv_logit(abs_th_tmp, static_cast<int>(n_C_tot));
+    nico::math::nico_inplace_log(log_D_tmp, static_cast<int>(n_C_tot));
+    nico::math::nico_inplace_inv_logit(q_buf, static_cast<int>(n_C_tot));
+    nico::math::nico_inplace_log_inv_logit(abs_th_tmp, static_cast<int>(n_C_tot));
 
     double log_J_cls[2] = {0.0, 0.0};
     for (int c = 0; c < n_cls; c++) {
@@ -1756,11 +1774,11 @@ pinkney_from_alpha_precomputed_impl(
     }
 
     if (softplus == 1) {
-        nico::math::k_log1p_exp(step_v_tmp, static_cast<int>(n_C_tot));
+        nico::math::nico_inplace_log1p_exp(step_v_tmp, static_cast<int>(n_C_tot));
         nico::math::copy_n(r_tmp, static_cast<int>(n_C_tot), q_buf);
-        nico::math::k_inv_logit(q_buf, static_cast<int>(n_C_tot));
+        nico::math::nico_inplace_inv_logit(q_buf, static_cast<int>(n_C_tot));
     } else {
-        nico::math::k_exp(step_v_tmp, static_cast<int>(n_C_tot));
+        nico::math::nico_inplace_exp(step_v_tmp, static_cast<int>(n_C_tot));
         if constexpr (is_var_call) nico::math::copy_n(step_v_tmp, static_cast<int>(n_C_tot), q_buf);
     }
 
@@ -1808,6 +1826,9 @@ pinkney_from_alpha_precomputed_impl(
 
         const bool softplus_flag = (softplus == 1);
         const bool probit_flag = (use_probit_link == 1);
+        //// (w a Stan variable: the caller's own w of each class, which outlives this gradient)
+        const T_w* w_of_class_0 = w_ptrs[0];
+        const T_w* w_of_class_1 = (n_cls == 2) ? w_ptrs[1] : w_ptrs[0];
         const double inv_a0_0 = inv_a0[0], inv_a0_p1_0 = inv_a0_p1[0];
         const double inv_a0_1 = (n_cls == 2) ? inv_a0[1] : 0.0;
         const double inv_a0_p1_1 = (n_cls == 2) ? inv_a0_p1[1] : 0.0;
@@ -1818,6 +1839,7 @@ pinkney_from_alpha_precomputed_impl(
              u_vs, u_es, u_place, u_asig, u_bsig, u_spread, u_inv_pom, u_inv_d3,
              u_inv_sp, u_inv_step, u_wd_one, u_inv_wd_one,
              dth_dz, dth_dmu, dth_dtau_a, dj_dtau_a, uwd_qomq_a, theta_tmp, q_buf,
+             w_of_class_0, w_of_class_1, dth_dw, dj_dw,
              pair_of_C, is_inc_C, u_k, u_kp, u_clamp, rev_work,
              K, n_cat, n_C_one, n_C_tot, n_pairs_one,
              inv_a0_0, inv_a0_p1_0, inv_a0_1, inv_a0_p1_1,
@@ -1853,6 +1875,10 @@ pinkney_from_alpha_precomputed_impl(
                         const double adj_theta = adj_r * uwd_qomq_a[gp] - adj_J * theta_tmp[gp];
                         if constexpr (stan::is_var<T_z_scalar>::value) {
                             az.coeffRef(p).adj() += adj_theta * dth_dz[gp];
+                        }
+                        if constexpr (is_w_var) {
+                            const T_w* w_of_the_class = (c == 0) ? w_of_class_0 : w_of_class_1;
+                            w_of_the_class->coeff(p).vi_->adj_ += adj_theta * dth_dw[gp] + adj_J * dj_dw[gp];
                         }
                         if constexpr (is_alpha_var) {
                             const int u = pair_of_C[p];
@@ -2309,7 +2335,7 @@ nico_ord_biv_rc_priors_lpdf(
         if constexpr (!propto) total += std::lgamma(sum_pa);
         if (!all_unit) {
             nico::math::copy_n(phi_k, n_cat, lphi);
-            nico::math::k_log(lphi, n_cat);
+            nico::math::nico_inplace_log(lphi, n_cat);
             for (int n = 0; n < n_cat; n++) {
                 const double an = pa[n];
                 if (an != 1.0) {
@@ -2392,7 +2418,7 @@ nico_ord_biv_rc_priors_lpdf(
                 lq_phi[s] = q;
                 start = end;
             }
-            nico::math::k_log(lq_phi, m + 1);
+            nico::math::nico_inplace_log(lq_phi, m + 1);
             for (int s = 0; s <= m; s++) {
                 if (w_seg[s] != 1.0) total -= (w_seg[s] - 1.0) * lq_phi[s];
             }

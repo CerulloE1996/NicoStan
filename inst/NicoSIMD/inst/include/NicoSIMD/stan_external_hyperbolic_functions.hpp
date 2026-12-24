@@ -3,8 +3,8 @@
 // -| --------- sinh, cosh, asinh, acosh and atanh, exposed to Stan as external functions --------------------------------------
 //
 // nico_sinh, nico_cosh, nico_asinh, nico_acosh, nico_atanh: real, vector, row_vector and matrix; double and var.
-// Each is computed with NicoSIMD's double-precision exp and log kernels (8 lanes on AVX-512, 4 on AVX2), with
-// the same tape as the other elementwise functions (rev_apply_strip_mined in stan_external_functions.hpp).
+//// Each is computed with NicoSIMD's double-precision exp and log kernels (8 lanes on AVX-512, 4 on AVX2), with
+//// the same tape as the other elementwise functions (rev_apply_strip_mined in stan_external_functions.hpp).
 //
 //   sinh(x)  = sign(x) (e - 1 / e) / 2, e = exp(|x|), where |x| > 0.5; the odd Taylor series to x^15 / 15! where
 //              |x| <= 0.5 (the first term left out is below 5e-20 of the value); exp(|x| - log(2)) where
@@ -27,6 +27,25 @@
 #include <cmath>
 #include <limits>
 #include <ostream>
+
+//// auto-chunking's hook, as stan_external_functions.hpp defines it (when that header is not included first)
+#ifndef NICO_AUTO_CHUNKING_FIRST
+#ifdef NICOSTAN_AUTO_CHUNKING
+#include <NicoStan/auto_chunking_in_var/hooks.hpp>
+#define NICO_VAR_RESULT auto
+#define NICO_MATRIX_RESULT(T) auto
+#define NICO_AUTO_CHUNKING_FIRST(NAME, T, x)                                                  \
+    using nico_hook_ = ::nico::chunked_var::kernel_hook<::nico::chunked_var::kernel_##NAME, T>;   \
+    if constexpr (nico_hook_::takes_over) {                                                      \
+        return nico_hook_::apply(x);                                                              \
+    } else
+#else
+#define NICO_VAR_RESULT Eigen::Matrix<stan::math::var, -1, 1>
+#define NICO_MATRIX_RESULT(T)                                                                 \
+    Eigen::Matrix<stan::value_type_t<T>, std::decay_t<T>::RowsAtCompileTime, std::decay_t<T>::ColsAtCompileTime>
+#define NICO_AUTO_CHUNKING_FIRST(NAME, T, x)
+#endif
+#endif
 
 namespace nico::math {
 
@@ -52,7 +71,7 @@ inline double nico_sinh_value(const double x) {
     if (s <= 0.5) {
         const double squared = s * s;
         double series = sinh_odd_inverse_factorials[0];
-        for (int k = 1; k < 8; ++k) series = std::fma(series, squared, sinh_odd_inverse_factorials[k]);
+        for (int k = 1; k < 8; k++) series = std::fma(series, squared, sinh_odd_inverse_factorials[k]);
         value = series * s;
     } else if (s <= 709.0) {
         const double e = nico_exp_1(s);
@@ -80,7 +99,7 @@ inline double nico_asinh_value(const double x) {
     if (s <= 0.125) {
         const double squared = s * s;
         double series = asinh_odd_coefficients[0];
-        for (int k = 1; k < 9; ++k) series = std::fma(series, squared, asinh_odd_coefficients[k]);
+        for (int k = 1; k < 9; k++) series = std::fma(series, squared, asinh_odd_coefficients[k]);
         value = series * s;
     } else if (s <= 1e8) {
         value = nico_log_1_double_precision(s + std::sqrt(std::fma(s, s, 1.0)));
@@ -98,7 +117,7 @@ inline double nico_log1p_by_atanh_series_value(const double u) {
     const double w = u / (2.0 + u);
     const double squared = w * w;
     double series = atanh_odd_coefficients[0];
-    for (int k = 1; k < 9; ++k) series = std::fma(series, squared, atanh_odd_coefficients[k]);
+    for (int k = 1; k < 9; k++) series = std::fma(series, squared, atanh_odd_coefficients[k]);
     return 2.0 * series * w;
 
 }
@@ -123,7 +142,7 @@ inline double nico_atanh_value(const double x) {
     if (s <= 0.125) {
         const double squared = s * s;
         double series = atanh_odd_coefficients[0];
-        for (int k = 1; k < 9; ++k) series = std::fma(series, squared, atanh_odd_coefficients[k]);
+        for (int k = 1; k < 9; k++) series = std::fma(series, squared, atanh_odd_coefficients[k]);
         value = series * s;
     } else {
         value = 0.5 * nico_log_1_double_precision((1.0 + s) / (1.0 - s));
@@ -141,7 +160,7 @@ inline simd_t simd_odd_series_of(const simd_t s,
 
     ALIGN64  __m512d const squared = _mm512_mul_pd(s, s);
     ALIGN64  __m512d series = _mm512_set1_pd(coefficients[0]);
-    for (int k = 1; k < n_coefficients; ++k) series = _mm512_fmadd_pd(series, squared, _mm512_set1_pd(coefficients[k]));
+    for (int k = 1; k < n_coefficients; k++) series = _mm512_fmadd_pd(series, squared, _mm512_set1_pd(coefficients[k]));
     return _mm512_mul_pd(series, s);
 
 }
@@ -242,7 +261,7 @@ inline simd_t simd_odd_series_of(const simd_t s,
 
     ALIGN32  __m256d const squared = _mm256_mul_pd(s, s);
     ALIGN32  __m256d series = _mm256_set1_pd(coefficients[0]);
-    for (int k = 1; k < n_coefficients; ++k) series = _mm256_fmadd_pd(series, squared, _mm256_set1_pd(coefficients[k]));
+    for (int k = 1; k < n_coefficients; k++) series = _mm256_fmadd_pd(series, squared, _mm256_set1_pd(coefficients[k]));
     return _mm256_mul_pd(series, s);
 
 }
@@ -338,37 +357,57 @@ inline simd_t simd_atanh_of(const simd_t x) {
 }
 #endif
 
-inline void k_sinh(double* p, int n)  { apply_kernel(p, n, [](const simd_t v) { return simd_sinh_of(v); }); }
-inline void k_cosh(double* p, int n)  { apply_kernel(p, n, [](const simd_t v) { return simd_cosh_of(v); }); }
-inline void k_asinh(double* p, int n) { apply_kernel(p, n, [](const simd_t v) { return simd_asinh_of(v); }); }
-inline void k_acosh(double* p, int n) { apply_kernel(p, n, [](const simd_t v) { return simd_acosh_of(v); }); }
-inline void k_atanh(double* p, int n) { apply_kernel(p, n, [](const simd_t v) { return simd_atanh_of(v); }); }
+inline void nico_inplace_sinh(double* p,
+                   int n)  { apply_kernel(p, n, [](const simd_t v) { return simd_sinh_of(v); }); }
+inline void nico_inplace_cosh(double* p,
+                   int n)  { apply_kernel(p, n, [](const simd_t v) { return simd_cosh_of(v); }); }
+inline void nico_inplace_asinh(double* p,
+                    int n) { apply_kernel(p, n, [](const simd_t v) { return simd_asinh_of(v); }); }
+inline void nico_inplace_acosh(double* p,
+                    int n) { apply_kernel(p, n, [](const simd_t v) { return simd_acosh_of(v); }); }
+inline void nico_inplace_atanh(double* p,
+                    int n) { apply_kernel(p, n, [](const simd_t v) { return simd_atanh_of(v); }); }
 #else
-inline void k_sinh(double* p, int n)  { for (int i = 0; i < n; ++i) p[i] = nico_sinh_value(p[i]); }
-inline void k_cosh(double* p, int n)  { for (int i = 0; i < n; ++i) p[i] = nico_cosh_value(p[i]); }
-inline void k_asinh(double* p, int n) { for (int i = 0; i < n; ++i) p[i] = nico_asinh_value(p[i]); }
-inline void k_acosh(double* p, int n) { for (int i = 0; i < n; ++i) p[i] = nico_acosh_value(p[i]); }
-inline void k_atanh(double* p, int n) { for (int i = 0; i < n; ++i) p[i] = nico_atanh_value(p[i]); }
+inline void nico_inplace_sinh(double* p,
+                   int n)  { for (int i = 0; i < n; i++) p[i] = nico_sinh_value(p[i]); }
+inline void nico_inplace_cosh(double* p,
+                   int n)  { for (int i = 0; i < n; i++) p[i] = nico_cosh_value(p[i]); }
+inline void nico_inplace_asinh(double* p,
+                    int n) { for (int i = 0; i < n; i++) p[i] = nico_asinh_value(p[i]); }
+inline void nico_inplace_acosh(double* p,
+                    int n) { for (int i = 0; i < n; i++) p[i] = nico_acosh_value(p[i]); }
+inline void nico_inplace_atanh(double* p,
+                    int n) { for (int i = 0; i < n; i++) p[i] = nico_atanh_value(p[i]); }
 #endif
 
 // ---- values and derivatives on buffers (the derivative reads the operand only)
-inline void v_sinh(const double* x, int n, double* f)  { copy_n(x, n, f); k_sinh(f, n); }
-inline void v_cosh(const double* x, int n, double* f)  { copy_n(x, n, f); k_cosh(f, n); }
-inline void v_asinh(const double* x, int n, double* f) { copy_n(x, n, f); k_asinh(f, n); }
-inline void v_acosh(const double* x, int n, double* f) { copy_n(x, n, f); k_acosh(f, n); }
-inline void v_atanh(const double* x, int n, double* f) { copy_n(x, n, f); k_atanh(f, n); }
+inline void nico_copy_sinh(const double* x,
+                   int n,
+                   double* f)  { copy_n(x, n, f); nico_inplace_sinh(f, n); }
+inline void nico_copy_cosh(const double* x,
+                   int n,
+                   double* f)  { copy_n(x, n, f); nico_inplace_cosh(f, n); }
+inline void nico_copy_asinh(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_asinh(f, n); }
+inline void nico_copy_acosh(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_acosh(f, n); }
+inline void nico_copy_atanh(const double* x,
+                    int n,
+                    double* f) { copy_n(x, n, f); nico_inplace_atanh(f, n); }
 
 // sinh: d/dx = cosh(x)
 inline void d_sinh(const double* x,
                    const double*,
                    int n,
-                   double* d) { copy_n(x, n, d); k_cosh(d, n); }
+                   double* d) { copy_n(x, n, d); nico_inplace_cosh(d, n); }
 
 // cosh: d/dx = sinh(x)
 inline void d_cosh(const double* x,
                    const double*,
                    int n,
-                   double* d) { copy_n(x, n, d); k_sinh(d, n); }
+                   double* d) { copy_n(x, n, d); nico_inplace_sinh(d, n); }
 
 // asinh: d/dx = 1 / sqrt(1 + x^2) (1 / |x| where |x| > 1e8, where x^2 + 1 = x^2 and x^2 may overflow)
 inline void d_asinh(const double* x,
@@ -376,7 +415,7 @@ inline void d_asinh(const double* x,
                     int n,
                     double* d) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         const double s = std::abs(x[i]);
         d[i] = (s > 1e8) ? 1.0 / s : 1.0 / std::sqrt(std::fma(s, s, 1.0));
     }
@@ -389,7 +428,7 @@ inline void d_acosh(const double* x,
                     int n,
                     double* d) {
 
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < n; i++) {
         d[i] = (x[i] > 1e8) ? 1.0 / x[i] : 1.0 / std::sqrt((x[i] - 1.0) * (x[i] + 1.0));
     }
 
@@ -401,7 +440,7 @@ inline void d_atanh(const double* x,
                     int n,
                     double* d) {
 
-    for (int i = 0; i < n; ++i) d[i] = 1.0 / ((1.0 - x[i]) * (1.0 + x[i]));
+    for (int i = 0; i < n; i++) d[i] = 1.0 / ((1.0 - x[i]) * (1.0 + x[i]));
 
 }
 
@@ -416,7 +455,7 @@ inline double NAME(const double x,                                              
     return nico_##STEM##_value(x);                                                                                     \
                                                                                                                        \
 }                                                                                                                      \
-inline var NAME(const var& x,                                                                                          \
+inline stan::math::var NAME(const stan::math::var& x,                                                                                          \
                 std::ostream* /*pstream__*/) {                                                                         \
                                                                                                                        \
     return nico_apply_scalar_kernel(x, &nico_##STEM##_value, &d_##STEM);                                               \
@@ -426,26 +465,27 @@ template <typename T, stan::require_eigen_col_vector_vt<std::is_arithmetic, T>* 
 inline Eigen::Matrix<double, -1, 1> NAME(const T& x,                                                                   \
                                          std::ostream* /*pstream__*/) {                                                \
                                                                                                                        \
-    return prim_apply(x, [](const double* a, int n, double* f) { v_##STEM(a, n, f); },                                 \
-                      [](double* values, int n) { k_##STEM(values, n); });                                             \
+    return prim_apply(x, [](const double* a, int n, double* f) { nico_copy_##STEM(a, n, f); },                                 \
+                      [](double* values, int n) { nico_inplace_##STEM(values, n); });                                             \
                                                                                                                        \
 }                                                                                                                      \
 template <typename T, stan::require_eigen_col_vector_vt<stan::is_var, T>* = nullptr>                                  \
-inline Eigen::Matrix<var, -1, 1> NAME(const T& x,                                                                      \
-                                      std::ostream* /*pstream__*/) {                                                   \
+inline NICO_VAR_RESULT NAME(const T& x,                                                                                \
+                            std::ostream* /*pstream__*/) {                                                             \
                                                                                                                        \
+    NICO_AUTO_CHUNKING_FIRST(NAME, T, x)                                                                               \
     return faster_rev::rev_apply_strip_mined<derivative_values::operand>(                                              \
-               x, [](const double* a, int n, double* f) { v_##STEM(a, n, f); },                                        \
-               [](double* values, int n) { k_##STEM(values, n); },                                                     \
+               x, [](const double* a, int n, double* f) { nico_copy_##STEM(a, n, f); },                                        \
+               [](double* values, int n) { nico_inplace_##STEM(values, n); },                                                     \
                [](const double* a, const double* f, int n, double* d) { d_##STEM(a, f, n, d); });                      \
                                                                                                                        \
 }                                                                                                                      \
 template <typename T, stan::require_eigen_t<T>* = nullptr, stan::require_not_eigen_col_vector_t<T>* = nullptr>        \
-inline Eigen::Matrix<stan::value_type_t<T>, std::decay_t<T>::RowsAtCompileTime,                                        \
-                     std::decay_t<T>::ColsAtCompileTime>                                                               \
+inline NICO_MATRIX_RESULT(T)                                                                                           \
 NAME(const T& x,                                                                                                       \
      std::ostream* pstream__) {                                                                                        \
                                                                                                                        \
+    NICO_AUTO_CHUNKING_FIRST(NAME, T, x)                                                                               \
     return apply_column_vector_function_to_coefficients(                                                               \
                x, [pstream__](const auto& x_as_column) { return NAME(x_as_column, pstream__); });                      \
                                                                                                                        \

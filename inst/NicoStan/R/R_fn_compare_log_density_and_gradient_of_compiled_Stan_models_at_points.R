@@ -53,7 +53,15 @@ fn_log_density_and_gradient_of_compiled_Stan_model_at_points <-  function( model
                              err_ptr  = raw(8),
                              PACKAGE  = library_name)
         if (all(construction$ptr_out == 0)) {
-              stop(paste0("BridgeStan could not construct the model ", library_name, ": ", construction$err_msg))
+              # stop(paste0("BridgeStan could not construct the model ", library_name, ": ", construction$err_msg))
+              ## (bridgestan.cpp writes "construct(<the whole data JSON>, <seed>) failed with exception: <e.what()>"; R cuts an
+              ##  error message at 8170 characters, so the cause was lost after a large JSON: the JSON is dropped, as in
+              ##  R_fn_seconds_per_lp_grad_call_and_L_and_N_iter_of_each_timed_call.R :136)
+              message_without_the_data <-  sub("(?s)^construct\\(.*?\\)\\s*failed with",
+                                               "construct(<the data>) failed with",
+                                               construction$err_msg,
+                                               perl = TRUE)
+              stop(paste0("BridgeStan could not construct the model ", library_name, ": ", message_without_the_data))
         }
         model_pointer <-  construction$ptr_out
         n_unconstrained_parameters <-  .C( "bs_param_unc_num_R",
@@ -381,7 +389,12 @@ fn_points_on_the_unconstrained_scale_from_a_short_fit_of_a_Stan_model <-  functi
                                    seed               = seed,
                                    refresh            = 0,
                                    show_messages      = FALSE)
-        draws <-  unclass(posterior::as_draws_matrix(fit$draws()))
+        draws_arr <-  unclass(fit$draws())
+        draws_dim <-  dim(draws_arr)
+        draws <-  matrix(draws_arr,
+                         nrow = draws_dim[1L] * draws_dim[2L],
+                         ncol = draws_dim[3L],
+                         dimnames = list(NULL, dimnames(draws_arr)[[3L]]))
         ## (a short fit with no finite draw gives no point where the reference is finite: the check would prove
         ##  nothing, so it stops here)
         if (nrow(draws) == 0 || !any(is.finite(draws[, "lp__"]))) {

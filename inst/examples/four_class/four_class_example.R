@@ -283,14 +283,15 @@ run_four_class_nicostan_smoke <- function(
         Model_type = "Stan",
         Stan_data_list = fixture$data,
         Stan_model_file_path = normalizePath(stan_file),
+        nuisance_params = "u_raw",
         sample_nuisance = TRUE,
         Stan_cpp_user_header = if (uses_avx_backend) normalizePath(avx_header) else NULL,
         make_args = if (uses_avx_backend)
             c("STAN_THREADS=true", paste0("USER_HEADER=", normalizePath(avx_header)), avx_level_make_args) else NULL
     )
     simd_lanes <- if (uses_avx_backend) four_class_assert_simd_lanes(fit, expected_lanes = expected_simd_lanes) else NA_real_
-    ## Deliberately no n_nuisance_override: the first u_raw declaration is
-    ## recovered from stanc metadata, and its unconstrained dimension is used.
+    ## Deliberately no n_nuisance_override: the nuisance block u_raw is named with nuisance_params, and its
+    ## unconstrained dimension is read from the compiled model.
     set.seed(seed)
     fit_started <- proc.time()[["elapsed"]]
     fit$sample(

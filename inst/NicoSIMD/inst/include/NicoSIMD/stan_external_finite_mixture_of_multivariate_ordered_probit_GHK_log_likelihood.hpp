@@ -484,37 +484,37 @@ inline simd_t simd_inv_Phi_approx_from_logit_prob_in_double_precision(const simd
 #endif
 
 }
-inline void k_log1p_in_double_precision(double* p,
+inline void nico_inplace_log1p_in_double_precision(double* p,
                                         const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log1p_in_double_precision(v); });
 
 }
-inline void k_log_inv_logit_in_double_precision(double* p,
+inline void nico_inplace_log_inv_logit_in_double_precision(double* p,
                                                 const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log_inv_logit_in_double_precision(v); });
 
 }
-inline void k_log1m_exp_in_double_precision(double* p,
+inline void nico_inplace_log1m_exp_in_double_precision(double* p,
                                             const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log1m_exp_in_double_precision(v); });
 
 }
-inline void k_log_Phi_in_double_precision(double* p,
+inline void nico_inplace_log_Phi_in_double_precision(double* p,
                                           const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_log_Phi_in_double_precision(v); });
 
 }
-inline void k_inv_Phi_in_double_precision(double* p,
+inline void nico_inplace_inv_Phi_in_double_precision(double* p,
                                           const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_inv_Phi_in_double_precision(v); });
 
 }
-inline void k_inv_Phi_approx_from_logit_prob_in_double_precision(double* p,
+inline void nico_inplace_inv_Phi_approx_from_logit_prob_in_double_precision(double* p,
                                                                  const int n) {
 
     apply_kernel(p, n, [](const simd_t v) { return simd_inv_Phi_approx_from_logit_prob_in_double_precision(v); });
@@ -554,7 +554,7 @@ inline double normal_from_log_uniform(const double log_u,
 
 }
 #endif
-inline void k_inv_Phi_from_log_p_of_two_buffers(const double* log_p,
+inline void nico_copy_inv_Phi_from_log_p_of_two_buffers(const double* log_p,
                                                 const double* log_1m_p,
                                                 const int n,
                                                 double* z) {
@@ -591,23 +591,23 @@ inline void log_sum_exp_of_two_buffers(const double* x,
                                        double* work) {
 
     for (int i = 0; i < n; i++) work[i] = -std::fabs(x[i] - y[i]);
-    k_exp(work, n);
-    k_log1p_in_double_precision(work, n);
+    nico_inplace_exp(work, n);
+    nico_inplace_log1p_in_double_precision(work, n);
     for (int i = 0; i < n; i++) out[i] = std::max(x[i], y[i]) + work[i];
 
 }
 
 //// ---- log F(x) on n doubles in place: log Phi(x) (Phi_type 1) or log Phi_approx(x) =
 ////      log_inv_logit(0.07056 x^3 + 1.5976 x) (Phi_type 2)
-inline void k_log_F(double* x,
+inline void nico_inplace_log_F(double* x,
                     const int n,
                     const int Phi_type) {
 
     if (Phi_type == 1) {
-        k_log_Phi_in_double_precision(x, n);
+        nico_inplace_log_Phi_in_double_precision(x, n);
     } else {
         for (int i = 0; i < n; i++) x[i] = (PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B) * x[i];
-        k_log_inv_logit_in_double_precision(x, n);
+        nico_inplace_log_inv_logit_in_double_precision(x, n);
     }
 
 }
@@ -615,7 +615,7 @@ inline void k_log_F(double* x,
 //// ---- the log density log f(x) on n doubles in place: -x^2 / 2 - log(2 pi) / 2 (Phi_type 1), or, with p =
 ////      0.07056 x^3 + 1.5976 x, log(0.21168 x^2 + 1.5976) + log_inv_logit(p) + log_inv_logit(-p) (Phi_type 2);
 ////      work: 2 n doubles
-inline void k_log_density_of_F(double* x,
+inline void nico_inplace_log_density_of_F(double* x,
                                const int n,
                                const int Phi_type,
                                double* work) {
@@ -631,9 +631,9 @@ inline void k_log_density_of_F(double* x,
         x[i] = (PHI_APPROX_A * x[i] * x[i] + PHI_APPROX_B) * x[i];
         minus_p[i] = -x[i];
     }
-    k_log(derivative_of_p, n);
-    k_log_inv_logit_in_double_precision(x, n);
-    k_log_inv_logit_in_double_precision(minus_p, n);
+    nico_inplace_log(derivative_of_p, n);
+    nico_inplace_log_inv_logit_in_double_precision(x, n);
+    nico_inplace_log_inv_logit_in_double_precision(minus_p, n);
     for (int i = 0; i < n; i++) x[i] += derivative_of_p[i] + minus_p[i];
 
 }
@@ -646,10 +646,10 @@ inline void inverse_of_F_from_the_log_scale(const double* log_F,
                                             double* Z) {
 
     if (Phi_type == 1) {
-        k_inv_Phi_from_log_p_of_two_buffers(log_F, log_1m_F, n, Z);
+        nico_copy_inv_Phi_from_log_p_of_two_buffers(log_F, log_1m_F, n, Z);
     } else {
         for (int i = 0; i < n; i++) Z[i] = log_F[i] - log_1m_F[i];
-        k_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
+        nico_inplace_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
     }
 
 }
@@ -678,16 +678,16 @@ inline void GHK_rows_directly_with_Phi(const int n,
         Phi_of_a[i] = std::min(40.0, std::max(-40.0, lower));
         Phi_of_b[i] = std::min(40.0, std::max(-40.0, upper));
     }
-    k_Phi(Phi_of_a, n);
-    k_Phi(Phi_of_b, n);
+    nico_inplace_Phi(Phi_of_a, n);
+    nico_inplace_Phi(Phi_of_b, n);
     for (int i = 0; i < n; i++) {
         const double prob = Phi_of_b[i] - Phi_of_a[i];
         const double u_or_1m_u = (reflect[i] == 1.0) ? one_minus_u[i] : u[i];
         Z[i] = Phi_of_a[i] + u_or_1m_u * prob;
         log_mass[i] = prob;
     }
-    k_inv_Phi_in_double_precision(Z, n);
-    k_log(log_mass, n);
+    nico_inplace_inv_Phi_in_double_precision(Z, n);
+    nico_inplace_log(log_mass, n);
     for (int i = 0; i < n; i++) Z[i] = (reflect[i] == 1.0) ? -Z[i] : Z[i];
 
 }
@@ -728,11 +728,11 @@ inline void GHK_rows_directly_with_Phi_approx(const int n,
         log_mass[i] = -(upper - lower) * (PHI_APPROX_A * (lower * lower + lower * upper + upper * upper)
                                           + PHI_APPROX_B);
     }
-    k_log_inv_logit_in_double_precision(log_F_of_a, n);
-    k_log_inv_logit_in_double_precision(log_1m_F_of_a, n);
-    k_log_inv_logit_in_double_precision(log_F_of_b, n);
-    k_log_inv_logit_in_double_precision(log_1m_F_of_b, n);
-    k_log1m_exp_in_double_precision(log_mass, n);
+    nico_inplace_log_inv_logit_in_double_precision(log_F_of_a, n);
+    nico_inplace_log_inv_logit_in_double_precision(log_1m_F_of_a, n);
+    nico_inplace_log_inv_logit_in_double_precision(log_F_of_b, n);
+    nico_inplace_log_inv_logit_in_double_precision(log_1m_F_of_b, n);
+    nico_inplace_log1m_exp_in_double_precision(log_mass, n);
     for (int i = 0; i < n; i++) {
         log_mass[i] += log_F_of_b[i] + log_1m_F_of_a[i];
         first_term[i] = log_F_of_a[i] + log_1m_u[i];
@@ -745,7 +745,7 @@ inline void GHK_rows_directly_with_Phi_approx(const int n,
     }
     log_sum_exp_of_two_buffers(first_term, second_term, n, log_of_upper_sum, work_of_sums);
     for (int i = 0; i < n; i++) Z[i] = log_of_lower_sum[i] - log_of_upper_sum[i];
-    k_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
+    nico_inplace_inv_Phi_approx_from_logit_prob_in_double_precision(Z, n);
 
 }
 
@@ -776,21 +776,21 @@ inline void GHK_rows_in_the_lower_tail(const int n,
         log_F_of_a[i] = (a[i] == -infinity) ? b[i] : a[i];
         log_F_of_b[i] = b[i];
     }
-    k_log_F(log_F_of_a, n, Phi_type);
-    k_log_F(log_F_of_b, n, Phi_type);
+    nico_inplace_log_F(log_F_of_a, n, Phi_type);
+    nico_inplace_log_F(log_F_of_b, n, Phi_type);
     for (int i = 0; i < n; i++) {
         log_mass[i] = (a[i] == -infinity) ? -1.0 : log_F_of_a[i] - log_F_of_b[i];
         first_term[i] = log_1m_u[i] + log_F_of_a[i];
         log_1m_F_of_Z[i] = log_u[i] + log_F_of_b[i];
     }
-    k_log1m_exp_in_double_precision(log_mass, n);
+    nico_inplace_log1m_exp_in_double_precision(log_mass, n);
     log_sum_exp_of_two_buffers(first_term, log_1m_F_of_Z, n, log_F_of_Z, work_of_sums);
     for (int i = 0; i < n; i++) {
         log_mass[i] = log_F_of_b[i] + ((a[i] == -infinity) ? 0.0 : log_mass[i]);
         log_F_of_Z[i] = (a[i] == -infinity) ? log_u[i] + log_F_of_b[i] : log_F_of_Z[i];
         log_1m_F_of_Z[i] = log_F_of_Z[i];
     }
-    k_log1m_exp_in_double_precision(log_1m_F_of_Z, n);
+    nico_inplace_log1m_exp_in_double_precision(log_1m_F_of_Z, n);
     inverse_of_F_from_the_log_scale(log_F_of_Z, log_1m_F_of_Z, n, Phi_type, Z);
 
 }
@@ -823,21 +823,21 @@ inline void GHK_rows_in_the_upper_tail(const int n,
         log_1m_F_of_a[i] = -a[i];
         log_1m_F_of_b[i] = (b[i] == infinity) ? -a[i] : -b[i];
     }
-    k_log_F(log_1m_F_of_a, n, Phi_type);
-    k_log_F(log_1m_F_of_b, n, Phi_type);
+    nico_inplace_log_F(log_1m_F_of_a, n, Phi_type);
+    nico_inplace_log_F(log_1m_F_of_b, n, Phi_type);
     for (int i = 0; i < n; i++) {
         log_mass[i] = (b[i] == infinity) ? -1.0 : log_1m_F_of_b[i] - log_1m_F_of_a[i];
         log_F_of_Z[i] = log_1m_u[i] + log_1m_F_of_a[i];
         second_term[i] = log_u[i] + log_1m_F_of_b[i];
     }
-    k_log1m_exp_in_double_precision(log_mass, n);
+    nico_inplace_log1m_exp_in_double_precision(log_mass, n);
     log_sum_exp_of_two_buffers(log_F_of_Z, second_term, n, log_1m_F_of_Z, work_of_sums);
     for (int i = 0; i < n; i++) {
         log_mass[i] = log_1m_F_of_a[i] + ((b[i] == infinity) ? 0.0 : log_mass[i]);
         log_1m_F_of_Z[i] = (b[i] == infinity) ? log_1m_u[i] + log_1m_F_of_a[i] : log_1m_F_of_Z[i];
         log_F_of_Z[i] = log_1m_F_of_Z[i];
     }
-    k_log1m_exp_in_double_precision(log_F_of_Z, n);
+    nico_inplace_log1m_exp_in_double_precision(log_F_of_Z, n);
     inverse_of_F_from_the_log_scale(log_F_of_Z, log_1m_F_of_Z, n, Phi_type, Z);
 
 }
@@ -869,7 +869,7 @@ inline void GHK_rows_of_a_narrow_interval(const int n,
     for (int node = 0; node < 4; node++) {
         double* terms_of_node = terms + node * n;
         for (int i = 0; i < n; i++) terms_of_node[i] = mid[i] + 0.5 * width[i] * NARROW_INTERVAL_NODES[node];
-        k_log_density_of_F(terms_of_node, n, Phi_type, work_of_log_density);
+        nico_inplace_log_density_of_F(terms_of_node, n, Phi_type, work_of_log_density);
         const double log_weight = std::log(NARROW_INTERVAL_WEIGHTS[node]);
         for (int i = 0; i < n; i++) terms_of_node[i] += log_weight;
     }
@@ -880,14 +880,14 @@ inline void GHK_rows_of_a_narrow_interval(const int n,
     for (int node = 0; node < 4; node++) {
         double* terms_of_node = terms + node * n;
         for (int i = 0; i < n; i++) terms_of_node[i] -= largest_term[i];
-        k_exp(terms_of_node, n);
+        nico_inplace_exp(terms_of_node, n);
     }
     for (int i = 0; i < n; i++) {
         log_mass[i] = terms[i] + terms[n + i] + terms[2 * n + i] + terms[3 * n + i];
         Z[i] = width[i];
     }
-    k_log(log_mass, n);
-    k_log(Z, n);
+    nico_inplace_log(log_mass, n);
+    nico_inplace_log(Z, n);
     for (int i = 0; i < n; i++) log_mass[i] += Z[i] + largest_term[i];
     //// (the score: -mid, or for Phi_type 2 0.42336 mid / d + d (1 - 2 inv_logit(p(mid))))
     double* score = terms;
@@ -899,7 +899,7 @@ inline void GHK_rows_of_a_narrow_interval(const int n,
             derivative[i] = 3.0 * PHI_APPROX_A * mid[i] * mid[i] + PHI_APPROX_B;
             score[i] = (PHI_APPROX_A * mid[i] * mid[i] + PHI_APPROX_B) * mid[i];
         }
-        k_inv_logit(score, n);
+        nico_inplace_inv_logit(score, n);
         for (int i = 0; i < n; i++) {
             score[i] = 6.0 * PHI_APPROX_A * mid[i] / derivative[i] + derivative[i] * (1.0 - 2.0 * score[i]);
         }
@@ -1137,10 +1137,10 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             log_derivative_of_u[i] = -0.5 * u_raw_values[i] * u_raw_values[i] + NEG_HALF_LOG_2PI;
             derivative_of_log_Jacobian[i] = -u_raw_values[i];
         }
-        k_Phi(u_values, static_cast<int>(MT));
-        k_Phi(one_minus_u_values, static_cast<int>(MT));
-        k_log_Phi_in_double_precision(log_u_values, static_cast<int>(MT));
-        k_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(MT));
+        nico_inplace_Phi(u_values, static_cast<int>(MT));
+        nico_inplace_Phi(one_minus_u_values, static_cast<int>(MT));
+        nico_inplace_log_Phi_in_double_precision(log_u_values, static_cast<int>(MT));
+        nico_inplace_log_Phi_in_double_precision(log_1m_u_values, static_cast<int>(MT));
     } else {
         for (std::size_t i = 0; i < MT; i++) {
             u_values[i] = 2.0 * u_raw_values[i];
@@ -1148,10 +1148,10 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             log_u_values[i] = 2.0 * u_raw_values[i];
             log_1m_u_values[i] = -2.0 * u_raw_values[i];
         }
-        k_inv_logit(u_values, static_cast<int>(MT));
-        k_inv_logit(one_minus_u_values, static_cast<int>(MT));
-        k_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(MT));
-        k_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(MT));
+        nico_inplace_inv_logit(u_values, static_cast<int>(MT));
+        nico_inplace_inv_logit(one_minus_u_values, static_cast<int>(MT));
+        nico_inplace_log_inv_logit_in_double_precision(log_u_values, static_cast<int>(MT));
+        nico_inplace_log_inv_logit_in_double_precision(log_1m_u_values, static_cast<int>(MT));
         for (std::size_t i = 0; i < MT; i++) {
             log_derivative_of_u[i] = LN2 + log_u_values[i] + log_1m_u_values[i];
             derivative_of_log_Jacobian[i] = 2.0 * (one_minus_u_values[i] - u_values[i]);
@@ -1354,9 +1354,9 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                     log_density_of_b[m] = (b[m] == infinity) ? 0.0 : b[m];
                     log_density_of_Z[m] = Z_of_position[m];
                 }
-                k_log_density_of_F(log_density_of_a, M, Phi_type, work);
-                k_log_density_of_F(log_density_of_b, M, Phi_type, work);
-                k_log_density_of_F(log_density_of_Z, M, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_a, M, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_b, M, Phi_type, work);
+                nico_inplace_log_density_of_F(log_density_of_Z, M, Phi_type, work);
                 double* exponent_dZ_da = exponent;
                 double* exponent_dZ_db = exponent + M;
                 double* exponent_dZ_du_raw = exponent + 2 * M;
@@ -1374,7 +1374,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
                     exponent_dlog_mass_da[m] = a_is_finite ? log_density_of_a[m] - log_mass[m] : 0.0;
                     exponent_dlog_mass_db[m] = b_is_finite ? log_density_of_b[m] - log_mass[m] : 0.0;
                 }
-                k_exp(exponent, 5 * M);
+                nico_inplace_exp(exponent, 5 * M);
                 for (int m = 0; m < M; m++) {
                     const bool a_is_finite = (a[m] != -infinity);
                     const bool b_is_finite = (b[m] != infinity);
@@ -1413,7 +1413,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
             for (int m = 0; m < M; m++) weight[m] = log_mass_sum[m] - largest_term[m];
         }
-        k_exp(weight_of_each_class, static_cast<int>(MC));
+        nico_inplace_exp(weight_of_each_class, static_cast<int>(MC));
         for (int m = 0; m < M; m++) sum_of_exponentials[m] = 0.0;
         for (int c = 0; c < C; c++) {
             const double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
@@ -1423,7 +1423,7 @@ nico_LC_MVP_MVOP_GHK_log_lik(
             double* weight = weight_of_each_class + static_cast<std::size_t>(c) * M;
             for (int m = 0; m < M; m++) weight[m] /= sum_of_exponentials[m];
         }
-        k_log(sum_of_exponentials, M);
+        nico_inplace_log(sum_of_exponentials, M);
         for (int m = 0; m < M; m++) value += largest_term[m] + sum_of_exponentials[m];
     }
 

@@ -319,10 +319,10 @@ transformed data {
 
 
 parameters {
-  // matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  // matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // (subject i's b_raw[i, 1] and b_raw[i, 2]: the same unconstrained parameters, in the same order, as
   //  matrix[2, N_subj] b_raw, whose column i they were; reduce_sum_static slices them by subject)
-  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block, declared first
+  array[N_subj] row_vector[2] b_raw;  // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real<lower=0> sigma_long;         // residual error SD

@@ -15,9 +15,9 @@ the APMS project at runtime.
 - `run_four_class_benchmark_grid.R` runs all three arms at all three sample sizes
   and writes a CSV to a user supplied writable output directory.
 
-The first parameter declaration is the `u_raw` augmented nuisance block. NicoStan
-detects its unconstrained dimension automatically when `sample_nuisance = TRUE`.
-The runner never passes `n_nuisance_override`.
+The nuisance block is the augmented `u_raw` block, which the runner names with `nuisance_params = "u_raw"`
+(NicoStan never chooses the nuisance blocks itself); its unconstrained dimension is then read from the compiled
+model, so the runner never passes `n_nuisance_override`.
 
 The supplied N=24 fixture has 163 unconstrained coordinates: 96 nuisance
 coordinates from `u_raw` and 67 main coordinates. The N=48 and N=96 fixtures have

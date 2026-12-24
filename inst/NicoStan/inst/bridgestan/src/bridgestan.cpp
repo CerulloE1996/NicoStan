@@ -35,6 +35,27 @@ const int bs_patch_version = BRIDGESTAN_PATCH;
 
 bs_model* bs_model_construct(const char* data, unsigned int seed,
                              char** error_msg) {
+#ifdef NICOSTAN_AUTO_CHUNKING
+  //// (model_construct_keeps_asked_bytes_bs: JSON loading and transformed data run once when building the
+  ////  model, never during sampling; save and restore bytes_asked_before_it_was_allocated around construction
+  ////  on both normal return and exception so they never inflate the chain's first workspace allocation)
+  const std::size_t saved_bytes_asked
+      = ::nico::made_once_per_chain::this_thread_has_a_chain()
+            ? ::nico::made_once_per_chain::state_of_this_chain().bytes_asked_before_it_was_allocated
+            : static_cast<std::size_t>(0);
+  struct restore_bytes_asked_on_exit {
+    std::size_t saved;
+    ~restore_bytes_asked_on_exit() noexcept {
+      if (::nico::made_once_per_chain::this_thread_has_a_chain()) {
+        ::nico::made_once_per_chain::state_of_a_chain& ch
+            = ::nico::made_once_per_chain::state_of_this_chain();
+        if (!ch.is_allocated && !ch.is_sealed) {
+          ch.bytes_asked_before_it_was_allocated = saved;
+        }
+      }
+    }
+  } restore_asked_guard{saved_bytes_asked};
+#endif
   try {
     return new bs_model(data, seed);
   } catch (const std::exception& e) {
@@ -348,11 +369,23 @@ extern "C" BS_PUBLIC int nicostan_bs_allocate_the_workspace_of_the_chain() {
             ////  next gradients carve every store again from the new one (allocate); a store that finds it too small
             ////  stops with take()'s named error, never silently)
             ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
-            if (chain.is_allocated && !chain.is_sealed && chain.used_bytes > 0) {
+            if (chain.is_allocated && !chain.is_sealed
+                && (chain.used_bytes > 0 || chain.bytes_freed_by_reset > 0
+                    || chain.bytes_asked_before_it_was_allocated > 0)) {
                   const std::size_t used_since_it_was_allocated = chain.used_bytes;
+                  //// (wsgrowth_ram, copy B, 7 Dec: the big-block records are NOT carried across this rebuild any more
+                  ////  (cut BH1 kept them). They hold the whole-N requests of the setup gradients that run before the
+                  ////  loops' chunk plans exist; carried over, every later gradient took those whole-N blocks again and
+                  ////  the sealed workspace kept them (r30_04 at N5: 290 bytes per element against stock's 64).
+                  ////  recover_memory() now clears them at every rebuild (vectors_of_the_chain_workspace.hpp), so the
+                  ////  gradients after this one size each store from their own chunked requests.)
+                  stan::math::recover_memory();
                   ::nico::made_once_per_chain::recover_memory();
-                  ::nico::made_once_per_chain::state_of_this_chain().bytes_asked_before_it_was_allocated =
-                        used_since_it_was_allocated;
+                  ::nico::made_once_per_chain::state_of_a_chain& rebuilt_chain
+                      = ::nico::made_once_per_chain::state_of_this_chain();
+                  rebuilt_chain.bytes_asked_before_it_was_allocated = used_since_it_was_allocated;
+            } else {
+                  stan::math::recover_memory();
             }
             ::nico::made_once_per_chain::allocate();
             return 0;
@@ -365,9 +398,15 @@ extern "C" BS_PUBLIC int nicostan_bs_allocate_the_workspace_of_the_chain() {
 
 }
 
+//// (not a copy of recover_memory: BridgeStan C ABI entry point that checks pre-seal overflow and seals the chain
+////  workspace without tearing down or releasing chain.workspace)
 extern "C" BS_PUBLIC int nicostan_bs_seal_the_workspace_of_the_chain() {
 
       BRIDGESTAN_PREPARE_AD_FOR_THREADING();
+      ::nico::made_once_per_chain::state_of_a_chain& chain = ::nico::made_once_per_chain::state_of_this_chain();
+      if (chain.is_allocated && !chain.is_sealed && chain.bytes_asked_before_it_was_allocated > 0) {
+            return 1;
+      }
       ::nico::made_once_per_chain::seal();
       //// (the sizing gradients before the workspace is allocated put their pieces on Stan's arena, whose blocks Stan
       ////  only rewinds, so they stayed resident for the whole run: given back here, once per chain, between gradients,
@@ -412,6 +451,7 @@ extern "C" BS_PUBLIC int nicostan_bs_the_workspace_of_the_chain_is_sealed() {
 extern "C" BS_PUBLIC int nicostan_bs_recover_the_memory_of_the_chain() {
 
       BRIDGESTAN_PREPARE_AD_FOR_THREADING();
+      stan::math::recover_memory();
       ::nico::made_once_per_chain::recover_memory();
       return 0;
 

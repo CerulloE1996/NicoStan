@@ -291,7 +291,7 @@ inline void calculate_log_scale_terms(workspace_t& buffers,
     for (std::size_t i = 0; i < n; i++) {
       buffers.inverse_scale[i] = -buffers.scale[i];
     }
-    nico::math::k_exp(buffers.inverse_scale.data(),
+    nico::math::nico_inplace_exp(buffers.inverse_scale.data(),
                          static_cast<int>(n));
   } else {
     const double inverse_scale = std::exp(-buffers.scale[0]);
@@ -378,7 +378,7 @@ inline double sum_log_scale(workspace_t& buffers,
     for (std::size_t i = 0; i < n; i++) {
       buffers.inverse_scale[i] = buffers.scale[i];
     }
-    nico::math::k_log(buffers.inverse_scale.data(),
+    nico::math::nico_inplace_log(buffers.inverse_scale.data(),
                          static_cast<int>(n));
     return sum_values(buffers.inverse_scale, n);
   } else {

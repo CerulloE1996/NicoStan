@@ -295,6 +295,8 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                     #'   \item partitioned_HMC: Whether partitioned HMC was used or not (if \code{FALSE}, then parameters were sampled all 
                                     #'   at once, and if \code{TRUE}, then the nuisance are sampled conditional on the main parameters).                                        
                                     #'   \item n_superchains: The number of superchains.                                      
+                                    #'   \item nested_rhat_grouping: The recorded starting-state groups and chain indices used for
+                                    #'   nested R-hat, including their availability status. NULL for older summaries without this field.
                                     #'   \item interval_width_main: The interval width for the main parameters. The metric is computed at the end of 
                                     #'   each interval. 
                                     #'   \item interval_width_nuisance: The interval width for the nuisance parameters. The metric is computed at the end of 
@@ -346,7 +348,10 @@ MVP_plot_and_diagnose <- R6Class("MVP_plot_and_diagnose",
                                         parameter_families_re_indexed_into_original_test_order =
                                               self$summary_object$summaries$HMC_info$parameter_families_re_indexed_into_original_test_order,
                                         parameter_families_left_in_fitted_test_order =
-                                              self$summary_object$summaries$HMC_info$parameter_families_left_in_fitted_test_order
+                                              self$summary_object$summaries$HMC_info$parameter_families_left_in_fitted_test_order,
+
+                                        ## A count alone cannot identify the common starting state of each chain.
+                                        nested_rhat_grouping = self$summary_object$summaries$HMC_info[["nested_rhat_grouping"]]
                                       )
                                       
                                     },

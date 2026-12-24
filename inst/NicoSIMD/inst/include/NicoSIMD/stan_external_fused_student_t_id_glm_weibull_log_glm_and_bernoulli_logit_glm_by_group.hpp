@@ -1214,11 +1214,11 @@ inline double sum_of_glm_by_group_with_intercepts_log_probabilities(pass_of_glm_
         pass.some_group_out_of_range |= chunk.some_group_out_of_range;
         if (chunk.some_group_out_of_range || chunk.some_y_not_binary) continue;
         grouped::negative_abs(minus_signed_f, chunk.N, log_probabilities);
-        nico::math::k_exp(log_probabilities, chunk.N);
+        nico::math::nico_inplace_exp(log_probabilities, chunk.N);
         if constexpr (compute_partials) {
             grouped::derivatives(minus_signed_f, log_probabilities, partials_of_f, chunk.N, partials_of_f);
         }
-        nico::math::k_log1p(log_probabilities, chunk.N);
+        nico::math::nico_inplace_log1p(log_probabilities, chunk.N);
         sum += grouped::sum_log_probability(minus_signed_f, log_probabilities, chunk.N);
         if constexpr (compute_partials) {
             add_partials_of_alpha_and_B<K_known>(chunk, partials_of_f, partials_of_alpha, partials_of_B);

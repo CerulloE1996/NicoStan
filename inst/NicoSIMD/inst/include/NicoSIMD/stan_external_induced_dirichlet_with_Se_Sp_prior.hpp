@@ -311,12 +311,12 @@ inline void values_of_one_set_in_any_order(const double* x,
     copy_n(x, m, buffers.lF);
     for (int j = 0; j < m; j++) buffers.lS[j] = -x[j];
     if (link == 1) {
-        k_log_Phi(buffers.lF, m);
-        k_log_Phi(buffers.lS, m);
+        nico_inplace_log_Phi(buffers.lF, m);
+        nico_inplace_log_Phi(buffers.lS, m);
         for (int j = 0; j < m; j++) buffers.log_f[j] = -0.5 * x[j] * x[j] - half_log_of_two_pi;
     } else {
-        k_log_inv_logit(buffers.lF, m);
-        k_log_inv_logit(buffers.lS, m);
+        nico_inplace_log_inv_logit(buffers.lF, m);
+        nico_inplace_log_inv_logit(buffers.lS, m);
         for (int j = 0; j < m; j++) buffers.log_f[j] = buffers.lF[j] + buffers.lS[j];
     }
 
@@ -906,7 +906,7 @@ nico_Se_Sp_prior_at_chosen_cutoffs_lpdf(const T_x& x,
 using nico::math::nico_Se_Sp_prior_at_chosen_cutoffs_lpdf;
 
 
-// ---- Fused HSROC between-cutoffs segment + category conditional Dirichlet prior (multi-width k_* kernels) ----
+// ---- Fused HSROC between-cutoffs segment + category conditional Dirichlet prior (multi-width nico_inplace_* kernels) ----
 namespace nico::math {
 
 template <bool propto,
@@ -1008,7 +1008,7 @@ nico_hsroc_between_cutoffs_prior_lpdf(
             work_l[n_thr + k] = -lr;
         }
         if (use_probit_link == 1) {
-            k_Phi(work_f.data(), 2 * n_thr);
+            nico_inplace_Phi(work_f.data(), 2 * n_thr);
             for (int k = 0; k < n_thr; k++) {
                 const double lr = work_l[k];
                 const double log_f = -0.5 * lr * lr - HALF_LOG_2PI;
@@ -1021,8 +1021,8 @@ nico_hsroc_between_cutoffs_prior_lpdf(
                 dpop_link[k] = -lr;
             }
         } else {
-            k_inv_logit(work_f.data(), 2 * n_thr);
-            k_log_inv_logit(work_l.data(), 2 * n_thr);
+            nico_inplace_inv_logit(work_f.data(), 2 * n_thr);
+            nico_inplace_log_inv_logit(work_l.data(), 2 * n_thr);
             for (int k = 0; k < n_thr; k++) {
                 const double pk  = work_f[k];
                 const double puk = work_f[n_thr + k];
@@ -1053,7 +1053,7 @@ nico_hsroc_between_cutoffs_prior_lpdf(
         }
         std::vector<double> orig_l = work_l;
         if (use_probit_link == 1) {
-            k_Phi(work_f.data(), 4 * n_thr);
+            nico_inplace_Phi(work_f.data(), 4 * n_thr);
             for (int k = 0; k < n_thr; k++) {
                 const double lsp = orig_l[k];
                 const double lse = orig_l[2 * n_thr + k];
@@ -1085,8 +1085,8 @@ nico_hsroc_between_cutoffs_prior_lpdf(
                 w_sp_buf[k]    = w_sp;
             }
         } else {
-            k_inv_logit(work_f.data(), 4 * n_thr);
-            k_log_inv_logit(work_l.data(), 4 * n_thr);
+            nico_inplace_inv_logit(work_f.data(), 4 * n_thr);
+            nico_inplace_log_inv_logit(work_l.data(), 4 * n_thr);
             for (int k = 0; k < n_thr; k++) {
                 const double s_sp  = work_f[k], sm_sp = work_f[n_thr + k];
                 const double s_se  = work_f[2 * n_thr + k], sm_se = work_f[3 * n_thr + k];

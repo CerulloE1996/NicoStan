@@ -31,7 +31,7 @@ data {
 
 
 parameters {
-  matrix[2, N_subj] b_raw;          // standard normal nuisance block, declared first
+  matrix[2, N_subj] b_raw;          // standard normal nuisance block (named with nuisance_params)
   // Longitudinal submodel parameters
   vector[K_long] beta_long;         // fixed effects
   real<lower=0> sigma_long;         // residual error SD

@@ -126,12 +126,17 @@ fn_sample_model_in_fresh_R_process <-  function(arguments,
                                  "compile",
                                  "force_recompile",
                                  "model_so_file",
+                                 "json_file_path",
+                                 "N",
                                  "n_params_main",
                                  "n_nuisance",
+                                 "bs_main_param_names",
+                                 "model_args_list",
                                  "Model_args_as_Rcpp_List",
                                  "Stan_model_file_path",
                                  "Stan_cpp_user_header",
                                  "Stan_cpp_flags",
+                                 "BayesMVP_AVX_version_of_Stan_model",
                                  "stanc_args",
                                  "make_args",
                                  "n_nuisance_override",
@@ -148,7 +153,10 @@ fn_sample_model_in_fresh_R_process <-  function(arguments,
 
         ##
         model_options <-  options()
-        model_options <-  model_options[substr(names(model_options), 1, 9) == "BayesMVP_"]
+        model_options <-  model_options[(substr(names(model_options), 1, 9) == "BayesMVP_") |
+                                        (substr(names(model_options), 1, 9) == "NicoStan.") |
+                                        (substr(names(model_options), 1, 9) == "NicoStan_") |
+                                        (names(model_options) == "files_of_a_fit_in_pieces_of_BayesMVP")]
         parent_rng <-  capture_rng()
         parent_libpath <-  .libPaths()
         parent_working_dir <-  getwd()
@@ -436,6 +444,9 @@ fn_sample_model_in_fresh_R_process <-  function(arguments,
                                     "process."),
                              call. = FALSE)
                 })
+                if (inherits(output$init_object$bs_model, "StanModel")) {
+                        attr(output$init_object$bs_model, ".nicostan_session_token") <- paste(Sys.getpid(), tempdir(), sep = "|")
+                }
 
                 ## Keep the post-fit state exact even if BridgeStan construction changes R's RNG in future.
                 restore_rng(snapshot = child_rng)

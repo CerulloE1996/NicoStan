@@ -104,12 +104,12 @@ inline stan::return_type_t<T_C_raw> nico_log_det_jac_of_cuts_from_raw_diffs(
     if (softplus == 1) {
         //// (log_inv_logit(r) and, for the reverse pass, inv_logit(-r), with BayesMVP's SIMD kernels)
         std::vector<double> log_inv_logit_of_r(r, r + n_differences);
-        nico::math::k_log_inv_logit(log_inv_logit_of_r.data(), static_cast<int>(n_differences));
+        nico::math::nico_inplace_log_inv_logit(log_inv_logit_of_r.data(), static_cast<int>(n_differences));
         //// (added in index order, so that the sum does not depend on where the buffer sits in memory)
         for (std::size_t i = 0; i < n_differences; i++) log_det_J += log_inv_logit_of_r[i];
         if (keep_the_derivatives) {
             for (std::size_t i = 0; i < n_differences; i++) d_r[i] = -r[i];
-            nico::math::k_inv_logit(d_r, static_cast<int>(n_differences));
+            nico::math::nico_inplace_inv_logit(d_r, static_cast<int>(n_differences));
         }
     } else {
         //// (added in index order, so that the sum does not depend on where the buffer sits in memory)
@@ -189,7 +189,7 @@ using nico::math::nico_raw_C_to_C_log_det_J_lp;
 
 
 // ===========================================================================================================
-// ---- Multi-width NicoSIMD::k_* kernels for ordered fixed-cutpoint bivariate model log-posterior and cutpoints ----
+// ---- Multi-width NicoSIMD::nico_inplace_* kernels for ordered fixed-cutpoint bivariate model log-posterior and cutpoints ----
 //      (supports AVX-512, AVX2, ARM64 NEON via SIMDe, and Scalar)
 // ===========================================================================================================
 
@@ -402,8 +402,8 @@ nico_construct_C(const T_C_raw& C_raw,
         if (K > 1) {
             std::vector<double> inc(K - 1);
             for (int j = 0; j < K - 1; j++) inc[j] = C_raw_ref.coeff(j + 1);
-            if (softplus == 1) k_log1p_exp(inc.data(), K - 1);
-            else               k_exp(inc.data(), K - 1);
+            if (softplus == 1) nico_inplace_log1p_exp(inc.data(), K - 1);
+            else               nico_inplace_exp(inc.data(), K - 1);
             for (int k = 1; k < K; k++) C_out.coeffRef(k) = C_out.coeffRef(k - 1) + inc[k - 1];
         }
         return C_out;
@@ -423,10 +423,10 @@ nico_construct_C(const T_C_raw& C_raw,
             if (softplus == 1) deriv[j] = rk;
         }
         if (softplus == 1) {
-            k_log1p_exp(inc.data(), K - 1);
-            k_inv_logit(deriv, K - 1);
+            nico_inplace_log1p_exp(inc.data(), K - 1);
+            nico_inplace_inv_logit(deriv, K - 1);
         } else {
-            k_exp(inc.data(), K - 1);
+            nico_inplace_exp(inc.data(), K - 1);
             for (int j = 0; j < K - 1; j++) deriv[j] = inc[j];
         }
         double c_val = stan::math::value_of(C_raw_ref.coeff(0));
@@ -658,9 +658,9 @@ nico_ord_biv_fixedthr_model_lp(
         }
         if (softplus == 1) {
             for (int i = 0; i < n_diffs; i++) d_craw[i] = -diff_tmp[i];
-            k_log_inv_logit(diff_tmp, n_diffs);
+            nico_inplace_log_inv_logit(diff_tmp, n_diffs);
             for (int i = 0; i < n_diffs; i++) total += diff_tmp[i];
-            if constexpr (craw1_var || craw2_var) k_inv_logit(d_craw, n_diffs);
+            if constexpr (craw1_var || craw2_var) nico_inplace_inv_logit(d_craw, n_diffs);
         } else {
             for (int i = 0; i < n_diffs; i++) {
                 total += diff_tmp[i];

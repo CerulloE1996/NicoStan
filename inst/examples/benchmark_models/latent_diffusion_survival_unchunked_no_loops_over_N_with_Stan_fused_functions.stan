@@ -8,7 +8,7 @@
 // i.e. a log baseline hazard that varies smoothly around its long-run level mu_x and returns to it with rate
 // kappa per year (as kappa -> 0, the random walk used for the Cox baseline hazard in practice, e.g. INLA). On the
 // M-step Euler grid of [0, t_max] (dt = t_max / M): x at the M + 1 grid points from the standard normal
-// innovations w (non-centred; w is the nuisance block, declared first), and subject n's hazard linear in t within
+// innovations w (non-centred; w is the nuisance block, named with nuisance_params), and subject n's hazard linear in t within
 // each grid cell, equal to exp(x_k + covariates[n] * beta) at the grid points. With g_k = exp(x_k) the baseline
 // hazard at grid point k and C_k its cumulative (trapezoid) up to grid point k, for t[n] in cell k (lower grid
 // point k, fraction f_n of the cell, time tau_n into it):
@@ -75,7 +75,7 @@ transformed data {
 
 
 parameters {
-    vector[M] w;                             // standard normal innovations of the path, declared first
+    vector[M] w;                             // standard normal innovations of the path (the nuisance block)
     real x_0;                                // log baseline hazard at diagnosis (per year)
     real mu_x;                               // long-run log baseline hazard (per year)
     real<lower=0> kappa;                     // rate of return to mu_x (per year)

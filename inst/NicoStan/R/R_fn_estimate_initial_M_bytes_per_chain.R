@@ -7,7 +7,7 @@
 ## autodiff tape, its stacks, the temporary containers and the parameter and gradient copies). It is measured, not modelled,
 ## so it applies to any Stan model compiled for BridgeStan:
 ##
-##   for each repeat, in a FRESH child R process (callr), pinned to one CPU:
+##   for each repeat, in a FRESH child R process (callr), with its inherited CPU set:
 ##     1. load the compiled model and the data with bridgestan;
 ##     2. evaluate the log density once WITHOUT the gradient (propto = FALSE, i.e. on doubles, with no autodiff), which loads
 ##        the code and data pages but leaves the autodiff arena and stacks untouched;
@@ -30,9 +30,9 @@
 ## The result is a lower value of the memory touched: pages that are already resident before the reset and are reused by the
 ## gradient are not counted (the data rows, heap temporaries freed after step 2 that malloc_trim(0) cannot return because they
 ## share a page with live memory, and R's own free memory). The peak (VmHWM) and VmRSS come from the kernel's resident-memory
-## counters, which on Linux 6.2 and later are updated in per-CPU batches of max(32, 2 x online CPUs) pages, so the transient part
-## is known to within about one batch (128 KiB with up to 16 CPUs, 1.5 MiB with 192); pinning the child to one CPU keeps the error
-## to one batch. The resident growth is read from /proc/self/smaps_rollup, which walks the page tables and is exact.
+## counters, which on Linux 6.2 and later are updated in per-CPU batches of max(32, 2 x online CPUs) pages.
+## A process may move between CPUs, so more than one batch can affect the transient reading.
+## The resident growth is read from /proc/self/smaps_rollup, which walks the page tables and is exact.
 ##
 ## Linux only (it reads /proc/self/status and /proc/self/smaps_rollup and writes /proc/self/clear_refs). If the kernel does not
 ## allow the peak to be reset, only the resident growth is used and the method records this; that misses temporary containers
@@ -47,7 +47,7 @@
 #' Measure the memory touched by one log_density_gradient in the current (fresh) R process
 #'
 #' Runs in a fresh child R process (its enclosing environment is baseenv(), so every non-base function is called with its
-#' namespace). Pins the process to one CPU, loads the model and data with bridgestan, chooses the evaluation point, evaluates
+#' namespace). Loads the model and data with bridgestan, chooses the evaluation point, evaluates
 #' the log density once without the gradient, releases the free heap memory, resets the peak resident memory, runs one
 #' log_density_gradient and returns the resident growth plus the transient part of the peak.
 #'
@@ -129,35 +129,8 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         }
 
         ##
-        ## ---- pin this process to the CPU it is running on (the kernel's per-CPU counter batches then add at most one batch of
-        ##      error to each reading); /proc/self/stat field 39 is the CPU last run on (0-based), mcaffinity() is 1-based:
-        ##
-        CPU_affinity_before_pinning <-  tryCatch( expr  = parallel::mcaffinity(),
-                                                  error = function(condition) NULL)
+        ## ---- preserve the result field without restricting this child to a CPU:
         pinned_CPU_index <-  NA_real_
-        ##
-        if (length(x = CPU_affinity_before_pinning) > 1) {
-
-              process_stat_line <-  readLines(con = "/proc/self/stat", warn = FALSE)[1]
-              process_stat_fields <-  strsplit(x = sub(pattern = "^.*\\) ", replacement = "", x = process_stat_line), split = " ", fixed = TRUE)[[1]]
-              current_CPU_index <-  suppressWarnings(as.numeric(process_stat_fields[37])) + 1
-              ##
-              pinned_CPU_index <-  if (isTRUE(current_CPU_index %in% CPU_affinity_before_pinning)) {
-                    current_CPU_index
-              } else {
-                    CPU_affinity_before_pinning[1]
-              }
-              ##
-              pinned_CPU_affinity <-  tryCatch( expr  = parallel::mcaffinity(affinity = pinned_CPU_index),
-                                                error = function(condition) NULL)
-              if (!identical( x = as.numeric(pinned_CPU_affinity),
-                              y = as.numeric(pinned_CPU_index))) pinned_CPU_index <-  NA_real_
-
-        } else if (length(x = CPU_affinity_before_pinning) == 1) {
-
-              pinned_CPU_index <-  CPU_affinity_before_pinning
-
-        }
         ##
         ## ---- the package that provides the free heap release (NicoStan) is loaded first, as in a real run (this also loads
         ##      RcppParallel's TBB library before the model's):
@@ -187,9 +160,37 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
         ##
         ## ---- load the compiled model and the data:
         ##
-        bridgestan_model <-  bridgestan::StanModel$new( lib  = model_so_file,
-                                                        data = json_file_path,
-                                                        seed = initial_values_seed)
+        ## (bridgestan.cpp:64-66 writes "construct(<the whole data JSON>, <seed>) failed with exception: <e.what()>";
+        ##  R cuts an error message at 8170 characters, so for a large data set the cause, e.what(), was cut off
+        ##  after the JSON. The JSON is dropped here, so the cause is always shown, as in
+        ##  R_fn_seconds_per_lp_grad_call_and_L_and_N_iter_of_each_timed_call.R:139-142.)
+        bridgestan_model <-  tryCatch(bridgestan::StanModel$new( lib  = model_so_file,
+                                                                 data = json_file_path,
+                                                                 seed = initial_values_seed),
+                                      error = function(construct_error) {
+                                            ## (R may already have cut conditionMessage() at 8170 characters, inside the
+                                            ##  JSON, when bridgestan's stop() raised it; so the whole message is read again
+                                            ##  from bridgestan's own construct, as R_fn_seconds_per_lp_grad...R:128-134 does,
+                                            ##  and the one shown is conditionMessage() only if that call itself fails)
+                                            whole_message <-  tryCatch({
+                                                  construction <-  .C( "bs_model_construct_R",
+                                                                       as.character(readChar(json_file_path,
+                                                                                             file.info(json_file_path)$size,
+                                                                                             useBytes = TRUE)),
+                                                                       as.integer(initial_values_seed),
+                                                                       ptr_out  = raw(8),
+                                                                       err_msg  = as.character(""),
+                                                                       err_ptr  = raw(8),
+                                                                       PACKAGE  = tools::file_path_sans_ext(basename(model_so_file)))
+                                                  construction$err_msg
+                                            }, error = function(e) conditionMessage(construct_error))
+                                            message_without_the_data <-  sub("(?s)^construct\\(.*?\\)\\s*failed with",
+                                                                             "construct(<the data>) failed with",
+                                                                             whole_message,
+                                                                             perl = TRUE)
+                                            stop(paste0("BridgeStan could not construct the model ", model_so_file, ": ",
+                                                        message_without_the_data), call. = FALSE)
+                                      })
         ##
         ## ---- a library built with auto_chunking = TRUE: N and N_chunks set in this process (a setting of the
         ##      parent process is not seen here), the same chunks as the data's chunk_size, before the gradient
@@ -615,7 +616,7 @@ fn_measure_one_gradient_memory_in_this_process <-  function( model_so_file,
 #' current (fresh) R process
 #'
 #' Runs in a fresh child R process (its enclosing environment is baseenv(), so every non-base function is
-#' called with its namespace). Pins the process to one CPU, evaluates the log density and gradient of the
+#' called with its namespace). Evaluates the log density and gradient of the
 #' built-in model once with Rcpp_wrapper_fn_lp_grad() of the package that provides the built-in models' C++
 #' code (gradient_package_name, i.e. BayesMVP: NicoStan's own compiled code evaluates Stan models only). This
 #' loads the code and data pages; the model's workspace is allocated inside the call and freed when it
@@ -696,40 +697,8 @@ fn_measure_one_gradient_memory_of_built_in_model_in_this_process <-  function( M
         }
 
         ##
-        ## ---- pin this process to the CPU it is running on (the kernel's per-CPU counter batches then add at
-        ##      most one batch of error to each reading); /proc/self/stat field 39 is the CPU last run on
-        ##      (0-based), mcaffinity() is 1-based:
-        ##
-        CPU_affinity_before_pinning <-  tryCatch( expr  = parallel::mcaffinity(),
-                                                  error = function(condition) NULL)
+        ## ---- preserve the result field without restricting this child to a CPU:
         pinned_CPU_index <-  NA_real_
-        ##
-        if (length(x = CPU_affinity_before_pinning) > 1) {
-
-              process_stat_line <-  readLines(con = "/proc/self/stat", warn = FALSE)[1]
-              process_stat_line_after_name <-  sub(pattern = "^.*\\) ", replacement = "", x = process_stat_line)
-              process_stat_fields <-  strsplit(x = process_stat_line_after_name, split = " ", fixed = TRUE)[[1]]
-              current_CPU_index <-  suppressWarnings(as.numeric(process_stat_fields[37])) + 1
-              ##
-              pinned_CPU_index <-  if (isTRUE(current_CPU_index %in% CPU_affinity_before_pinning)) {
-                    current_CPU_index
-              } else {
-                    CPU_affinity_before_pinning[1]
-              }
-              ##
-              pinned_CPU_affinity <-  tryCatch( expr  = parallel::mcaffinity(affinity = pinned_CPU_index),
-                                                error = function(condition) NULL)
-              if (!identical(x = as.numeric(pinned_CPU_affinity), y = as.numeric(pinned_CPU_index))) {
-
-                    pinned_CPU_index <-  NA_real_
-              }
-
-
-        } else if (length(x = CPU_affinity_before_pinning) == 1) {
-
-              pinned_CPU_index <-  CPU_affinity_before_pinning
-
-        }
         ##
         ## ---- the package that provides the free heap release (NicoStan) is loaded first, as in a real run:
         ##
@@ -949,7 +918,7 @@ fn_locate_free_heap_release_function <-  function() {
 #' gradient on the full data uses in one chain. This is the starting value of M_bytes/chain, from which
 #' [fn_compute_initial_N_chunks()] chooses the starting number of chunks.
 #'
-#' For each repeat, a fresh child R process, pinned to one CPU, loads the model and the data with bridgestan, evaluates the log
+#' For each repeat, a fresh child R process loads the model and the data with bridgestan, evaluates the log
 #' density once without the gradient (this loads the code and data pages but does not use the autodiff tape), runs gc() and
 #' returns the free heap memory to the kernel (malloc_trim(0)), resets its peak resident memory (by writing "5" to
 #' /proc/self/clear_refs), reads its resident memory (Rss of /proc/self/smaps_rollup), runs one log_density_gradient, and
@@ -973,8 +942,8 @@ fn_locate_free_heap_release_function <-  function() {
 #'     gradient, and the first arena block), which matters only for very small data.
 #'   \item Precision: the peak (VmHWM) and VmRSS come from the kernel's resident-memory counters, which on Linux 6.2 and later
 #'     are updated in per-CPU batches of max(32, 2 x online CPUs) pages (128 KiB with up to 16 CPUs, 1.5 MiB with 192 CPUs),
-#'     so the transient part is known to within about one batch; the child process is pinned to one CPU so that the error does
-#'     not grow with the number of CPUs it runs on. The resident growth, from /proc/self/smaps_rollup, is exact.
+#'     so more than one batch can affect the transient reading if the child moves between CPUs.
+#'     The resident growth, from /proc/self/smaps_rollup, is exact.
 #'   \item The tape of a Stan model can depend on the evaluation point, through the branches of the model code. Points far in
 #'     the tails (e.g. random values on (-2, 2) for every unconstrained parameter) can take more expensive branches than the
 #'     points the sampler visits (for the LC_MVP_bin_PartialLog_v5 model (6 binary tests), 1.1 to 2.4 times the memory at zero
@@ -1493,7 +1462,7 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file,
 #' as one chunk. This is the M_bytes/chain from which [fn_compute_burnin_n_threads_WCP_and_num_chunks()] and
 #' [fn_compute_initial_N_chunks()] choose the threads and chunks of a built-in model.
 #'
-#' For each repeat, a fresh child R process, pinned to one CPU, evaluates the log density and gradient once with
+#' For each repeat, a fresh child R process evaluates the log density and gradient once with
 #' BayesMVP's Rcpp_wrapper_fn_lp_grad() (BayesMVP provides the built-in models' C++ code; NicoStan's own compiled
 #' code evaluates Stan models only), with the chunk count of Model_args_as_Rcpp_List set to 1, runs gc()
 #' and returns the free heap memory to the kernel (malloc_trim(0)), resets its peak resident memory (by writing
@@ -1504,7 +1473,7 @@ fn_estimate_initial_M_bytes_per_chain <-  function( model_so_file,
 #' max(0, VmHWM - VmRSS) of the second evaluation. The value returned is the median over the repeats.
 #'
 #' Limits of the measurement, in addition to those of [fn_estimate_initial_M_bytes_per_chain()] (a lower value
-#' for pages reused without being returned to the kernel; the peak known to within about one batch of the
+#' for pages reused without being returned to the kernel; the peak affected by batching of the
 #' kernel's resident-memory counters; Linux only):
 #' \itemize{
 #'   \item It includes the copies that Rcpp_wrapper_fn_lp_grad() makes of its inputs (the main and nuisance

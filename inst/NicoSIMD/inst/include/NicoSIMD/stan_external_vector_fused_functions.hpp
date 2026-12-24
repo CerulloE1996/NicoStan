@@ -50,13 +50,13 @@ inline auto nico_##NAME(const T& input,                                         
                         std::ostream* /*pstream__*/) {                                           \
                                                                                                                 \
     return nico::math::varmat_apply<nico::math::derivative_values::NEEDED>(input,           \
-        [](const double* x, int n, double* y) { nico::math::v_##NAME(x, n, y); },              \
+        [](const double* x, int n, double* y) { nico::math::nico_copy_##NAME(x, n, y); },              \
         [](const double* x, const double* y, int n, double* d) { nico::math::d_##NAME(x,y,n,d); }, KERNEL); \
                                                                                                                 \
 }                                                        \
 }                                                                 \
 using nico::math::nico_##NAME;
-#define BMVP_VECTOR_KERNEL(NAME) [](double* x, int n) { nico::math::k_##NAME(x,n); }
+#define BMVP_VECTOR_KERNEL(NAME) [](double* x, int n) { nico::math::nico_inplace_##NAME(x,n); }
 BMVP_VARMAT(Phi, operand, BMVP_VECTOR_KERNEL(Phi))
 BMVP_VARMAT(log_Phi, operand, BMVP_VECTOR_KERNEL(log_Phi))
 BMVP_VARMAT(inv_Phi, result, BMVP_VECTOR_KERNEL(inv_Phi))
@@ -137,14 +137,14 @@ inline auto normal_interval(const A& lower,
     if (upper.size()!=n || uniform.size()!=n) throw std::invalid_argument("nico_normal_interval: vector lengths differ");
     Eigen::Matrix<double, -1, 1> p_lower(n), p_upper(n), mass(n);
     for (int i=0; i<n; i++) { p_lower[i]=operand_value(lower,i); p_upper[i]=operand_value(upper,i); }
-    k_Phi(p_lower.data(),n); k_Phi(p_upper.data(),n);
+    nico_inplace_Phi(p_lower.data(),n); nico_inplace_Phi(p_upper.data(),n);
     Eigen::Matrix<double, -1, -1> output(n,2);
     for (int i=0; i<n; i++) {
         mass[i]=p_upper[i]-p_lower[i];
         output(i,0)=p_lower[i]+mass[i]*operand_value(uniform,i);
         output(i,1)=mass[i];
     }
-    k_inv_Phi(output.col(0).data(),n); k_log(output.col(1).data(),n);
+    nico_inplace_inv_Phi(output.col(0).data(),n); nico_inplace_log(output.col(1).data(),n);
     if constexpr (!(differentiable_operand<A> || differentiable_operand<B> || differentiable_operand<U>)) return output;
     else {
         auto a=stan::math::to_arena(lower), b=stan::math::to_arena(upper), u=stan::math::to_arena(uniform);
@@ -220,7 +220,7 @@ inline auto normal_binary(const B& bound,
         retain_unfused=retain_unfused || uv<1e-12 || uv>1.0-1e-12;
     }
     if(retain_unfused) return normal_binary_unfused(bound,uniform,outcome);
-    k_Phi(cdf.data(),n);
+    nico_inplace_Phi(cdf.data(),n);
     Eigen::Matrix<double, -1, -1> output(n,2);
     for(int i=0;i<n;i++) {
         const double p=cdf[i], y=operand_value(outcome,i), s=y+(y-1.0);
@@ -229,7 +229,7 @@ inline auto normal_binary(const B& bound,
         output(i,0)=y*p+(y-p)*s*operand_value(uniform,i);
         output(i,1)=mass[i];
     }
-    k_inv_Phi(output.col(0).data(),n); k_log(output.col(1).data(),n);
+    nico_inplace_inv_Phi(output.col(0).data(),n); nico_inplace_log(output.col(1).data(),n);
     if constexpr (!(differentiable_operand<B> || differentiable_operand<U>)) return output;
     else {
         auto b=stan::math::to_arena(bound),u=stan::math::to_arena(uniform),y=stan::math::to_arena(outcome);

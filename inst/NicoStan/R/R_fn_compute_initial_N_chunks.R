@@ -7,16 +7,19 @@
 ##
 ##   N_threads                  = N_chains * N_threads/chain
 ##   N_active_threads/L3        = min( N_threads/core * N_cores/L3 ,  ceil(N_threads / N_L3) )
-##   S_target                   = S_L3 / N_active_threads/L3                              (autodiff (Stan) gradients)
+##   S_target                   = S_L3 / N_active_threads/L3                              (autodiff L3 share, kept in S_target_bytes)
 ##                              = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (manual gradients)
-##   N_chunks                   = 2^ceil( log2( max( ceil(M_bytes/chain / S_target), N_threads/chain ) ) )
+##   S_L2_share                 = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (autodiff starting-chunk target)
+##   N_chunks                   = 2^ceil( log2( max( ceil(M_bytes/chain / S_L2_share), N_threads/chain ) ) )   (autodiff)
+##                              = 2^ceil( log2( max( ceil(M_bytes/chain / S_target),   N_threads/chain ) ) )   (manual)
 ##
-## i.e. the threads are spread evenly over the L3 caches (at most every hardware thread of an L3 is active), an autodiff gradient
-## shares its L3 with the other active threads of that L3, and a manual gradient shares the L2 of its core with its SMT sibling
-## when more threads than cores are active on that L3. N_chunks is always 1 or a power of two, and at least N_threads/chain (a
-## power of two), so that within-chain parallel threads receive equal numbers of chunks.
+## i.e. the threads are spread evenly over the L3 caches (at most every hardware thread of an L3 is active); both an autodiff
+## gradient (while still computing and returning the L3 share in S_target_bytes for callers that size N1-N5 from L3) and a
+## manual gradient size their starting chunks to the L2 of their core, shared with an SMT sibling when more threads than
+## cores are active on that L3. N_chunks is always 1 or a power of two, and at least N_threads/chain (a power of two), so
+## that within-chain parallel threads receive equal numbers of chunks.
 ##
-## The cache topology (number of L3 caches, cores per L3, threads per core and the L3 and L2 sizes) is read from Linux sysfs
+## The cache topology (number of L3 caches, cores per L3, threads per core and the L3, L2 and L1 data sizes) is read from Linux sysfs
 ## (/sys/devices/system/cpu/cpu*/cache/index*/{level,type,size,shared_cpu_list} and
 ## /sys/devices/system/cpu/cpu*/topology/thread_siblings_list); every hardware quantity can also be given as an argument, which
 ## then replaces the value read from sysfs (and is required on other operating systems). The thread topology (cores and threads
@@ -156,7 +159,7 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
         if (!identical(x = Sys.info()[["sysname"]], y = "Linux") || !dir.exists(paths = sysfs_CPU_directory)) {
               stop(paste0("fn_read_CPU_cache_topology_from_sysfs: the cache topology is read from Linux sysfs (", sysfs_CPU_directory,
                           "), which is not available on this system. Supply N_L3_caches, N_cores_per_L3, N_threads_per_core, ",
-                          "L3_cache_size_bytes and L2_cache_size_bytes as arguments instead."))
+                          "L3_cache_size_bytes, L2_cache_size_bytes and L1_cache_size_bytes as arguments instead."))
         }
         ##
         fn_read_first_line <-  function(file_path) {
@@ -222,7 +225,7 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 
                     cache_level <-  suppressWarnings(as.numeric(fn_read_first_line(file_path = file.path(cache_index_directory, "level"))))
                     ##
-                    if (is.na(x = cache_level) || !(cache_level %in% c(2, 3))) next
+                    if (is.na(x = cache_level) || !(cache_level %in% c(1, 2, 3))) next
                     ##
                     cache_rows[[length(x = cache_rows) + 1]] <-
                           data.frame( CPU_id                  = CPU_id,
@@ -360,11 +363,38 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 
         }
         ##
+        ## ---- L1 data caches: size per instance (type == "Data" only):
+        ##
+        L1_cache_table <-  cache_table[cache_table$cache_level == 1 & cache_table$cache_type == "Data", , drop = FALSE]
+        ##
+        if (nrow(x = L1_cache_table) > 0) {
+
+              L1_cache_table <-  L1_cache_table[!duplicated(x = L1_cache_table$shared_CPU_list_string), , drop = FALSE]
+              ##
+              L1_cache_size_bytes_each_instance <-  sapply( X = L1_cache_table$cache_size_string,
+                                                            FUN = fn_parse_sysfs_cache_size_bytes)
+              L1_cache_size_bytes <-  min(L1_cache_size_bytes_each_instance)
+              ##
+              if (length(x = unique(x = L1_cache_size_bytes_each_instance)) > 1) {
+                    topology_notes <-  c(topology_notes,
+                                         paste0( "L1 data caches have different sizes; the smallest (",
+                                                 L1_cache_size_bytes / 1024,
+                                                 " KiB) is used"))
+              }
+
+        } else {
+
+              L1_cache_size_bytes <-  NA_real_
+              topology_notes <-  c(topology_notes, "no L1 data cache was found in sysfs")
+
+        }
+        ##
         return(list( N_L3_caches                = N_L3_caches,
                      N_cores_per_L3             = N_cores_per_L3,
                      N_threads_per_core         = N_threads_per_core,
                      L3_cache_size_bytes        = unname(obj = L3_cache_size_bytes),
                      L2_cache_size_bytes        = unname(obj = L2_cache_size_bytes),
+                     L1_cache_size_bytes        = unname(obj = L1_cache_size_bytes),
                      N_cores                    = N_cores,
                      N_hardware_threads         = length(x = online_CPU_ids),
                      thread_topology_available  = thread_topology_available,
@@ -385,16 +415,18 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 #' \preformatted{
 #'   N_threads            = N_chains * N_threads/chain
 #'   N_active_threads/L3  = min( N_threads/core * N_cores/L3 , ceil(N_threads / N_L3) )
-#'   S_target             = S_L3 / N_active_threads/L3                              (gradient_type = "autodiff")
+#'   S_target             = S_L3 / N_active_threads/L3                              (gradient_type = "autodiff", L3 share kept in S_target_bytes)
 #'                        = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (gradient_type = "manual")
-#'   N_chunks             = 2^ceil( log2( max( ceil(M_bytes/chain / S_target), N_threads/chain ) ) )
+#'   S_L2_share           = S_L2 / max(1, N_active_threads/L3 / N_cores/L3)         (gradient_type = "autodiff", starting-chunk target)
+#'   N_chunks             = 2^ceil( log2( max( ceil(M_bytes/chain / S_L2_share), N_threads/chain ) ) )   (autodiff)
+#'                        = 2^ceil( log2( max( ceil(M_bytes/chain / S_target),   N_threads/chain ) ) )   (manual)
 #' }
 #'
-#' i.e. the smallest number of chunks for which one chunk of one chain fits in the share of the cache available to its thread:
-#' the L3 share for autodiff (Stan) gradients, whose tape does not fit in L2 at useful chunk sizes, and the L2 of the core
-#' (shared with an SMT sibling when more threads than cores are active on an L3) for manual gradients. N_chunks is rounded up
-#' to the next power of two (always 1 or a power of two), at least N_threads/chain, so that the within-chain threads receive
-#' equal numbers of chunks.
+#' i.e. the smallest number of chunks for which one chunk of one chain fits in the share of the L2 cache available to its
+#' thread (shared with an SMT sibling when more threads than cores are active on an L3), for both autodiff (Stan) gradients
+#' (while S_target_bytes keeps the L3 share for callers that size N1-N5) and manual gradients. N_chunks is rounded up to the
+#' next power of two (always 1 or a power of two), at least N_threads/chain, so that the within-chain threads receive equal
+#' numbers of chunks.
 #'
 #' The number of L3 caches, cores per L3, threads per core and the L3 and L2 sizes are read from Linux sysfs when not given;
 #' any of them given as an argument replaces the value read from sysfs (on other operating systems all the quantities needed
@@ -414,11 +446,12 @@ fn_read_CPU_cache_topology_from_sysfs_each_time <-  function( sysfs_CPU_director
 #' @param N_threads_per_core Number of hardware threads per core, i.e. 2 with SMT / hyper-threading (default: read from sysfs).
 #' @param L3_cache_size_bytes Size of one L3 cache in bytes (default: read from sysfs).
 #' @param L2_cache_size_bytes Size of the L2 cache of one core in bytes (default: read from sysfs).
+#' @param L1_cache_size_bytes Size of the L1 data cache of one core in bytes (default: read from sysfs).
 #' @param sysfs_CPU_directory The sysfs CPU directory read for the quantities not given (default "/sys/devices/system/cpu").
 #' @return A list with N_chunks and every intermediate quantity: N_chunks_for_one_chunk_to_fit_S_target, M_bytes_per_chain,
 #'   bytes_per_chunk_at_N_chunks, gradient_type, N_chains, N_threads_per_chain, N_threads, N_L3_caches, N_cores_per_L3,
-#'   N_threads_per_core, L3_cache_size_bytes, L2_cache_size_bytes, N_active_threads_per_L3, S_target_bytes,
-#'   hardware_value_source (for each hardware quantity, "argument", "sysfs" or "not given (not used)") and topology_notes.
+#'   N_threads_per_core, L3_cache_size_bytes, L2_cache_size_bytes, L1_cache_size_bytes, N_active_threads_per_L3, S_target_bytes,
+#'   S_L1_share_bytes, hardware_value_source (for each hardware quantity, "argument", "sysfs" or "not given (not used)") and topology_notes.
 #' @examples
 #' ## Stan gradient of the LC_MVP_bin_PartialLog_v5 model at N = 50,000 (19,152 bytes per individual, so
 #' ## M_bytes/chain = 957.6e6) on a CPU with 12 L3 caches of 32 MiB,
@@ -450,6 +483,7 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                                           N_threads_per_core = NULL,
                                           L3_cache_size_bytes = NULL,
                                           L2_cache_size_bytes = NULL,
+                                          L1_cache_size_bytes = NULL,
                                           sysfs_CPU_directory = "/sys/devices/system/cpu"
 ) {
 
@@ -493,10 +527,11 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                                   N_cores_per_L3       = N_cores_per_L3,
                                   N_threads_per_core   = N_threads_per_core,
                                   L3_cache_size_bytes  = L3_cache_size_bytes,
-                                  L2_cache_size_bytes  = L2_cache_size_bytes)
+                                  L2_cache_size_bytes  = L2_cache_size_bytes,
+                                  L1_cache_size_bytes  = L1_cache_size_bytes)
         ##
         hardware_value_names_needed <-  c("N_L3_caches", "N_cores_per_L3", "N_threads_per_core",
-                                          if (gradient_type == "autodiff") "L3_cache_size_bytes" else "L2_cache_size_bytes")
+                                          if (gradient_type == "autodiff") c("L3_cache_size_bytes", "L2_cache_size_bytes") else "L2_cache_size_bytes")
         ##
         ## (each hardware quantity given as an argument is checked before anything is read from sysfs):
         for (hardware_value_name in names(x = hardware_values)) {
@@ -562,12 +597,26 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                                         ceiling(N_threads / hardware_values$N_L3_caches))
         ##
         if (gradient_type == "autodiff") {
-              S_target_bytes <-  hardware_values$L3_cache_size_bytes / N_active_threads_per_L3
+              S_target_bytes   <-  hardware_values$L3_cache_size_bytes / N_active_threads_per_L3
+              S_L2_share_bytes <-  hardware_values$L2_cache_size_bytes / max(1, N_active_threads_per_L3 / hardware_values$N_cores_per_L3)
+              S_L1_share_bytes <-  if (is.finite(x = hardware_values$L1_cache_size_bytes)) {
+                    hardware_values$L1_cache_size_bytes / max(1, N_active_threads_per_L3 / hardware_values$N_cores_per_L3)
+              } else {
+                    NA_real_
+              }
+              S_chunk_bytes    <-  S_L2_share_bytes
         } else {
-              S_target_bytes <-  hardware_values$L2_cache_size_bytes / max(1, N_active_threads_per_L3 / hardware_values$N_cores_per_L3)
+              S_target_bytes   <-  hardware_values$L2_cache_size_bytes / max(1, N_active_threads_per_L3 / hardware_values$N_cores_per_L3)
+              S_L2_share_bytes <-  S_target_bytes
+              S_L1_share_bytes <-  if (is.finite(x = hardware_values$L1_cache_size_bytes)) {
+                    hardware_values$L1_cache_size_bytes / max(1, N_active_threads_per_L3 / hardware_values$N_cores_per_L3)
+              } else {
+                    NA_real_
+              }
+              S_chunk_bytes    <-  S_target_bytes
         }
         ##
-        N_chunks_for_one_chunk_to_fit_S_target <-  ceiling(M_bytes_per_chain / S_target_bytes)
+        N_chunks_for_one_chunk_to_fit_S_target <-  ceiling(M_bytes_per_chain / S_chunk_bytes)
         ##
         ## N_chunks <-  N_threads_per_chain * ceiling(max( N_chunks_for_one_chunk_to_fit_S_target,
         ##                                                 N_threads_per_chain) / N_threads_per_chain)
@@ -586,25 +635,18 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
         ##
         ## ---- one-line summary:
         ##
-        S_target_description <-  if (gradient_type == "autodiff") {
-              paste0("S_L3 ", formatC( x = hardware_values$L3_cache_size_bytes / 1024^2,
-                                       format = "f",
-                                       digits = 2), " MiB / ",
-                     N_active_threads_per_L3, " active threads per L3")
-        } else {
-              paste0("S_L2 ", formatC( x = hardware_values$L2_cache_size_bytes / 1024,
-                                       format = "f",
-                                       digits = 0), " KiB / max(1, ",
-                     N_active_threads_per_L3, " active threads per L3 / ", hardware_values$N_cores_per_L3, " cores per L3)")
-        }
+        S_target_description <-  paste0("S_L2 ", formatC( x = hardware_values$L2_cache_size_bytes / 1024,
+                                                          format = "f",
+                                                          digits = 0), " KiB / max(1, ",
+                                        N_active_threads_per_L3, " active threads per L3 / ", hardware_values$N_cores_per_L3, " cores per L3)")
         ##
         message(colourise(paste0("initial N_chunks = ", N_chunks,
                                  " (", gradient_type, " gradient; M_bytes/chain = ", formatC(x = M_bytes_per_chain / 1e6, format = "f", digits = 1),
                                  " MB; N_threads = ", N_threads, " = ", N_chains, " chains x ", N_threads_per_chain,
-                                 " thread(s) per chain; S_target = ", formatC( x = S_target_bytes / 1024^2,
-                                                                               format = "f",
-                                                                               digits = 3),
-                                 " MiB = ", S_target_description, "; ceil(M_bytes/chain / S_target) = ",
+                                 " thread(s) per chain; S_chunk = ", formatC( x = S_chunk_bytes / 1024,
+                                                                              format = "f",
+                                                                              digits = 1),
+                                 " KiB = ", S_target_description, "; ceil(M_bytes/chain / S_chunk) = ",
                                  N_chunks_for_one_chunk_to_fit_S_target, ")"), "cyan",
                           bg = NULL))
         ##
@@ -627,8 +669,12 @@ fn_compute_initial_N_chunks <-  function( M_bytes_per_chain,
                      N_threads_per_core                      = hardware_values$N_threads_per_core,
                      L3_cache_size_bytes                     = hardware_values$L3_cache_size_bytes,
                      L2_cache_size_bytes                     = hardware_values$L2_cache_size_bytes,
+                     L1_cache_size_bytes                     = hardware_values$L1_cache_size_bytes,
                      N_active_threads_per_L3                 = N_active_threads_per_L3,
                      S_target_bytes                          = S_target_bytes,
+                     S_L2_share_bytes                        = S_L2_share_bytes,
+                     S_L1_share_bytes                        = S_L1_share_bytes,
+                     S_chunk_bytes                           = S_chunk_bytes,
                      hardware_value_source                   = hardware_value_source,
                      topology_notes                          = topology_notes))
 

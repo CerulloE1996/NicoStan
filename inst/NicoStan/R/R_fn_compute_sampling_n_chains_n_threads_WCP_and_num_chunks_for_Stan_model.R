@@ -476,7 +476,12 @@ fn_compute_sampling_n_chains_n_threads_WCP_and_num_chunks_for_Stan_model <-  fun
                         (is.null(Stan_data_list$N_blocks) ||
                          identical(as.integer(Stan_data_list$N_blocks),
                                    as.integer(Stan_data_list_of_lp_grad_timing$N_blocks))) &&
-                        inherits(x = init_object$bs_model, what = "StanModel") &&
+                        inherits(init_object$bs_model, "StanModel") &&
+                        identical(attr(init_object$bs_model, ".nicostan_session_token", exact = TRUE), paste(Sys.getpid(), tempdir(), sep = "|")) &&
+                        is.raw(init_object$bs_model$.__enclos_env__$private$model) &&
+                        !all(init_object$bs_model$.__enclos_env__$private$model == as.raw(0L)) &&
+                        is.character(init_object$bs_model$.__enclos_env__$private$lib_name) &&
+                        is.loaded("bs_model_construct_R", PACKAGE = init_object$bs_model$.__enclos_env__$private$lib_name) &&
                         identical(normalizePath(init_object$bs_model$.__enclos_env__$private$lib,
                                                 mustWork = FALSE),
                                   normalizePath(model_so_file, mustWork = FALSE))) {

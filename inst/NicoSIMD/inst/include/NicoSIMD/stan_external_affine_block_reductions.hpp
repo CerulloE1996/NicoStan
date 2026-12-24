@@ -38,7 +38,7 @@ inline stan::return_type_t<T_beta, T_scale, T_z> nico_log_sum_exp_of_affine_pred
     stan::math::check_finite(function, "affine predictor", eta);
     const double shift = eta.maxCoeff();
     Eigen::Matrix<double, -1, 1> probabilities = eta.array() - shift;
-    nico::math::k_exp(probabilities.data(), static_cast<int>(n));
+    nico::math::nico_inplace_exp(probabilities.data(), static_cast<int>(n));
     const double total = probabilities.sum();
     const double value = shift + std::log(total);
 
@@ -408,7 +408,7 @@ inline auto nico_log_sum_exp_of_indexed_affine_predictor_in_segments(
         stan::math::check_finite(function, "affine predictor", probabilities);
         const double shift = probabilities.maxCoeff();
         probabilities.array() -= shift;
-        nico::math::k_exp(probabilities.data(), length);
+        nico::math::nico_inplace_exp(probabilities.data(), length);
         const double total = probabilities.sum();
         results[b] = shift + std::log(total);
         if constexpr (!stan::is_constant_all<T_beta, T_scale, T_z>::value) probabilities /= total;
@@ -591,7 +591,7 @@ nico_normal_affine_recurrence_log_scale_joint_lpdf(
     stan::math::check_finite(function, "log scale", inverse_scale.matrix());
     double value = include_log_scale ? nico::math::sum_in_a_fixed_order(inverse_scale.data(), n) : 0.0;
     if constexpr (!propto) value -= n * 0.91893853320467274178;
-    nico::math::k_exp(inverse_scale.data(), static_cast<int>(n));
+    nico::math::nico_inplace_exp(inverse_scale.data(), static_cast<int>(n));
     Eigen::Map<Eigen::Array<double, -1, 1>> residual(buffers.residual_terms.data(), n);
     if constexpr (stan::is_eigen<T_mu>::value) {
         residual = (stan::math::value_of(y_ref).array() - stan::math::value_of(mu_ref).array()) * inverse_scale;

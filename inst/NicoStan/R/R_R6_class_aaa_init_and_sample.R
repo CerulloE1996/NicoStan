@@ -1364,7 +1364,10 @@ MVP_model <- R6Class("MVP_model",
                                                     FALSE,
                                               Hessian_metric_offdiagonal_shrinkage = "adaptive",
                                               ##
-                                              run_in_fresh_R_process = TRUE
+                                              run_in_fresh_R_process = TRUE,
+                                              ##
+                                              burnin_save_path = NULL,
+                                              burnin_reuse_path = NULL
                                               ##
                                              ) {
 
@@ -1537,6 +1540,8 @@ MVP_model <- R6Class("MVP_model",
                             self$result <-       R_fn_sample_model(   
                                                             init_object = self$init_object,
                                                             run_in_fresh_R_process = run_in_fresh_R_process,
+                                                            burnin_save_path = burnin_save_path,
+                                                            burnin_reuse_path = burnin_reuse_path,
 ##
                         ## ---- burn-in adaptation settings:
 ##

@@ -77,7 +77,7 @@ transformed data {
 
 
 parameters {
-    vector[T] h_std;              // standard normal nuisance block, declared first
+    vector[T] h_std;              // standard normal nuisance block (named with nuisance_params)
     real mu;                      // mean log volatility
     real<lower=-1, upper=1> phi;  // persistence of volatility
     real<lower=0> sigma;          // white noise shock scale

@@ -168,7 +168,7 @@ nico_prop_hazards_log_lik_w_piecewise_baseline(
     //// ---- the linear predictor, its exp (BayesMVP's kernel, in place)
     const Eigen::Matrix<double, -1, 1> linear_predictor = X_values * beta_values;
     Eigen::Matrix<double, -1, 1> exp_of_the_linear_predictor = linear_predictor;
-    nico::math::k_exp(exp_of_the_linear_predictor.data(), n);
+    nico::math::nico_inplace_exp(exp_of_the_linear_predictor.data(), n);
 
     //// ---- the baseline cumulative hazard and hazard at each subject's time, run of subjects by run (one run
     ////      per cell present), with the run's grid values the same numbers for the whole run; the sum of exp of
@@ -202,7 +202,7 @@ nico_prop_hazards_log_lik_w_piecewise_baseline(
         first = end;
     }
     Eigen::Matrix<double, -1, 1> log_h_0_at_t = h_0_at_t;
-    nico::math::k_log(log_h_0_at_t.data(), n);
+    nico::math::nico_inplace_log(log_h_0_at_t.data(), n);
     const double value = event_values.dot(linear_predictor + log_h_0_at_t)
                          - exp_of_the_linear_predictor.dot(H_0_at_t);
 

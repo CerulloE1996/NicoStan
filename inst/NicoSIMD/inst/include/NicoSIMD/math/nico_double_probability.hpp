@@ -486,6 +486,24 @@ inline double nico_inv_Phi_from_log_p_wo_checks(const double log_p,
 }
 
 
+inline double nico_inv_Phi_from_log_p(const double log_p,
+                                      const double log_1m_p) {
+
+    if (std::isnan(log_p) || std::isnan(log_1m_p) || log_p > 0.0 || log_1m_p > 0.0) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    if (log_p == -std::numeric_limits<double>::infinity() || log_1m_p == 0.0) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    if (log_1m_p == -std::numeric_limits<double>::infinity() || log_p == 0.0) {
+        return std::numeric_limits<double>::infinity();
+    }
+
+    return nico_inv_Phi_from_log_p_wo_checks(log_p, log_1m_p);
+
+}
+
+
 //// ---- normal log probabilities and derivatives:
 
 inline double nico_log_Phi(const double x) {

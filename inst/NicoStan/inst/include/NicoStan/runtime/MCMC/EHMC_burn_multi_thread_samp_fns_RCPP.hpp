@@ -1061,19 +1061,28 @@ public:
                           }
                           chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call =
                                 ((sizing % 2) == 1) ? &step_that_moves_no_value : nullptr;
-                          fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
-                                             Model_type,
-                                             force_autodiff,
-                                             force_PartialLog,
-                                             multi_attempts,
-                                             HMC_inputs[i].main_theta_vec(),
-                                             HMC_inputs[i].us_theta_vec(),
-                                             y_copies[i],
-                                             "all",
-                                             Model_args_copies[i],
-                                             Stan_model_as_cpp_struct,
-                                             LC_MVP_ws_structs_double_vec[i],
-                                             n_threads_WCP);
+                          //// (every grad_option the iterations call, each at every sizing gradient: "all"; and, with a
+                          ////  nuisance block, "main_only" (EHMC_main_sampler_fns.hpp:388, EHMC_adapt_M_Hessian_fns.hpp)
+                          ////  and "us_only" (EHMC_nuisance_sampler_fns.hpp:462), whose gradients take the buffer route of
+                          ////  lp_grad_model_selector.hpp:469-471 and flush their deferred densities in their own runs, so
+                          ////  every block they take is sized before the seal)
+                          const int n_grad_options_of_the_sizing = (Model_args_copies[i].n_nuisance > 0) ? 3 : 1;
+                          for (int grad_option_index = 0; grad_option_index < n_grad_options_of_the_sizing; grad_option_index++) {
+                                fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
+                                                   Model_type,
+                                                   force_autodiff,
+                                                   force_PartialLog,
+                                                   multi_attempts,
+                                                   HMC_inputs[i].main_theta_vec(),
+                                                   HMC_inputs[i].us_theta_vec(),
+                                                   y_copies[i],
+                                                   (grad_option_index == 0) ? "all"
+                                                   : ((grad_option_index == 1) ? "main_only" : "us_only"),
+                                                   Model_args_copies[i],
+                                                   Stan_model_as_cpp_struct,
+                                                   LC_MVP_ws_structs_double_vec[i],
+                                                   n_threads_WCP);
+                          }
                     }
                     chain_ws_of_the_sizing.chunk_local_leapfrog_step_of_this_gradient_call = nullptr;
                     Stan_model_as_cpp_struct.nicostan_bs_seal_the_workspace_of_the_chain();
@@ -1120,7 +1129,7 @@ public:
               ////  first when multi_attempts can fall back to it, the call's own form last, then sealed, once, at the first
               ////  interval of burn-in; every later interval finds it sealed; anything made or sized after the seal throws, Rule 0)
               if (LC_MVP_ws_structs_double_vec[i].empty() || !LC_MVP_ws_structs_double_vec[i][0].sealed) {
-                    for (int sizing = ((multi_attempts && !force_PartialLog) ? 0 : 1); sizing < 2; sizing++) {
+                    for (int sizing = ((multi_attempts && !force_PartialLog && (Model_type != "latent_trait")) ? 0 : 1); sizing < 2; sizing++) {
                           fn_lp_grad_InPlace(HMC_inputs[i].lp_and_grad_outs(),
                                              Model_type,
                                              force_autodiff,

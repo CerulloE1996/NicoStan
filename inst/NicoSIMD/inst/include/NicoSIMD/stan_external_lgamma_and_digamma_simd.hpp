@@ -12,9 +12,9 @@
 //      A vector with a lane outside 1e-300 < x < 1e300 (0, negative, inf, NaN, subnormal), and the values after
 //      the last full vector, go to the scalar lgamma_r / Stan's digamma.
 //
-//      k_lgamma(p, n):                          lgamma of n values, in place
-//      k_lgamma_and_digamma<true>(x, n, lg, dg): lgamma and digamma of n values
-//      k_lgamma_and_digamma<false>(x, n, lg, dg): lgamma only (dg not written)
+//      nico_inplace_lgamma(p, n):                          lgamma of n values, in place
+//      nico_copy_lgamma_and_digamma<true>(x, n, lg, dg): lgamma and digamma of n values
+//      nico_copy_lgamma_and_digamma<false>(x, n, lg, dg): lgamma only (dg not written)
 //
 #include "stan_external_functions.hpp"
 #include "math/nico_double_exp_log.hpp"
@@ -189,7 +189,7 @@ static constexpr int LGDG_TAIL_IN_SIMD_FROM_WITH_DIGAMMA = 4;
 static constexpr int LGDG_TAIL_IN_SIMD_FROM_LGAMMA_ONLY = 6;
 
 template <bool with_digamma>
-inline void k_lgamma_and_digamma_with_tail_rule(const double* x,
+inline void nico_copy_lgamma_and_digamma_with_tail_rule(const double* x,
                                                 const int n,
                                                 double* lgamma_of_x,
                                                 double* digamma_of_x,
@@ -242,27 +242,27 @@ inline void k_lgamma_and_digamma_with_tail_rule(const double* x,
 }
 
 template <bool with_digamma>
-inline void k_lgamma_and_digamma(const double* x,
+inline void nico_copy_lgamma_and_digamma(const double* x,
                                  const int n,
                                  double* lgamma_of_x,
                                  double* digamma_of_x) {
 
-    k_lgamma_and_digamma_with_tail_rule<with_digamma>(x, n, lgamma_of_x, digamma_of_x,
+    nico_copy_lgamma_and_digamma_with_tail_rule<with_digamma>(x, n, lgamma_of_x, digamma_of_x,
                                                       with_digamma ? LGDG_TAIL_IN_SIMD_FROM_WITH_DIGAMMA
                                                                    : LGDG_TAIL_IN_SIMD_FROM_LGAMMA_ONLY);
 
 }
 
-inline void k_lgamma(double* p,
+inline void nico_inplace_lgamma(double* p,
                      const int n) {
 
-    k_lgamma_and_digamma<false>(p, n, p, nullptr);
+    nico_copy_lgamma_and_digamma<false>(p, n, p, nullptr);
 
 }
 
 // ---- log(x) and log1m(y) = log1p(-y) of n values into out: full vectors in SIMD, the last values (fewer than
 //      the SIMD width) with the scalar double-precision kernels, with no buffer
-inline void k_log_into(const double* x,
+inline void nico_copy_log_into(const double* x,
                        const int n,
                        double* out) {
 
@@ -276,7 +276,7 @@ inline void k_log_into(const double* x,
 
 }
 
-inline void k_log1m_into(const double* y,
+inline void nico_copy_log1m_into(const double* y,
                          const int n,
                          double* out) {
 
@@ -294,7 +294,7 @@ inline void k_log1m_into(const double* y,
 
 // ---- log(y) and log1m(y) = log1p(-y) of the same n values in one pass (one load of each vector of y, the two
 //      kernels side by side), the last values with the scalar kernels
-inline void k_log_and_log1m_into(const double* y,
+inline void nico_copy_log_and_log1m_into(const double* y,
                                  const int n,
                                  double* log_y,
                                  double* log1m_y) {
@@ -318,7 +318,7 @@ inline void k_log_and_log1m_into(const double* y,
 // ---- for a short vector (at most 16 values in all): the logs of x_1 .. x_n (log_x) and of 1 - y_1 .. 1 - y_m
 //      (log1m_y) in the same SIMD vectors, no scalar calls. log1m(y) = log(u) + ((1 - u) - y) / u with u = 1 - y
 //      rounded (the rounding error of u to first order, as nico_log1p_1_double_precision); either n or m may be 0
-inline void k_log_and_log1m_short(const double* x,
+inline void nico_copy_log_and_log1m_short(const double* x,
                                   const int n,
                                   const double* y,
                                   const int m,
@@ -444,7 +444,7 @@ nico_lgamma(const T_x& x,
             std::ostream* /*pstream__*/) {
 
     Eigen::Matrix<double, -1, 1> result = x;
-    k_lgamma(result.data(), static_cast<int>(result.size()));
+    nico_inplace_lgamma(result.data(), static_cast<int>(result.size()));
     return result;
 
 }
@@ -460,7 +460,7 @@ nico_lgamma(const T_x& x,
     stan::arena_t<Eigen::Matrix<double, -1, 1>> x_values = x_arena.val();
     stan::arena_t<Eigen::Matrix<double, -1, 1>> lgamma_values(n);
     stan::arena_t<Eigen::Matrix<double, -1, 1>> digamma_values(n);
-    k_lgamma_and_digamma<true>(x_values.data(), n, lgamma_values.data(), digamma_values.data());
+    nico_copy_lgamma_and_digamma<true>(x_values.data(), n, lgamma_values.data(), digamma_values.data());
     stan::arena_t<Eigen::Matrix<stan::math::var, -1, 1>> result = lgamma_values;
     stan::math::reverse_pass_callback([x_arena, result, digamma_values]() mutable {
         x_arena.adj().array() += result.adj().array() * digamma_values.array();

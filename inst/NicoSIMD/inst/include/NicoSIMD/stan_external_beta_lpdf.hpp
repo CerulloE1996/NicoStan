@@ -96,15 +96,15 @@ nico_beta_lpdf(const T_y& y,
         return 0.0;
     }
 
-    k_log_into(y_values.data(), N, log_y.data());
-    k_log1m_into(y_values.data(), N, log1m_y.data());
+    nico_copy_log_into(y_values.data(), N, log_y.data());
+    nico_copy_log1m_into(y_values.data(), N, log1m_y.data());
     constexpr bool lgamma_needed = stan::math::include_summand<propto__, T_alpha>::value
                                    || stan::math::include_summand<propto__, T_beta>::value
                                    || stan::math::include_summand<propto__, T_alpha, T_beta>::value;
     constexpr bool digamma_needed = !stan::is_constant_all<T_alpha, T_beta>::value;
     if constexpr (lgamma_needed || digamma_needed) {
         shapes_and_sum.segment(2 * N, N) = alpha_values + beta_values;
-        k_lgamma_and_digamma<digamma_needed>(shapes_and_sum.data(), 3 * N, lgamma_of_shapes.data(),
+        nico_copy_lgamma_and_digamma<digamma_needed>(shapes_and_sum.data(), 3 * N, lgamma_of_shapes.data(),
                                              digamma_of_shapes.data());
     }
     double log_prob = 0.0;

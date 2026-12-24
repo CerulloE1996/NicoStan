@@ -487,6 +487,97 @@ R_fn_verify_auto_chunking_library_abi <-  function(model_so_file,
 
               },
               x = getLoadedDLLs())
+        ##
+        ## ---- Before the library is loaded: every read of Stan's tape in it must go through a TLS descriptor, as in every
+        ##      model library this package builds now. A library kept from an earlier build may have been made without
+        ##      -mtls-dialect=gnu2, and each read of its tape is then a function call. On Linux x86-64 only, where the
+        ##      build adds the flag. The file is read at every call, whether it is loaded already or not. The option holds
+        ##      the size and the times of each file that passed, named by its path, only to stop where a library still
+        ##      loaded has had its file replaced ---------------------------------------------------------------------------------
+        ##
+        libraries_that_passed <-  getOption("NicoStan.libraries_whose_tape_was_checked")
+        information_of_the_file <-  file.info(library_path, extra_cols = FALSE)
+        this_library <-  paste(sprintf("%.0f", information_of_the_file$size),
+                               sprintf("%.9f", as.numeric(information_of_the_file$mtime)),
+                               sprintf("%.9f", as.numeric(information_of_the_file$ctime)))
+        names(this_library) <-  library_path
+        is_an_entry_of_this_path <-  names(libraries_that_passed) == library_path
+        if (length(library_loaded) > 0L && any(is_an_entry_of_this_path) &&
+            !any(libraries_that_passed[is_an_entry_of_this_path] == this_library)) {
+                stop("Auto-chunking library check: ", library_path,
+                     " is no longer the file this R session loaded. Restart R, so that the new file is loaded.")
+        }
+        if (Sys.info()[["sysname"]] == "Linux" && Sys.info()[["machine"]] == "x86_64") {
+
+                name_of_the_tape <-  "AutodiffStackSingleton[^[:space:]]*9instance_E"
+                relocations <-  system2(command = "readelf",
+                                        args = c("-Wr", shQuote(library_path)),
+                                        stdout = TRUE)
+                symbols <-  system2(command = "readelf",
+                                    args = c("-Ws", shQuote(library_path)),
+                                    stdout = TRUE)
+                symbols_of_the_tape <-  grep(pattern = paste0("[[:space:]]TLS[[:space:]].*", name_of_the_tape, "$"),
+                                             x = symbols,
+                                             value = TRUE)
+                if (!is.null(attr(relocations, "status")) || !is.null(attr(symbols, "status")) ||
+                    length(symbols_of_the_tape) == 0L) {
+                        stop("Auto-chunking library check: the thread-local symbol of Stan's tape could not be read in ",
+                             library_path, ".")
+                }
+                fields <-  do.call(what = rbind,
+                                   args = strsplit(x = gsub(pattern = "^[[:space:]]+",
+                                                            replacement = "",
+                                                            x = symbols_of_the_tape),
+                                                   split = "[[:space:]]+"))
+                ## (a tape bound inside the library has no name in its relocation, only its thread-local offset, in hex)
+                offsets_of_the_tape <-  sub(pattern = "^0+([[:xdigit:]])",
+                                            replacement = "\\1",
+                                            x = tolower(fields[, 2L]))
+                is_bound_in_the_library <-  fields[, 7L] != "UND"
+                offsets_without_a_name <-  list()
+                for (kind_of_relocation in c("R_X86_64_TLSDESC", "R_X86_64_TPOFF64")) {
+
+                        lines_of_the_kind <-  grep(pattern = paste0("[[:space:]]", kind_of_relocation,
+                                                                    "[[:space:]]+[[:xdigit:]]+[[:space:]]*$"),
+                                                   x = relocations,
+                                                   value = TRUE)
+                        last_fields <-  sub(pattern = "^.*[[:space:]]([[:xdigit:]]+)[[:space:]]*$",
+                                            replacement = "\\1",
+                                            x = tolower(lines_of_the_kind))
+                        offsets_without_a_name[[kind_of_relocation]] <-  sub(pattern = "^0+([[:xdigit:]])",
+                                                                             replacement = "\\1",
+                                                                             x = last_fields)
+
+                }
+                lines_that_name_the_tape <-  grep(pattern = name_of_the_tape,
+                                                  x = relocations,
+                                                  value = TRUE)
+                lines_with_a_descriptor <-  grep(pattern = "[[:space:]]R_X86_64_TLSDESC[[:space:]]",
+                                                 x = lines_that_name_the_tape,
+                                                 value = TRUE)
+                has_a_descriptor <-  is_bound_in_the_library &
+                      offsets_of_the_tape %in% offsets_without_a_name[["R_X86_64_TLSDESC"]]
+                for (s in seq_len(nrow(fields))) {
+
+                        named_in_a_line <-  grepl(pattern = paste0(" ", fields[s, 8L], " "),
+                                                  x = paste0(lines_with_a_descriptor, " "),
+                                                  fixed = TRUE)
+                        has_a_descriptor[s] <-  has_a_descriptor[s] || any(named_in_a_line)
+
+                }
+                if (length(lines_that_name_the_tape) != length(lines_with_a_descriptor) ||
+                    any(is_bound_in_the_library &
+                        offsets_of_the_tape %in% offsets_without_a_name[["R_X86_64_TPOFF64"]]) ||
+                    !all(has_a_descriptor)) {
+                        stop("Auto-chunking library check: ", library_path,
+                             " does not read Stan's tape as a library built with -mtls-dialect=gnu2 does, the thread-local flag ",
+                             "of the model libraries NicoStan builds. Keep a copy of this file if it is needed, then remove it and ",
+                             "build the model again.")
+                }
+                options(NicoStan.libraries_whose_tape_was_checked = c(libraries_that_passed[!is_an_entry_of_this_path],
+                                                                      this_library))
+
+        }
         library_info <-  if (length(library_loaded) > 0L) {
               library_loaded[[1]]
         } else {
@@ -745,6 +836,13 @@ R_fn_auto_chunking_make_args <-  function(bridgestan_path,
                                            collapse = " "),
                                      "'"))
         }
+        ##
+        ## ---- The thread-local flag of the tape, as in every stock library (R_fn_bridge_memory.R:25-56). A builder that calls
+        ##      this function with the make arguments of a saved record never passes through
+        ##      R_fn_bridge_memory_compile_options(), which adds it to the others, and its libraries were built without
+        ##      it. Arguments that hold a thread-local flag already are left as they are --------------------------
+        ##
+        arguments <-  R_fn_bridge_memory_add_the_thread_local_flag_of_the_tape(make_args = arguments)
         inc_first <-  paste(
               c(
                     "-I", bundled_tree,
@@ -766,8 +864,9 @@ R_fn_auto_chunking_make_args <-  function(bridgestan_path,
                     value_given(key = "CPPFLAGS")),
               collapse = " ")
         return(c(
+              "STAN_THREADS=true",
               arguments[!grepl(
-                    pattern = "^(INC_FIRST|CPPFLAGS|NICOSTAN_AUTO_CHUNKING)=",
+                    pattern = "^(STAN_THREADS|INC_FIRST|CPPFLAGS|NICOSTAN_AUTO_CHUNKING)=",
                     x = arguments)],
               "NICOSTAN_AUTO_CHUNKING=true",
               paste0("INC_FIRST='", inc_first, "'"),
@@ -845,6 +944,7 @@ R_fn_build_auto_chunking_library <-  function(model_file,
                   "\"")
             stanc_make_arg <-  paste0("STANC=", bundled_stanc)
             args_vec <-  as.character(unlist(make_args))
+            args_vec <-  c("STAN_THREADS=true", args_vec[!grepl(pattern = "^STAN_THREADS=", x = args_vec)])
             ##
             ## ---- Inject -MMD into CPPFLAGS so the compiler emits exact .d header lists -------------------------------------------------
             ##
@@ -884,8 +984,16 @@ R_fn_build_auto_chunking_library <-  function(model_file,
             fingerprint_of_the_engine <-  sub(pattern = "^.*_auto_chunking_on_engine_([0-9a-f]+)_model[.]so$",
                                               replacement = "\\1",
                                               x = library_file)
+            ## (a held build, -DNICOSTAN_NUISANCE_INPUT_ENABLED, compiles BridgeStan's own code another way
+            ##  (bridgestan.cpp :629-671: the block's gradient straight into grad), so its object has a name of its own
+            ##  and is never linked into a build that is not held, nor the other way round)
+            name_of_a_held_object <-  ""
+            if (any(grepl(pattern = "NICOSTAN_NUISANCE_INPUT_ENABLED", x = args_vec, fixed = TRUE))) {
+                    name_of_a_held_object <-  "_nuisance_input"
+            }
             args_vec <-  c(args_vec, paste0("STAN_FLAG_AUTO_CHUNKING=_auto_chunking_engine_",
-                                            fingerprint_of_the_engine))
+                                            fingerprint_of_the_engine,
+                                            name_of_a_held_object))
             model_cpp_file <-  paste0(
                   tools::file_path_sans_ext(normalizePath(
                         path = model_file,
@@ -1101,8 +1209,33 @@ fn_n_nuisance_of_a_regular_library_of_auto_chunking_or_0 <-  function(init_objec
         if (is.null(n_held_in_chunks_main)) n_held_in_chunks_main <-  0
         # if (init_object$bs_model$param_unc_num() == init_object$n_params_main) return(0)
         # return(init_object$n_nuisance)
-        if ((init_object$bs_model$param_unc_num() == init_object$n_params_main) && (n_held_in_chunks_main == 0)) return(0)
-        if (init_object$bs_model$param_unc_num() == init_object$n_params_main) return(n_held_in_chunks_main)
+        bs_tok <-  paste(Sys.getpid(), tempdir(), sep = "|")
+        bs_cand <-  init_object$bs_model
+        bs_lib <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$lib_name, error = function(e) NULL) else NULL
+        bs_ptr <-  if (inherits(bs_cand, "StanModel")) tryCatch(bs_cand$.__enclos_env__$private$model, error = function(e) NULL) else NULL
+        bs_live_ok <-  inherits(bs_cand, "StanModel") &&
+                       identical(attr(bs_cand, ".nicostan_session_token", exact = TRUE), bs_tok) &&
+                       is.raw(bs_ptr) && (length(bs_ptr) == 8L) && !all(bs_ptr == as.raw(0L)) &&
+                       is.character(bs_lib) && (length(bs_lib) == 1L) && is.loaded("bs_model_construct_R", PACKAGE = bs_lib)
+        bs_model_live <-  if (bs_live_ok) {
+              bs_cand
+        } else {
+              bs_json_fp <-  init_object$json_file_path
+              if (is.null(bs_json_fp) || identical(bs_json_fp, "")) bs_json_fp <-  init_object$Model_args_as_Rcpp_List$json_file_path
+              bs_so_fp <-  init_object$model_so_file
+              if (is.null(bs_so_fp) || identical(bs_so_fp, "")) bs_so_fp <-  init_object$Model_args_as_Rcpp_List$model_so_file
+              bs_rebuilt <-  R_fn_create_BridgeStan_model(lib = bs_so_fp,
+                                                          data = bs_json_fp,
+                                                          seed = 123L,
+                                                          stanc_args = NULL,
+                                                          make_args = NULL,
+                                                          auto_chunking = isTRUE(init_object$auto_chunking))
+              attr(bs_rebuilt, ".nicostan_session_token") <-  bs_tok
+              bs_rebuilt
+        }
+        n_unc_bs <-  bs_model_live$param_unc_num()
+        if ((n_unc_bs == init_object$n_params_main) && (n_held_in_chunks_main == 0)) return(0)
+        if (n_unc_bs == init_object$n_params_main) return(n_held_in_chunks_main)
         return(init_object$n_nuisance + n_held_in_chunks_main)
 
 }

@@ -210,19 +210,9 @@ static std::atomic<long long> g_n_load{0};
 #include "MVP_functions/CLC_MVOP_lp_grad_decl.hpp"
 
 
-//// --------- BayesMVP includes - Latent trait model fns
-#include "LC_LT_functions/LC_LT_manual_grad_calc_fns.hpp"
-#include "LC_LT_functions/LC_LT_log_scale_grad_calc_fns.hpp"
-#include "LC_LT_functions/LC_LT_lp_grad_AD_fns.hpp"
-#include "LC_LT_functions/LC_LT_lp_grad_MD_AD_fns.hpp" 
-// #include "LC_LT_functions/LC_LT_lp_grad_log_scale_MD_AD_fns.hpp" //// bookmark - (LT_b's not currently working)
-////
-#pragma GCC push_options
-#pragma GCC optimize ("O1")
-#include "LC_LT_functions/LC_LT_lp_grad_log_scale_MD_AD_fns.hpp"
-#pragma GCC pop_options
-////
-#include "LC_LT_functions/LT_LC_lp_grad_multi_attempts.hpp"
+//// --------- BayesMVP includes - Latent trait model fns (their bodies compile in their own unit, BayesMVP's
+//// src/LC_LT_lp_grad.cpp, as the CLC_MVOP bodies do in CLC_MVOP_lp_grad.cpp)
+#include "LC_LT_functions/LC_LT_lp_grad_decl.hpp"
 
     
 #endif
@@ -2638,11 +2628,12 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     const Model_fn_args_struct Model_args_as_cpp_struct  = convert_R_List_to_Model_fn_args_struct(Model_args_as_Rcpp_List); //// read-only
     const EHMC_fn_args_struct  EHMC_args_as_cpp_struct   = convert_R_List_EHMC_fn_args_struct(EHMC_args_as_Rcpp_List);
     const EHMC_Metric_struct   EHMC_Metric_as_cpp_struct = convert_R_List_EHMC_Metric_struct(EHMC_Metric_as_Rcpp_List); //// read-only
-    //// replicate these structs for thread-safety as we will be modifying them for burnin:
-    std::vector<Model_fn_args_struct> Model_args_as_cpp_struct_copies_R  = replicate_Model_fn_args_struct( Model_args_as_cpp_struct, n_threads_R); // read-only
+    //// ONE read-only copy of Model_args and of the metric, read by every sampling chain ([0]), in place of one copy a chain:
+    //// n_threads_R copies of a dense metric fill the L3 cache and RAM with the same numbers
+    std::vector<Model_fn_args_struct> Model_args_as_cpp_struct_copies_R  = replicate_Model_fn_args_struct( Model_args_as_cpp_struct, 1); // shared read-only [0]
     std::vector<EHMC_fn_args_struct>  EHMC_args_as_cpp_struct_copies_R   = replicate_EHMC_fn_args_struct( EHMC_args_as_cpp_struct, n_threads_R); // need to edit these !!
-    std::vector<EHMC_Metric_struct>   EHMC_Metric_as_cpp_struct_copies_R = replicate_EHMC_Metric_struct( EHMC_Metric_as_cpp_struct, n_threads_R); // read-only
-  
+    std::vector<EHMC_Metric_struct>   EHMC_Metric_as_cpp_struct_copies_R = replicate_EHMC_Metric_struct( EHMC_Metric_as_cpp_struct, 1); // shared read-only [0]
+
     ///// Traces:
     const int N = Model_args_as_cpp_struct.N;
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output; // = vec_of_mats<double>(n_params_main, n_iter_R, n_threads_R);
@@ -2650,13 +2641,9 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output_nuisance; // = vec_of_mats<double>(n_nuisance_to_track, n_iter_R, n_threads_R);
     std::vector<Eigen::Matrix<double, -1, -1>> trace_output_log_lik; // = vec_of_mats<double>(N, n_iter_R, n_threads_R);  //// possibly dummy
   
-    //// data copies:
-    std::vector<Eigen::Matrix<int, -1, -1>> y_copies_R = vec_of_mats<int>(y_Eigen_R.rows(),
-                                                                          y_Eigen_R.cols(),
-                                                                          n_threads_R);
-    for (int kk = 0; kk < n_threads_R; kk++) {
-       y_copies_R[kk] = y_Eigen_R;
-    }
+    //// ONE read-only copy of the data, read by every sampling chain ([0]):
+    std::vector<Eigen::Matrix<int, -1, -1>> y_copies_R(1);
+    y_copies_R[0] = y_Eigen_R;
     // const Eigen::Matrix<int, -1, -1> y_copy = y_Eigen_R;
 
     // warmUpThreads(n_threads_R);
@@ -2702,6 +2689,17 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
                                                        n_threads_WCP);
     const auto worker_constructed_time = std::chrono::steady_clock::now();
 
+    //// reset peak resident memory (VmHWM) right before the sampling chains start so stock and chunked report like-for-like RAM:
+#ifdef __linux__
+    {
+        std::FILE* clear_refs_file = std::fopen("/proc/self/clear_refs", "w");
+        if (clear_refs_file != nullptr) {
+            std::fputs("5\n", clear_refs_file);
+            std::fclose(clear_refs_file);
+        }
+    }
+#endif
+
     //// Call parallelFor:
     // tbb::task_arena arena(n_threads_R);
     // arena.execute([&]() {
@@ -2728,6 +2726,26 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
 
     const auto chains_done_time = std::chrono::steady_clock::now();
 
+    double sampling_peak_resident_mb = -1.0;
+    double sampling_end_resident_mb = -1.0;
+#ifdef __linux__
+    {
+        std::FILE* status_file = std::fopen("/proc/self/status", "r");
+        if (status_file != nullptr) {
+            char status_line[256];
+            while (std::fgets(status_line, sizeof(status_line), status_file) != nullptr) {
+                long kb = 0;
+                if (std::sscanf(status_line, "VmHWM: %ld kB", &kb) == 1) {
+                    sampling_peak_resident_mb = static_cast<double>(kb) / 1024.0;
+                } else if (std::sscanf(status_line, "VmRSS: %ld kB", &kb) == 1) {
+                    sampling_end_resident_mb = static_cast<double>(kb) / 1024.0;
+                }
+            }
+            std::fclose(status_file);
+        }
+    }
+#endif
+
  //// debug = TRUE: each iteration's own trajectory length and main-parameter proposal, copied
     //// before move_results_to_output() clears the chains' outputs:
     Eigen::Matrix<double, -1, -1> tau_main_ii_output;
@@ -2741,6 +2759,13 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
     ////  copy / store trace:
     Eigen::Matrix<double, -1, -1> p_jump_main_output;
     Eigen::Matrix<double, -1, -1> p_jump_nuisance_output;
+    //// each chain's LAST position (main and nuisance), written over the copies of the starting positions made before the
+    //// sampling (no new container), BEFORE move_results_to_output() clears the chains, so that a later sampling call can
+    //// continue the same chains with no burn-in:
+    for (int i = 0; i < n_threads_R; i++) {
+        theta_main_vectors_all_chains_output_to_R.col(i) = parallel_hmc_sampling.HMC_inputs[i].main_theta_vec();
+        theta_us_vectors_all_chains_output_to_R.col(i) = parallel_hmc_sampling.HMC_inputs[i].us_theta_vec();
+    }
     parallel_hmc_sampling.move_results_to_output(p_jump_main_output, p_jump_nuisance_output);
     //// (return_main_trace_to_R = FALSE: the main trace is freed here, after every chain has finished, so no
     ////  chain still being timed is interrupted by the release; element 1 of the result is then an empty list)
@@ -2785,7 +2810,9 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
                                //     Rcpp::Named("p_jump_nuisance") = p_jump_nuisance_output)
                                // );
  //// (the same list, built above, with the debug record)
-                               Rcpp::Named("sampling_diagnostics") = sampling_diagnostics
+                               Rcpp::Named("sampling_diagnostics") = sampling_diagnostics,
+                               Rcpp::Named("theta_main_last_position_of_each_chain") = theta_main_vectors_all_chains_output_to_R,
+                               Rcpp::Named("theta_us_last_position_of_each_chain") = theta_us_vectors_all_chains_output_to_R
                                );
 
     //// ---- where the sampling wall time went. Chain start/end times are relative to the start of parallelFor;
@@ -2843,6 +2870,15 @@ Rcpp::List Rcpp_fn_RcppParallel_EHMC_sampling( const int n_threads_R,
                       seconds_between(results_collected_time, converted_to_R_time),
                       seconds_between(sampling_call_start_time, converted_to_R_time));
         Rcpp::Rcout << timing_message;
+        if (sampling_peak_resident_mb >= 0.0 && n_threads_R > 0) {
+            char memory_message[256];
+            std::snprintf(memory_message, sizeof(memory_message),
+                          "sampling call memory: peak resident %.2f MB, per chain %.2f MB (end resident %.2f MB)\n",
+                          sampling_peak_resident_mb,
+                          sampling_peak_resident_mb / static_cast<double>(n_threads_R),
+                          sampling_end_resident_mb);
+            Rcpp::Rcout << memory_message;
+        }
         //// (the same seconds, returned to R as sampling_call_timing, so that a layout can be timed by the
         ////  seconds of its chains alone, without the setup of the call, which varies by seconds with many chains
         ////  at large N)

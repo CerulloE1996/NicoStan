@@ -46,7 +46,7 @@ data {
 
 
 parameters {
-    vector[N] eta;                            // standard normal nuisance block, declared first
+    vector[N] eta;                            // standard normal nuisance block (named with nuisance_params)
     real mu;                                  // constant mean of the latent log-odds
     real<lower=0> lengthscale;                // lengthscale of the squared-exponential covariance
     real<lower=0> sigma_f;                    // marginal standard deviation of the latent log-odds

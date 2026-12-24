@@ -12,7 +12,7 @@
 // locate the exact mode b* and curvature scale sigma* = (-g''(b*))^{-1/2} to machine precision, and a
 // 24-node probabilist Gauss-Hermite quadrature centered at (b*, sigma*) matches adaptive integration to ~1e-15
 // across the entire parameter space (including extreme tails and K = 63 thresholds).
-// Uses NicoSIMD's k_log_Phi / k_log_inv_logit / k_log1m_exp / k_exp kernels (AVX-512 on 8-lane hosts,
+// Uses NicoSIMD's nico_inplace_log_Phi / nico_inplace_log_inv_logit / nico_inplace_log1m_exp / nico_inplace_exp kernels (AVX-512 on 8-lane hosts,
 //// AVX2 on 4-lane hosts such as ALICE with zero AVX-512 instructions) and one reverse_pass_callback node.
 
 #if __has_include("stan_external_functions.hpp")
@@ -114,14 +114,14 @@ inline void eval_log_integrand(const double b,
         lS_buf[j] = -zj;
     }
     if (link == 1) {
-        nico::math::k_log_Phi(lF_buf, m);
-        nico::math::k_log_Phi(lS_buf, m);
+        nico::math::nico_inplace_log_Phi(lF_buf, m);
+        nico::math::nico_inplace_log_Phi(lS_buf, m);
         for (int j = 0; j < m; j++) {
             lf_buf[j] = -0.5 * z_buf[j] * z_buf[j] - HALF_LOG_TWO_PI;
         }
     } else {
-        nico::math::k_log_inv_logit(lF_buf, m);
-        nico::math::k_log_inv_logit(lS_buf, m);
+        nico::math::nico_inplace_log_inv_logit(lF_buf, m);
+        nico::math::nico_inplace_log_inv_logit(lS_buf, m);
         for (int j = 0; j < m; j++) {
             lf_buf[j] = lF_buf[j] + lS_buf[j];
         }
@@ -133,7 +133,7 @@ inline void eval_log_integrand(const double b,
         for (int j = 1; j < m; j++) {
             work_buf[j - 1] = (z_buf[j - 1] >= 0.0) ? (lS_buf[j] - lS_buf[j - 1]) : (lF_buf[j - 1] - lF_buf[j]);
         }
-        nico::math::k_log1m_exp(work_buf, m - 1);
+        nico::math::nico_inplace_log1m_exp(work_buf, m - 1);
         for (int j = 1; j < m; j++) {
             log_q_buf[j] = ((z_buf[j - 1] >= 0.0) ? lS_buf[j - 1] : lF_buf[j]) + work_buf[j - 1];
         }
@@ -148,8 +148,8 @@ inline void eval_log_integrand(const double b,
         r_own_buf[j] = lf_buf[j] - log_q_buf[j];
         r_nxt_buf[j] = lf_buf[j] - log_q_buf[j + 1];
     }
-    nico::math::k_exp(r_own_buf, m);
-    nico::math::k_exp(r_nxt_buf, m);
+    nico::math::nico_inplace_exp(r_own_buf, m);
+    nico::math::nico_inplace_exp(r_nxt_buf, m);
 
     double sum_dg_dz = 0.0;
     for (int j = 0; j < m; j++) {
@@ -314,14 +314,14 @@ nico_log_Set0_marginal_at_chosen_cutoffs(const T_x& x_chosen,
         }
     }
     if (use_probit_link == 1) {
-        nico::math::k_log_Phi(lF_24, N24);
-        nico::math::k_log_Phi(lS_24, N24);
+        nico::math::nico_inplace_log_Phi(lF_24, N24);
+        nico::math::nico_inplace_log_Phi(lS_24, N24);
         for (int idx = 0; idx < N24; idx++) {
             lf_24[idx] = -0.5 * z_24[idx] * z_24[idx] - detail::HALF_LOG_TWO_PI;
         }
     } else {
-        nico::math::k_log_inv_logit(lF_24, N24);
-        nico::math::k_log_inv_logit(lS_24, N24);
+        nico::math::nico_inplace_log_inv_logit(lF_24, N24);
+        nico::math::nico_inplace_log_inv_logit(lS_24, N24);
         for (int idx = 0; idx < N24; idx++) {
             lf_24[idx] = lF_24[idx] + lS_24[idx];
         }
@@ -336,7 +336,7 @@ nico_log_Set0_marginal_at_chosen_cutoffs(const T_x& x_chosen,
                     : (lF_24[base + j - 1] - lF_24[base + j]);
             }
         }
-        nico::math::k_log1m_exp(work_24, 24 * (m - 1));
+        nico::math::nico_inplace_log1m_exp(work_24, 24 * (m - 1));
         wi = 0;
         for (int i = 0; i < 24; i++) {
             const int base = i * m;
@@ -362,12 +362,12 @@ nico_log_Set0_marginal_at_chosen_cutoffs(const T_x& x_chosen,
             r_nxt_24[base + j] = lf_24[base + j] - log_q_24[qbase + j + 1];
         }
     }
-    nico::math::k_exp(r_own_24, N24);
-    nico::math::k_exp(r_nxt_24, N24);
+    nico::math::nico_inplace_exp(r_own_24, N24);
+    nico::math::nico_inplace_exp(r_nxt_24, N24);
     if constexpr (stan::is_var<T>::value) {
         if (use_probit_link != 1) {
-            nico::math::k_exp(lF_24, N24);
-            nico::math::k_exp(lS_24, N24);
+            nico::math::nico_inplace_exp(lF_24, N24);
+            nico::math::nico_inplace_exp(lS_24, N24);
         }
     }
 
@@ -400,7 +400,7 @@ nico_log_Set0_marginal_at_chosen_cutoffs(const T_x& x_chosen,
     for (int i = 0; i < 24; i++) {
         w_norm[i] = lw_terms[i] - max_lw;
     }
-    nico::math::k_exp(w_norm, 24);
+    nico::math::nico_inplace_exp(w_norm, 24);
     for (int i = 0; i < 24; i++) {
         sum_exp += w_norm[i];
     }
@@ -519,10 +519,10 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
             lS_buf[j] = -zj;
         }
         if (use_probit_link == 1) {
-            nico::math::k_log_Phi(lF_buf, 2 * m);  // batched [lF; lS]
+            nico::math::nico_inplace_log_Phi(lF_buf, 2 * m);  // batched [lF; lS]
             for (int j = 0; j < m; j++) lf_buf[j] = -0.5 * z_buf[j] * z_buf[j] - HALF_LOG_TWO_PI;
         } else {
-            nico::math::k_log_inv_logit(lF_buf, 2 * m);
+            nico::math::nico_inplace_log_inv_logit(lF_buf, 2 * m);
             for (int j = 0; j < m; j++) lf_buf[j] = lF_buf[j] + lS_buf[j];
         }
         log_q_buf[0] = lF_buf[0];
@@ -531,7 +531,7 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
             for (int j = 1; j < m; j++) {
                 work_buf[j - 1] = (z_buf[j - 1] >= 0.0) ? (lS_buf[j] - lS_buf[j - 1]) : (lF_buf[j - 1] - lF_buf[j]);
             }
-            nico::math::k_log1m_exp(work_buf, m - 1);
+            nico::math::nico_inplace_log1m_exp(work_buf, m - 1);
             for (int j = 1; j < m; j++) {
                 log_q_buf[j] = ((z_buf[j - 1] >= 0.0) ? lS_buf[j - 1] : lF_buf[j]) + work_buf[j - 1];
             }
@@ -540,7 +540,7 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
             r_own_buf[j] = lf_buf[j] - log_q_buf[j];
             r_nxt_buf[j] = lf_buf[j] - log_q_buf[j + 1];
         }
-        nico::math::k_exp(r_own_buf, 2 * m);  // batched [r_own; r_nxt]
+        nico::math::nico_inplace_exp(r_own_buf, 2 * m);  // batched [r_own; r_nxt]
         double sum_dg_dz = 0.0;
         double sum_d2 = -inv_v0;
         if (use_probit_link == 1) {
@@ -629,12 +629,12 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
         }
     }
     if (use_probit_link == 1) {
-        nico::math::k_log_Phi(lF_24, 2 * N24);
+        nico::math::nico_inplace_log_Phi(lF_24, 2 * N24);
         for (int idx = 0; idx < N24; idx++) {
             lf_24[idx] = -0.5 * z_24[idx] * z_24[idx] - HALF_LOG_TWO_PI;
         }
     } else {
-        nico::math::k_log_inv_logit(lF_24, 2 * N24);
+        nico::math::nico_inplace_log_inv_logit(lF_24, 2 * N24);
         for (int idx = 0; idx < N24; idx++) {
             lf_24[idx] = lF_24[idx] + lS_24[idx];
         }
@@ -649,7 +649,7 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
                     : (lF_24[base + j - 1] - lF_24[base + j]);
             }
         }
-        nico::math::k_log1m_exp(work_24, 24 * (m - 1));
+        nico::math::nico_inplace_log1m_exp(work_24, 24 * (m - 1));
         wi = 0;
         for (int i = 0; i < 24; i++) {
             const int base = i * m;
@@ -675,10 +675,10 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
             r_nxt_24[base + j] = lf_24[base + j] - log_q_24[qbase + j + 1];
         }
     }
-    nico::math::k_exp(r_own_24, 2 * N24);
+    nico::math::nico_inplace_exp(r_own_24, 2 * N24);
     if constexpr (need_grad) {
         if (use_probit_link != 1) {
-            nico::math::k_exp(lF_24, 2 * N24);
+            nico::math::nico_inplace_exp(lF_24, 2 * N24);
         }
     }
 
@@ -708,7 +708,7 @@ inline double eval_set0_marginal_fast_raw(const double* x_val,
 
     double w_norm[24];
     for (int i = 0; i < 24; i++) w_norm[i] = lw_terms[i] - max_lw;
-    nico::math::k_exp(w_norm, 24);
+    nico::math::nico_inplace_exp(w_norm, 24);
     double sum_exp = 0.0;
     for (int i = 0; i < 24; i++) sum_exp += w_norm[i];
     const double inv_sum = 1.0 / sum_exp;
