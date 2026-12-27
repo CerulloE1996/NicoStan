@@ -134,14 +134,24 @@ copy_json_with_worker_id <- function(original_path,
         base_path <- sub("\\.json$", "", original_path)
         new_path <- paste0(base_path, "_", ii, ".json")
         
-        # Copy the file to the new path - ATOMICALLY (temporary file + rename; see fn_write_file_atomically),
-        # since data_<md5>_<stream>.json sits in the shared stan_data folder and a concurrent fit with the same
-        # data and stream could otherwise read it half-copied:
-        if (file.exists(original_path)) {
+        # NicoStan publishes data_<digest>.json by rename, never by editing its bytes.
+        # Give a worker its own removable name for those same bytes. A later rename
+        # of either name leaves the other intact. Keep ordinary copies for caller-owned files.
+        if (!file.exists(original_path)) {
+          stop(paste("Original file doesn't exist:", original_path))
+        }
+        if (grepl("^data_[0-9a-f]{32}[.]json$", basename(original_path)) &&
+            identical(Sys.readlink(original_path), "")) {
+          fn_write_file_atomically(
+            target_file_path = new_path,
+            fn_write_to_temporary_file_path = function(temporary_file_path) {
+              if (!file.link(original_path, temporary_file_path)) {
+                stop("Cannot create worker name for Stan data: ", original_path)
+              }
+            })
+        } else {
           fn_copy_file_atomically( source_file_path = original_path,
                                    target_file_path = new_path)
-        } else {
-          stop(paste("Original file doesn't exist:", original_path))
         }
         
         return(new_path)

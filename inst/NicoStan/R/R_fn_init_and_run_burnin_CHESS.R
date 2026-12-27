@@ -2389,12 +2389,16 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   ## count and vectorisation); without that layout, one column (each coordinate on its own):
   fn_tau_initial_nuisance_positions <-  function() {
 
-          n_tests_us <-  if ((Model_type != "Stan") && is.matrix(y)) ncol(y) else NA_real_
+          n_tests_us <-  if ((Model_type != "Stan") && is.matrix(y)) {
+                if (!is.null(model_args_list$ghk_columns)) length(model_args_list$ghk_columns) else ncol(y)
+          } else {
+                NA_real_
+          }
           N_us       <-  if ((Model_type != "Stan") && is.matrix(y)) nrow(y) else NA_real_
           fn_layout_positions <-  get0(x = "fn_nuisance_chunk_layout_positions",
                                        mode = "function",
                                        inherits = TRUE)
-          if (is.finite(n_tests_us) && is.finite(N_us) && (N_us * n_tests_us == n_nuisance) &&
+          if (is.finite(n_tests_us) && (n_tests_us > 0) && is.finite(N_us) && (N_us * n_tests_us == n_nuisance) &&
               !is.null(fn_layout_positions)) {
               positions <-  fn_layout_positions( N = N_us,
                                                  n_tests = n_tests_us,

@@ -3046,13 +3046,92 @@ R_fn_sample_model  <-    function(      debug,
                     ##
                     ## ---- Process initial values BEFORE burnin:
                     ##
+                    u_raw_full_orig_by_chain <-  NULL
+                    if ((Model_type %in% c("CLC_MVOP", "CLC-MVOP")) &&
+                        isTRUE(model_args_list[["reduced_GHK"]]) &&
+                        is.list(init_lists_per_chain) && (length(init_lists_per_chain) > 0L)) {
+                          n_covs_full_init <-  if (!is.null(model_args_list$n_covariates_per_outcome_mat)) {
+                                model_args_list$n_covariates_per_outcome_mat
+                          } else {
+                                model_args_list$n_covs_per_outcome
+                          }
+                          n_free_beta_init <-  if (!is.null(model_args_list$n_free_beta_per_outcome)) {
+                                model_args_list$n_free_beta_per_outcome
+                          } else {
+                                n_covs_full_init
+                          }
+                          n_beta_full_init <-  if (!is.null(n_covs_full_init)) as.integer(sum(n_covs_full_init)) else NA_integer_
+                          n_beta_free_init <-  if (!is.null(n_free_beta_init)) as.integer(sum(n_free_beta_init)) else NA_integer_
+                          ghk_cols_init <-  model_args_list$ghk_columns
+                          n_ghk_init <-  length(ghk_cols_init)
+                          N_init <-  nrow(y)
+                          n_tests_init <-  ncol(y)
+                          u_raw_full_orig_by_chain <-  vector("list", length(init_lists_per_chain))
+                          for (kk in seq_along(init_lists_per_chain)) {
+                                if (!is.null(init_lists_per_chain[[kk]]$beta_vec) && !is.na(n_beta_free_init)) {
+                                      bv_in <-  as.numeric(init_lists_per_chain[[kk]]$beta_vec)
+                                      if (length(bv_in) == n_beta_free_init) {
+                                            init_lists_per_chain[[kk]]$beta_vec <-  bv_in
+                                      } else if (!is.na(n_beta_full_init) && (length(bv_in) == n_beta_full_init)) {
+                                            bv_compact <-  numeric(0L)
+                                            cursor_pos <-  0L
+                                            for (class_idx in seq_len(nrow(n_covs_full_init))) {
+                                                  for (test_idx in seq_len(ncol(n_covs_full_init))) {
+                                                        n_full_ct <-  as.integer(n_covs_full_init[class_idx, test_idx])
+                                                        n_free_ct <-  as.integer(n_free_beta_init[class_idx, test_idx])
+                                                        if (n_free_ct > n_full_ct) {
+                                                              stop("CLC_MVOP reduced_GHK init: n_free_beta_per_outcome exceeds n_covariates_per_outcome_mat.")
+                                                        }
+                                                        if (n_free_ct > 0L) {
+                                                              bv_compact <-  c(bv_compact, bv_in[cursor_pos + seq_len(n_free_ct)])
+                                                        }
+                                                        cursor_pos <-  cursor_pos + n_full_ct
+                                                  }
+                                            }
+                                            init_lists_per_chain[[kk]]$beta_vec <-  bv_compact
+                                      } else {
+                                            stop(paste0("CLC_MVOP reduced_GHK init: chain ", kk,
+                                                        " beta_vec length (", length(bv_in),
+                                                        ") matches neither compact (", n_beta_free_init,
+                                                        ") nor full (", n_beta_full_init, ")."))
+                                      }
+                                }
+                                if (!is.null(init_lists_per_chain[[kk]]$u_raw)) {
+                                      u_in <-  init_lists_per_chain[[kk]]$u_raw
+                                      is_full_u <-  if (is.matrix(u_in)) {
+                                            (nrow(u_in) == N_init) && (ncol(u_in) == n_tests_init)
+                                      } else {
+                                            is.null(dim(u_in)) && (length(u_in) == N_init * n_tests_init)
+                                      }
+                                      is_compact_u <-  if (is.matrix(u_in)) {
+                                            (nrow(u_in) == N_init) && (ncol(u_in) == n_ghk_init)
+                                      } else {
+                                            is.null(dim(u_in)) && (length(u_in) == N_init * n_ghk_init)
+                                      }
+                                      if (is_full_u) {
+                                            u_full_mat <-  matrix(as.numeric(u_in), nrow = N_init, ncol = n_tests_init)
+                                            u_raw_full_orig_by_chain[[kk]] <-  u_full_mat
+                                            init_lists_per_chain[[kk]]$u_raw <-
+                                                  if (n_ghk_init > 0L) u_full_mat[, ghk_cols_init, drop = FALSE] else matrix(0.0, nrow = N_init, ncol = 0L)
+                                      } else if (is_compact_u) {
+                                            init_lists_per_chain[[kk]]$u_raw <-  matrix(as.numeric(u_in), nrow = N_init, ncol = n_ghk_init)
+                                      } else {
+                                            stop(paste0("CLC_MVOP reduced_GHK init: chain ", kk,
+                                                        " u_raw shape/length (", length(u_in),
+                                                        ") matches neither full (", N_init, " x ", n_tests_init,
+                                                        ") nor compact (", N_init, " x ", n_ghk_init, ")."))
+                                      }
+                                }
+                          }
+                    }
                     ## ---- the chunk layout of the nuisance vector in the burn-in (built-in models): the
                     ##      burn-in's number of chunks and vectorisation, as the C++ reads them:
                     chunk_layout_of_nuisance_vector_in_burnin <-  NULL
                     if (Model_type != "Stan") {
+                          n_u_cols_burnin <-  if (!is.null(model_args_list$ghk_columns)) length(model_args_list$ghk_columns) else ncol(y)
                           chunk_layout_of_nuisance_vector_in_burnin <-
                                 list( N = nrow(y),
-                                      n_tests = ncol(y),
+                                      n_tests = n_u_cols_burnin,
                                       n_chunks = Model_args_as_Rcpp_List$Model_args_ints[4],
                                       vect_type = Model_args_as_Rcpp_List$Model_args_strings[1])
                     }
@@ -3911,6 +3990,12 @@ R_fn_sample_model  <-    function(      debug,
                             ## ---- Permute coefficient priors, X, covariate counts, baseline cases:
                             ##
                             if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
+                                  n_free_beta_orig_clc <-  if (!is.null(model_args_list$n_free_beta_per_outcome)) {
+                                        model_args_list$n_free_beta_per_outcome
+                                  } else {
+                                        model_args_list$n_covs_per_outcome
+                                  }
+                                  ghk_cols_orig_clc <-  model_args_list$ghk_columns
                                   if (!is.null(model_args_list$y_upper_when_interval_censored)) {
                                         model_args_list$y_upper_when_interval_censored <-
                                               model_args_list$y_upper_when_interval_censored[, test_perm, drop = FALSE]
@@ -3947,6 +4032,9 @@ R_fn_sample_model  <-    function(      debug,
                                   if (!is.null(model_args_list$n_covs_per_outcome) && is.matrix(model_args_list$n_covs_per_outcome)) {
                                         model_args_list$n_covs_per_outcome <-  model_args_list$n_covs_per_outcome[, test_perm, drop = FALSE]
                                   }
+                                  if (!is.null(model_args_list$n_free_beta_per_outcome) && is.matrix(model_args_list$n_free_beta_per_outcome)) {
+                                        model_args_list$n_free_beta_per_outcome <-  model_args_list$n_free_beta_per_outcome[, test_perm, drop = FALSE]
+                                  }
                                   for (beta_prior_field in c("prior_beta_mean", "prior_beta_sd")) {
                                         if (!is.null(model_args_list[[beta_prior_field]]) && is.list(model_args_list[[beta_prior_field]])) {
                                               model_args_list[[beta_prior_field]] <-  lapply(
@@ -3959,21 +4047,44 @@ R_fn_sample_model  <-    function(      debug,
                                   }
                                   ## Permute CLC initial values per chain:
                                   for (kk in 1:n_chains_burnin) {
-                                        if (!is.null(init_lists_per_chain[[kk]]$beta_vec) && !is.null(n_covs_orig_clc)) {
+                                        if (!is.null(init_lists_per_chain[[kk]]$beta_vec) && !is.null(n_free_beta_orig_clc)) {
                                               beta_vec_orig <-  as.numeric(init_lists_per_chain[[kk]]$beta_vec)
+                                              n_beta_free_orig <-  as.integer(sum(n_free_beta_orig_clc))
+                                              n_beta_full_orig <-  if (!is.null(n_covs_orig_clc)) as.integer(sum(n_covs_orig_clc)) else NA_integer_
                                               beta_blocks <-  vector("list", n_class)
                                               cursor_pos <-  0L
-                                              for (class_idx in seq_len(n_class)) {
-                                                    beta_blocks[[class_idx]] <-  vector("list", n_tests_loc)
-                                                    for (test_idx in seq_len(n_tests_loc)) {
-                                                          n_cov_ct <-  as.integer(n_covs_orig_clc[class_idx, test_idx])
-                                                          if (n_cov_ct > 0L) {
-                                                                beta_blocks[[class_idx]][[test_idx]] <-  beta_vec_orig[cursor_pos + seq_len(n_cov_ct)]
-                                                                cursor_pos <-  cursor_pos + n_cov_ct
-                                                          } else {
-                                                                beta_blocks[[class_idx]][[test_idx]] <-  numeric(0L)
+                                              if (length(beta_vec_orig) == n_beta_free_orig) {
+                                                    for (class_idx in seq_len(n_class)) {
+                                                          beta_blocks[[class_idx]] <-  vector("list", n_tests_loc)
+                                                          for (test_idx in seq_len(n_tests_loc)) {
+                                                                n_cov_ct <-  as.integer(n_free_beta_orig_clc[class_idx, test_idx])
+                                                                if (n_cov_ct > 0L) {
+                                                                      beta_blocks[[class_idx]][[test_idx]] <-  beta_vec_orig[cursor_pos + seq_len(n_cov_ct)]
+                                                                      cursor_pos <-  cursor_pos + n_cov_ct
+                                                                } else {
+                                                                      beta_blocks[[class_idx]][[test_idx]] <-  numeric(0L)
+                                                                }
                                                           }
                                                     }
+                                              } else if (!is.na(n_beta_full_orig) && (length(beta_vec_orig) == n_beta_full_orig)) {
+                                                    for (class_idx in seq_len(n_class)) {
+                                                          beta_blocks[[class_idx]] <-  vector("list", n_tests_loc)
+                                                          for (test_idx in seq_len(n_tests_loc)) {
+                                                                n_full_ct <-  as.integer(n_covs_orig_clc[class_idx, test_idx])
+                                                                n_free_ct <-  as.integer(n_free_beta_orig_clc[class_idx, test_idx])
+                                                                if (n_free_ct > 0L) {
+                                                                      beta_blocks[[class_idx]][[test_idx]] <-  beta_vec_orig[cursor_pos + seq_len(n_free_ct)]
+                                                                } else {
+                                                                      beta_blocks[[class_idx]][[test_idx]] <-  numeric(0L)
+                                                                }
+                                                                cursor_pos <-  cursor_pos + n_full_ct
+                                                          }
+                                                    }
+                                              } else {
+                                                    stop(paste0("reorder_cols_MVP (CLC_MVOP): chain ", kk,
+                                                                " beta_vec length (", length(beta_vec_orig),
+                                                                ") matches neither compact (", n_beta_free_orig,
+                                                                ") nor full (", n_beta_full_orig, ")."))
                                               }
                                               beta_vec_fitted <-  numeric(0L)
                                               for (class_idx in seq_len(n_class)) {
@@ -3984,7 +4095,7 @@ R_fn_sample_model  <-    function(      debug,
                                               }
                                               init_lists_per_chain[[kk]]$beta_vec <-  beta_vec_fitted
                                         }
-                                        if (!is.null(init_lists_per_chain[[kk]]$u_raw)) {
+                                        if (!is.null(init_lists_per_chain[[kk]]$u_raw) && !isTRUE(model_args_list[["reduced_GHK"]])) {
                                               init_lists_per_chain[[kk]]$u_raw <-
                                                     BayesMVP:::fn_u_raw_initial_values_in_fitted_test_order(
                                                           u_raw = init_lists_per_chain[[kk]]$u_raw,
@@ -4315,6 +4426,64 @@ R_fn_sample_model  <-    function(      debug,
                                   ##      whether the ordinal sub-order changed):
                                   ##
                                   model_args_list$n_cat_per_test <- n_cat_orig[test_perm]
+                                  if ((Model_type %in% c("CLC_MVOP", "CLC-MVOP")) && isTRUE(model_args_list[["reduced_GHK"]])) {
+                                        dims_fitted_clc <- BayesMVP::get_dims_for_internal_models(
+                                              y = y_swapped,
+                                              Model_type = Model_type,
+                                              n_tests = n_tests_loc,
+                                              n_class = n_class,
+                                              n_pops = model_args_list$n_pops,
+                                              N = nrow(y_swapped),
+                                              n_covariates_total = sum(model_args_list$n_covariates_per_outcome_mat),
+                                              n_cat_per_ord_test = model_args_list$n_cat_per_ord_test,
+                                              model_args_list = model_args_list
+                                        )
+                                        ghk_cols_fitted_clc <- dims_fitted_clc$ghk_columns
+                                        model_args_list$ghk_columns <- ghk_cols_fitted_clc
+                                        model_args_list$n_free_beta_per_outcome <- dims_fitted_clc$n_free_beta_per_outcome
+                                        N_loc_clc <- nrow(y_swapped)
+                                        n_cols_new_clc <- length(ghk_cols_fitted_clc)
+                                        for (kk in 1:n_chains_burnin) {
+                                              has_saved_full_u <-  !is.null(u_raw_full_orig_by_chain) &&
+                                                                   (kk <= length(u_raw_full_orig_by_chain)) &&
+                                                                   !is.null(u_raw_full_orig_by_chain[[kk]])
+                                              if (has_saved_full_u) {
+                                                    u_full_mat <-  u_raw_full_orig_by_chain[[kk]]
+                                                    u_new_clc <-  matrix(0.0, nrow = N_loc_clc, ncol = n_cols_new_clc)
+                                                    if (n_cols_new_clc > 0L) {
+                                                          for (jj in seq_len(n_cols_new_clc)) {
+                                                                u_new_clc[, jj] <-  u_full_mat[, test_perm[ghk_cols_fitted_clc[jj]]]
+                                                          }
+                                                    }
+                                                    init_lists_per_chain[[kk]]$u_raw <-  u_new_clc
+                                              } else if (!is.null(init_lists_per_chain[[kk]]$u_raw)) {
+                                                    u_old_clc <- init_lists_per_chain[[kk]]$u_raw
+                                                    u_new_clc <- matrix(0.0, nrow = N_loc_clc, ncol = n_cols_new_clc)
+                                                    if (n_cols_new_clc > 0L) {
+                                                          if (length(u_old_clc) == N_loc_clc * n_tests_loc) {
+                                                                u_old_mat <- matrix(as.numeric(u_old_clc), nrow = N_loc_clc, ncol = n_tests_loc)
+                                                                for (jj in seq_len(n_cols_new_clc)) {
+                                                                      u_new_clc[, jj] <- u_old_mat[, test_perm[ghk_cols_fitted_clc[jj]]]
+                                                                }
+                                                          } else if (!is.null(ghk_cols_orig_clc) &&
+                                                                     length(u_old_clc) == N_loc_clc * length(ghk_cols_orig_clc)) {
+                                                                u_old_mat <- matrix(as.numeric(u_old_clc), nrow = N_loc_clc, ncol = length(ghk_cols_orig_clc))
+                                                                for (jj in seq_len(n_cols_new_clc)) {
+                                                                      old_pos <- match(test_perm[ghk_cols_fitted_clc[jj]], ghk_cols_orig_clc)
+                                                                      if (!is.na(old_pos)) {
+                                                                            u_new_clc[, jj] <- u_old_mat[, old_pos]
+                                                                      }
+                                                                }
+                                                          } else {
+                                                                stop(paste0("reorder_cols_MVP (CLC_MVOP reduced_GHK): chain ", kk,
+                                                                            " u_raw length (", length(u_old_clc),
+                                                                            ") matches neither full N*n_tests nor pre-reorder reduced N*length(ghk_columns)."))
+                                                          }
+                                                    }
+                                                    init_lists_per_chain[[kk]]$u_raw <- u_new_clc
+                                              }
+                                        }
+                                  }
                               
                             }
                             ##
@@ -4455,6 +4624,16 @@ R_fn_sample_model  <-    function(      debug,
                                 ##
                                 n_nuisance <- init_object$n_nuisance ; n_nuisance
                                 n_params_main <- init_object$n_params_main ; n_params_main
+                                if (n_nuisance == 0 && (isTRUE(partitioned_HMC) || isTRUE(diffusion_HMC) || isTRUE(sample_nuisance))) {
+                                      message("n_nuisance = 0 after test reordering: disabling partitioned / diffusion HMC and nuisance updates; ",
+                                              "the complete parameter vector is sampled jointly as the main block.")
+                                      sample_nuisance <- FALSE
+                                      partitioned_HMC <- FALSE
+                                      diffusion_HMC <- FALSE
+                                      if (!identical(diffusion_HMC_integrator, "kick_flow_kick")) {
+                                            diffusion_HMC_integrator <- "kick_flow_kick"
+                                      }
+                                }
                                 ##
                                 positions_of_the_nuisance_values_to_keep <- fn_positions_of_the_nuisance_values_to_track(
                                       nuisance_to_track = nuisance_to_track_user,
@@ -4520,9 +4699,10 @@ R_fn_sample_model  <-    function(      debug,
                                 ##      burn-in's number of chunks and vectorisation, as the C++ reads them:
                                 chunk_layout_of_nuisance_vector_in_burnin <-  NULL
                                 if (Model_type != "Stan") {
+                                      n_u_cols_burnin <-  if (!is.null(model_args_list$ghk_columns)) length(model_args_list$ghk_columns) else ncol(y)
                                       chunk_layout_of_nuisance_vector_in_burnin <-
                                             list( N = nrow(y),
-                                                  n_tests = ncol(y),
+                                                  n_tests = n_u_cols_burnin,
                                                   n_chunks = Model_args_as_Rcpp_List$Model_args_ints[4],
                                                   vect_type = Model_args_as_Rcpp_List$Model_args_strings[1])
                                 }
@@ -5369,17 +5549,25 @@ R_fn_sample_model  <-    function(      debug,
                               if ((Model_type != "Stan") && (n_nuisance > 0) &&
                                   (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
                                     N_for_remap       <- init_object$model_args_list$N
-                                    n_tests_for_remap <- init_object$model_args_list$n_tests
+                                    n_tests_for_remap <- if (!is.null(init_object$model_args_list$ghk_columns)) {
+                                      length(init_object$model_args_list$ghk_columns)
+                                    } else {
+                                      init_object$model_args_list$n_tests
+                                    }
                                     if (is.null(N_for_remap) || is.null(n_tests_for_remap) || (N_for_remap * n_tests_for_remap > n_nuisance)) {
                                       stop("Cannot re-lay-out the nuisance vector for num_chunks_sampling != num_chunks_burnin: ",
-                                           "expected n_nuisance >= N * n_tests. Use the same chunk count for burn-in and sampling.")
+                                           "expected n_nuisance >= N * n_ghk_columns. Use the same chunk count for burn-in and sampling.")
                                     }
-                                    nuisance_chunk_remap_index <- BayesMVP:::fn_nuisance_chunk_remap_index(
-                                                                                                 N             = N_for_remap,
-                                                                                                 n_tests       = n_tests_for_remap,
-                                                                                                 n_chunks_from = num_chunks_used_in_burnin,
-                                                                                                 n_chunks_to   = num_chunks_used_in_sampling,
-                                                                                                 vect_type     = Model_args_as_Rcpp_List$Model_args_strings[1])
+                                    if (n_tests_for_remap > 0L) {
+                                      nuisance_chunk_remap_index <- BayesMVP:::fn_nuisance_chunk_remap_index(
+                                                                                                   N             = N_for_remap,
+                                                                                                   n_tests       = n_tests_for_remap,
+                                                                                                   n_chunks_from = num_chunks_used_in_burnin,
+                                                                                                   n_chunks_to   = num_chunks_used_in_sampling,
+                                                                                                   vect_type     = Model_args_as_Rcpp_List$Model_args_strings[1])
+                                    } else {
+                                      nuisance_chunk_remap_index <- integer(0L)
+                                    }
                                     ## (the later nuisance blocks named in nuisance_params, after u_raw, are not chunked: they stay where they are)
                                     nuisance_chunk_remap_index <- c(nuisance_chunk_remap_index,
                                                                     N_for_remap * n_tests_for_remap + seq_len(n_nuisance - N_for_remap * n_tests_for_remap))

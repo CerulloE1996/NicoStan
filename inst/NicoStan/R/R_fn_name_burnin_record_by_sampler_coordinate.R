@@ -202,18 +202,26 @@ fn_names_of_sampler_coordinates_in_sampler_layout <-  function( init_object,
         nuisance_layout_description <-  "nuisance coordinates not identified (positional names)"
         names_method_nuisance <-  "positional"
         N <-  init_object$model_args_list$N
+        ghk_cols <-  init_object$model_args_list$ghk_columns
+        n_u_cols <-  if (!is.null(ghk_cols)) length(ghk_cols) else n_tests
+        test_perm_u <-  if (!is.null(ghk_cols)) test_perm[ghk_cols] else test_perm
         if ((n_nuisance > 0) && !identical(Model_type, "Stan") &&
             is.function(fn_nuisance_chunk_layout_positions) &&
-            !is.null(N) && !is.null(n_tests) && (N * n_tests == n_nuisance) &&
+            !is.null(N) && !is.null(n_u_cols) && (n_u_cols > 0L) && (N * n_u_cols <= n_nuisance) &&
             !is.null(num_chunks_of_burnin_nuisance_layout) &&
             !is.null(vect_type_of_burnin_nuisance_layout)) {
-              position_of_observation_and_fitted_test <-  fn_nuisance_chunk_layout_positions(
-                    N        = N,
-                    n_tests  = n_tests,
-                    n_chunks = num_chunks_of_burnin_nuisance_layout,
-                    vect_type = vect_type_of_burnin_nuisance_layout)
+              position_of_observation_and_fitted_test <-  fn_nuisance_chunk_layout_positions(N = N,
+                                                                                             n_tests = n_u_cols,
+                                                                                             n_chunks = num_chunks_of_burnin_nuisance_layout,
+                                                                                             vect_type = vect_type_of_burnin_nuisance_layout)
               nuisance_names[as.vector(position_of_observation_and_fitted_test)] <-
-                    paste0("u_raw[", rep(seq_len(N), times = n_tests), ",", rep(test_perm, each = N), "]")
+                    paste0("u_raw[", rep(seq_len(N), times = n_u_cols), ",", rep(test_perm_u, each = N), "]")
+              if ((N * n_u_cols < n_nuisance) &&
+                  identical(names_method_main, "identity_transform_of_every_main_parameter") &&
+                  isTRUE(n_leading_coordinates == n_nuisance)) {
+                    trailing_idx <-  seq.int(N * n_u_cols + 1L, n_nuisance)
+                    nuisance_names[trailing_idx] <-  name_at_position[trailing_idx]
+              }
               nuisance_layout_description <-  paste0("u_raw[observation, ORIGINAL test]; the burn-in layout is ",
                                                      "chunk by chunk (num_chunks = ",
                                                      num_chunks_of_burnin_nuisance_layout, ", vect_type ",

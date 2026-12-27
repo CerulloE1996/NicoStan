@@ -1944,25 +1944,28 @@ fn_run_sampling_timing_probe <-  function( time_criterion_settings,
                   num_chunks_used_in_sampling <-  Model_args_for_probe$Model_args_ints[4]
                   if ((n_nuisance > 0) && (num_chunks_used_in_sampling != num_chunks_used_in_burnin)) {
                         N_for_remap       <-  init_object$model_args_list$N
-                        n_tests_for_remap <-  init_object$model_args_list$n_tests
+                        n_tests_for_remap <-  if (!is.null(init_object$model_args_list$ghk_columns))
+                                                  length(init_object$model_args_list$ghk_columns) else init_object$model_args_list$n_tests
                         if (is.null(N_for_remap) || is.null(n_tests_for_remap) ||
-                            (N_for_remap * n_tests_for_remap != n_nuisance)) {
+                            (N_for_remap * n_tests_for_remap > n_nuisance)) {
                               stop("sampling timing probe: cannot re-lay-out the nuisance vector for the sampling ",
                                    "chunk count.")
                         }
-                        nuisance_chunk_remap_index <-  fn_nuisance_chunk_remap_index(
-                            N             = N_for_remap,
-                            n_tests       =
-                                n_tests_for_remap,
-                            n_chunks_from =
-                                num_chunks_used_in_burnin,
-                            n_chunks_to   =
-                                num_chunks_used_in_sampling,
-                            vect_type     =
-                                Model_args_for_probe$Model_args_strings[1])
-                        theta_nuisance_for_probe <-  theta_nuisance_for_probe[nuisance_chunk_remap_index,
-                                                                              ,
-                                                                              drop = FALSE]
+                        if (n_tests_for_remap > 0L) {
+                              n_u_for_remap <-  N_for_remap * n_tests_for_remap
+                              nuisance_chunk_remap_index <-  fn_nuisance_chunk_remap_index(N = N_for_remap,
+                                                                                           n_tests = n_tests_for_remap,
+                                                                                           n_chunks_from = num_chunks_used_in_burnin,
+                                                                                           n_chunks_to = num_chunks_used_in_sampling,
+                                                                                           vect_type = Model_args_for_probe$Model_args_strings[1])
+                              if (n_u_for_remap < n_nuisance) {
+                                    nuisance_chunk_remap_index <-  c(nuisance_chunk_remap_index,
+                                                                     seq.int(n_u_for_remap + 1L, n_nuisance))
+                              }
+                              theta_nuisance_for_probe <-  theta_nuisance_for_probe[nuisance_chunk_remap_index,
+                                                                                    ,
+                                                                                    drop = FALSE]
+                        }
                   }
                   Model_args_for_probe$model_so_file <-  "none"
                   Model_args_for_probe$json_file_path <-  "none"

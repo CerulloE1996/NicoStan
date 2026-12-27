@@ -100,7 +100,13 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                          Model_args_as_cpp_struct.values_after_the_first_nuisance_block_in_the_model_order;
                    Eigen::Matrix<double, -1, 1> &gradient_in_the_model_order =
                          Model_args_as_cpp_struct.gradient_after_the_first_nuisance_block_in_the_model_order;
-                   if ((n_values_of_u_raw <= 0) || (n_later_nuisance_values <= 0) ||
+                   //// A reduced, independent CLC model can have other named
+                   //// nuisance blocks after an empty u_raw.
+                   const bool empty_ghk = (Model_type == "CLC_MVOP" || Model_type == "CLC-MVOP")
+                                          && Model_args_as_cpp_struct.Model_args_col_vecs_int.size() > 10
+                                          && Model_args_as_cpp_struct.Model_args_col_vecs_int[10].size() == 0
+                                          && Model_args_as_cpp_struct.Model_args_bools(1);
+                   if ((n_values_of_u_raw < 0) || (!empty_ghk && n_values_of_u_raw == 0) || (n_later_nuisance_values <= 0) ||
                        (slot_in_the_model_order.rows() != n_values_after_u_raw) ||
                        (values_in_the_model_order.rows() != n_values_after_u_raw) ||
                        (gradient_in_the_model_order.rows() != n_values_after_u_raw)) {

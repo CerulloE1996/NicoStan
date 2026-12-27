@@ -1255,8 +1255,8 @@ BEGIN_RCPP
 END_RCPP
 }
 
-RcppExport void bs_log_density_R(void *, void *, void *, void *, void *, void *, void *, void *);
 RcppExport void bs_log_density_gradient_R(void *, void *, void *, void *, void *, void *, void *, void *, void *);
+RcppExport void bs_log_density_R(void *, void *, void *, void *, void *, void *, void *, void *);
 RcppExport void bs_model_construct_R(void *, void *, void *, void *, void *);
 RcppExport void bs_model_destruct_R(void *);
 RcppExport void bs_param_constrain_R(void *, void *, void *, void *, void *, void *, void *, void *, void *);
@@ -1349,8 +1349,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_NicoStan_fn_persistent_burnin_tau_initial_nuisance_moments_get_resident", (DL_FUNC) &_NicoStan_fn_persistent_burnin_tau_initial_nuisance_moments_get_resident, 1},
     {"_NicoStan_Rcpp_fn_OpenMP_EHMC_sampling", (DL_FUNC) &_NicoStan_Rcpp_fn_OpenMP_EHMC_sampling, 19},
     {"_NicoStan_Rcpp_fn_release_free_heap_memory", (DL_FUNC) &_NicoStan_Rcpp_fn_release_free_heap_memory, 0},
-    {"bs_log_density_R",          (DL_FUNC) &bs_log_density_R,          8},
     {"bs_log_density_gradient_R", (DL_FUNC) &bs_log_density_gradient_R, 9},
+    {"bs_log_density_R",          (DL_FUNC) &bs_log_density_R,          8},
     {"bs_model_construct_R",      (DL_FUNC) &bs_model_construct_R,      5},
     {"bs_model_destruct_R",       (DL_FUNC) &bs_model_destruct_R,       1},
     {"bs_param_constrain_R",      (DL_FUNC) &bs_param_constrain_R,      9},

@@ -953,14 +953,14 @@ struct MarginalLogLikOfEachDrawWorker : public RcppParallel::Worker {
               const int N = y.rows();
               const int n_draws = theta_main_draws.cols();
               const int n_params_main = theta_main_draws.rows();
-              const int n_us = N * y.cols();
-              const int n_params = n_params_main + n_us;
               const std::string &vect_type = Model_args_as_cpp_struct.Model_args_strings(0);
               Stan_model_struct Stan_model_as_cpp_struct;
 
               for (std::size_t block_index = begin; block_index < end; block_index++) {
 
                     marginal_log_lik_workspace_of_one_thread &ws = workspaces.of_each_thread[block_index];
+                    const int n_us = static_cast<int>(ws.theta_us_vec.size());
+                    const int n_params = n_params_main + n_us;
                     //// (this block's own stream of standard normal draws)
                     dqrng::xoshiro256plus rng(seed + 1000003ULL * static_cast<unsigned long long>(block_index + 1));
                     std::normal_distribution<double> std_normal(0.0, 1.0);
@@ -1056,11 +1056,11 @@ Rcpp::NumericMatrix  Rcpp_marginal_log_lik_of_each_draw(  const std::string Mode
         int n_covariates_total;
         int n_covariates_max;
         if (n_class > 1) {
-              n_covariates_total = n_covariates_per_outcome_vec.row(0).sum() + n_covariates_per_outcome_vec.row(1).sum();
-              n_covariates_max = std::max(n_covariates_per_outcome_vec.row(0).maxCoeff(), n_covariates_per_outcome_vec.row(1).maxCoeff());
+              n_covariates_total = std::max(1, static_cast<int>(n_covariates_per_outcome_vec.sum()));
+              n_covariates_max = std::max(1, static_cast<int>(n_covariates_per_outcome_vec.array().maxCoeff()));
         } else {
-              n_covariates_total = n_covariates_per_outcome_vec.sum();
-              n_covariates_max = n_covariates_per_outcome_vec.array().maxCoeff();
+              n_covariates_total = std::max(1, static_cast<int>(n_covariates_per_outcome_vec.sum()));
+              n_covariates_max = std::max(1, static_cast<int>(n_covariates_per_outcome_vec.array().maxCoeff()));
         }
         int vec_size;
         if      (vect_type == "AVX512") vec_size = 8;
@@ -1074,10 +1074,17 @@ Rcpp::NumericMatrix  Rcpp_marginal_log_lik_of_each_draw(  const std::string Mode
         //// ---- the workspace of every thread, made once, here, before the threads start:
         const int n_blocks = std::max(1, std::min(n_threads, n_draws));
         const int draws_per_block = (n_draws + n_blocks - 1) / n_blocks;
+        //// Fresh draws cover the same GHK columns as the fit. Other named
+        //// nuisance blocks are model parameters, not integration variables.
+        const bool reduced_ghk = (Model_type == "CLC_MVOP" || Model_type == "CLC-MVOP")
+                                 && Model_args_as_cpp_struct.Model_args_col_vecs_int.size() > 10;
+        const int n_us = N * (reduced_ghk
+                             ? static_cast<int>(Model_args_as_cpp_struct.Model_args_col_vecs_int[10].size())
+                             : n_tests);
         marginal_log_lik_workspaces_of_every_thread workspaces( n_blocks,
                                                                 N,
-                                                                N * n_tests,
-                                                                theta_main_draws.nrow() + N * n_tests,
+                                                                n_us,
+                                                                theta_main_draws.nrow() + n_us,
                                                                 chunk_info.normal_chunk_size,
                                                                 n_tests,
                                                                 n_class,

@@ -78,6 +78,12 @@ fn_write_file_atomically <-  function( target_file_path,
 
 
 
+## Remember only the input and output digests, never a copy of the data. The same
+## R process can be asked to publish these data again at sampling and at summary.
+## The key uses the data_<digest> naming in convert_stan_data_list_to_JSON below;
+## the worker name in copy_json_with_worker_id refers to the same bytes.
+.NicoStan_written_JSON <-  new.env(parent = emptyenv())
+
 #' fn_write_stan_json_atomically
 #'
 #' Writes a Stan data (or inits) list to json_file_path atomically: "{}" for an empty list (BridgeStan requires an
@@ -89,7 +95,26 @@ fn_write_file_atomically <-  function( target_file_path,
 fn_write_stan_json_atomically <-  function( stan_data_list,
                                            json_file_path) {
 
-        fn_write_file_atomically( target_file_path                = json_file_path,
+        ## A name alone is not proof: a reorder can change the data, or a file
+        ## can have been removed or replaced since the last successful write.
+        key <-  NULL
+        name <-  basename(json_file_path)
+        if (grepl("^data_[0-9a-f]{32}(_[0-9]+)?[.]json$", name)) {
+              input_digest <-  digest::digest(stan_data_list)
+              if (startsWith(name, paste0("data_", input_digest))) {
+                    key <-  paste(Sys.getpid(), input_digest, sep = ":")
+                    previous <-  .NicoStan_written_JSON[[key]]
+                    if (!is.null(previous) && file.exists(json_file_path) &&
+                        identical(Sys.readlink(json_file_path), "") &&
+                        identical(unname(tools::md5sum(json_file_path)), previous)) {
+                          return(invisible(json_file_path))
+                    }
+              }
+        }
+        ## Hash the private temporary file before rename. Reading the public
+        ## name afterwards could record the bytes of another concurrent writer.
+        written <-  NULL
+        published <-  fn_write_file_atomically( target_file_path                = json_file_path,
                                   fn_write_to_temporary_file_path = function(temporary_file_path) {
 
                                         if (length(stan_data_list) == 0) {
@@ -99,8 +124,14 @@ fn_write_stan_json_atomically <-  function( stan_data_list,
                                               cmdstanr::write_stan_json( data = stan_data_list,
                                                                          file = temporary_file_path)
                                         }
+                                        if (!is.null(key)) {
+                                              written <<- unname(tools::md5sum(temporary_file_path))
+                                        }
                                   })
-
+        if (!is.null(written) && !is.na(written)) {
+              assign(key, written, envir = .NicoStan_written_JSON)
+        }
+        invisible(published)
 
 }
 

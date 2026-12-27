@@ -1507,9 +1507,13 @@ create_summary_and_traces <- function(    model_results,
                   ##
                   if (Model_type %in% c("CLC_MVOP", "CLC-MVOP")) {
                         beta_vec_rows <-  grep("^beta_vec\\[[0-9]+\\]$", names_of_main_trace_rows)
-                        n_covs_in_fitted_order <-  init_object$model_args_list$n_covariates_per_outcome_mat
+                        n_covs_in_fitted_order <-  if (!is.null(init_object$model_args_list$n_free_beta_per_outcome)) {
+                              init_object$model_args_list$n_free_beta_per_outcome
+                        } else {
+                              init_object$model_args_list$n_covariates_per_outcome_mat
+                        }
                         if ((length(beta_vec_rows) > 0) && is.null(n_covs_in_fitted_order)) {
-                              stop("create_summary_and_traces: no n_covariates_per_outcome_mat for the CLC_MVOP beta_vec layout.")
+                              stop("create_summary_and_traces: no n_free_beta_per_outcome / n_covariates_per_outcome_mat for the CLC_MVOP beta_vec layout.")
                         }
                         if (length(beta_vec_rows) > 0) {
                               start_of_fitted_block <-  matrix(0, nrow = nrow(n_covs_in_fitted_order), ncol = ncol(n_covs_in_fitted_order))
