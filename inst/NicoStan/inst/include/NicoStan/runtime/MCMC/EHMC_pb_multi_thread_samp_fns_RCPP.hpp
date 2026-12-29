@@ -473,6 +473,15 @@ public:
           const int N = Model_args_as_cpp_struct_copies[0].N;
           const int n_nuisance =  Model_args_as_cpp_struct_copies[0].n_nuisance;
           const int n_params_main = Model_args_as_cpp_struct_copies[0].n_params_main;
+
+          //// The sampling chains share this copy. Release the private-call buffers before
+          //// starting any worker: no gradient may write into the shared arguments.
+          const Model_fn_args_struct &shared_args = Model_args_as_cpp_struct_copies[0];
+          if (Model_type != "Stan" &&
+              shared_args.slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block.size() > 0) {
+                shared_args.values_after_the_first_nuisance_block_in_the_model_order.resize(0);
+                shared_args.gradient_after_the_first_nuisance_block_in_the_model_order.resize(0);
+          }
           
           // const bool use_disk = true;  // could pass this as a parameter instead
           // const std::string trace_dir = "/tmp/hmc_traces";
@@ -1016,18 +1025,17 @@ public:
                                                                      n_threads_WCP);
 
                                             };
-                                            //// (as the Stan branch: the next nuisance values and the frozen-chain test's
-                                            ////  previous main values of the chain runtime workspace, made and first written
-                                            ////  here, before sampling)
-                                            if (n_nuisance > 0) {
-                                                  next_nuisance_values_of_this_chain_thread_t& next_values_made_before_sampling =
-                                                        fn_next_nuisance_values_of_this_chain_thread(LC_MVP_ws_structs_double_vec[i],
-                                                                                                      n_nuisance);
-                                                  next_values_made_before_sampling.theta_next.setZero();
-                                                  next_values_made_before_sampling.velocity_next.setZero();
+                                            //// Only Stan uses the two next-value arrays. A built-in model with more
+                                            //// blocks after u_raw uses one vector for just the values after u_raw.
+                                            //// It is private to chain i and ready before either first gradient.
+                                            chain_runtime_workspace_t &chain_ws = fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]);
+                                            const int n_slots = Model_args_as_cpp_struct_copies[0].
+                                                  slot_in_the_model_main_order_of_each_value_after_the_first_nuisance_block.size();
+                                            if (n_slots > 0 && chain_ws.stan_params.size() != n_slots) {
+                                                  chain_ws.stan_params.resize(n_slots);
                                             }
                                             Eigen::Matrix<double, -1, 1>& theta_prev_made_before_sampling =
-                                                  fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).theta_prev_of_the_frozen_chain_test;
+                                                  chain_ws.theta_prev_of_the_frozen_chain_test;
                                             theta_prev_made_before_sampling.setZero(n_params_main);
                                             //// (the dense metric's product vector: only a dense metric reads it)
                                             // fn_chain_runtime_workspace(LC_MVP_ws_structs_double_vec[i]).dense_metric_times_a_main_vector.setZero(n_params_main);

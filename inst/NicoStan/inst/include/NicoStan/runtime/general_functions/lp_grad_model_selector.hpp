@@ -85,8 +85,8 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
 
        //// ---- Nuisance blocks named after u_raw (e.g. CLC_MVOP's C_unc_vec): the C++ of the model reads u_raw at the start of
        ////      theta_us and every other value in its own theta_main order. The values after u_raw, as the sampler holds them (the
-       ////      later nuisance blocks, then the main parameters), are gathered into that order in the chain's own copy of the
-       ////      argument struct (its two buffers, sized before sampling), the model runs on them, and their gradient goes back in
+       ////      later nuisance blocks, then the main parameters), are gathered into that order in the chain's own workspace.
+       ////      The model runs on them, and their gradient goes back in
        ////      the sampler's order. (The model's call below gets the gathered values, n_params_main + the later blocks' values,
        ////      so it never comes back here.)
        {
@@ -96,9 +96,19 @@ inline void  fn_lp_grad_InPlace(         Eigen::Ref<Eigen::Matrix<double, -1, 1>
                    const int n_values_of_u_raw = Model_args_as_cpp_struct.n_values_of_the_first_nuisance_block;
                    const int n_later_nuisance_values = static_cast<int>(theta_us_vec_ref.rows()) - n_values_of_u_raw;
                    const int n_values_after_u_raw = n_later_nuisance_values + n_params_main;
-                   Eigen::Matrix<double, -1, 1> &values_in_the_model_order =
+                   //// Burn-in and direct calls own their arguments. The sampling worker empties
+                   //// both buffers before sharing the arguments and sizes stan_params per chain.
+                   //// The gathered values are dead when the inner call returns, so the gradient
+                   //// can use that same space. Never resize here or write to the shared copy.
+                   const bool shared_args = Model_args_as_cpp_struct.values_after_the_first_nuisance_block_in_the_model_order.size() == 0;
+                   if (shared_args && (LC_MVP_ws_structs.empty() || !LC_MVP_ws_structs[0].chain_runtime_ws.ptr)) {
+                         throw std::invalid_argument("fn_lp_grad_InPlace: missing chain workspace for the nuisance blocks after u_raw.");
+                   }
+                   Eigen::Matrix<double, -1, 1> &values_in_the_model_order = shared_args ?
+                         LC_MVP_ws_structs[0].chain_runtime_ws.ptr->stan_params :
                          Model_args_as_cpp_struct.values_after_the_first_nuisance_block_in_the_model_order;
-                   Eigen::Matrix<double, -1, 1> &gradient_in_the_model_order =
+                   Eigen::Matrix<double, -1, 1> &gradient_in_the_model_order = shared_args ?
+                         values_in_the_model_order :
                          Model_args_as_cpp_struct.gradient_after_the_first_nuisance_block_in_the_model_order;
                    //// A reduced, independent CLC model can have other named
                    //// nuisance blocks after an empty u_raw.
