@@ -3245,7 +3245,7 @@ This is useful for, e.g.:
 
 - picking up a fit which stopped during sampling, without paying for the burnin twice;
 - running more sampling iterations after seeing that the effective sample size (ESS) is too low;
-- running a long fit in several pieces on a cluster with a short time limit.
+- running a long fit in several pieces on a cluster with a short time limit (to continue from the last sampling iteration, see [Top-ups](#top-ups)).
 
 
 For example (the call of [Example 1](#example-1-a-logistic-regression-with-random-intercepts-ie-one-nuisance-block),
@@ -3278,6 +3278,87 @@ The saved burnin must come from the same model, the same data and the same burni
 In Stan (and, to our knowledge, in other general-purpose MCMC software), there is no single switch for this:
 to pick a fit up again, the user has to extract the adapted step size, the metric and the last draws,
 and pass them back by hand with adaptation switched off.
+
+
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+## Top-ups
+<!-- ------------------------------------------------------------------------------------------------------------------------------- -->
+
+
+Suppose you've run 500 sampling iterations per chain. The chains have mixed well, but the Monte Carlo standard error of a posterior mean is still too large. You'd like another 500 iterations per chain. Do you really need to fit the model again from scratch?
+
+**No.**
+
+As described in [Saving the burnin](#saving-the-burnin-stop-a-fit-and-pick-it-up-again-without-a-second-burnin), NicoStan allows you to reuse the results of a previous burnin. However, there is an important distinction between reusing the burnin and *continuing* the sampling. Reusing the burnin alone starts the chains from the end of burnin, not from the last sampling iteration.
+
+With the BayesMVP extension to NicoStan, you can also save the last position of each sampling chain (including all nuisance parameters), and subsequently continue sampling from these positions, using the same adapted step size, trajectory length and metric. This option is available for models fitted using `BayesMVP::MVP_model$new()`, not `NicoStan::Nico_model$new()`.
+
+For example:
+
+|  | Initial fit | Top-up | Total |
+| --- | ---: | ---: | ---: |
+| Main burnin iterations per chain | 500 | 0 | 500 |
+| Sampling iterations per chain | 500 | 500 | 1000 |
+
+This is particularly useful for computationally expensive models, and for running long fits on HPC clusters which impose a time limit per job.
+
+### How to top up a fit
+
+The following example uses `parallel_method = "RcppParallel"` (the default). We turn off the preliminary step size calibration here, as it would otherwise read or write the same sampler state files. In both calls to `$sample()`, use:
+
+```r
+calibrate_eps_on_sampling_chains_before_sampling = FALSE,
+repeat_sampling_with_eps_refitted_if_mean_acceptance_outside = NULL
+```
+
+**(a) The initial fit**
+
+Before calling `$sample()`, specify where to save the state of the sampler:
+
+```r
+old <- options(files_of_a_fit_in_pieces_of_BayesMVP = list(
+    save_the_state_of_the_sampler_to = "state_1.rds"
+))
+```
+
+In `$sample()`, specify:
+
+```r
+n_iter           = 500,
+burnin_save_path = "burnin.rds"
+```
+
+Save the posterior draws before calling `$sample()` again on the same object, as the subsequent call replaces the previous result.
+
+**(b) The top-up**
+
+```r
+options(files_of_a_fit_in_pieces_of_BayesMVP = list(
+    continue_from_the_state_of_the_sampler_in = "state_1.rds",
+    save_the_state_of_the_sampler_to          = "state_2.rds"
+))
+```
+
+Use the same model, data and sampling settings (including the number of sampling chains), but a **different seed**, replacing `burnin_save_path` with `burnin_reuse_path`:
+
+```r
+n_iter            = 500,
+burnin_reuse_path = "burnin.rds"
+```
+
+Note that `n_iter` is the number of **additional** sampling iterations per chain, i.e., 500 rather than 1000.
+
+Afterwards, restore the previous R options, even if the top-up fails:
+
+```r
+options(old)
+```
+
+**(c) Combining the posterior draws**
+
+When continuing from the saved sampler state, append the additional draws to their respective chains, and recompute the posterior summaries and convergence diagnostics using all 1000 sampling iterations per chain.
+
+Note that the saved sampler state contains the model data, but not the complete posterior draws. It should therefore be stored as securely as the original data.
 
 
 <!-- ------------------------------------------------------------------------------------------------------------------------------- -->
