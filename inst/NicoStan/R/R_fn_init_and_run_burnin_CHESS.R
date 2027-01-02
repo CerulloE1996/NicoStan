@@ -2746,7 +2746,11 @@ init_and_run_burnin_ChESSR   <- function(  debug,
   # var_draws_all      <- rep(1, n_params)
   # metric_ready       <- FALSE
   ##
-  if (is.null(metric_start_iter)) metric_start_iter <- round(n_burnin/10)     # same start as old ii_min
+  if (is.null(metric_start_iter)) {
+      clip_iter_for_metric_start <- if (!is.null(clip_iter) && is.finite(clip_iter)) clip_iter + 1 else 1
+      metric_start_iter <- min(n_burnin - 1, metric_adaptation_end_iter,
+                               max(1, round(n_burnin / 5), clip_iter_for_metric_start))
+  }
   if (!is.numeric(metric_start_iter) || length(metric_start_iter) != 1 || !is.finite(metric_start_iter) ||
       metric_start_iter != round(metric_start_iter) || metric_start_iter < 1 || metric_start_iter >= n_burnin) {
         stop(paste0("metric_start_iter must be NULL or a whole number from 1 to n_burnin - 1 (n_burnin = ",
